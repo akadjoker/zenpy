@@ -2765,7 +2765,8 @@ namespace zen
                 kwmap = as_map(R[a + 1 + nargs]);
             }
             Value callee = R[a];
-            if (__builtin_expect(kwmap != nullptr && !is_native(callee), 0))
+            if (__builtin_expect(kwmap != nullptr && !is_native(callee) &&
+                                     !(is_bound_method(callee) && is_native(as_bound_method(callee)->method)), 0))
                 RT_ERROR("keyword arguments need a function the compiler can see (or a native function)");
             /* Mark string args as shared — protects against in-place
                mutation in the callee corrupting the caller's copies. */
@@ -2795,7 +2796,9 @@ namespace zen
                 {
                     /* ClassBuilder convention: args[-1] = self. */
                     ObjNative *nat = as_native(callee);
+                    kwargs_ = kwmap;
                     int nret = call_native(this, nat, &R[a + 1], nargs);
+                    kwargs_ = nullptr;
                     if (had_error_)
                         return;
                     copy_native_results(&gc_, &R[a], &R[a + 1], nret, nresults);
@@ -6727,7 +6730,9 @@ namespace zen
             if (lib->init_fn)
             {
                 gc_pause(&gc_);
+                import_module_ = as_map(R[dest]);
                 lib->init_fn(this);
+                import_module_ = nullptr;
                 gc_resume(&gc_);
             }
 

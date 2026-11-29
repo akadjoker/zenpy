@@ -2112,7 +2112,7 @@ namespace zen
         return *this;
     }
 
-    ObjClass *VM::ClassBuilder::end()
+    ObjClass *VM::ClassBuilder::end(bool bind_global)
     {
         /* Flatten parent vtable if parent exists */
         if (klass_->parent && klass_->parent->vtable_size > 0)
@@ -2145,7 +2145,8 @@ namespace zen
                     klass_->operator_slots[i] = klass_->parent->operator_slots[i];
             }
         }
-        vm_->def_global(klass_->name->chars, val_obj((Obj *)klass_));
+        if (bind_global)
+            vm_->def_global(klass_->name->chars, val_obj((Obj *)klass_));
         klass_->sealed = true;
         gc_resume(&vm_->gc_);
         return klass_;
@@ -2795,6 +2796,18 @@ namespace zen
     ** 5. Collect all new globals into an ObjMap
     ** 6. Return the map (caller caches it)
     ** ========================================================= */
+
+    void VM::module_define(const char *name, Value value)
+    {
+        if (!import_module_)
+        {
+            def_global(name, value);
+            return;
+        }
+        const int len = (int)strlen(name);
+        ObjString *key = intern_string(&gc_, name, len, hash_string(name, len));
+        map_set(&gc_, import_module_, val_obj((Obj *)key), value);
+    }
 
     const char *VM::module_name_of(const ObjMap *module) const
     {

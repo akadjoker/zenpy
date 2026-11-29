@@ -53,6 +53,7 @@ namespace zen
     /* Builtin library openers */
     extern const NativeLib zen_lib_base;  /* always open — no import needed */
     extern const NativeLib zen_lib_math;  /* import math */
+    extern const NativeLib zen_lib_random; /* import random */
     extern const NativeLib zen_lib_time;  /* import time */
     extern const NativeLib zen_lib_struct; /* import struct */
     extern const NativeLib zen_lib_numpy;  /* import numpy */

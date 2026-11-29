@@ -91,6 +91,9 @@ static void register_default_libs(VM &vm)
 #ifndef ZEN_NO_MODULE_MATH
     vm.register_lib(&zen_lib_math);
 #endif
+#ifndef ZEN_NO_MODULE_RANDOM
+    vm.register_lib(&zen_lib_random);
+#endif
 #ifndef ZEN_NO_MODULE_TIME
     vm.register_lib(&zen_lib_time);
 #endif

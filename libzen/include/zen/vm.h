@@ -146,6 +146,10 @@ namespace zen
         /* --- Script module import (.py files) --- */
         /* Try to import a .py file as a module. Returns ObjMap* or nullptr. */
         ObjMap *import_script_module(const char *mod_name);
+        /* Called from a lib's init_fn: puts `value` in the module map being built by
+        ** `import <lib>`, or in the globals when the lib is opened without a module
+        ** (`using`, `from <lib> import *`). */
+        void module_define(const char *name, Value value);
         const char *module_name_of(const ObjMap *module) const; /* "" when it is not bound to a global */
 
         /* --- Class builder --- */
@@ -173,7 +177,8 @@ namespace zen
             ClassBuilder &dtor(NativeClassDtor fn);       /* native destructor */
             ClassBuilder &persistent(bool p = true);      /* instances NOT managed by GC */
             ClassBuilder &constructable(bool c = true);   /* false = script cannot instantiate */
-            ObjClass *end();
+            /* bind_global=false leaves the class out of the globals: a module hands it out itself (module_define). */
+            ObjClass *end(bool bind_global = true);
 
         private:
             VM *vm_;
@@ -410,6 +415,7 @@ namespace zen
         ** Same safety argument as selectors_: callers only hold integer
         ** indices, never raw pointers into the array, so realloc is safe. */
         Value *globals_;
+        ObjMap *import_module_ = nullptr; /* the module map OP_IMPORT is filling while init_fn runs */
         ObjString **global_names_;
         int num_globals_;
         int globals_capacity_;

@@ -234,6 +234,11 @@ namespace zen
         bool at_line_start_;    /* we are at the beginning of a logical line */
     };
 
+    /* The value of a TOK_INT / TOK_FLOAT token: digit separators dropped,
+    ** 0x / 0b / 0o prefixes honoured, a leading zero not read as octal. */
+    int64_t token_int_value(const Token &t);
+    double token_float_value(const Token &t);
+
 } /* namespace zen */
 
 #endif /* ZEN_LEXER_H */

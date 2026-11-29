@@ -479,7 +479,7 @@ namespace zen
                 str_swapcase, str_isalpha, str_isdigit, str_isalnum, str_isspace,
                 str_isupper, str_islower, str_index, str_rfind, str_rindex,
                 str_center, str_ljust, str_rjust, str_zfill, str_splitlines,
-                str_rsplit, str_partition, str_rpartition;
+                str_rsplit, str_partition, str_rpartition, str_format;
 
             int arr_push, arr_append, arr_pop, arr_len, arr_remove, arr_insert,
                 arr_slice, arr_reverse, arr_clear, arr_contains, arr_join,
@@ -535,7 +535,7 @@ namespace zen
             STR_ISDIGIT, STR_ISALNUM, STR_ISSPACE, STR_ISUPPER, STR_ISLOWER,
             STR_INDEX, STR_RFIND, STR_RINDEX, STR_CENTER, STR_LJUST, STR_RJUST,
             STR_ZFILL, STR_SPLITLINES, STR_RSPLIT, STR_PARTITION,
-            STR_RPARTITION };
+            STR_RPARTITION, STR_FORMAT };
         enum ArrMethod : uint8_t { ARR_NONE = 0, ARR_PUSH, ARR_APPEND, ARR_POP,
             ARR_LEN, ARR_REMOVE, ARR_INSERT, ARR_SLICE, ARR_REVERSE, ARR_CLEAR,
             ARR_CONTAINS, ARR_JOIN, ARR_SORT, ARR_INDEX_OF, ARR_INDEX, ARR_DUMP,
@@ -662,6 +662,10 @@ namespace zen
 
     /* builtin_base.cpp: printf-style "fmt" % rhs (rhs: one value or an array of them) */
     Value zen_percent_format(VM *vm, Value fmt, Value rhs);
+    /* format_spec.cpp: the string for `format(v, spec)` / f"{v:spec}"; nil with the error set when the spec is bad */
+    Value zen_format_value(VM *vm, Value v, const char *spec, int spec_len);
+    /* format_spec.cpp: "{}".format(...) — the template, the positional arguments, the keyword map or null */
+    Value zen_str_format(VM *vm, ObjString *tmpl, Value *args, int nargs, ObjMap *kw);
     /* builtin_base.cpp: ordering with __lt__ on instances, values_compare() otherwise */
     int zen_compare_vm(VM *vm, Value a, Value b);
 

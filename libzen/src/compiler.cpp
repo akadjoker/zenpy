@@ -799,13 +799,13 @@ namespace zen
 
         if (match(TOK_INT))
         {
-            int64_t v = strtoll(previous_.start, nullptr, 0);
+            int64_t v = token_int_value(previous_);
             out_const_index = state_->emitter.add_constant(val_int(negate ? -v : v));
             return true;
         }
         if (match(TOK_FLOAT))
         {
-            double v = strtod(previous_.start, nullptr);
+            double v = token_float_value(previous_);
             out_const_index = state_->emitter.add_constant(val_float(negate ? -v : v));
             return true;
         }
@@ -2780,7 +2780,7 @@ namespace zen
         {
         case TOK_INT:
         {
-            int64_t v = strtoll(p.default_tok.start, nullptr, 0);
+            int64_t v = token_int_value(p.default_tok);
             if (p.default_negate)
                 v = -v;
             if (v >= -32768 && v <= 32767)
@@ -2794,7 +2794,7 @@ namespace zen
         }
         case TOK_FLOAT:
         {
-            double v = strtod(p.default_tok.start, nullptr);
+            double v = token_float_value(p.default_tok);
             if (p.default_negate)
                 v = -v;
             int ki = state_->emitter.add_constant(val_float(v));

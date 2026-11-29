@@ -349,6 +349,8 @@ namespace zen
         /* The constant index of a string token: raw or escaped, single or triple quotes. */
         int string_token_constant(Token token);
         int fstring_literal(Token token, int dest);
+        /* The pieces of an f-string body (also the nested fields of a format spec), concatenated into `reg`. */
+        void fstring_body(const char *raw, int raw_len, int line, int reg);
         int literal(Token token, int dest);
         int variable(Token token, int dest, bool can_assign);
         int unary(Token token, int dest);

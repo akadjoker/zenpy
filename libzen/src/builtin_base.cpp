@@ -21,6 +21,7 @@
 #include "module.h"
 #include "vm.h"
 #include "memory.h"
+#include "text_internal.h"
 #include "platform_time.h"
 #include <cstdio>
 #include <cstdlib>
@@ -801,8 +802,32 @@ namespace zen
     ** C-style format: %d %i %u %x %X %o %f %e %g %s %c %%
     ** Width/precision: %10d %-8s %.2f %04x
     ** ========================================================= */
+    static int nat_format_spec(VM *vm, Value *args, int nargs)
+    {
+        if (nargs < 1 || nargs > 2 || (nargs == 2 && !is_string(args[1])))
+        {
+            vm->runtime_error("TypeError: format() argument 2 must be str");
+            return -1;
+        }
+        Value r;
+        if (nargs == 2)
+            r = zen_format_value(vm, args[0], as_string(args[1])->chars, as_string(args[1])->length);
+        else
+            r = zen_format_value(vm, args[0], "", 0);
+        if (vm->had_error())
+            return -1;
+        args[0] = r;
+        return 1;
+    }
+
     static int nat_format(VM *vm, Value *args, int nargs)
     {
+        /* format(value, spec) as in Python; a leading string holding '%' is
+        ** the printf-style form below. */
+        if (nargs >= 1 && nargs <= 2 &&
+            (!is_string(args[0]) || nargs == 1 ||
+             (is_string(args[1]) && !memchr(as_string(args[0])->chars, '%', (size_t)as_string(args[0])->length))))
+            return nat_format_spec(vm, args, nargs);
         if (nargs < 1 || !is_string(args[0]))
         {
             vm->runtime_error("format() expects (fmt_string, ...).");
@@ -1535,6 +1560,11 @@ namespace zen
         else out += "<object>";
     }
 
+    void zen_append_value(VM *vm, ct::String &out, Value v, bool repr)
+    {
+        py_append_value(vm, out, v, repr);
+    }
+
     static int nat_repr(VM *vm, Value *args, int nargs)
     {
         ct::String out;
@@ -2039,6 +2069,7 @@ namespace zen
         {"type", nat_type, 1},
         {"isinstance", nat_isinstance, 2},
         {"format", nat_format, -1},
+        {"__format__", nat_format_spec, -1},
         {"collect", nat_collect, 0},
         {"gc_pause", nat_gc_pause, 0},
         {"gc_resume", nat_gc_resume, 0},

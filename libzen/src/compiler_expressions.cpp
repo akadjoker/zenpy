@@ -330,8 +330,8 @@ namespace zen
 
         if (token.type == TOK_INT)
         {
+            int64_t val = token_int_value(token);
             /* Try small integer (fits in sBx = signed 16-bit) */
-            int64_t val = strtoll(token.start, nullptr, 0);
             if (val >= -32768 && val <= 32767)
             {
                 state_->emitter.emit_asbx(OP_LOADI, reg, (int)val, token.line);
@@ -344,7 +344,7 @@ namespace zen
         }
 
         /* Float */
-        double val = strtod(token.start, nullptr);
+        double val = token_float_value(token);
         int ki = state_->emitter.add_constant(val_float(val));
         state_->emitter.emit_abx(OP_LOADK, reg, ki, token.line);
         return reg;
@@ -409,12 +409,16 @@ namespace zen
             raw = token.start + 5;
             raw_len = token.length - 8;
         }
+        fstring_body(raw, raw_len, token.line, reg);
+        return reg;
+    }
 
+    void Compiler::fstring_body(const char *raw, int raw_len, int line, int reg)
+    {
         /* Accumulate literal chars to emit as string pieces */
         char buf[4096];
         int buf_len = 0;
         bool has_result = false;
-        int line = token.line;
 
         /* Helper: emit current buf as string constant and ADD to reg */
         auto flush_literal = [&]()
@@ -441,6 +445,8 @@ namespace zen
         const char *end = raw + raw_len;
         while (p < end)
         {
+            if (buf_len > (int)sizeof(buf) - 16)
+                flush_literal();
             if (*p == '{' && p + 1 < end && *(p + 1) == '{')
             {
                 buf[buf_len++] = '{';
@@ -455,20 +461,119 @@ namespace zen
             }
             if (*p == '{')
             {
-                /* Start of expression */
+                /* Start of a field: {expr[=][!conv][:spec]} */
                 flush_literal();
                 p++; /* skip { */
-                /* Find matching } (no nested braces for now) */
                 const char *expr_start = p;
-                while (p < end && *p != '}')
+                int depth = 0;
+                while (p < end)
+                {
+                    const char c = *p;
+                    if (c == '\'' || c == '"')
+                    {
+                        const char q = c;
+                        p++;
+                        while (p < end && *p != q)
+                        {
+                            if (*p == '\\' && p + 1 < end)
+                                p++;
+                            p++;
+                        }
+                        if (p < end)
+                            p++;
+                        continue;
+                    }
+                    if (c == '(' || c == '[' || c == '{')
+                        depth++;
+                    else if (c == ')' || c == ']')
+                        depth--;
+                    else if (c == '}')
+                    {
+                        if (depth == 0)
+                            break;
+                        depth--;
+                    }
+                    else if (depth == 0 && c == '!' && p + 1 < end && p[1] != '=')
+                        break;
+                    else if (depth == 0 && c == ':')
+                        break;
                     p++;
+                }
                 if (p >= end)
                 {
                     error("Unterminated '{' in f-string.");
                     break;
                 }
-                int expr_len = (int)(p - expr_start);
+                const char *expr_end = p;
+
+                char conv = 0;
+                if (*p == '!')
+                {
+                    if (p + 1 >= end || (p[1] != 'r' && p[1] != 's' && p[1] != 'a'))
+                    {
+                        error("f-string: invalid conversion character: expected 's', 'r', or 'a'.");
+                        break;
+                    }
+                    conv = p[1];
+                    p += 2;
+                    if (p >= end || (*p != ':' && *p != '}'))
+                    {
+                        error("f-string: expecting '}'.");
+                        break;
+                    }
+                }
+                const char *spec_start = nullptr;
+                const char *spec_end = nullptr;
+                if (*p == ':')
+                {
+                    p++;
+                    spec_start = p;
+                    int sdepth = 0;
+                    while (p < end)
+                    {
+                        if (*p == '{')
+                            sdepth++;
+                        else if (*p == '}')
+                        {
+                            if (sdepth == 0)
+                                break;
+                            sdepth--;
+                        }
+                        p++;
+                    }
+                    if (p >= end)
+                    {
+                        error("Unterminated '{' in f-string.");
+                        break;
+                    }
+                    spec_end = p;
+                }
                 p++; /* skip } */
+
+                /* `{x=}` prints the source text first and defaults to repr. */
+                bool self_doc = false;
+                {
+                    const char *t = expr_end;
+                    while (t > expr_start && (t[-1] == ' ' || t[-1] == '\t'))
+                        t--;
+                    if (t > expr_start && t[-1] == '=' && (t - 1 == expr_start || strchr("=!<>", t[-2]) == nullptr))
+                    {
+                        self_doc = true;
+                        const int doc_len = (int)(expr_end - expr_start);
+                        if (buf_len + doc_len < (int)sizeof(buf) - 16)
+                        {
+                            memcpy(buf + buf_len, expr_start, (size_t)doc_len);
+                            buf_len += doc_len;
+                        }
+                        flush_literal();
+                        expr_end = t - 1;
+                        if (!conv && !spec_start)
+                            conv = 'r';
+                    }
+                }
+                (void)self_doc;
+
+                int expr_len = (int)(expr_end - expr_start);
 
                 /* Compile the expression by feeding it to a sub-lexer */
                 char expr_buf[1024];
@@ -496,13 +601,45 @@ namespace zen
                 previous_ = saved_prev;
                 current_ = saved_curr;
 
-                /* Emit: str(expr_reg) */
-                int str_gidx = find_or_add_global("str", 3);
+                /* Emit: str(expr), repr(expr) or __format__(expr, spec) */
+                const char *callee = "str";
+                if (conv == 'r' || conv == 'a')
+                    callee = "repr";
+                int fn_gidx = find_or_add_global(spec_start ? "__format__" : callee, spec_start ? 10 : (int)strlen(callee));
                 int str_reg = alloc_reg();
                 int arg_reg = alloc_reg();
-                state_->emitter.emit_abx(OP_GETGLOBAL, str_reg, str_gidx, line);
+                int nargs = 1;
+                state_->emitter.emit_abx(OP_GETGLOBAL, str_reg, fn_gidx, line);
                 emit_move(arg_reg, expr_reg);
-                state_->emitter.emit_abc(OP_CALL, str_reg, 1, 1, line);
+                if (spec_start && conv)
+                {
+                    /* !r / !s applied first, then the spec */
+                    int conv_fn = find_or_add_global(conv == 's' ? "str" : "repr", conv == 's' ? 3 : 4);
+                    int conv_reg = alloc_reg();
+                    int conv_arg = alloc_reg();
+                    state_->emitter.emit_abx(OP_GETGLOBAL, conv_reg, conv_fn, line);
+                    emit_move(conv_arg, arg_reg);
+                    state_->emitter.emit_abc(OP_CALL, conv_reg, 1, 1, line);
+                    emit_move(arg_reg, conv_reg);
+                    free_reg(conv_arg);
+                    free_reg(conv_reg);
+                }
+                if (spec_start)
+                {
+                    int spec_reg = alloc_reg();
+                    bool nested = memchr(spec_start, '{', (size_t)(spec_end - spec_start)) != nullptr;
+                    if (nested)
+                        fstring_body(spec_start, (int)(spec_end - spec_start), line, spec_reg);
+                    else
+                    {
+                        int ski = state_->emitter.add_escaped_string_constant(spec_start, (int)(spec_end - spec_start));
+                        state_->emitter.emit_abx(OP_LOADK, spec_reg, ski, line);
+                    }
+                    nargs = 2;
+                }
+                state_->emitter.emit_abc(OP_CALL, str_reg, nargs, 1, line);
+                if (nargs == 2)
+                    free_reg(arg_reg + 1);
                 free_reg(arg_reg);
                 /* result in str_reg */
 
@@ -564,8 +701,6 @@ namespace zen
             int ki = state_->emitter.add_escaped_string_constant("", 0);
             state_->emitter.emit_abx(OP_LOADK, reg, ki, line);
         }
-
-        return reg;
     }
 
     /* =========================================================

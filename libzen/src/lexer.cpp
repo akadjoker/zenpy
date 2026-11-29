@@ -9,6 +9,7 @@
 #include "lexer.h"
 #include <cstdio>
 #include <cctype>
+#include <cstdlib>
 
 namespace zen
 {
@@ -253,6 +254,8 @@ namespace zen
                 advance_char();
                 return make_token(TOK_ELLIPSIS);
             }
+            if (isdigit(peek()))
+                return scan_number();
             return make_token(TOK_DOT);
         case ':':
             return make_token(TOK_COLON);
@@ -453,25 +456,37 @@ namespace zen
             if (*current_ == 'o' || *current_ == 'O')
             {
                 advance_char();
-                while (!is_at_end() && (*current_ >= '0' && *current_ <= '7'))
+                while (!is_at_end() && ((*current_ >= '0' && *current_ <= '7') || *current_ == '_'))
                     advance_char();
                 return make_token(TOK_INT);
             }
         }
 
+        const bool leading_dot = start_[0] == '.';
+
         /* Decimal digits */
-        while (!is_at_end() && (isdigit(*current_) || *current_ == '_'))
+        while (!leading_dot && !is_at_end() && (isdigit(*current_) || *current_ == '_'))
             advance_char();
 
-        bool is_float = false;
+        bool is_float = leading_dot;
 
-        /* Fractional part */
-        if (!is_at_end() && *current_ == '.' && isdigit(peek_next()))
+        /* Fractional part: 3.14, .5 and 5. */
+        if (leading_dot)
         {
-            is_float = true;
-            advance_char(); /* consume '.' */
             while (!is_at_end() && (isdigit(*current_) || *current_ == '_'))
                 advance_char();
+        }
+        else if (!is_at_end() && *current_ == '.')
+        {
+            const char after = peek_next();
+            const bool trailing_dot = !isalpha((unsigned char)after) && after != '_' && after != '.' && !isdigit((unsigned char)after);
+            if (isdigit((unsigned char)after) || trailing_dot)
+            {
+                is_float = true;
+                advance_char(); /* consume '.' */
+                while (!is_at_end() && (isdigit(*current_) || *current_ == '_'))
+                    advance_char();
+            }
         }
 
         /* Exponent */
@@ -481,7 +496,7 @@ namespace zen
             advance_char();
             if (!is_at_end() && (*current_ == '+' || *current_ == '-'))
                 advance_char();
-            while (!is_at_end() && isdigit(*current_))
+            while (!is_at_end() && (isdigit(*current_) || *current_ == '_'))
                 advance_char();
         }
 
@@ -670,6 +685,40 @@ namespace zen
         /* Clear pending queue on restore */
         pending_count_ = 0;
         pending_read_ = 0;
+    }
+
+    static int token_digits(const Token &t, char *text, int cap)
+    {
+        int n = 0;
+        for (int i = 0; i < t.length && n < cap - 1; i++)
+            if (t.start[i] != '_')
+                text[n++] = t.start[i];
+        text[n] = '\0';
+        return n;
+    }
+
+    int64_t token_int_value(const Token &t)
+    {
+        char text[128];
+        const int n = token_digits(t, text, (int)sizeof(text));
+        int base = 10;
+        const char *digits = text;
+        if (n > 2 && text[0] == '0')
+        {
+            if (text[1] == 'x' || text[1] == 'X') base = 16;
+            else if (text[1] == 'b' || text[1] == 'B') base = 2;
+            else if (text[1] == 'o' || text[1] == 'O') base = 8;
+            if (base != 10)
+                digits = text + 2;
+        }
+        return base == 10 ? (int64_t)strtoll(digits, nullptr, 10) : (int64_t)strtoull(digits, nullptr, base);
+    }
+
+    double token_float_value(const Token &t)
+    {
+        char text[128];
+        token_digits(t, text, (int)sizeof(text));
+        return strtod(text, nullptr);
     }
 
 } /* namespace zen */

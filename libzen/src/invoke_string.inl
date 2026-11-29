@@ -666,6 +666,15 @@ case STR_RPARTITION:
     gc_resume(&gc_);
     break;
 }
+case STR_FORMAT:
+{
+    SAVE_IP();
+    Value formatted = zen_str_format(this, str, args, arg_count, kwmap);
+    if (had_error_)
+        return;
+    R[base] = formatted;
+    break;
+}
 default:
 {
     RT_ERROR("string has no method '%s'", mname);

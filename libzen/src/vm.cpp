@@ -829,6 +829,7 @@ namespace zen
         SEL(str_rsplit, "rsplit");
         SEL(str_partition, "partition");
         SEL(str_rpartition, "rpartition");
+        SEL(str_format, "format");
 
         SEL(arr_push, "push");
         SEL(arr_append, "append");
@@ -1007,6 +1008,7 @@ namespace zen
         MAP_METHOD(str_method_, str_rsplit, STR_RSPLIT);
         MAP_METHOD(str_method_, str_partition, STR_PARTITION);
         MAP_METHOD(str_method_, str_rpartition, STR_RPARTITION);
+        MAP_METHOD(str_method_, str_format, STR_FORMAT);
 
         MAP_METHOD(arr_method_, arr_push, ARR_PUSH);
         MAP_METHOD(arr_method_, arr_append, ARR_APPEND);

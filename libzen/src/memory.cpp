@@ -410,6 +410,9 @@ namespace zen
         fn->source = nullptr;
         fn->return_class = nullptr;
         fn->is_generator = false;
+        fn->has_kwargs = false;
+        fn->param_names = nullptr;
+        fn->param_name_count = 0;
         return fn;
     }
 
@@ -1550,6 +1553,8 @@ namespace zen
                 gc_mark_value(gc, fn->defaults[i]);
             for (int i = 0; i < fn->locvar_count; i++)
                 gc_mark_obj(gc, (Obj *)fn->locvars[i].name);
+            for (int i = 0; i < fn->param_name_count; i++)
+                gc_mark_obj(gc, (Obj *)fn->param_names[i]);
             break;
         }
 
@@ -1842,6 +1847,8 @@ namespace zen
                 zen_free(gc, fn->defaults, sizeof(Value) * fn->default_count);
             if (fn->locvars)
                 zen_free(gc, fn->locvars, sizeof(LocVar) * fn->locvar_count);
+            if (fn->param_names)
+                zen_free(gc, fn->param_names, sizeof(ObjString *) * fn->param_name_count);
             break;
         }
         case OBJ_NATIVE:

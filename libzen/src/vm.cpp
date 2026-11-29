@@ -482,6 +482,8 @@ namespace zen
         else if (func->arity < 0)
         {
             int min_args = (-func->arity) - 1;
+            for (int i = nargs; i < min_args && func->default_count > 0; i++)
+                base[so + i] = func->defaults[i - (min_args - func->default_count)];
             gc_pause(&gc_);
             ObjArray *packed = new_array(&gc_);
             if (nargs > min_args)
@@ -1593,6 +1595,9 @@ namespace zen
         for (size_t i = 0; i < host_refs_->slots.size(); i++)
             gc_mark_value(gc, host_refs_->slots[i]);
 
+        if (kw_extras_)
+            gc_mark_obj(gc, (Obj *)kw_extras_);
+
         /* 1. Mark globals (values and names) */
         for (int i = 0; i < num_globals_; i++)
         {
@@ -1735,6 +1740,8 @@ namespace zen
         {
             int min_args = (-func->arity) - 1; /* regular params before *args */
             int extra    = nargs - min_args;    /* number of values to pack */
+            for (int i = nargs; i < min_args && func->default_count > 0; i++)
+                frame->base[so + i] = func->defaults[i - (min_args - func->default_count)];
             gc_pause(&gc_);
             ObjArray *arr = new_array(&gc_);
             if (extra > 0)
@@ -2796,6 +2803,107 @@ namespace zen
     ** 5. Collect all new globals into an ObjMap
     ** 6. Return the map (caller caches it)
     ** ========================================================= */
+
+    bool VM::bind_keyword_args(ObjFunc *fn, Value *args, int *nargs_io, ObjMap *kw, const Value *stack_end)
+    {
+        const char *fname = fn->name ? fn->name->chars : "function";
+        const int np = *nargs_io;
+        const int P = fn->arity >= 0 ? fn->arity : (-fn->arity) - 1;
+        if (fn->param_name_count < P)
+        {
+            runtime_error("TypeError: %s() was compiled without parameter names, keyword arguments cannot be matched", fname);
+            return false;
+        }
+        if (args + P + 1 > stack_end)
+        {
+            runtime_error("stack overflow (data)");
+            return false;
+        }
+        const int required = fn->arity >= 0 ? fn->arity - fn->default_count : P;
+        int used = 0;
+        for (int i = 0; i < P; i++)
+        {
+            bool found = false;
+            Value v = map_get(kw, val_obj((Obj *)fn->param_names[i]), &found);
+            if (i < np)
+            {
+                if (found)
+                {
+                    runtime_error("TypeError: %s() got multiple values for argument '%s'", fname, fn->param_names[i]->chars);
+                    return false;
+                }
+                continue;
+            }
+            if (found)
+            {
+                args[i] = v;
+                used++;
+            }
+            else if (i >= required && fn->defaults)
+                args[i] = fn->defaults[i - required];
+            else
+            {
+                int missing = 0;
+                const char *first = nullptr;
+                for (int j = i; j < P; j++)
+                {
+                    bool f2 = false;
+                    map_get(kw, val_obj((Obj *)fn->param_names[j]), &f2);
+                    if (!f2 && j < required)
+                    {
+                        if (!first)
+                            first = fn->param_names[j]->chars;
+                        missing++;
+                    }
+                }
+                runtime_error("TypeError: %s() missing %d required positional argument%s: '%s'", fname, missing,
+                              missing == 1 ? "" : "s", first ? first : fn->param_names[i]->chars);
+                return false;
+            }
+        }
+        if (used < kw->count)
+        {
+            ObjMap *extras = nullptr;
+            for (int32_t mi = 0; mi < kw->capacity; mi++)
+            {
+                if (kw->nodes[mi].hash == 0xFFFFFFFFu)
+                    continue;
+                Value key = kw->nodes[mi].key;
+                bool is_param = false;
+                if (is_string(key))
+                {
+                    for (int i = 0; i < P; i++)
+                    {
+                        ObjString *pn = fn->param_names[i];
+                        if (pn->length == as_string(key)->length && memcmp(pn->chars, as_string(key)->chars, (size_t)pn->length) == 0)
+                        {
+                            is_param = true;
+                            break;
+                        }
+                    }
+                }
+                if (is_param)
+                    continue;
+                if (!fn->has_kwargs)
+                {
+                    runtime_error("TypeError: %s() got an unexpected keyword argument '%s'", fname,
+                                  is_string(key) ? as_string(key)->chars : "?");
+                    return false;
+                }
+                if (!extras)
+                {
+                    gc_pause(&gc_);
+                    extras = new_map(&gc_);
+                    kw_extras_ = extras;
+                    gc_resume(&gc_);
+                }
+                map_set(&gc_, extras, key, kw->nodes[mi].value);
+            }
+        }
+        if (np < P)
+            *nargs_io = P;
+        return true;
+    }
 
     void VM::module_define(const char *name, Value value)
     {

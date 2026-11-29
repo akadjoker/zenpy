@@ -1793,6 +1793,7 @@ namespace zen
             p.name_len = t.length;
             p.has_default = false;
             p.default_negate = false;
+            p.default_dynamic = false;
             p.default_tok = t;
 
             t = scan.next_token();
@@ -1831,7 +1832,30 @@ namespace zen
                 }
                 p.has_default = true;
                 p.default_tok = t;
+                const bool literal_start = t.type == TOK_INT || t.type == TOK_FLOAT || t.type == TOK_STRING ||
+                                           t.type == TOK_TRUE || t.type == TOK_FALSE || t.type == TOK_NONE;
                 t = scan.next_token();
+                if (!literal_start || (t.type != TOK_COMMA && t.type != TOK_RPAREN))
+                {
+                    p.default_dynamic = true;
+                    p.default_negate = false;
+                    int depth = (p.default_tok.type == TOK_LPAREN || p.default_tok.type == TOK_LBRACKET ||
+                                 p.default_tok.type == TOK_LBRACE) ? 1 : 0;
+                    while (t.type != TOK_EOF && t.type != TOK_ERROR)
+                    {
+                        if (t.type == TOK_LPAREN || t.type == TOK_LBRACKET || t.type == TOK_LBRACE)
+                            depth++;
+                        else if (t.type == TOK_RPAREN || t.type == TOK_RBRACKET || t.type == TOK_RBRACE)
+                        {
+                            if (depth == 0)
+                                break;
+                            depth--;
+                        }
+                        else if (t.type == TOK_COMMA && depth == 0)
+                            break;
+                        t = scan.next_token();
+                    }
+                }
             }
 
             if (n < kMaxSigParams)
@@ -2776,6 +2800,11 @@ namespace zen
 
     void Compiler::emit_sig_default(const SigParam &p, int reg)
     {
+        if (p.default_dynamic)
+        {
+            state_->emitter.emit_abx(OP_LOADK, reg, default_marker_constant(), p.default_tok.line);
+            return;
+        }
         switch (p.default_tok.type)
         {
         case TOK_INT:

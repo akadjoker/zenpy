@@ -144,6 +144,7 @@ namespace zen
         int32_t name_len;
         bool has_default;
         bool default_negate; /* the literal was written as -N */
+        bool default_dynamic; /* not a literal: the callee evaluates it (see Compiler::param_default) */
         Token default_tok;   /* the literal itself, valid if has_default */
     };
 
@@ -272,6 +273,21 @@ namespace zen
         void declaration();
         void fun_declaration(bool force_async = false);
         void param_type_hint(int param_reg);
+        /* A parameter default that is not a plain literal (a tuple, a list, a name, a call...).
+        ** Python evaluates it once, when the def runs: it is evaluated here in the enclosing
+        ** function into a hidden variable, the function's defaults array holds a marker, and
+        ** the function's first instructions copy the variable in when the marker arrives. */
+        struct DynamicDefault
+        {
+            Token hidden;
+            int param_reg;
+        };
+        static const int kMaxDynamicDefaults = 32;
+        bool simple_default(Value &value, bool &is_string_constant);
+        void param_default(Value &value, bool &is_string_constant, int param_reg,
+                           DynamicDefault *dyn, int &dyn_count);
+        void emit_default_prologue(const DynamicDefault *dyn, int dyn_count, int line);
+        int default_marker_constant();
         void class_declaration();
         void struct_declaration();
         void enum_declaration();

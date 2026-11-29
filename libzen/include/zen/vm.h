@@ -150,6 +150,14 @@ namespace zen
         ** `import <lib>`, or in the globals when the lib is opened without a module
         ** (`using`, `from <lib> import *`). */
         void module_define(const char *name, Value value);
+        /* A call that carries a keyword map (`f(a, k=1)` where the compiler could not see f, or `f(**d)`):
+        ** moves the named values into the argument slots of `fn` after the `*nargs` positional ones, tops
+        ** up from the defaults, and keeps the names `fn` does not have for its **kw (kw_extras_).
+        ** On error the message is raised and false returned. */
+        bool bind_keyword_args(ObjFunc *fn, Value *args, int *nargs, ObjMap *kw, const Value *stack_end);
+        ObjMap *kw_extras_ = nullptr; /* handed from bind_keyword_args to the OP_KWTAKE that opens the function */
+        /* Numbers the hidden variables that hold parameter defaults (see Compiler::param_default). */
+        uint32_t next_hidden_serial() { return ++hidden_serial_; }
         const char *module_name_of(const ObjMap *module) const; /* "" when it is not bound to a global */
 
         /* --- Class builder --- */
@@ -415,6 +423,7 @@ namespace zen
         ** Same safety argument as selectors_: callers only hold integer
         ** indices, never raw pointers into the array, so realloc is safe. */
         Value *globals_;
+        uint32_t hidden_serial_ = 0;
         ObjMap *import_module_ = nullptr; /* the module map OP_IMPORT is filling while init_fn runs */
         ObjString **global_names_;
         int num_globals_;

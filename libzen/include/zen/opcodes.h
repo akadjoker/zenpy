@@ -279,11 +279,15 @@ namespace zen
         ** there right before the instruction that reads it. The by-name
         ** handlers stay exactly as they are; code under 256 constants never
         ** runs this. */
-        OP_LOADNAME, /* LAST opcode — constants[255] = constants[Bx].
-                     ** s_opnames (debug.cpp) and dispatch_table
-                     ** (vm_dispatch.cpp) are sized against this one and
-                     ** static_assert on it. Add new opcodes BELOW this line
-                     ** and move the mark, and add their entry to both tables. */
+        OP_LOADNAME, /* constants[255] = constants[Bx]. */
+
+        /* R[A] = the keyword arguments this call did not match to a named
+        ** parameter (a fresh {} when there were none). Opens every function
+        ** declared with **kw; bind_keyword_args() leaves the map in the VM. */
+        OP_KWTAKE, /* LAST opcode — s_opnames (debug.cpp) and dispatch_table
+                   ** (vm_dispatch.cpp) are sized against this one and
+                   ** static_assert on it. Add new opcodes BELOW this line
+                   ** and move the mark, and add their entry to both tables. */
     };
 
 /* Encode/Decode — ABC format */

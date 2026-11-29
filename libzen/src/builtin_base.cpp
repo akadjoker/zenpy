@@ -802,6 +802,56 @@ namespace zen
     ** C-style format: %d %i %u %x %X %o %f %e %g %s %c %%
     ** Width/precision: %10d %-8s %.2f %04x
     ** ========================================================= */
+    /* f(**mapping): copies the entries into the keyword map the call is building. */
+    static int nat_kwupdate(VM *vm, Value *args, int nargs)
+    {
+        (void)nargs;
+        if (!is_map(args[1]))
+        {
+            vm->runtime_error("TypeError: argument after ** must be a mapping, not %s", is_nil(args[1]) ? "NoneType" : is_array(args[1]) ? "list" : "object");
+            return -1;
+        }
+        ObjMap *dst = as_map(args[0]);
+        ObjMap *src = as_map(args[1]);
+        GC *gc = &vm->get_gc();
+        for (int32_t i = 0; i < src->capacity; i++)
+        {
+            if (src->nodes[i].hash == 0xFFFFFFFFu)
+                continue;
+            if (!is_string(src->nodes[i].key))
+            {
+                vm->runtime_error("TypeError: keywords must be strings");
+                return -1;
+            }
+            if (map_contains(dst, src->nodes[i].key))
+            {
+                vm->runtime_error("TypeError: got multiple values for keyword argument '%s'", as_string(src->nodes[i].key)->chars);
+                return -1;
+            }
+            map_set(gc, dst, src->nodes[i].key, src->nodes[i].value);
+        }
+        return 0;
+    }
+
+    /* from module import *  (a script module): its public names become globals. */
+    static int nat_import_star(VM *vm, Value *args, int nargs)
+    {
+        (void)nargs;
+        if (!is_map(args[0]))
+            return 0;
+        ObjMap *mod = as_map(args[0]);
+        for (int32_t i = 0; i < mod->capacity; i++)
+        {
+            if (mod->nodes[i].hash == 0xFFFFFFFFu || !is_string(mod->nodes[i].key))
+                continue;
+            ObjString *name = as_string(mod->nodes[i].key);
+            if (name->length == 0 || name->chars[0] == '_')
+                continue;
+            vm->def_global(name->chars, mod->nodes[i].value);
+        }
+        return 0;
+    }
+
     static int nat_format_spec(VM *vm, Value *args, int nargs)
     {
         if (nargs < 1 || nargs > 2 || (nargs == 2 && !is_string(args[1])))
@@ -2070,6 +2120,8 @@ namespace zen
         {"isinstance", nat_isinstance, 2},
         {"format", nat_format, -1},
         {"__format__", nat_format_spec, -1},
+        {"__kwupdate__", nat_kwupdate, 2},
+        {"__import_star__", nat_import_star, 1},
         {"collect", nat_collect, 0},
         {"gc_pause", nat_gc_pause, 0},
         {"gc_resume", nat_gc_resume, 0},

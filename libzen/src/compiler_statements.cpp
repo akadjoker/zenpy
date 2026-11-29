@@ -194,6 +194,132 @@ namespace zen
             set_local_type_hint(param_reg, type_tok);
     }
 
+    int Compiler::default_marker_constant()
+    {
+        static const char marker[] = "\x01<default>";
+        ObjString *str = intern_string(gc_, marker, (int)sizeof(marker) - 1, hash_string(marker, (int)sizeof(marker) - 1));
+        return state_->emitter.add_constant(val_obj((Obj *)str));
+    }
+
+    /* A default that is one literal followed by `,`, `)` or `:` — kept in the defaults array as it is. */
+    bool Compiler::simple_default(Value &value, bool &is_string_constant)
+    {
+        LexerState saved_lex = lexer_.save_state();
+        Token saved_prev = previous_;
+        Token saved_curr = current_;
+        bool ok = true;
+        is_string_constant = false;
+        if (match(TOK_MINUS))
+        {
+            if (check(TOK_INT)) { advance(); value = val_int(-(int64_t)token_int_value(previous_)); }
+            else if (check(TOK_FLOAT)) { advance(); value = val_float(-token_float_value(previous_)); }
+            else ok = false;
+        }
+        else if (check(TOK_INT)) { advance(); value = val_int((int64_t)token_int_value(previous_)); }
+        else if (check(TOK_FLOAT)) { advance(); value = val_float(token_float_value(previous_)); }
+        else if (check(TOK_STRING))
+        {
+            advance();
+            const int ki = string_token_constant(previous_);
+            value.type = VAL_INT;
+            value.as.integer = ki;
+            is_string_constant = true;
+        }
+        else if (match(TOK_TRUE)) value = val_bool(true);
+        else if (match(TOK_FALSE)) value = val_bool(false);
+        else if (match(TOK_NONE)) value = val_nil();
+        else ok = false;
+        if (ok && !(check(TOK_COMMA) || check(TOK_RPAREN) || check(TOK_COLON)))
+            ok = false;
+        if (!ok)
+        {
+            lexer_.restore_state(saved_lex);
+            previous_ = saved_prev;
+            current_ = saved_curr;
+            is_string_constant = false;
+        }
+        return ok;
+    }
+
+    void Compiler::param_default(Value &value, bool &is_string_constant, int param_reg,
+                                 DynamicDefault *dyn, int &dyn_count)
+    {
+        if (simple_default(value, is_string_constant))
+            return;
+        if (dyn_count >= kMaxDynamicDefaults || state_->parent == nullptr)
+        {
+            error("Too many parameter defaults that are not literals.");
+            value = val_nil();
+            return;
+        }
+
+        char name[48];
+        const uint32_t file_hash = current_file_ ? hash_string(current_file_, (int)strlen(current_file_)) : 0;
+        const int name_len = snprintf(name, sizeof name, "\x01d%08x_%u", file_hash, vm_->next_hidden_serial());
+        ObjString *name_str = intern_string(gc_, name, name_len, hash_string(name, name_len));
+        Token hidden = previous_;
+        hidden.type = TOK_IDENTIFIER;
+        hidden.start = name_str->chars;
+        hidden.length = name_len;
+
+        /* Evaluate in the function that holds the def, not in the one being built. */
+        CompilerState *child = state_;
+        state_ = child->parent;
+        if (state_->scope_depth > 0)
+        {
+            int reg = add_local(hidden);
+            int v = expression(reg);
+            if (v != reg)
+                emit_move(reg, v);
+        }
+        else
+        {
+            int reg = alloc_reg();
+            int v = expression(reg);
+            if (v != reg)
+                emit_move(reg, v);
+            int gidx = find_or_add_global(hidden.start, hidden.length);
+            state_->emitter.emit_abx(OP_SETGLOBAL, reg, gidx, previous_.line);
+            free_reg(reg);
+        }
+        state_ = child;
+
+        dyn[dyn_count].hidden = hidden;
+        dyn[dyn_count].param_reg = param_reg;
+        dyn_count++;
+        value.type = VAL_INT;
+        value.as.integer = default_marker_constant();
+        is_string_constant = true;
+    }
+
+    void Compiler::emit_default_prologue(const DynamicDefault *dyn, int dyn_count, int line)
+    {
+        for (int i = 0; i < dyn_count; i++)
+        {
+            const int tmp = alloc_reg();
+            state_->emitter.emit_abx(OP_LOADK, tmp, default_marker_constant(), line);
+            state_->emitter.emit_abc(OP_IS, tmp, dyn[i].param_reg, tmp, line);
+            const int hole = state_->emitter.emit_jump(OP_JMPIFNOT, tmp, line);
+            const Token &name = dyn[i].hidden;
+            int reg = resolve_local(state_, name);
+            if (reg != -1)
+                emit_move(dyn[i].param_reg, reg);
+            else
+            {
+                int upval = resolve_upvalue(state_, name);
+                if (upval != -1)
+                    state_->emitter.emit_abc(OP_GETUPVAL, dyn[i].param_reg, upval, 0, line);
+                else
+                {
+                    int gidx = find_or_add_global(name.start, name.length);
+                    state_->emitter.emit_abx(OP_GETGLOBAL, dyn[i].param_reg, gidx, line);
+                }
+            }
+            state_->emitter.patch_jump(hole);
+            free_reg(tmp);
+        }
+    }
+
     void Compiler::fun_declaration(bool force_async)
     {
         consume(TOK_IDENTIFIER, "Expected function name.");
@@ -270,13 +396,35 @@ namespace zen
         ** that same bit legitimately, colliding with the sentinel. */
         bool default_is_strk[kMaxDefaults];
         int default_start_idx = -1; /* param index of first default */
+        DynamicDefault dyn_defaults[kMaxDynamicDefaults];
+        int dyn_default_count = 0;
+        static const int kMaxParamNames = 128;
+        ObjString *param_names[kMaxParamNames];
+        int param_name_count = 0;
+        bool has_kwargs = false;
+        int kw_reg = -1;
         if (!check(TOK_RPAREN))
         {
             do
             {
+                if (match(TOK_SLASH))
+                    continue; /* positional-only marker: the parameters stay as they are */
+                if (match(TOK_DSTAR))
+                {
+                    consume(TOK_IDENTIFIER, "Expected parameter name after '**'.");
+                    kw_reg = add_local(previous_);
+                    has_kwargs = true;
+                    if (match(TOK_COLON))
+                    {
+                        consume(TOK_IDENTIFIER, "Expected type name.");
+                        while (match(TOK_DOT)) consume(TOK_IDENTIFIER, "Expected type name.");
+                    }
+                    break; /* **kw must be last */
+                }
                 if (match(TOK_STAR))
                 {
-                    /* *args — must be last parameter */
+                    if (check(TOK_COMMA) || check(TOK_RPAREN))
+                        continue; /* bare *: what follows is keyword-only, and stays a plain parameter */
                     consume(TOK_IDENTIFIER, "Expected parameter name after '*'.");
                     add_local(previous_);
                     /* Ignore type hint on *args */
@@ -287,34 +435,21 @@ namespace zen
                     }
                     arity++;
                     is_vararg = true;
-                    break; /* *args must be last */
+                    continue; /* only **kw may follow *args */
                 }
+                if (is_vararg)
+                    error("Only **kw may follow *args.");
                 consume(TOK_IDENTIFIER, "Expected parameter name.");
                 int param_reg = add_local(previous_);
+                if (param_name_count < kMaxParamNames)
+                    param_names[param_name_count++] = intern_string(gc_, previous_.start, previous_.length);
                 param_type_hint(param_reg);
                 if (match(TOK_EQ))
                 {
                     if (default_start_idx < 0) default_start_idx = arity;
                     int di = arity - default_start_idx;
                     default_is_strk[di] = false;
-                    if (check(TOK_MINUS)) { advance();
-                        if (check(TOK_INT)) { advance(); default_vals[di] = val_int(-(int64_t)token_int_value(previous_)); }
-                        else if (check(TOK_FLOAT)) { advance(); default_vals[di] = val_float(-token_float_value(previous_)); }
-                        else { error("Expected number after '-' in default."); default_vals[di] = val_nil(); }
-                    }
-                    else if (check(TOK_INT))   { advance(); default_vals[di] = val_int((int64_t)token_int_value(previous_)); }
-                    else if (check(TOK_FLOAT)) { advance(); default_vals[di] = val_float(token_float_value(previous_)); }
-                    else if (check(TOK_STRING)) {
-                        advance();
-                        int ki = string_token_constant(previous_);
-                        default_vals[di].type = VAL_INT;
-                        default_vals[di].as.integer = ki;
-                        default_is_strk[di] = true;
-                    }
-                    else if (match(TOK_TRUE))  { default_vals[di] = val_bool(true); }
-                    else if (match(TOK_FALSE)) { default_vals[di] = val_bool(false); }
-                    else if (match(TOK_NONE))  { default_vals[di] = val_nil(); }
-                    else { error("Default value must be a constant."); default_vals[di] = val_nil(); }
+                    param_default(default_vals[di], default_is_strk[di], param_reg, dyn_defaults, dyn_default_count);
                 }
                 else if (default_start_idx >= 0)
                 {
@@ -324,7 +459,7 @@ namespace zen
             } while (match(TOK_COMMA));
         }
         consume(TOK_RPAREN, "Expected ')' after parameters.");
-        int default_count = (default_start_idx >= 0) ? (arity - default_start_idx) : 0;
+        int default_count = (default_start_idx >= 0) ? ((is_vararg ? arity - 1 : arity) - default_start_idx) : 0;
 
         /* Ignore return type annotation: -> Type */
         if (match(TOK_ARROW))
@@ -350,6 +485,10 @@ namespace zen
             }
         }
 
+        if (has_kwargs)
+            state_->emitter.emit_abc(OP_KWTAKE, kw_reg, 0, 0, previous_.line);
+        emit_default_prologue(dyn_defaults, dyn_default_count, previous_.line);
+
         /* Body: colon + indented block */
         colon_block();
 
@@ -365,6 +504,14 @@ namespace zen
                 def f(a, *args) -> arity=-2 (1 required) */
         fn->arity = is_vararg ? -(arity) : arity;
         fn->generic_arity = generic_count;
+        fn->has_kwargs = has_kwargs;
+        if (param_name_count > 0)
+        {
+            fn->param_names = (ObjString **)zen_alloc(gc_, sizeof(ObjString *) * (size_t)param_name_count);
+            for (int pi = 0; pi < param_name_count; pi++)
+                fn->param_names[pi] = param_names[pi];
+            fn->param_name_count = param_name_count;
+        }
 
         /* Store default values */
         fn->default_count = default_count;
@@ -609,12 +756,35 @@ namespace zen
                 Value default_vals[kMaxDefaults];
                 bool default_is_strk[kMaxDefaults];
                 int default_start_idx = -1;
+                DynamicDefault dyn_defaults[kMaxDynamicDefaults];
+                int dyn_default_count = 0;
+                static const int kMaxParamNames = 128;
+                ObjString *param_names[kMaxParamNames];
+                int param_name_count = 0;
+                bool has_kwargs = false;
+                int kw_reg = -1;
                 if (!check(TOK_RPAREN))
                 {
                     do
                     {
+                        if (match(TOK_SLASH))
+                            continue;
+                        if (match(TOK_DSTAR))
+                        {
+                            consume(TOK_IDENTIFIER, "Expected parameter name after '**'.");
+                            kw_reg = add_local(previous_);
+                            has_kwargs = true;
+                            if (match(TOK_COLON))
+                            {
+                                consume(TOK_IDENTIFIER, "Expected type name.");
+                                while (match(TOK_DOT)) consume(TOK_IDENTIFIER, "Expected type name.");
+                            }
+                            break;
+                        }
                         if (match(TOK_STAR))
                         {
+                            if (check(TOK_COMMA) || check(TOK_RPAREN))
+                                continue;
                             consume(TOK_IDENTIFIER, "Expected parameter name after '*'.");
                             add_local(previous_);
                             if (match(TOK_COLON))
@@ -624,34 +794,21 @@ namespace zen
                             }
                             arity++;
                             is_vararg = true;
-                            break;
+                            continue;
                         }
+                        if (is_vararg)
+                            error("Only **kw may follow *args.");
                         consume(TOK_IDENTIFIER, "Expected parameter name.");
                         int param_reg = add_local(previous_);
+                        if (param_name_count < kMaxParamNames)
+                            param_names[param_name_count++] = intern_string(gc_, previous_.start, previous_.length);
                         param_type_hint(param_reg);
                         if (match(TOK_EQ))
                         {
                             if (default_start_idx < 0) default_start_idx = arity;
                             int di = arity - default_start_idx;
                             default_is_strk[di] = false;
-                            if (check(TOK_MINUS)) { advance();
-                                if (check(TOK_INT)) { advance(); default_vals[di] = val_int(-(int64_t)token_int_value(previous_)); }
-                                else if (check(TOK_FLOAT)) { advance(); default_vals[di] = val_float(-token_float_value(previous_)); }
-                                else { error("Expected number after '-' in default."); default_vals[di] = val_nil(); }
-                            }
-                            else if (check(TOK_INT))   { advance(); default_vals[di] = val_int((int64_t)token_int_value(previous_)); }
-                            else if (check(TOK_FLOAT)) { advance(); default_vals[di] = val_float(token_float_value(previous_)); }
-                            else if (check(TOK_STRING)) {
-                                advance();
-                                int ki = string_token_constant(previous_);
-                                default_vals[di].type = VAL_INT;
-                                default_vals[di].as.integer = ki;
-                                default_is_strk[di] = true;
-                            }
-                            else if (match(TOK_TRUE))  { default_vals[di] = val_bool(true); }
-                            else if (match(TOK_FALSE)) { default_vals[di] = val_bool(false); }
-                            else if (match(TOK_NONE))  { default_vals[di] = val_nil(); }
-                            else { error("Default value must be a constant."); default_vals[di] = val_nil(); }
+                            param_default(default_vals[di], default_is_strk[di], param_reg, dyn_defaults, dyn_default_count);
                         }
                         else if (default_start_idx >= 0)
                         {
@@ -661,7 +818,7 @@ namespace zen
                     } while (match(TOK_COMMA));
                 }
                 consume(TOK_RPAREN, "Expected ')' after parameters.");
-                int default_count = (default_start_idx >= 0) ? (arity - default_start_idx) : 0;
+                int default_count = (default_start_idx >= 0) ? ((is_vararg ? arity - 1 : arity) - default_start_idx) : 0;
 
                 /* Return type annotation: accepted and skipped, exactly as
                 ** on a free def. (`-> Self` is read by the signature
@@ -691,6 +848,10 @@ namespace zen
                     }
                 }
 
+                if (has_kwargs)
+                    state_->emitter.emit_abc(OP_KWTAKE, kw_reg, 0, 0, previous_.line);
+                emit_default_prologue(dyn_defaults, dyn_default_count, previous_.line);
+
                 /* Body */
                 colon_block();
 
@@ -712,6 +873,14 @@ namespace zen
                 fn->is_generator = state_->is_generator;
                 fn->arity = is_vararg ? -(arity) : arity;
                 fn->generic_arity = generic_count;
+                fn->has_kwargs = has_kwargs;
+                if (param_name_count > 0)
+                {
+                    fn->param_names = (ObjString **)zen_alloc(gc_, sizeof(ObjString *) * (size_t)param_name_count);
+                    for (int pi = 0; pi < param_name_count; pi++)
+                        fn->param_names[pi] = param_names[pi];
+                    fn->param_name_count = param_name_count;
+                }
 
                 /* Store default values */
                 fn->default_count = default_count;
@@ -1170,7 +1339,17 @@ namespace zen
                 lib = vm_->try_load_plugin(mod_path);
             if (!lib)
             {
-                error("from <module> import * is only supported for registered native modules.");
+                /* A script module: its public names are copied into the globals when it has run. */
+                ObjString *star_mod = intern_string(gc_, mod_path, mlen, hash_string(mod_path, mlen));
+                int star_ki = state_->emitter.add_constant(val_obj((Obj *)star_mod));
+                int fn_reg = alloc_reg();
+                int arg_reg = alloc_reg();
+                int star_gidx = find_or_add_global("__import_star__", 15);
+                state_->emitter.emit_abx(OP_GETGLOBAL, fn_reg, star_gidx, line);
+                state_->emitter.emit_abx(OP_IMPORT, arg_reg, star_ki, line);
+                state_->emitter.emit_abc(OP_CALL, fn_reg, 1, 1, line);
+                free_reg(arg_reg);
+                free_reg(fn_reg);
                 return;
             }
 

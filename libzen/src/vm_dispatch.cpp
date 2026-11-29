@@ -1073,6 +1073,15 @@ namespace zen
     UV = (cl_)->upvalues;                 \
     ZEN_GC_SAFEPOINT()
 
+/* `def f(a, b=2, *rest)`: the regular parameters the call left out take their defaults before the extras are packed. */
+#define FILL_VARARG_DEFAULTS(fn_, base_, nargs_, min_args_)                                              \
+    do                                                                                                    \
+    {                                                                                                     \
+        if ((fn_)->default_count > 0)                                                                     \
+            for (int di_ = (nargs_); di_ < (min_args_); di_++)                                            \
+                (base_)[di_] = (fn_)->defaults[di_ - ((min_args_) - (fn_)->default_count)];               \
+    } while (0)
+
 #define SAVE_IP() frame->ip = ip
 
 /* Save IP before runtime errors so stack traces report correct lines */
@@ -1300,12 +1309,13 @@ namespace zen
             &&lbl_OP_CLASSFIELD_R,
             &&lbl_OP_CLASSFIELDDEF_R,
             &&lbl_OP_LOADNAME,
+            &&lbl_OP_KWTAKE,
         };
 
         /* Same rule as s_opnames in debug.cpp, and worse when it breaks: a
         ** missing entry here shifts every later label, so DISPATCH() jumps
         ** into the wrong handler and the VM misbehaves with a clean build. */
-        static_assert(sizeof(dispatch_table) / sizeof(dispatch_table[0]) == (size_t)OP_LOADNAME + 1,
+        static_assert(sizeof(dispatch_table) / sizeof(dispatch_table[0]) == (size_t)OP_KWTAKE + 1,
                       "dispatch_table is out of sync with the OpCode enum");
 
 #ifdef ZEN_OPCODE_PROFILE
@@ -2737,6 +2747,18 @@ namespace zen
             int nresults = call_nresults;
             SAVE_IP();
 
+            /* Keyword arguments for a callee without a visible signature
+            ** travel as a map in the last argument slot (flag 0x40). It is
+            ** taken out first: with a spread (flag 0x80) the unpacking
+            ** below would otherwise run over its slot. */
+            ObjMap *kwmap = nullptr;
+            if (__builtin_expect(nargs & 0x40, 0))
+            {
+                const int slots = nargs & 0x3F;
+                kwmap = as_map(R[a + slots]);
+                nargs = (nargs & 0x80) | (slots - 1);
+            }
+
             /* Spread expansion: bit 7 of nargs means last arg is an array to unpack */
             if (nargs & 0x80)
             {
@@ -2748,26 +2770,38 @@ namespace zen
                 }
                 ObjArray *arr = as_array(spread_val);
                 int arr_len = arr_count(arr);
+                if (&R[a + 1 + fixed + arr_len] + 1 > fiber->stack_end)
+                {
+                    RT_ERROR("stack overflow (data)");
+                }
                 /* Shift spread elements into place */
                 for (int si = 0; si < arr_len; si++)
                     R[a + 1 + fixed + si] = arr->data[si];
                 nargs = fixed + arr_len;
             }
-
-            /* Keyword arguments for a callee without a visible signature
-            ** travel as a map in the last argument slot (flag 0x40). Only
-            ** natives can take them at run time. */
-            ObjMap *kwmap = nullptr;
-            if (__builtin_expect(nargs & 0x40, 0))
-            {
-                nargs &= 0x3F;
-                nargs--;
-                kwmap = as_map(R[a + 1 + nargs]);
-            }
             Value callee = R[a];
             if (__builtin_expect(kwmap != nullptr && !is_native(callee) &&
                                      !(is_bound_method(callee) && is_native(as_bound_method(callee)->method)), 0))
-                RT_ERROR("keyword arguments need a function the compiler can see (or a native function)");
+            {
+                /* A script function reached with a keyword map: name the
+                ** arguments here, then go on as a plain positional call. */
+                ObjClosure *kcl = is_closure(callee) ? as_closure(callee)
+                                  : (is_bound_method(callee) && is_closure(as_bound_method(callee)->method))
+                                        ? as_closure(as_bound_method(callee)->method) : nullptr;
+                ObjClass *kclass = is_class(callee) ? as_class(callee) : nullptr;
+                if (kclass)
+                {
+                    Value kinit = (init_selector_ >= 0 && init_selector_ < kclass->vtable_size)
+                                      ? kclass->vtable[init_selector_] : val_nil();
+                    if (is_closure(kinit))
+                        kcl = as_closure(kinit);
+                }
+                if (!kcl)
+                    RT_ERROR("keyword arguments need a function the compiler can see (or a native function)");
+                if (!bind_keyword_args(kcl->func, &R[a + 1], &nargs, kwmap, fiber->stack_end))
+                    return;
+                kwmap = nullptr;
+            }
             /* Mark string args as shared — protects against in-place
                mutation in the callee corrupting the caller's copies. */
             for (int ai = 0; ai < nargs; ai++) {
@@ -2880,8 +2914,9 @@ namespace zen
                 if (fn->arity < 0)
                 {
                     int min_args = (-fn->arity) - 1;
-                    if (nargs < min_args)
-                        RT_ERROR("expected at least %d args but got %d", min_args, nargs);
+                    if (nargs < min_args - fn->default_count)
+                        RT_ERROR("expected at least %d args but got %d", min_args - fn->default_count, nargs);
+                    FILL_VARARG_DEFAULTS(fn, new_frame->base + so, nargs, min_args);
                     int extra = nargs - min_args;
                     gc_pause(&gc_);
                     ObjArray *arr = new_array(&gc_);
@@ -2982,8 +3017,8 @@ namespace zen
                     if (fn->arity < 0)
                     {
                         int min_args = (-fn->arity) - 1;
-                        if (nargs < min_args)
-                            RT_ERROR("init() expects at least %d args but got %d", min_args, nargs);
+                        if (nargs < min_args - fn->default_count)
+                            RT_ERROR("init() expects at least %d args but got %d", min_args - fn->default_count, nargs);
                     }
                     else if (fn->default_count > 0)
                     {
@@ -3022,9 +3057,23 @@ namespace zen
                             new_frame->base[1 + di] = fn->defaults[di - required];
                     }
 
+                    /* *args: the extras become one list in the vararg slot, as for any other call */
+                    if (fn->arity < 0)
+                    {
+                        const int min_args = (-fn->arity) - 1;
+                        FILL_VARARG_DEFAULTS(fn, new_frame->base + 1, nargs, min_args);
+                        const int extra = nargs - min_args;
+                        gc_pause(&gc_);
+                        ObjArray *rest = new_array(&gc_);
+                        if (extra > 0)
+                            array_push_n(&gc_, rest, new_frame->base + 1 + min_args, extra);
+                        new_frame->base[1 + min_args] = val_obj((Obj *)rest);
+                        gc_resume(&gc_);
+                    }
+
                     /* Clear unused regs: self(1) + arity args */
                     {
-                        int used = 1 + (fn->arity >= 0 ? fn->arity : nargs);
+                        int used = 1 + (fn->arity >= 0 ? fn->arity : -fn->arity);
                         clear_new_regs(new_frame->base, used, fn->num_regs);
                     }
 
@@ -3137,8 +3186,9 @@ namespace zen
             if (fn->arity < 0)
             {
                 int min_args = (-fn->arity) - 1;
-                if (nvalue < min_args)
-                    RT_ERROR("expected at least %d args but got %d", min_args, nvalue);
+                if (nvalue < min_args - fn->default_count)
+                    RT_ERROR("expected at least %d args but got %d", min_args - fn->default_count, nvalue);
+                FILL_VARARG_DEFAULTS(fn, new_frame->base + ngeneric, nvalue, min_args);
                 int extra = nvalue - min_args;
                 gc_pause(&gc_);
                 ObjArray *arr = new_array(&gc_);
@@ -4830,6 +4880,16 @@ namespace zen
             const char *mname = method->chars;
             Value *args = &R[base + 1];
 
+            /* A keyword map (bit 6) is taken out before the spread is
+            ** unpacked: unpacking would run over its slot. */
+            ObjMap *kwmap = nullptr;
+            if (__builtin_expect(arg_count & 0x40, 0))
+            {
+                const int slots = arg_count & 0x3F;
+                kwmap = as_map(args[slots - 1]);
+                arg_count = (arg_count & 0x80) | (slots - 1);
+            }
+
             /* `obj.m(a, *xs)`: B has bit 7 set and counts the spread list
             ** as one argument. Unpack it in place, exactly as OP_CALL does
             ** for a free function. */
@@ -4850,13 +4910,6 @@ namespace zen
                 for (int si = 0; si < arr_len; si++)
                     args[fixed + si] = arr->data[si];
                 arg_count = fixed + arr_len;
-            }
-            ObjMap *kwmap = nullptr;
-            if (__builtin_expect(arg_count & 0x40, 0))
-            {
-                arg_count &= 0x3F;
-                arg_count--;
-                kwmap = as_map(args[arg_count]);
             }
 
             /* Mark string args as shared — matches OP_CALL behaviour */
@@ -4918,7 +4971,11 @@ namespace zen
                     ObjClosure *cl = as_closure(mval);
                     ObjFunc *fn = cl->func;
                     if (__builtin_expect(kwmap != nullptr, 0))
-                        RT_ERROR("keyword arguments need a method the compiler can see (or a native method)");
+                    {
+                        if (!bind_keyword_args(fn, args, &arg_count, kwmap, fiber->stack_end))
+                            return;
+                        kwmap = nullptr;
+                    }
                     /* Common case first: exact arity, no defaults or *args, not
                     ** generic, not a generator — see OP_CALL. */
                     if (__builtin_expect((fn->generic_arity | fn->default_count | (int32_t)fn->is_generator) == 0 &&
@@ -4955,8 +5012,8 @@ namespace zen
                     {
                         /* Vararg method */
                         int min_args = (-fn->arity) - 1;
-                        if (arg_count < min_args)
-                            RT_ERROR("%s.%s() expects at least %d args but got %d", klass->name->chars, mname, min_args, arg_count);
+                        if (arg_count < min_args - fn->default_count)
+                            RT_ERROR("%s.%s() expects at least %d args but got %d", klass->name->chars, mname, min_args - fn->default_count, arg_count);
                     }
                     else if (fn->default_count > 0)
                     {
@@ -4993,6 +5050,7 @@ namespace zen
                     if (fn->arity < 0)
                     {
                         int min_args = (-fn->arity) - 1;
+                        FILL_VARARG_DEFAULTS(fn, new_frame->base + 1, arg_count, min_args);
                         int extra = arg_count - min_args;
                         gc_pause(&gc_);
                         ObjArray *arr = new_array(&gc_);
@@ -5241,8 +5299,8 @@ namespace zen
                 if (fn->arity < 0)
                 {
                     min_args = (-fn->arity) - 1;
-                    if (nvalue < min_args)
-                        RT_ERROR("%s.%s() expects at least %d args but got %d", klass->name->chars, mname, min_args, nvalue);
+                    if (nvalue < min_args - fn->default_count)
+                        RT_ERROR("%s.%s() expects at least %d args but got %d", klass->name->chars, mname, min_args - fn->default_count, nvalue);
                 }
                 else if (fn->default_count > 0)
                 {
@@ -5279,6 +5337,7 @@ namespace zen
                     ** same as OP_CALL_GENERIC's vararg branch — this was
                     ** previously missing here, silently leaving *args
                     ** holding whatever raw value sat in that register. */
+                    FILL_VARARG_DEFAULTS(fn, new_frame->base + 1 + ngeneric, nvalue, min_args);
                     int extra = nvalue - min_args;
                     gc_pause(&gc_);
                     ObjArray *arr = new_array(&gc_);
@@ -5413,6 +5472,15 @@ namespace zen
             int name_ki = (int)(word2 & 0xFFFF);
             uint32_t parent_gidx = ip[2];
 
+            /* The keyword map (bit 6) comes out before the spread is unpacked. */
+            ObjMap *skw = nullptr;
+            if (__builtin_expect(arg_count & 0x40, 0))
+            {
+                const int slots = arg_count & 0x3F;
+                skw = as_map(R[base + slots]);
+                arg_count = (arg_count & 0x80) | (slots - 1);
+            }
+
             /* `super().m(a, *xs)`: unpack the spread list in place (see OP_INVOKE). */
             if (__builtin_expect(arg_count & 0x80, 0))
             {
@@ -5433,8 +5501,6 @@ namespace zen
                 arg_count = fixed + arr_len;
             }
 
-            if (__builtin_expect(arg_count & 0x40, 0))
-                RT_ERROR("keyword arguments in a super() call need a method the compiler can see");
             /* Resolve parent class from globals table */
             Value parent_val = globals_[parent_gidx];
             if (!is_class(parent_val))
@@ -5465,6 +5531,12 @@ namespace zen
             {
                 ObjClosure *cl = as_closure(mval);
                 ObjFunc *fn = cl->func;
+                if (__builtin_expect(skw != nullptr, 0))
+                {
+                    if (!bind_keyword_args(fn, &R[base + 1], &arg_count, skw, fiber->stack_end))
+                        return;
+                    skw = nullptr;
+                }
                 /* super().method<T>(...) has no dedicated syntax/opcode yet
                 ** (compiler.cpp's super_expr() never parses <...>), so a
                 ** generic parent method reached via plain super().method(x)
@@ -5477,10 +5549,10 @@ namespace zen
                 if (fn->arity < 0)
                 {
                     int min_args = (-fn->arity) - 1;
-                    if (arg_count < min_args)
+                    if (arg_count < min_args - fn->default_count)
                     {
                         const char *mname = as_string(frame->func->constants[name_ki])->chars;
-                        RT_ERROR("super.%s() expects at least %d args but got %d", mname, min_args, arg_count);
+                        RT_ERROR("super.%s() expects at least %d args but got %d", mname, min_args - fn->default_count, arg_count);
                     }
                 }
                 else if (fn->default_count > 0)
@@ -5526,6 +5598,7 @@ namespace zen
                 if (fn->arity < 0)
                 {
                     int min_args = (-fn->arity) - 1;
+                    FILL_VARARG_DEFAULTS(fn, new_frame->base + 1, arg_count, min_args);
                     int extra = arg_count - min_args;
                     gc_pause(&gc_);
                     ObjArray *arr = new_array(&gc_);
@@ -6768,6 +6841,22 @@ namespace zen
         CASE(OP_LOADNAME)
         {
             K[kFarConstantSlot] = K[ZEN_BX(*ip)];
+            NEXT();
+        }
+
+        CASE(OP_KWTAKE)
+        {
+            if (kw_extras_)
+            {
+                R[ZEN_A(*ip)] = val_obj((Obj *)kw_extras_);
+                kw_extras_ = nullptr;
+            }
+            else
+            {
+                gc_pause(&gc_);
+                R[ZEN_A(*ip)] = val_obj((Obj *)new_map(&gc_));
+                gc_resume(&gc_);
+            }
             NEXT();
         }
 

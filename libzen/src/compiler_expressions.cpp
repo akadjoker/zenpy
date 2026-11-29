@@ -1457,21 +1457,77 @@ namespace zen
         bool native_kw = false; /* keyword map for a callee without a signature */
         bool saw_keyword = false;
 
+        /* Fill the gaps the keywords jumped over.  Parameters past the
+        ** last one named are left to the VM, which already tops a call
+        ** up from ObjFunc::defaults. */
+        auto fill_gaps = [&]() -> bool
+        {
+            if (!saw_keyword || native_kw)
+                return true;
+            for (int i = nargs; i <= highest; i++)
+            {
+                if (filled & (1ull << i))
+                    continue;
+                const SigParam &p = sig_params_[sig->param_start + i];
+                if (!p.has_default)
+                {
+                    error("Skipped parameter has no default value.");
+                    return false;
+                }
+                int arg_reg = base + 1 + i;
+                while (state_->next_reg <= arg_reg)
+                    alloc_reg();
+                emit_sig_default(p, arg_reg);
+            }
+            nargs = highest + 1;
+            return true;
+        };
+
         if (!check(TOK_RPAREN))
         {
             do
             {
+                if (check(TOK_DSTAR))
+                {
+                    /* `**mapping`: its entries join the keyword map, which the
+                    ** callee unpacks by name at run time. */
+                    advance();
+                    if (!fill_gaps())
+                        return nargs;
+                    int map_reg = base + 1 + nargs;
+                    if (map_reg + 4 >= kMaxRegisters)
+                    {
+                        error("Too many arguments.");
+                        return nargs;
+                    }
+                    if (!native_kw)
+                    {
+                        while (state_->next_reg <= map_reg)
+                            alloc_reg();
+                        state_->emitter.emit_abc(OP_NEWMAP, map_reg, 0, 0, current_.line);
+                        state_->next_reg = map_reg + 1;
+                        native_kw = true;
+                    }
+                    int fn_reg = alloc_reg();
+                    int map_arg = alloc_reg();
+                    int src_reg = alloc_reg();
+                    int update_gidx = find_or_add_global("__kwupdate__", 12);
+                    state_->emitter.emit_abx(OP_GETGLOBAL, fn_reg, update_gidx, previous_.line);
+                    emit_move(map_arg, map_reg);
+                    int v = expression(src_reg);
+                    if (v != src_reg)
+                        emit_move(src_reg, v);
+                    state_->emitter.emit_abc(OP_CALL, fn_reg, 2, 1, previous_.line);
+                    state_->next_reg = map_reg + 1;
+                    saw_keyword = true;
+                    continue;
+                }
                 if (next_is_keyword_arg())
                 {
                     /* `name = value` inside a call is a keyword argument, never
                     ** an assignment expression.  Saying so out loud beats
                     ** compiling it as one and passing the wrong positional. */
-                    if (has_spread)
-                    {
-                        error("Keyword argument cannot follow '*' spread.");
-                        return nargs;
-                    }
-                    if (!sig)
+                    if (!sig || !sig->takes_keywords || native_kw || has_spread)
                     {
                         /* No signature in sight (a native such as sorted(),
                         ** print-like helpers, a value held in a variable):
@@ -1550,6 +1606,11 @@ namespace zen
                     error("Positional argument cannot follow a keyword argument.");
                     return nargs;
                 }
+                if (has_spread)
+                {
+                    error("Only keyword arguments may follow a '*' spread.");
+                    return nargs;
+                }
 
                 int arg_reg = base + 1 + nargs;
                 if (arg_reg >= kMaxRegisters || nargs >= kMaxCallArgs)
@@ -1566,7 +1627,10 @@ namespace zen
                     has_spread = true;
                     expression(arg_reg);
                     nargs++;
-                    break; /* no more args after spread */
+                    state_->next_reg = arg_reg + 1;
+                    if (check(TOK_COMMA))
+                        continue; /* only keyword arguments may follow */
+                    break;
                 }
 
                 /* Compile the argument with dest=-1 rather than dest=arg_reg.
@@ -1617,28 +1681,8 @@ namespace zen
             } while (match(TOK_COMMA));
         }
 
-        if (saw_keyword && !native_kw)
-        {
-            /* Fill the gaps the keywords jumped over.  Parameters past the
-            ** last one named are left to the VM, which already tops a call
-            ** up from ObjFunc::defaults. */
-            for (int i = nargs; i <= highest; i++)
-            {
-                if (filled & (1ull << i))
-                    continue;
-                const SigParam &p = sig_params_[sig->param_start + i];
-                if (!p.has_default)
-                {
-                    error("Skipped parameter has no default value.");
-                    return nargs;
-                }
-                int arg_reg = base + 1 + i;
-                while (state_->next_reg <= arg_reg)
-                    alloc_reg();
-                emit_sig_default(p, arg_reg);
-            }
-            nargs = highest + 1;
-        }
+        if (!fill_gaps())
+            return nargs;
 
         /* Encode spread flag in bit 7 of nargs; a keyword map in bit 6. */
         if (has_spread)
@@ -3122,25 +3166,55 @@ namespace zen
 
         begin_scope();
 
-        /* Parameters, with literal defaults as a def has them */
+        /* Parameters, with defaults as a def has them */
         static const int kMaxLambdaDefaults = 16;
-        int default_consts[kMaxLambdaDefaults];
+        Value default_vals[kMaxLambdaDefaults];
+        bool default_is_strk[kMaxLambdaDefaults];
+        DynamicDefault dyn_defaults[kMaxDynamicDefaults];
+        int dyn_default_count = 0;
         int default_count = 0;
         int arity = 0;
+        bool is_vararg = false;
+        bool has_kwargs = false;
+        int kw_reg = -1;
+        static const int kMaxLambdaParams = 64;
+        ObjString *param_names[kMaxLambdaParams];
+        int param_name_count = 0;
         if (!check(TOK_COLON))
         {
             do
             {
+                if (match(TOK_DSTAR))
+                {
+                    consume(TOK_IDENTIFIER, "Expected parameter name after '**'.");
+                    kw_reg = add_local(previous_);
+                    has_kwargs = true;
+                    break;
+                }
+                if (match(TOK_STAR))
+                {
+                    consume(TOK_IDENTIFIER, "Expected parameter name after '*'.");
+                    add_local(previous_);
+                    arity++;
+                    is_vararg = true;
+                    continue;
+                }
+                if (is_vararg)
+                    error("Only **kw may follow *args.");
                 consume(TOK_IDENTIFIER, "Expected parameter name.");
-                add_local(previous_);
+                const int param_reg = add_local(previous_);
+                if (param_name_count < kMaxLambdaParams)
+                    param_names[param_name_count++] = intern_string(gc_, previous_.start, previous_.length);
                 arity++;
                 if (match(TOK_EQ))
                 {
-                    int ki = -1;
-                    if (!class_field_literal(ki))
-                        error("A lambda default must be a number, string, True, False or None.");
-                    else if (default_count < kMaxLambdaDefaults)
-                        default_consts[default_count++] = ki;
+                    if (default_count < kMaxLambdaDefaults)
+                    {
+                        default_is_strk[default_count] = false;
+                        param_default(default_vals[default_count], default_is_strk[default_count], param_reg,
+                                      dyn_defaults, dyn_default_count);
+                        default_count++;
+                    }
                     else
                         error("Too many lambda defaults.");
                 }
@@ -3149,6 +3223,9 @@ namespace zen
             } while (match(TOK_COMMA));
         }
         consume(TOK_COLON, "Expected ':' after lambda parameters.");
+        if (has_kwargs)
+            state_->emitter.emit_abc(OP_KWTAKE, kw_reg, 0, 0, previous_.line);
+        emit_default_prologue(dyn_defaults, dyn_default_count, previous_.line);
 
         /* Body: one expression into a temporary above the parameters —
         ** compiled with dest 0 it clobbered parameter 0 (`lambda x: f(g(x))`
@@ -3159,13 +3236,21 @@ namespace zen
         check_operands();
 
         ObjFunc *fn = state_->emitter.end(state_->max_reg);
-        fn->arity = arity;
+        fn->arity = is_vararg ? -arity : arity;
+        fn->has_kwargs = has_kwargs;
+        if (param_name_count > 0)
+        {
+            fn->param_names = (ObjString **)zen_alloc(gc_, sizeof(ObjString *) * (size_t)param_name_count);
+            for (int pi = 0; pi < param_name_count; pi++)
+                fn->param_names[pi] = param_names[pi];
+            fn->param_name_count = param_name_count;
+        }
         fn->default_count = default_count;
         if (default_count > 0)
         {
             fn->defaults = (Value *)zen_alloc(gc_, default_count * sizeof(Value));
             for (int di = 0; di < default_count; di++)
-                fn->defaults[di] = fn->constants[default_consts[di]];
+                fn->defaults[di] = default_is_strk[di] ? fn->constants[default_vals[di].as.integer] : default_vals[di];
         }
 
         /* Copy upvalue descriptors */

@@ -551,6 +551,17 @@ namespace
         if (!w.write_i32(fn->generic_arity))
             return false;
 
+        /* minor 11: the names keyword arguments are matched against, and **kw. */
+        if (!w.write_i32(fn->param_name_count))
+            return false;
+        for (int32_t i = 0; i < fn->param_name_count; i++)
+        {
+            if (!write_string(w, fn->param_names[i], stats, err, err_len))
+                return false;
+        }
+        if (!w.write_u8(fn->has_kwargs ? 1 : 0))
+            return false;
+
         return true;
     }
 
@@ -1131,6 +1142,35 @@ namespace
                 set_error(err, err_len, "truncated generic_arity");
                 return nullptr;
             }
+        }
+
+        if (minor >= 11)
+        {
+            int32_t name_count = 0;
+            uint8_t kw_flag = 0;
+            if (!r.read_i32(&name_count) || name_count < 0 || name_count > 4096)
+            {
+                set_error(err, err_len, "invalid parameter name count");
+                return nullptr;
+            }
+            if (name_count > 0)
+            {
+                fn->param_names = (ObjString **)zen_alloc(gc, sizeof(ObjString *) * (size_t)name_count);
+                for (int32_t i = 0; i < name_count; i++)
+                    fn->param_names[i] = nullptr;
+                fn->param_name_count = name_count;
+                for (int32_t i = 0; i < name_count; i++)
+                {
+                    if (!read_string(vm, r, &fn->param_names[i], err, err_len))
+                        return nullptr;
+                }
+            }
+            if (!r.read_u8(&kw_flag))
+            {
+                set_error(err, err_len, "truncated **kw flag");
+                return nullptr;
+            }
+            fn->has_kwargs = kw_flag != 0;
         }
 
         return fn;

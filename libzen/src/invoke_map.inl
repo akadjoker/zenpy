@@ -212,8 +212,6 @@ default:
         ** R[base+1..]; spread/keyword bits were stripped above, so
         ** arg_count is the plain count. ip is moved past the second word of
         ** this instruction, as OP_CALL expects. */
-        if (kwmap != nullptr && !(is_bound_method(callable) && is_native(as_bound_method(callable)->method)))
-            RT_ERROR("keyword arguments need a function the compiler can see (or a native function)");
         R[base] = callable;
         call_a = base;
         call_nargs = kwmap ? ((arg_count + 1) | 0x40) : arg_count;

@@ -175,6 +175,9 @@ namespace zen
         ObjString *source;      /* ficheiro fonte (debug) */
         ObjClass *return_class; /* return type hint (class), NULL if unknown */
         bool is_generator;      /* true if function contains yield */
+        bool has_kwargs;        /* def f(..., **kw): the first instructions are OP_KWTAKE */
+        ObjString **param_names; /* the names of the positional params (no self, no *args/**kw), for keyword arguments by name */
+        int32_t param_name_count;
     };
 
     inline bool is_func(Value v) { return is_obj_type(v, OBJ_FUNC); }

@@ -9,14 +9,15 @@ and the tests.
 
 ---
 
-## Core Modules (11)
+## Core Modules (12)
 
 Always available in the `zen` binary.
 
 | Module | Description | Functions |
 |--------|-------------|-----------|
 | [**base**](zenpy_base.md) | Core functions, arrays, maps | 41 functions + 2 classes |
-| [**math**](zenpy_math.md) | Mathematics, trigonometry, random | 31 functions + 5 constants |
+| [**math**](zenpy_math.md) | Mathematics, trigonometry, and Python's `math` functions | 67 functions + 5 constants |
+| [**random**](zenpy_random.md) | Python's `random`, same numbers for the same seed | 14 functions + `Random` |
 | [**struct**](zenpy_struct.md) | Binary packing/unpacking | 5 functions |
 | [**json**](zenpy_json.md) | JSON parsing and serialization | 2 functions + patterns |
 | [**time**](zenpy_time.md) | Timing, delays, performance | 4 functions + patterns |
@@ -26,6 +27,13 @@ Always available in the `zen` binary.
 | [**numpy**](zenpy_numpy.md) | Numerical computing | 40 functions + patterns |
 | [**http**](zenpy_http.md) | HTTP client operations | 5 functions + patterns |
 | [**net**](zenpy_net.md) | Network sockets & UDP | 13 functions + patterns |
+
+---
+
+## Language and embedding
+
+- [Python the way plugins write it](zenpy_python_compat.md): exceptions, `**kw`, `:=`, `a, *b = x`, formats, messages
+- [Running scripts you do not trust](zenpy_sandbox.md): instruction budget, stop request, memory limit, imports, threads
 
 ---
 

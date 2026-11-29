@@ -1,0 +1,101 @@
+# Python the way plugins write it
+
+What a script written as ordinary Python 3 can use, and how Zen words its errors. Everything here
+runs the same under `python3`, apart from the points listed last.
+
+## Exceptions
+
+```python
+try:
+    value = parse(text)
+except (ValueError, KeyError) as e:
+    print("bad input:", e)
+except Exception:
+    raise
+else:
+    print("fine")
+finally:
+    cleanup()
+
+raise ValueError("what was wrong")      # an instance, or a class: raise ValueError
+raise                                   # inside an except clause: the same exception again
+```
+
+- The builtin classes are `BaseException`, `Exception`, `ArithmeticError`, `ZeroDivisionError`,
+  `OverflowError`, `AssertionError`, `AttributeError`, `EOFError`, `ImportError`,
+  `ModuleNotFoundError`, `LookupError`, `IndexError`, `KeyError`, `MemoryError`, `NameError`,
+  `OSError` (`IOError`, `EnvironmentError`), `FileNotFoundError`, `PermissionError`,
+  `TimeoutError`, `RuntimeError`, `NotImplementedError`, `RecursionError`, `StopIteration`,
+  `SyntaxError`, `TypeError`, `ValueError`, `KeyboardInterrupt`, `SystemExit`. A script can
+  subclass them (`class MyError(Exception): ...`) and gets `e.args` and `str(e)`.
+- A runtime error of the VM is the exception Python would raise: `1/0` is a `ZeroDivisionError`,
+  `[1][5]` an `IndexError`, `int("x")` a `ValueError`, a call on `None` a `TypeError`. A native
+  function picks the class by starting its message with the name: `ValueError: empty range`.
+- `return`, `break` and `continue` inside a `try` with a `finally` run the `finally` first.
+- A `try` costs nothing until something is raised: the compiler leaves a table of ranges in the
+  function (`ObjFunc::handlers`), not instructions. `OP_RAISE` is the only new instruction.
+- An exception nothing catches prints `[zen runtime error] ValueError: text` and the frames
+  (`File "x.py", line 3, in f`), and the run ends.
+- Errors the host forces (instruction budget, stop request, memory limit) cannot be caught by the
+  script, so a `while True: try: ... except: pass` does not hold the host.
+- Not there: `with`, `except*`, exception chaining (`raise ... from` evaluates the cause and drops it),
+  `return a, b` inside a `try` that has a `finally` (return a list).
+
+## Functions and calls
+
+```python
+def f(a, b=2, *args, **kw): ...
+f(1, 2, 3, x=4)            # kw == {"x": 4}
+f(*pair, **options)        # the same, with a list and a dict
+g = lambda x, k=2: x * k   # also lambda *a, **k
+def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after it stay positional too
+```
+
+- Keyword arguments to a function the compiler can see are placed at compile time, as before. To
+  any other (a function from another file, a variable holding one, `cls(...)`, `super().__init__(...)`)
+  they travel as a dict and are matched to the parameter names when the call runs, with Python's
+  messages: `f() got an unexpected keyword argument 'z'`, `f() missing 1 required positional
+  argument: 'b'`, `f() got multiple values for argument 'a'`.
+- A default that is not a literal (`up=(0, 1, 0)`, `rng=random`, `n=LIMIT * 2`, `c=[]`) is evaluated once,
+  when the `def` runs, as in Python; `lambda x, i=i: ...` in a loop keeps each `i`.
+- `*args` now works in `__init__`, and a class's methods inherit the operator methods
+  (`__str__`, `__add__`, ...) of the class they extend.
+- Not there: a required keyword-only parameter after one with a default.
+
+## Assignments and expressions
+
+- `a, *rest = seq`, `*init, last = seq`, `a, *mid, z = seq`, also with attributes and indices as targets.
+- `(n := len(xs)) > 3` makes `n` a local of the function that holds it (a global at module level).
+- `1_000`, `.5`, `5.`, `0o17`, `0b101`, `0xff_ff`.
+- `from module import *` for a module that is a `.py` file (it already worked for native modules).
+
+## Formatting
+
+`f"{x:.2f}"`, `f"{n:>8,d}"`, `f"{s!r:^10}"`, `f"{x=}"`, `f"{w:{width}.{prec}f}"`, `format(x, spec)` and
+`"{:>8.2f} {name}".format(x, name=n)` use one implementation of the format mini-language (fill, align,
+sign, `#`, `0`, width, `,` and `_`, precision, types `b c d e E f F g G n o s x X %`). The printf form
+`format("%5.2f", x)` is still there: a first argument holding a `%` is read as a printf format.
+
+## Modules
+
+- `import a, b` and `import a as b`.
+- `random`, and the rest of Python's `math` (see their pages).
+- A name a module does not have is `AttributeError`-style: `module 'math' has no attribute 'nope'`, for a read and for a
+  call. `import nothere` says `ModuleNotFoundError: No module named 'nothere'` on the line of the import.
+- `__name__` is `"__main__"` in the script that runs and the module's name in an imported one.
+
+## Messages
+
+The common runtime errors are worded as Python 3.12 words them: `list index out of range`, `pop from empty list`,
+`integer division or modulo by zero`, `'NoneType' object has no attribute 'x'`, `'int' object is not callable`,
+`unsupported operand type(s) for +: 'int' and 'str'`, `invalid literal for int() with base 10: 'abc'`. A compile error
+shows the file, the line, the function, the line of source and a caret under the token.
+
+## Where it still differs from Python
+
+- Tuples are lists: `print((1, 2))` writes `[1, 2]`, `type((1,))` is `list`.
+- Integers are 64 bits: no big integers.
+- `d[k]` of a missing key is `None`, not a `KeyError` (`d.get(k)` is the same); `xs.remove(i)` removes an index.
+- A `for` variable is not visible after the loop.
+- `math.sqrt(-1)` is `nan`; `math.random` exists.
+- No `dataclasses`, `match` is Zen's own, no files in `with`.

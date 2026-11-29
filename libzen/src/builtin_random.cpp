@@ -5,8 +5,8 @@
 **   random.seed(7); random.random(); random.randint(1, 6)
 **   rng = random.Random(7); rng.uniform(0.0, 1.0); rng.choice(items)
 **
-** The generator is the Mersenne Twister, seeded and consumed the way
-** CPython does it, so the same seed gives the same numbers. Every
+** The generator is the Mersenne Twister, seeded and consumed as Python's
+** own random module does, so the same seed gives the same numbers. Every
 ** Random instance owns its state; the module-level functions use one
 ** instance made when the module is imported, so two VMs never share
 ** a generator.
@@ -110,7 +110,7 @@ namespace zen
             return (a * 67108864.0 + b) * (1.0 / 9007199254740992.0);
         }
 
-        /* k bits, 0 < k <= 64, the way CPython's getrandbits builds them. */
+        /* k bits, 0 < k <= 64, built as getrandbits builds them. */
         uint64_t mt_getrandbits(RandomState *st, int k)
         {
             if (k <= 32)
@@ -121,7 +121,7 @@ namespace zen
             return lo | (hi << 32);
         }
 
-        /* --- SHA-512, for string seeds (CPython hashes them in) --- */
+        /* --- SHA-512, for string seeds (a string seed is hashed into the integer the generator is keyed with) --- */
         struct Sha512
         {
             uint64_t h[8];
@@ -214,7 +214,7 @@ namespace zen
                     out[k * 8 + b] = (uint8_t)(s.h[k] >> (56 - 8 * b));
         }
 
-        /* CPython's hash(float), used when a float is a seed. */
+        /* hash(float), used when a float is a seed. */
         uint64_t hash_double(double v)
         {
             const uint64_t MOD = ((uint64_t)1 << 61) - 1;

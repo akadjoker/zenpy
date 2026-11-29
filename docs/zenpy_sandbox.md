@@ -1,0 +1,72 @@
+# Running scripts you do not trust
+
+A host that loads plugins written by other people (or by models) needs four things from the VM: a
+script that loops forever must not hold the host, a script must not eat all the memory, it must only
+read the files the host meant, and two VMs must not disturb each other.
+
+```cpp
+zen::VM vm;
+vm.open_lib_globals(&zen::zen_lib_base);
+vm.register_lib(&zen::zen_lib_math);
+vm.register_lib(&zen::zen_lib_random);
+
+vm.add_search_path("/game/plugins");     // the only place `import name` looks
+vm.set_import_sandbox(true);
+vm.set_plugins_enabled(false);           // no dlopen of <name>.so for an unknown module
+
+vm.set_memory_limit(64 * 1024 * 1024);
+vm.set_instruction_budget(50'000'000);   // or: vm.enable_stop_requests();
+```
+
+## Instruction budget and stop request
+
+- `set_instruction_budget(n)`: after `n` instructions (counted across runs and calls from this call on) the
+  script ends with `RuntimeError: instruction budget exceeded`. `0` lifts the limit.
+  `instruction_budget_left()` tells what remains.
+- `enable_stop_requests()` then `request_stop()` from **any thread**: the script ends with
+  `RuntimeError: execution stopped by the host` within a few thousand instructions. `request_stop()`
+  returns `false` if stop requests were not enabled.
+- Both end the run for good: the script cannot catch them, not even with `except:` or `finally:`.
+  `vm.clear_error()` before the next run.
+- How it costs nothing when unused: the interpreter loop exists twice (`vm_execute.inl` is included
+  for `execute_plain` and for `execute_metered`). A VM that never asked uses the plain one, which
+  has no counter and no check in it; the metered one does one decrement per instruction and looks at the
+  budget and the stop flag every 4096. The choice is made when the loop is entered, not per instruction.
+
+## Memory limit
+
+`set_memory_limit(bytes)`: the collector runs when the heap reaches the limit; if what survives it is still over,
+the script ends with `MemoryError: memory limit exceeded` (an error, not an `abort`) that nothing can catch.
+`"x" * n` and `[0] * n` check the size before they allocate (`check_alloc(bytes)`, which a native function that
+allocates a lot at once can call too). The limit counts the VM's own heap, not what natives allocate with `malloc`.
+
+## Imports
+
+`set_import_sandbox(true)`: `import name` finds a `.py` file only in the directories given to
+`add_search_path`, not in the working directory and not next to the importing script. A name with `..`, an
+absolute path, a drive or a backslash is refused. Symbolic links inside a directory are not followed
+specially: a host that cares keeps links out of its plugin folders. `set_plugins_enabled(false)` turns off
+`try_load_plugin`, the fallback that opens `<name>.so` with `dlopen`.
+
+The native modules a script can import are the ones the host registered with `register_lib`; the
+`io`, `os`, `net` and `http` modules do real file and network access, so a sandbox does not register them.
+
+## Two VMs, two threads
+
+Each VM owns its heap, its string table, its globals, its exception state and the generator behind `random`.
+The process-wide state that remained was removed: the arena's lookup table is built once under a lock,
+the `net` socket table is per thread, and `math.random()` has a generator per thread instead of libc's `rand()`.
+A VM itself is not thread-safe: use one VM from one thread at a time (`request_stop()` is the one call
+meant for another thread).
+
+## Errors
+
+An error names the file, the line and the function of every frame, and says what was expected:
+
+```
+[zen runtime error] TypeError: f() missing 1 required positional argument: 'b'
+  File "plugin.py", line 9, in on_update
+  File "plugin.py", line 14, in <module>
+```
+
+Compile errors add the line of source and a caret.

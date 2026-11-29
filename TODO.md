@@ -2,8 +2,8 @@
 
 ## High Priority (blocks common Python code)
 
-- [ ] `try/except/finally` — `try: ... except ValueError as e: ...`
-- [ ] `**kwargs` — `def f(**kw)`
+- [x] `try/except/finally` — `try: ... except ValueError as e: ...`
+- [x] `**kwargs` — `def f(**kw)`
 - [x] `*args` unpack at call site — `f(*arr)`
 - [x] `a, b = 1, 2` — multi-assign with tuple RHS (not just function call)
 - [x] `not in` / `is not` — `if x not in arr:`
@@ -28,8 +28,8 @@
 ## Low Priority (advanced)
 
 - [x] Generators / `yield` — lazy iteration (OP_FOR_ITER + fiber)
-- [ ] `*rest` unpack — `a, *b = [1,2,3,4]`
-- [ ] Walrus `:=` — `if (n := len(x)) > 0:`
+- [x] `*rest` unpack — `a, *b = [1,2,3,4]`
+- [x] Walrus `:=` — `if (n := len(x)) > 0:`
 - [ ] Multiple inheritance — MRO
 - [ ] Dunder methods — `__str__`, `__repr__`, `__add__`
 - [ ] Decorators with args — `@deco(arg)`

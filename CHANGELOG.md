@@ -4,6 +4,16 @@ All notable changes to Zen are documented in this file.
 
 ## Unreleased
 
+- Python as plugins write it ([docs/zenpy_python_compat.md](docs/zenpy_python_compat.md)): `try`/`except`/`else`/`finally`/`raise` with the builtin exception classes (a table of ranges in the function, so a `try` costs nothing until something is raised); `**kw` in definitions and calls; keyword arguments matched by name at run time when the callee is not visible to the compiler; defaults that are not literals, evaluated when the `def` runs; defaults before `*args`; `a, *rest = seq`; `:=`; `1_000`, `.5`, `5.`, `0o17`; `from <file> import *`; `lambda *a, **k`.
+- Formatting: one implementation of the format mini-language behind `f"{x:.2f}"`, `format(x, spec)` and `"{:>8}".format(x)`.
+- `random` module (Mersenne Twister, same numbers as Python for the same seed) and the rest of Python's `math` (`copysign`, `fmod`, `gcd`, `isclose`, `fsum`, ...). A module attribute that does not exist is an error naming the module and the name, for a read and for a call; it used to evaluate to the module.
+- `import` of a module that does not exist says `ModuleNotFoundError: No module named 'x'` on the right line; a module whose own code fails says so.
+- Runtime and compile errors worded as Python 3.12 (`list index out of range`, `'NoneType' object has no attribute 'x'`, ...); compile errors show the source line and a caret. `tests/errors/{no_method,pop_empty,sorted_not_iterable}.py` expect the new words; `tests/errors/kwargs_closure.py` (the limit it tested is gone) was removed.
+- A subclass inherits `__str__`, `__add__` and the other operator methods of its parent; `__init__(self, *args)` receives the extras as a list.
+- Embedding: `set_instruction_budget`, `enable_stop_requests`/`request_stop` (any thread), `set_memory_limit`, `set_import_sandbox`, `set_plugins_enabled` ([docs/zenpy_sandbox.md](docs/zenpy_sandbox.md)). A VM that uses none of them runs the same interpreter loop as before; the loop that counts is a second copy of it (`vm_execute.inl`).
+- Two VMs on two threads share no mutable state: the arena table is built once under a lock, the `net` socket table is per thread, `math.random` no longer uses libc `rand()`.
+- Bytecode format 2.12: functions carry parameter names, the `**kw` flag and the handler table; new opcodes `OP_KWTAKE` and `OP_RAISE` at the end.
+
 - A multi-assign takes attributes, indices and groups of them as targets, not only names: `self.x, self.y = pair()`, `xs[i], xs[j] = xs[j], xs[i]`, `d["a"], obj.b = 1, 2`, `(a, o.b), c = ...`. The right-hand side runs first, then each target is evaluated and stored from left to right, as in CPython (`t, xs[t] = 1, 5` writes `xs[1]`). The same targets work in `for p.a, xs[i] in pairs:`. Covered by `tests/85_multi_assign_targets.py`, `tests/86_multi_assign_vec.py`, `tests/errors/multi_assign_*.py` and `tests/diff/12_multi_assign_targets.py`.
 - `xs[i], xs[j] = xs[j], xs[i]` compiles to two fewer MOVEs: the container is no longer copied before the right-hand side.
 - `len(x)`, `next(g)` and `eval(s)` no longer take the register of a later value as scratch when the caller reserved a block of registers: `b, c, d = len(xs), j, len(xs)` left the list in `c` instead of `j`. Covered by `tests/87_intrinsic_results.py`.

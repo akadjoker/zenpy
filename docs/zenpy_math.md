@@ -1,6 +1,6 @@
 # Zen Math Library Reference
 
-**Complete reference for the math module with 31 functions and 5 constants.**
+**Reference for the math module: the Zen functions below, and the functions Python's `math` has that plain scripts use.**
 
 Import with: `import math` or `from math import sin, cos, pi`
 
@@ -396,3 +396,23 @@ value = math.lerp(0, 100, eased)
 **Generated from:** `libzen/src/builtin_math.cpp`  
 **Last Updated:** 2026-05-18  
 **Coverage:** 31 functions, 5 constants
+
+
+---
+
+## Python's functions
+
+These work as in Python 3.12 (the list functions take a list):
+
+`copysign`, `fabs`, `fmod`, `remainder`, `trunc`, `isfinite`, `isclose(a, b, rel_tol=1e-09, abs_tol=0.0)`,
+`sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `exp2`, `expm1`, `log1p`, `log(x, base)`, `erf`, `erfc`,
+`gamma`, `lgamma`, `ldexp`, `frexp`, `modf`, `nextafter`, `ulp`, `gcd`, `lcm`, `isqrt`, `factorial`,
+`comb`, `perm`, `fsum`, `prod`, `dist`.
+
+`hypot`, `radians` and `degrees` round the way Python's do. Integer results that do not fit in 64 bits
+(`factorial(30)`) raise `OverflowError`: Zen has no big integers.
+
+`math.sqrt(-1)` and `math.log(0)` still give `nan` and `-inf` instead of raising `ValueError`.
+
+A name `math` does not have is an error naming the module and the attribute, whether it is read or
+called: `module 'math' has no attribute 'copysgn'`.

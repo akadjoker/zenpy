@@ -2794,6 +2794,16 @@ namespace zen
     ** 6. Return the map (caller caches it)
     ** ========================================================= */
 
+    const char *VM::module_name_of(const ObjMap *module) const
+    {
+        for (int gi = 0; gi < num_globals_; gi++)
+        {
+            if (is_map(globals_[gi]) && as_map(globals_[gi]) == module && global_names_[gi])
+                return global_names_[gi]->chars;
+        }
+        return "";
+    }
+
     ObjMap *VM::import_script_module(const char *mod_name)
     {
         /* Build filename: dots → '/', append ".py" */

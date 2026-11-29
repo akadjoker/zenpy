@@ -4096,7 +4096,14 @@ namespace zen
                 bool found;
                 Value v = map_get(as_map(receiver), val_obj((Obj *)name), &found);
                 if (!found)
-                    RT_ERROR("module has no attribute '%s'", name->chars);
+                {
+                    const char *owner = as_map(receiver)->is_module ? module_name_of(as_map(receiver)) : "";
+                    if (owner[0])
+                        RT_ERROR("module '%s' has no attribute '%s'", owner, name->chars);
+                    if (as_map(receiver)->is_module)
+                        RT_ERROR("module has no attribute '%s'", name->chars);
+                    RT_ERROR("'dict' object has no attribute '%s'", name->chars);
+                }
                 R[ZEN_A(i)] = v;
                 goto getfield_done;
             }

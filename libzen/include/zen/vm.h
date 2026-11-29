@@ -146,6 +146,7 @@ namespace zen
         /* --- Script module import (.py files) --- */
         /* Try to import a .py file as a module. Returns ObjMap* or nullptr. */
         ObjMap *import_script_module(const char *mod_name);
+        const char *module_name_of(const ObjMap *module) const; /* "" when it is not bound to a global */
 
         /* --- Class builder --- */
         struct ClassBuilder

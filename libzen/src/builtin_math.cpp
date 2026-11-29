@@ -62,7 +62,24 @@ namespace zen
     MATH_1(sqrt, ::sqrt)
     MATH_1(cbrt, ::cbrt)
     MATH_1(exp, ::exp)
-    MATH_1(log, ::log)
+    static int nat_math_log(VM *vm, Value *args, int nargs)
+    {
+        if (nargs < 1 || nargs > 2)
+        {
+            vm->runtime_error("log expected 1 or 2 arguments, got %d", nargs);
+            return 0;
+        }
+        if (is_vec(args[0]) || (nargs == 2 && is_vec(args[1])))
+        {
+            vm->runtime_error("log() expects numbers, got a vector");
+            return 0;
+        }
+        double r = ::log(to_number(args[0]));
+        if (nargs == 2)
+            r = r / ::log(to_number(args[1]));
+        args[0] = val_float(r);
+        return 1;
+    }
     MATH_1(log2, ::log2)
     MATH_1(log10, ::log10)
 #define MATH_TO_INT(name, fn)                                                 \
@@ -271,7 +288,7 @@ namespace zen
         (void)nargs;
         double a = to_number(args[0]);
         double b = to_number(args[1]);
-        args[0] = val_float(::sqrt(a * a + b * b));
+        args[0] = val_float(::hypot(a, b));
         return 1;
     }
 
@@ -297,7 +314,7 @@ namespace zen
     {
         (void)vm;
         (void)nargs;
-        args[0] = val_float(to_number(args[0]) * 3.14159265358979323846 / 180.0);
+        args[0] = val_float(to_number(args[0]) * (3.14159265358979323846 / 180.0));
         return 1;
     }
 
@@ -305,7 +322,452 @@ namespace zen
     {
         (void)vm;
         (void)nargs;
-        args[0] = val_float(to_number(args[0]) * 180.0 / 3.14159265358979323846);
+        args[0] = val_float(to_number(args[0]) * (180.0 / 3.14159265358979323846));
+        return 1;
+    }
+
+
+    MATH_1(fabs, ::fabs)
+    MATH_1(sinh, ::sinh)
+    MATH_1(cosh, ::cosh)
+    MATH_1(tanh, ::tanh)
+    MATH_1(asinh, ::asinh)
+    MATH_1(acosh, ::acosh)
+    MATH_1(atanh, ::atanh)
+    MATH_1(log1p, ::log1p)
+    MATH_1(expm1, ::expm1)
+    MATH_1(exp2, ::exp2)
+    MATH_1(erf, ::erf)
+    MATH_1(erfc, ::erfc)
+    MATH_1(gamma, ::tgamma)
+    MATH_1(lgamma, ::lgamma)
+    MATH_2(copysign, ::copysign)
+    MATH_2(fmod, ::fmod)
+    MATH_2(remainder, ::remainder)
+    MATH_2(nextafter, ::nextafter)
+    MATH_TO_INT(trunc, ::trunc)
+
+    static int nat_math_isfinite(VM *vm, Value *args, int nargs)
+    {
+        (void)vm;
+        (void)nargs;
+        args[0] = val_bool(zen_isfinite(to_number(args[0])));
+        return 1;
+    }
+
+    static int nat_math_ldexp(VM *vm, Value *args, int nargs)
+    {
+        (void)nargs;
+        if (!is_int(args[1]))
+        {
+            vm->runtime_error("ldexp() expects an integer exponent");
+            return 0;
+        }
+        const int64_t e = args[1].as.integer;
+        const int clamped = e > 100000 ? 100000 : (e < -100000 ? -100000 : (int)e);
+        args[0] = val_float(::ldexp(to_number(args[0]), clamped));
+        return 1;
+    }
+
+    static int nat_math_ulp(VM *vm, Value *args, int nargs)
+    {
+        (void)vm;
+        (void)nargs;
+        const double x = ::fabs(to_number(args[0]));
+        if (zen_isnan(x) || zen_isinf(x))
+        {
+            args[0] = val_float(x);
+            return 1;
+        }
+        const double up = ::nextafter(x, HUGE_VAL);
+        args[0] = val_float(zen_isinf(up) ? x - ::nextafter(x, 0.0) : up - x);
+        return 1;
+    }
+
+    static Value math_pair(VM *vm, Value first, Value second)
+    {
+        GC *gc = &vm->get_gc();
+        ObjArray *r = new_array(gc);
+        array_push(gc, r, first);
+        array_push(gc, r, second);
+        return val_obj((Obj *)r);
+    }
+
+    static int nat_math_modf(VM *vm, Value *args, int nargs)
+    {
+        (void)nargs;
+        double ip;
+        const double fp = ::modf(to_number(args[0]), &ip);
+        args[0] = math_pair(vm, val_float(fp), val_float(ip));
+        return 1;
+    }
+
+    static int nat_math_frexp(VM *vm, Value *args, int nargs)
+    {
+        (void)nargs;
+        int e;
+        const double m = ::frexp(to_number(args[0]), &e);
+        args[0] = math_pair(vm, val_float(m), val_int(e));
+        return 1;
+    }
+
+    static int nat_math_isclose(VM *vm, Value *args, int nargs)
+    {
+        if (nargs != 2)
+        {
+            vm->runtime_error("isclose() takes exactly 2 positional arguments (%d given)", nargs);
+            return 0;
+        }
+        double rel_tol = 1e-09, abs_tol = 0.0;
+        if (ObjMap *kw = vm->kwargs())
+        {
+            bool found;
+            Value v = map_get(kw, val_obj((Obj *)vm->make_string("rel_tol")), &found);
+            if (found)
+                rel_tol = to_number(v);
+            v = map_get(kw, val_obj((Obj *)vm->make_string("abs_tol")), &found);
+            if (found)
+                abs_tol = to_number(v);
+        }
+        if (rel_tol < 0.0 || abs_tol < 0.0)
+        {
+            vm->runtime_error("tolerances must be non-negative");
+            return 0;
+        }
+        const double a = to_number(args[0]), b = to_number(args[1]);
+        bool close;
+        if (a == b)
+            close = true;
+        else if (zen_isinf(a) || zen_isinf(b))
+            close = false;
+        else
+        {
+            const double diff = ::fabs(b - a);
+            close = (diff <= ::fabs(rel_tol * b)) || (diff <= ::fabs(rel_tol * a)) || diff <= abs_tol;
+        }
+        args[0] = val_bool(close);
+        return 1;
+    }
+
+    static bool math_int_args(VM *vm, const char *who, Value *args, int n)
+    {
+        for (int i = 0; i < n; i++)
+        {
+            if (!is_int(args[i]) && !is_bool(args[i]))
+            {
+                vm->runtime_error("%s() expects integers", who);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static uint64_t math_gcd_u(uint64_t a, uint64_t b)
+    {
+        while (b)
+        {
+            const uint64_t t = a % b;
+            a = b;
+            b = t;
+        }
+        return a;
+    }
+
+    static uint64_t math_abs_u(int64_t v) { return v < 0 ? 0 - (uint64_t)v : (uint64_t)v; }
+
+    static int nat_math_gcd(VM *vm, Value *args, int nargs)
+    {
+        if (!math_int_args(vm, "gcd", args, nargs))
+            return 0;
+        uint64_t g = 0;
+        for (int i = 0; i < nargs; i++)
+            g = math_gcd_u(g, math_abs_u(to_integer(args[i])));
+        if (g > (uint64_t)INT64_MAX)
+        {
+            vm->runtime_error("OverflowError: gcd() result does not fit in 64 bits");
+            return 0;
+        }
+        args[0] = val_int((int64_t)g);
+        return 1;
+    }
+
+    static int nat_math_lcm(VM *vm, Value *args, int nargs)
+    {
+        if (!math_int_args(vm, "lcm", args, nargs))
+            return 0;
+        uint64_t l = 1;
+        for (int i = 0; i < nargs; i++)
+        {
+            const uint64_t v = math_abs_u(to_integer(args[i]));
+            if (v == 0)
+            {
+                l = 0;
+                break;
+            }
+            const uint64_t g = math_gcd_u(l, v);
+            const uint64_t q = l / g;
+            if (q > (uint64_t)INT64_MAX / v)
+            {
+                vm->runtime_error("OverflowError: lcm() result does not fit in 64 bits");
+                return 0;
+            }
+            l = q * v;
+        }
+        args[0] = val_int((int64_t)l);
+        return 1;
+    }
+
+    static int nat_math_isqrt(VM *vm, Value *args, int nargs)
+    {
+        (void)nargs;
+        if (!math_int_args(vm, "isqrt", args, 1))
+            return 0;
+        const int64_t n = to_integer(args[0]);
+        if (n < 0)
+        {
+            vm->runtime_error("ValueError: isqrt() argument must be nonnegative");
+            return 0;
+        }
+        uint64_t r = (uint64_t)::sqrt((double)n);
+        while (r * r > (uint64_t)n)
+            r--;
+        while ((r + 1) * (r + 1) <= (uint64_t)n)
+            r++;
+        args[0] = val_int((int64_t)r);
+        return 1;
+    }
+
+    static bool math_mul_checked(uint64_t a, uint64_t b, uint64_t *out)
+    {
+        if (a != 0 && b > (uint64_t)INT64_MAX / a)
+            return false;
+        *out = a * b;
+        return true;
+    }
+
+    static int nat_math_factorial(VM *vm, Value *args, int nargs)
+    {
+        (void)nargs;
+        if (!math_int_args(vm, "factorial", args, 1))
+            return 0;
+        const int64_t n = to_integer(args[0]);
+        if (n < 0)
+        {
+            vm->runtime_error("ValueError: factorial() not defined for negative values");
+            return 0;
+        }
+        uint64_t r = 1;
+        for (int64_t i = 2; i <= n; i++)
+        {
+            if (!math_mul_checked(r, (uint64_t)i, &r))
+            {
+                vm->runtime_error("OverflowError: factorial() result does not fit in 64 bits");
+                return 0;
+            }
+        }
+        args[0] = val_int((int64_t)r);
+        return 1;
+    }
+
+    static bool math_perm_comb(VM *vm, const char *who, int64_t n, int64_t k, bool comb, int64_t *out)
+    {
+        if (n < 0 || k < 0)
+        {
+            vm->runtime_error("ValueError: %s must be a non-negative integer", n < 0 ? "n" : "k");
+            return false;
+        }
+        if (k > n)
+        {
+            *out = 0;
+            return true;
+        }
+        if (comb && k > n - k)
+            k = n - k;
+        uint64_t r = 1;
+        for (int64_t i = 1; i <= k; i++)
+        {
+            uint64_t prod;
+            if (comb)
+            {
+                const uint64_t factor = (uint64_t)(n - k + i);
+                const uint64_t g = math_gcd_u(r, (uint64_t)i);
+                const uint64_t reduced = r / g;
+                const uint64_t divisor = (uint64_t)i / g;
+                if (!math_mul_checked(reduced, factor / divisor, &prod))
+                    prod = 0, vm->runtime_error("OverflowError: %s() result does not fit in 64 bits", who);
+                if (prod == 0)
+                    return false;
+            }
+            else if (!math_mul_checked(r, (uint64_t)(n - i + 1), &prod))
+            {
+                vm->runtime_error("OverflowError: %s() result does not fit in 64 bits", who);
+                return false;
+            }
+            r = prod;
+        }
+        *out = (int64_t)r;
+        return true;
+    }
+
+    static int nat_math_comb(VM *vm, Value *args, int nargs)
+    {
+        (void)nargs;
+        if (!math_int_args(vm, "comb", args, 2))
+            return 0;
+        int64_t r;
+        if (!math_perm_comb(vm, "comb", to_integer(args[0]), to_integer(args[1]), true, &r))
+            return 0;
+        args[0] = val_int(r);
+        return 1;
+    }
+
+    static int nat_math_perm(VM *vm, Value *args, int nargs)
+    {
+        if (nargs < 1 || nargs > 2)
+        {
+            vm->runtime_error("perm expected 1 or 2 arguments, got %d", nargs);
+            return 0;
+        }
+        if (nargs == 1)
+            return nat_math_factorial(vm, args, 1);
+        if (!math_int_args(vm, "perm", args, 2))
+            return 0;
+        int64_t r;
+        if (!math_perm_comb(vm, "perm", to_integer(args[0]), to_integer(args[1]), false, &r))
+            return 0;
+        args[0] = val_int(r);
+        return 1;
+    }
+
+    static bool math_iterable_items(VM *vm, const char *who, Value v, Value **items, int *count)
+    {
+        if (!is_array(v))
+        {
+            vm->runtime_error("%s() expects a list", who);
+            return false;
+        }
+        *items = as_array(v)->data;
+        *count = arr_count(as_array(v));
+        return true;
+    }
+
+    static int nat_math_fsum(VM *vm, Value *args, int nargs)
+    {
+        (void)nargs;
+        Value *items;
+        int n;
+        if (!math_iterable_items(vm, "fsum", args[0], &items, &n))
+            return 0;
+        double partials[64];
+        int np = 0;
+        double special = 0.0;
+        for (int i = 0; i < n; i++)
+        {
+            double x = to_number(items[i]);
+            if (!zen_isfinite(x))
+            {
+                special += x;
+                continue;
+            }
+            int m = 0;
+            for (int j = 0; j < np; j++)
+            {
+                double y = partials[j];
+                if (::fabs(x) < ::fabs(y))
+                {
+                    const double t = x;
+                    x = y;
+                    y = t;
+                }
+                const double hi = x + y;
+                const double lo = y - (hi - x);
+                if (lo != 0.0)
+                    partials[m++] = lo;
+                x = hi;
+            }
+            partials[m++] = x;
+            np = m;
+        }
+        double result;
+        if (special != 0.0 || zen_isnan(special))
+            result = special;
+        else
+        {
+            result = 0.0;
+            for (int j = np - 1; j >= 0; j--)
+                result += partials[j];
+        }
+        args[0] = val_float(result);
+        return 1;
+    }
+
+    static int nat_math_prod(VM *vm, Value *args, int nargs)
+    {
+        Value *items;
+        int n;
+        if (!math_iterable_items(vm, "prod", args[0], &items, &n))
+            return 0;
+        Value acc = val_int(1);
+        if (nargs > 1)
+            acc = args[1];
+        else if (ObjMap *kw = vm->kwargs())
+        {
+            bool found;
+            Value v = map_get(kw, val_obj((Obj *)vm->make_string("start")), &found);
+            if (found)
+                acc = v;
+        }
+        for (int i = 0; i < n; i++)
+        {
+            if (is_int(acc) && is_int(items[i]))
+            {
+                int64_t r;
+                if (__builtin_mul_overflow(acc.as.integer, items[i].as.integer, &r))
+                {
+                    vm->runtime_error("OverflowError: prod() result does not fit in 64 bits");
+                    return 0;
+                }
+                acc = val_int(r);
+            }
+            else
+                acc = val_float(to_number(acc) * to_number(items[i]));
+        }
+        args[0] = acc;
+        return 1;
+    }
+
+    static int nat_math_dist(VM *vm, Value *args, int nargs)
+    {
+        (void)nargs;
+        Value *p;
+        Value *q;
+        int np, nq;
+        if (!math_iterable_items(vm, "dist", args[0], &p, &np) || !math_iterable_items(vm, "dist", args[1], &q, &nq))
+            return 0;
+        if (np != nq)
+        {
+            vm->runtime_error("ValueError: both points must have the same number of dimensions");
+            return 0;
+        }
+        double maxv = 0.0;
+        for (int i = 0; i < np; i++)
+        {
+            const double d = ::fabs(to_number(p[i]) - to_number(q[i]));
+            if (d > maxv)
+                maxv = d;
+        }
+        if (maxv == 0.0 || zen_isinf(maxv) || zen_isnan(maxv))
+        {
+            args[0] = val_float(maxv);
+            return 1;
+        }
+        double sum = 0.0;
+        for (int i = 0; i < np; i++)
+        {
+            const double d = (to_number(p[i]) - to_number(q[i])) / maxv;
+            sum += d * d;
+        }
+        args[0] = val_float(::sqrt(sum) * maxv);
         return 1;
     }
 
@@ -326,7 +788,7 @@ static const NativeReg math_functions[] = {
         {"sqrt", nat_math_sqrt, 1, ZEN_NATIVE_GC_SAFE},
         {"cbrt", nat_math_cbrt, 1, ZEN_NATIVE_GC_SAFE},
         {"exp", nat_math_exp, 1, ZEN_NATIVE_GC_SAFE},
-        {"log", nat_math_log, 1, ZEN_NATIVE_GC_SAFE},
+        {"log", nat_math_log, -1, ZEN_NATIVE_GC_SAFE},
         {"log2", nat_math_log2, 1, ZEN_NATIVE_GC_SAFE},
         {"log10", nat_math_log10, 1, ZEN_NATIVE_GC_SAFE},
         {"ceil", nat_math_ceil, 1, ZEN_NATIVE_GC_SAFE},
@@ -349,41 +811,60 @@ static const NativeReg math_functions[] = {
         {"hypot", nat_math_hypot, 2, ZEN_NATIVE_GC_SAFE},
         {"isnan", nat_math_isnan, 1, ZEN_NATIVE_GC_SAFE},
         {"isinf", nat_math_isinf, 1, ZEN_NATIVE_GC_SAFE},
+        {"fabs", nat_math_fabs, 1, ZEN_NATIVE_GC_SAFE},
+        {"sinh", nat_math_sinh, 1, ZEN_NATIVE_GC_SAFE},
+        {"cosh", nat_math_cosh, 1, ZEN_NATIVE_GC_SAFE},
+        {"tanh", nat_math_tanh, 1, ZEN_NATIVE_GC_SAFE},
+        {"asinh", nat_math_asinh, 1, ZEN_NATIVE_GC_SAFE},
+        {"acosh", nat_math_acosh, 1, ZEN_NATIVE_GC_SAFE},
+        {"atanh", nat_math_atanh, 1, ZEN_NATIVE_GC_SAFE},
+        {"log1p", nat_math_log1p, 1, ZEN_NATIVE_GC_SAFE},
+        {"expm1", nat_math_expm1, 1, ZEN_NATIVE_GC_SAFE},
+        {"exp2", nat_math_exp2, 1, ZEN_NATIVE_GC_SAFE},
+        {"erf", nat_math_erf, 1, ZEN_NATIVE_GC_SAFE},
+        {"erfc", nat_math_erfc, 1, ZEN_NATIVE_GC_SAFE},
+        {"gamma", nat_math_gamma, 1, ZEN_NATIVE_GC_SAFE},
+        {"lgamma", nat_math_lgamma, 1, ZEN_NATIVE_GC_SAFE},
+        {"copysign", nat_math_copysign, 2, ZEN_NATIVE_GC_SAFE},
+        {"fmod", nat_math_fmod, 2, ZEN_NATIVE_GC_SAFE},
+        {"remainder", nat_math_remainder, 2, ZEN_NATIVE_GC_SAFE},
+        {"nextafter", nat_math_nextafter, 2, ZEN_NATIVE_GC_SAFE},
+        {"trunc", nat_math_trunc, 1, ZEN_NATIVE_GC_SAFE},
+        {"isfinite", nat_math_isfinite, 1, ZEN_NATIVE_GC_SAFE},
+        {"ldexp", nat_math_ldexp, 2, ZEN_NATIVE_GC_SAFE},
+        {"ulp", nat_math_ulp, 1, ZEN_NATIVE_GC_SAFE},
+        {"modf", nat_math_modf, 1, 0},
+        {"frexp", nat_math_frexp, 1, 0},
+        {"isclose", nat_math_isclose, -1, 0},
+        {"gcd", nat_math_gcd, -1, ZEN_NATIVE_GC_SAFE},
+        {"lcm", nat_math_lcm, -1, ZEN_NATIVE_GC_SAFE},
+        {"isqrt", nat_math_isqrt, 1, ZEN_NATIVE_GC_SAFE},
+        {"factorial", nat_math_factorial, 1, ZEN_NATIVE_GC_SAFE},
+        {"comb", nat_math_comb, 2, ZEN_NATIVE_GC_SAFE},
+        {"perm", nat_math_perm, -1, ZEN_NATIVE_GC_SAFE},
+        {"fsum", nat_math_fsum, 1, ZEN_NATIVE_GC_SAFE},
+        {"prod", nat_math_prod, -1, ZEN_NATIVE_GC_SAFE},
+        {"dist", nat_math_dist, 2, ZEN_NATIVE_GC_SAFE},
     };
 
     /* ----- constants ----- */
 
-    /* Build constants at static init time (C++ zero-init + runtime assign) */
-    static NativeConst math_constants[5];
-    static bool math_constants_inited = false;
-
-    static void ensure_math_constants()
-    {
-        if (math_constants_inited)
-            return;
-        math_constants[0] = {"pi", val_float(3.14159265358979323846)};
-        math_constants[1] = {"e", val_float(2.71828182845904523536)};
-        math_constants[2] = {"tau", val_float(6.28318530717958647692)};
-        /* MSVC rejects a literal 1.0/0.0 outright (C2124) — take inf and nan
-        ** from <limits> instead of relying on the GCC/Clang extension. */
-        math_constants[3] = {"inf", val_float(HUGE_VAL)};
-        math_constants[4] = {"nan", val_float((double)NAN)};
-        math_constants_inited = true;
-    }
-
-    static void math_lib_init(VM *vm)
-    {
-        (void)vm;
-        ensure_math_constants();
-    }
+    /* Filled during static initialisation, before any VM thread exists. */
+    static NativeConst math_constants[] = {
+        {"pi", val_float(3.14159265358979323846)},
+        {"e", val_float(2.71828182845904523536)},
+        {"tau", val_float(6.28318530717958647692)},
+        {"inf", val_float(HUGE_VAL)},
+        {"nan", val_float((double)NAN)},
+    };
 
     const NativeLib zen_lib_math = {
         "math",
         math_functions,
-        31, /* num_functions */
+        (int)(sizeof(math_functions) / sizeof(math_functions[0])),
         math_constants,
-        5, /* num_constants */
-        math_lib_init,
+        (int)(sizeof(math_constants) / sizeof(math_constants[0])),
+        nullptr,
     };
 
 } /* namespace zen */

@@ -193,7 +193,9 @@ default:
     {
         ObjNative *nat = as_native(callable);
         /* Module functions don't take receiver (no self) */
+        kwargs_ = kwmap;
         int nret = call_native(this, nat, args, arg_count);
+        kwargs_ = nullptr;
         if (nret >= 0)
             copy_native_results(&gc_, &R[base], args, nret, nresults);
         else
@@ -219,5 +221,17 @@ default:
         ++ip;
         goto op_call_shared;
     }
+    if (!found)
+    {
+        if (map->is_module)
+        {
+            const char *owner = module_name_of(map);
+            if (owner[0])
+                RT_ERROR("module '%s' has no attribute '%s'", owner, mname);
+            RT_ERROR("module has no attribute '%s'", mname);
+        }
+        RT_ERROR("'dict' object has no attribute '%s'", mname);
+    }
+    RT_ERROR("'%s' object is not callable", zen_type_name_of(callable));
 }
 }

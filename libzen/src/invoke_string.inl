@@ -178,6 +178,16 @@ case STR_STRIP:
     R[base] = val_obj((Obj *)create_string(&gc_, str->chars + start, end - start));
     break;
 }
+#define STR_SIZE_OK(n64)                                          \
+    do                                                            \
+    {                                                             \
+        const int64_t str_size_ = (n64);                          \
+        if (str_size_ > 0x7FFFFFFF || str_size_ < 0)              \
+            RT_ERROR("string too large");                         \
+        SAVE_IP();                                                \
+        if (!check_alloc((size_t)str_size_))                      \
+            ERROR_EXIT();                                         \
+    } while (0)
 case STR_REPLACE:
 {
     /* str.replace(old, new[, count]) → new string with occurrences replaced */
@@ -215,7 +225,9 @@ case STR_REPLACE:
         else
         {
             int replaced = 0;
-            int new_len = str->length + occurrences * (new_s->length - old_s->length);
+            const int64_t new_len64 = (int64_t)str->length + (int64_t)occurrences * ((int64_t)new_s->length - old_s->length);
+            STR_SIZE_OK(new_len64);
+            int new_len = (int)new_len64;
             char *buf = (char *)malloc(new_len);
             char *wp = buf;
             sp = str->chars;
@@ -441,16 +453,18 @@ case STR_JOIN:
         break;
     }
     /* Calculate total length */
-    int32_t total = 0;
+    int64_t total64 = 0;
     for (int32_t ji = 0; ji < arr_len; ji++)
     {
         if (!is_string(arr->data[ji]))
         {
             RT_ERROR("join() array elements must be strings");
         }
-        total += as_string(arr->data[ji])->length;
+        total64 += as_string(arr->data[ji])->length;
     }
-    total += str->length * (arr_len - 1); /* separators */
+    total64 += (int64_t)str->length * (arr_len - 1); /* separators */
+    STR_SIZE_OK(total64);
+    int32_t total = (int32_t)total64;
     char *buf = (char *)malloc(total);
     char *wp = buf;
     for (int32_t ji = 0; ji < arr_len; ji++)
@@ -571,7 +585,9 @@ case STR_ZFILL:
 {
     if (arg_count < 1 || !is_int(args[0]))
         RT_ERROR("%s() expects a width", mname);
-    int width = (int)args[0].as.integer;
+    const int64_t width64 = args[0].as.integer;
+    STR_SIZE_OK(width64 > str->length ? width64 : (int64_t)str->length);
+    int width = (int)width64;
     char fill = vm_method == STR_ZFILL ? '0' : ' ';
     if (arg_count >= 2 && is_string(args[1]) && as_string(args[1])->length == 1)
         fill = as_string(args[1])->chars[0];

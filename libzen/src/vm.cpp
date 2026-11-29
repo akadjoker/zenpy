@@ -2920,8 +2920,74 @@ namespace zen
         return "";
     }
 
+    ObjMap *VM::build_module_map(int saved_globals, int post_compile_globals, const Value *snapshot)
+    {
+        /* Build ObjMap with module exports.
+        ** Export any global that was:
+        **   1. Newly created by the module compile (index >= saved_globals), OR
+        **   2. Existed before but was MODIFIED by the module execution: the
+        **      slot was pre-allocated by the caller's compiler, or the module
+        **      had already run once and defines its functions again (a second
+        **      import, or a host that compiled the file before). */
+        ObjMap *mod = new_map(&gc_);
+        mod->is_module = true;
+        for (int gi = 0; gi < num_globals_; gi++)
+        {
+            const char *gname = global_name(gi);
+            if (!gname)
+                continue;
+            /* Skip private names (start with _) */
+            if (gname[0] == '_')
+                continue;
+
+            bool is_new = (gi >= saved_globals);
+            bool was_modified = (gi < post_compile_globals &&
+                                 !values_equal(snapshot[gi], globals_[gi]));
+
+            if (!is_new && !was_modified)
+                continue;
+
+            int glen = (int)strlen(gname);
+            ObjString *key = intern_string(&gc_, gname, glen, hash_string(gname, glen));
+            map_set(&gc_, mod, val_obj((Obj *)key), globals_[gi]);
+        }
+
+        return mod;
+    }
+
+    namespace
+    {
+        /* Modules whose code is running now, to answer a module that imports itself (or one that is
+        ** importing it) with what it has defined so far, as CPython does. */
+        struct ImportFrame
+        {
+            char name[256];
+            int saved_globals;
+            int post_compile_globals;
+            const Value *snapshot;
+        };
+        constexpr int kMaxImportDepth = 64;
+        thread_local ImportFrame import_frames[kMaxImportDepth];
+        thread_local int import_depth = 0;
+
+        struct ImportPop
+        {
+            bool pushed = false;
+            ~ImportPop() { if (pushed) import_depth--; }
+        };
+    }
+
     ObjMap *VM::import_script_module(const char *mod_name)
     {
+        for (int i = import_depth - 1; i >= 0; i--)
+            if (strcmp(import_frames[i].name, mod_name) == 0)
+                return build_module_map(import_frames[i].saved_globals, import_frames[i].post_compile_globals,
+                                        import_frames[i].snapshot);
+        if (import_depth >= kMaxImportDepth)
+        {
+            runtime_error("ImportError: imports nested too deeply");
+            return nullptr;
+        }
         /* Build filename: dots → '/', append ".py" */
         char filename[512];
         int fi = 0;
@@ -3032,6 +3098,16 @@ namespace zen
             globals_[name_slot] = val_obj((Obj *)make_string(mod_name));
         }
 
+        ImportPop import_pop;
+        {
+            ImportFrame &fr = import_frames[import_depth++];
+            import_pop.pushed = true;
+            snprintf(fr.name, sizeof(fr.name), "%s", mod_name);
+            fr.saved_globals = saved_globals;
+            fr.post_compile_globals = post_compile_globals;
+            fr.snapshot = snapshot;
+        }
+
         /* Save current fiber and execute module */
         ObjFiber *saved_fiber = current_fiber_;
         current_fiber_ = mod_fiber;
@@ -3056,36 +3132,7 @@ namespace zen
             return nullptr;
         }
 
-        /* Build ObjMap with module exports.
-        ** Export any global that was:
-        **   1. Newly created by the module compile (index >= saved_globals), OR
-        **   2. Existed before but was MODIFIED by the module execution: the
-        **      slot was pre-allocated by the caller's compiler, or the module
-        **      had already run once and defines its functions again (a second
-        **      import, or a host that compiled the file before). */
-        ObjMap *mod = new_map(&gc_);
-        mod->is_module = true;
-        for (int gi = 0; gi < num_globals_; gi++)
-        {
-            const char *gname = global_name(gi);
-            if (!gname)
-                continue;
-            /* Skip private names (start with _) */
-            if (gname[0] == '_')
-                continue;
-
-            bool is_new = (gi >= saved_globals);
-            bool was_modified = (gi < post_compile_globals &&
-                                 !values_equal(snapshot[gi], globals_[gi]));
-
-            if (!is_new && !was_modified)
-                continue;
-
-            int glen = (int)strlen(gname);
-            ObjString *key = intern_string(&gc_, gname, glen, hash_string(gname, glen));
-            map_set(&gc_, mod, val_obj((Obj *)key), globals_[gi]);
-        }
-
+        ObjMap *mod = build_module_map(saved_globals, post_compile_globals, snapshot);
         free(snapshot);
         return mod;
     }

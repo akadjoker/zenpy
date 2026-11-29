@@ -471,6 +471,7 @@ namespace zen
         bool import_sandbox_ = false;
         bool plugins_enabled_ = true;
         bool sandbox_ = false;
+        ObjMap *build_module_map(int saved_globals, int post_compile_globals, const Value *snapshot);
         char *read_import_file(const char *path, long *out_size, char *resolved_path, int resolved_max);
         bool import_error_reported_ = false; /* the module was found but failed: its own error was already printed */
         ObjMap *import_module_ = nullptr; /* the module map OP_IMPORT is filling while init_fn runs */

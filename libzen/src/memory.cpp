@@ -2181,7 +2181,33 @@ namespace zen
     ** Used by OP_EQ / OP_EQ_OBJ for Python-like == semantics.
     ** ========================================================= */
 
+    static bool deep_equal_step(Value a, Value b);
+
+    /* A container pair already being compared further up is taken as equal (it is the same cycle, as
+    ** CPython's recursion guard would end it), so a list that holds itself neither loops nor overflows
+    ** the C stack. Nesting deeper than the table compares unequal. */
     bool values_deep_equal(Value a, Value b)
+    {
+        if (a.type == VAL_OBJ && b.type == VAL_OBJ && a.as.obj != b.as.obj && a.as.obj->type == b.as.obj->type &&
+            (a.as.obj->type == OBJ_ARRAY || a.as.obj->type == OBJ_MAP || a.as.obj->type == OBJ_SET))
+        {
+            struct Pair { Obj *a, *b; };
+            static thread_local Pair stack[512];
+            static thread_local int depth = 0;
+            for (int i = 0; i < depth; i++)
+                if (stack[i].a == a.as.obj && stack[i].b == b.as.obj)
+                    return true;
+            if (depth >= 512)
+                return false;
+            stack[depth++] = {a.as.obj, b.as.obj};
+            bool r = deep_equal_step(a, b);
+            depth--;
+            return r;
+        }
+        return deep_equal_step(a, b);
+    }
+
+    static bool deep_equal_step(Value a, Value b)
     {
         /* Different tags: only numbers can still be equal (1 == 1.0 == True). */
         if (a.type != b.type)

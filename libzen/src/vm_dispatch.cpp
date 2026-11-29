@@ -12,6 +12,7 @@
 #include "debug.h"
 #include "name_tables.h"
 #include "zenconf.h"
+#include "text_internal.h"
 #include <cassert>
 #include <cmath>
 #include <ctime>
@@ -371,6 +372,9 @@ namespace zen
 
     static void print_value_py(Value v, bool repr)
     {
+        PrintGuard guard;
+        if (is_array(v) && !guard.enter(v.as.obj)) { zen_writes("[...]"); return; }
+        if ((is_map(v) || is_set(v)) && !guard.enter(v.as.obj)) { zen_writes("{...}"); return; }
         if (is_nil(v))
         {
             zen_writes("None");

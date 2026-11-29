@@ -1531,6 +1531,10 @@ namespace zen
     static void py_append_value(VM *vm, ct::String &out, Value v, bool repr)
     {
         char buf[64];
+        PrintGuard guard;
+        if (is_array(v) && !guard.enter(v.as.obj)) { out += "[...]"; return; }
+        if (is_map(v) && !guard.enter(v.as.obj)) { out += "{...}"; return; }
+        if (is_set(v) && !guard.enter(v.as.obj)) { out += "{...}"; return; }
         if (is_nil(v)) out += "None";
         else if (is_bool(v)) out += v.as.boolean ? "True" : "False";
         else if (is_int(v)) { snprintf(buf, sizeof buf, "%lld", (long long)v.as.integer); out += buf; }

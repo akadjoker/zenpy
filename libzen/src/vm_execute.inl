@@ -5922,6 +5922,7 @@
                 {
                     report_uncaught(pending_exception_);
                     pending_exception_ = val_nil();
+                    had_error_ = true;
                 }
                 return;
             }

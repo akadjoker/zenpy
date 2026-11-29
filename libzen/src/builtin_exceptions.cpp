@@ -441,6 +441,7 @@ namespace zen
         }
         report_uncaught(value);
         pending_exception_ = val_nil();
+        had_error_ = true;
     }
 
     void VM::runtime_error(const char *fmt, ...)

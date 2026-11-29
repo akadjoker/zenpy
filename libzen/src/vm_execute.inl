@@ -71,13 +71,7 @@
 
 /* An error is over for this execute() when nothing catches it; with an exception
 ** in flight and a handler in one of its frames, the loop resumes at the handler. */
-#define ERROR_EXIT()                                                          \
-    do                                                                        \
-    {                                                                         \
-        if (__builtin_expect(!is_nil(pending_exception_), 0))                 \
-            goto op_unwind;                                                   \
-        return;                                                               \
-    } while (0)
+#define ERROR_EXIT() goto op_error
 
 /* Save IP before runtime errors so stack traces report correct lines */
 #define RT_ERROR(...)               \
@@ -5910,6 +5904,13 @@
             DISPATCH();
         }
 #endif
+
+        op_error:
+        {
+            if (__builtin_expect(is_nil(pending_exception_), 1))
+                return;
+            goto op_unwind;
+        }
 
         op_unwind:
         {

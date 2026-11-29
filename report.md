@@ -155,6 +155,10 @@ clang 18, `-O3`, só o alvo `zen`, `-j2`, uma compilação de cada vez. Banco de
 
 Leitura honesta: **não é "igual ou melhor" em tudo**. A maioria fica dentro de ±3%; alguns ficam abaixo (`for_loop` −3%, `forrange` −3%, `hanoi` −2,5%). Acima, acima do ruído: `call_base` +9% (0,022 → 0,024 s, 2 ms), `call_fbig` +3%, `foreach` +3%, `pathfind` e `spatial` +3%, `selffield` +2 a +5%. Numa primeira volta o `split` estava +19%; era o jeito como os erros saíam do ciclo (um `return` em cada um dos ~190 sítios). Passei a um só salto para um só rótulo e o `split` voltou a igual. O que sobra não consegui atribuir a uma instrução; é compatível com a disposição do código do ciclo mudar ao acrescentar opcodes e o rótulo de erro, mas **não o provei** (não há `perf` nesta máquina). `startup` ficou igual (+0,3%), apesar de agora se criarem as classes de exceção ao abrir a base. Se quiseres que isto fique estritamente igual, o próximo passo é medir com contadores de hardware noutra máquina.
 
+### Commits que não são meus no ramo
+
+Entre 13:42 e 13:56, enquanto eu esperava pelas medições, apareceram no ramo cinco commits que **não fiz** (`f3291c5`, `1db93bc` `set_sandbox`, `d6ac178`, `05f8915`, `822d0a0`: listas que se contêm, `NameError`/`KeyError`/`ValueError` novos, tamanhos de `replace`/`join` em 64 bits, importar-se a si próprio). Alguém escreveu no mesmo clone. Não os revi nem os desfiz; estão no push. Com eles o ramo compila e dá as mesmas saídas dos 85 testes numerados e dos `tests/errors` (65 de 67 nas construções). Como mexem em `vm_execute.inl` e `opcodes.h`, **medi outra vez** com o `HEAD`, num subconjunto (9 voltas, máquina parada): `startup` −1%, `split` −1,5%, `fib` −1%, `pathfind` −0,4%, `selffield` +0,3%, `forrange_empty` +1,2%, `foreach` +1,9%, `call_fbig` +3,5%, `call_base` +6,6% (0,023 → 0,024 s). A tabela acima é do `de222aa`.
+
 ## Testes existentes (os únicos que toquei)
 
 - Removido `tests/errors/kwargs_closure.py`: testava que `g = f; g(1, b=2)` dava erro; agora funciona, como no Python.

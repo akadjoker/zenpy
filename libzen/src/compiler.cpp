@@ -1340,6 +1340,8 @@ namespace zen
 
         /* Read global */
         state_->emitter.emit_abx(OP_GETGLOBAL, r, gidx, previous_.line);
+        if (vm_ && vm_->sandbox())
+            state_->emitter.emit_abx(OP_CHKDEF, r, gidx, previous_.line);
         return r;
     }
 
@@ -1615,7 +1617,7 @@ namespace zen
         int gidx = vm_->find_global(buf);
         if (gidx >= 0)
             return gidx;
-        return vm_->def_global(buf, val_nil());
+        return vm_->def_global(buf, vm_->sandbox() ? val_undefined_global() : val_nil());
     }
 
     int Compiler::find_or_add_global(const char *name, int len)

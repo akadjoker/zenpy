@@ -3714,6 +3714,19 @@ namespace zen
                 {
                     const int holder = alloc_reg();
                     emit_move(holder, r0);
+                    if (vm_ && vm_->sandbox())
+                    {
+                        const int fn = alloc_reg();
+                        const int seq = alloc_reg();
+                        const int want = alloc_reg();
+                        state_->emitter.emit_abx(OP_GETGLOBAL, fn, find_or_add_global("__unpack_check__", 16), previous_.line);
+                        emit_move(seq, holder);
+                        state_->emitter.emit_asbx(OP_LOADI, want, lhs_count, previous_.line);
+                        state_->emitter.emit_abc(OP_CALL, fn, 2, 1, previous_.line);
+                        free_reg(want);
+                        free_reg(seq);
+                        free_reg(fn);
+                    }
                     const int index = alloc_reg();
                     for (int i = 0; i < lhs_count; i++)
                     {

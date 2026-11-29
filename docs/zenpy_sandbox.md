@@ -59,6 +59,10 @@ helpers (`__format__`, `__kwupdate__`, `__import_star__`, `__exc_match__`) when 
 error, `This name is not available in a sandbox.` (`__name__` stays). So a script has only what the host registered.
 Off by default.
 
+With it on, three silent mistakes become errors, for scripts compiled after the call: a global never defined
+(`print(naoexiste)`) is a `NameError`, a missing key in `d[k]` is a `KeyError` (`d.get(k)` still gives `None`), and
+`a, b = [1, 2, 3]` is a `ValueError`. Without it nothing changes. `for a, b in ...` is not checked yet.
+
 ## Two VMs, two threads
 
 Each VM owns its heap, its string table, its globals, its exception state and the generator behind `random`.

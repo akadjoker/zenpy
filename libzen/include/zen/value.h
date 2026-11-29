@@ -77,6 +77,19 @@ namespace zen
         v.type = VAL_NIL;
         return v;
     }
+    /* What a compile with set_sandbox(true) puts in a global's slot before anything is assigned to it: a
+    ** nil everywhere except OP_CHKDEF. */
+    inline Value val_undefined_global()
+    {
+        Value v;
+        v.type = VAL_NIL;
+        v.as.integer = (int64_t)0x5A454E5544454630LL;
+        return v;
+    }
+    inline bool is_undefined_global(Value v)
+    {
+        return v.type == VAL_NIL && v.as.integer == (int64_t)0x5A454E5544454630LL;
+    }
     inline Value val_bool(bool b)
     {
         Value v;

@@ -291,10 +291,14 @@ namespace zen
         ** kept. The handlers are not code but a table (ObjFunc::handlers): an
         ** error looks its frame's ranges up, so a try costs nothing until
         ** something is raised. */
-        OP_RAISE, /* LAST opcode — s_opnames (debug.cpp) and dispatch_table
-                  ** (vm_dispatch.cpp) are sized against this one and
-                  ** static_assert on it. Add new opcodes BELOW this line
-                  ** and move the mark, and add their entry to both tables. */
+        OP_RAISE,
+
+        /* NameError if R[A], just read from globals[Bx], is a global nobody has defined. Only a
+        ** compile with set_sandbox(true) emits it. */
+        OP_CHKDEF, /* LAST opcode — s_opnames (debug.cpp) and dispatch_table
+                   ** (vm_dispatch.cpp) are sized against this one and
+                   ** static_assert on it. Add new opcodes BELOW this line
+                   ** and move the mark, and add their entry to both tables. */
     };
 
 /* Encode/Decode — ABC format */

@@ -304,12 +304,13 @@
             &&lbl_OP_LOADNAME,
             &&lbl_OP_KWTAKE,
             &&lbl_OP_RAISE,
+            &&lbl_OP_CHKDEF,
         };
 
         /* Same rule as s_opnames in debug.cpp, and worse when it breaks: a
         ** missing entry here shifts every later label, so DISPATCH() jumps
         ** into the wrong handler and the VM misbehaves with a clean build. */
-        static_assert(sizeof(dispatch_table) / sizeof(dispatch_table[0]) == (size_t)OP_RAISE + 1,
+        static_assert(sizeof(dispatch_table) / sizeof(dispatch_table[0]) == (size_t)OP_CHKDEF + 1,
                       "dispatch_table is out of sync with the OpCode enum");
 
 /* The metered loop takes one tick per instruction; op_meter runs when the chunk is used up. */
@@ -3526,7 +3527,17 @@
                 bool found;
                 R[ZEN_A(i)] = map_get(as_map(container), key, &found);
                 if (!found)
+                {
+                    if (__builtin_expect(sandbox_, 0))
+                    {
+                        if (is_string(key))
+                            RT_ERROR("KeyError: '%s'", as_string(key)->chars);
+                        if (is_int(key))
+                            RT_ERROR("KeyError: %lld", (long long)key.as.integer);
+                        RT_ERROR("KeyError: %s", zen_type_name_of(key));
+                    }
                     R[ZEN_A(i)] = val_nil();
+                }
             }
             else if (is_buffer(container))
             {
@@ -5928,6 +5939,18 @@
             }
             LOAD_STATE();
             DISPATCH();
+        }
+
+        CASE(OP_CHKDEF)
+        {
+            uint32_t i = *ip;
+            if (__builtin_expect(is_undefined_global(R[ZEN_A(i)]), 0))
+            {
+                const char *gname = global_names_[ZEN_BX(i)] ? global_names_[ZEN_BX(i)]->chars : "?";
+                const char *colon = strrchr(gname, ':');
+                RT_ERROR("NameError: name '%s' is not defined", colon ? colon + 1 : gname);
+            }
+            NEXT();
         }
 
         CASE(OP_RAISE)

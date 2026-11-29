@@ -804,6 +804,25 @@ namespace zen
     ** C-style format: %d %i %u %x %X %o %f %e %g %s %c %%
     ** Width/precision: %10d %-8s %.2f %04x
     ** ========================================================= */
+    /* a, b = seq in a sandbox: the length of seq must be what the targets take. */
+    static int nat_unpack_check(VM *vm, Value *args, int nargs)
+    {
+        (void)nargs;
+        if (!is_int(args[1]))
+            return 1;
+        const int64_t want = args[1].as.integer;
+        int64_t got = -1;
+        if (is_array(args[0])) got = arr_count(as_array(args[0]));
+        else if (is_string(args[0])) got = as_string(args[0])->length;
+        if (got < 0 || got == want)
+            return 1;
+        if (got > want)
+            vm->runtime_error("ValueError: too many values to unpack (expected %lld)", (long long)want);
+        else
+            vm->runtime_error("ValueError: not enough values to unpack (expected %lld, got %lld)", (long long)want, (long long)got);
+        return -1;
+    }
+
     /* f(**mapping): copies the entries into the keyword map the call is building. */
     static int nat_kwupdate(VM *vm, Value *args, int nargs)
     {
@@ -2143,6 +2162,7 @@ namespace zen
         {"format", nat_format, -1},
         {"__format__", nat_format_spec, -1},
         {"__kwupdate__", nat_kwupdate, 2},
+        {"__unpack_check__", nat_unpack_check, 2},
         {"__import_star__", nat_import_star, 1},
         {"collect", nat_collect, 0},
         {"gc_pause", nat_gc_pause, 0},

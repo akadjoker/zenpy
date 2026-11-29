@@ -140,6 +140,7 @@ namespace zen
         "LOADNAME",
         "KWTAKE",
         "RAISE",
+        "CHKDEF",
     };
 
     /* Indexed by OpCode: opcode_name() reads it as s_opnames[(int)op], so an
@@ -147,7 +148,7 @@ namespace zen
     ** and the disassembler silently prints the wrong one — which is exactly
     ** what the comment above describes happening. This makes it a build
     ** error instead. */
-    static_assert(sizeof(s_opnames) / sizeof(s_opnames[0]) == (size_t)OP_RAISE + 1,
+    static_assert(sizeof(s_opnames) / sizeof(s_opnames[0]) == (size_t)OP_CHKDEF + 1,
                   "s_opnames is out of sync with the OpCode enum");
 
 
@@ -949,6 +950,10 @@ namespace zen
 
         case OP_RAISE:
             printf(b ? "reraise R[%d]" : "raise R[%d]", a);
+            break;
+
+        case OP_CHKDEF:
+            printf("NameError if R[%d] is an undefined G[%d]", a, bx);
             break;
 
         /* === Import === */

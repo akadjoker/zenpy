@@ -124,6 +124,7 @@ namespace zen
         TOK_ARROW,      /* -> (return type hint) */
         TOK_AT,         /* @ (decorators — future) */
         TOK_ELLIPSIS,   /* ... */
+        TOK_WALRUS,     /* := */
 
         /* Structure */
         TOK_NEWLINE,    /* statement separator (suppressed in brackets) */

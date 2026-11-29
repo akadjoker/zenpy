@@ -65,6 +65,7 @@ namespace zen
         sig_params_ = nullptr; sig_param_count_ = 0; sig_param_cap_ = 0;
         sig_classes_ = nullptr; sig_class_count_ = 0; sig_class_cap_ = 0;
         prescan_signatures(source, filename);
+        has_walrus_ = source && strstr(source, ":=") != nullptr;
         module_var_count_ = 0;
         if (private_globals_ && filename)
             scan_module_vars(source);
@@ -155,6 +156,7 @@ namespace zen
         sig_params_ = nullptr; sig_param_count_ = 0; sig_param_cap_ = 0;
         sig_classes_ = nullptr; sig_class_count_ = 0; sig_class_cap_ = 0;
         prescan_signatures(source, filename);
+        has_walrus_ = source && strstr(source, ":=") != nullptr;
         module_var_count_ = 0;
 
         lexer_.init(source, filename);
@@ -998,7 +1000,7 @@ namespace zen
         if (reg != -1)
         {
             /* Local variable */
-            if (can_assign && match(TOK_EQ))
+            if (can_assign && (match(TOK_EQ) || match(TOK_WALRUS)))
             {
                 /* Check const */
                 for (int i = state_->local_count - 1; i >= 0; i--)
@@ -1097,7 +1099,7 @@ namespace zen
         if (upval != -1)
         {
             int r = (dest >= 0) ? dest : alloc_reg();
-            if (can_assign && match(TOK_EQ))
+            if (can_assign && (match(TOK_EQ) || match(TOK_WALRUS)))
             {
                 int val = expression(r);
                 if (val != r) emit_move(r, val);
@@ -1176,7 +1178,7 @@ namespace zen
         int gidx = find_or_add_global(name.start, name.length);
         int r = (dest >= 0) ? dest : alloc_reg();
 
-        if (can_assign && match(TOK_EQ))
+        if (can_assign && (match(TOK_EQ) || match(TOK_WALRUS)))
         {
             /* `g = g + x` is the same operation as `g += x`, and the += path
             ** already emits the non-marking AUG pair so ADD can append a

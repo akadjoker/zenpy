@@ -194,6 +194,69 @@ namespace zen
             set_local_type_hint(param_reg, type_tok);
     }
 
+    void Compiler::declare_walrus_locals()
+    {
+        if (!has_walrus_ || state_->parent == nullptr)
+            return;
+        static const int kMaxWalrusNames = 32;
+        Token names[kMaxWalrusNames];
+        int name_count = 0;
+
+        const LexerState saved_lex = lexer_.save_state();
+        int depth = 0;
+        bool entered = false;
+        int skip_depth = -1; /* inside a nested def/class: its names are not ours */
+        bool skip_entered = false;
+        Token prev = current_;
+        for (;;)
+        {
+            Token t = lexer_.next_token();
+            if (t.type == TOK_EOF || t.type == TOK_ERROR)
+                break;
+            if (t.type == TOK_INDENT)
+            {
+                depth++;
+                if (skip_depth >= 0) skip_entered = true; else entered = true;
+            }
+            else if (t.type == TOK_DEDENT)
+            {
+                depth--;
+                if (skip_depth >= 0)
+                {
+                    if (depth == skip_depth && skip_entered)
+                        skip_depth = -1;
+                }
+                else if (entered && depth == 0)
+                    break;
+            }
+            else if (t.type == TOK_NEWLINE)
+            {
+                if (skip_depth >= 0 && !skip_entered && depth == skip_depth)
+                    skip_depth = -1;
+                else if (!entered && skip_depth < 0 && depth == 0)
+                    break; /* a one-line body */
+            }
+            else if (skip_depth < 0 && (t.type == TOK_DEF || t.type == TOK_CLASS))
+            {
+                skip_depth = depth;
+                skip_entered = false;
+            }
+            else if (skip_depth < 0 && t.type == TOK_WALRUS && prev.type == TOK_IDENTIFIER && name_count < kMaxWalrusNames)
+            {
+                bool known = false;
+                for (int i = 0; i < name_count; i++)
+                    known = known || identifiers_equal(names[i], prev);
+                if (!known)
+                    names[name_count++] = prev;
+            }
+            prev = t;
+        }
+        lexer_.restore_state(saved_lex);
+
+        for (int i = 0; i < name_count; i++)
+            declare_function_local(names[i]);
+    }
+
     int Compiler::default_marker_constant()
     {
         static const char marker[] = "\x01<default>";
@@ -485,6 +548,7 @@ namespace zen
             }
         }
 
+        declare_walrus_locals();
         if (has_kwargs)
             state_->emitter.emit_abc(OP_KWTAKE, kw_reg, 0, 0, previous_.line);
         emit_default_prologue(dyn_defaults, dyn_default_count, previous_.line);
@@ -848,6 +912,7 @@ namespace zen
                     }
                 }
 
+                declare_walrus_locals();
                 if (has_kwargs)
                     state_->emitter.emit_abc(OP_KWTAKE, kw_reg, 0, 0, previous_.line);
                 emit_default_prologue(dyn_defaults, dyn_default_count, previous_.line);
@@ -2902,6 +2967,14 @@ namespace zen
         int count = 0;
         for (;;)
         {
+            if (match(TOK_STAR))
+            {
+                /* `a, *rest = seq`: one starred target takes whatever the others leave */
+                if (star_index_ >= 0 || target_depth_ > 0)
+                    error("Only one starred target is allowed, and not inside brackets.");
+                else
+                    star_index_ = count;
+            }
             if (is_target_end(current_.type) || is_close_bracket(current_.type))
             {
                 error_at_current("Expected an assignment target.");
@@ -2910,7 +2983,9 @@ namespace zen
             if (target_group_ahead())
             {
                 advance();
+                target_depth_++;
                 scan_target_list(declare, declared);
+                target_depth_--;
                 if (!match(TOK_RPAREN) && !match(TOK_RBRACKET))
                     error_at_current("Expected a closing bracket after the targets.");
             }
@@ -2990,6 +3065,7 @@ namespace zen
         for (int i = 0;; i++)
         {
             const int src = src_base + i;
+            match(TOK_STAR);
             if (target_group_ahead())
             {
                 advance();
@@ -2997,7 +3073,9 @@ namespace zen
                 const Token cur = current_;
                 const Token prev = previous_;
                 bool declared = false;
+                const int saved_star = star_index_;
                 const int count = scan_target_list(kTargetsKeep, &declared);
+                star_index_ = saved_star;
                 lexer_.restore_state(ls);
                 current_ = cur;
                 previous_ = prev;
@@ -3081,13 +3159,14 @@ namespace zen
         Token prev_saved = previous_;
         int glob_saved = vm_->num_globals();
 
-        int reg = expression(-1);
+        const bool star_first = check(TOK_STAR); /* `*a, b = seq` */
+        int reg = star_first ? -1 : expression(-1);
 
         /* Multi-assign detected when next token is ',' */
         bool is_subscript_lhs = (previous_.type == TOK_RBRACKET);
         bool is_name_lhs      = (previous_.type == TOK_IDENTIFIER);
 
-        if (check(TOK_COMMA) && (is_name_lhs || is_subscript_lhs || assignment_ahead()))
+        if (star_first || (check(TOK_COMMA) && (is_name_lhs || is_subscript_lhs || assignment_ahead())))
         {
             /* Rewind all emitted code for the first LHS expression */
             state_->emitter.shrink_to(code_saved);
@@ -3100,7 +3179,11 @@ namespace zen
             /* New names inside a function are its locals, not globals. They
             ** take their registers now, below the right-hand side's. */
             bool declared = false;
+            star_index_ = -1;
+            target_depth_ = 0;
             const int lhs_count = scan_target_list(kTargetsFunctionLocals, &declared);
+            const int star_idx = star_index_;
+            star_index_ = -1;
             if (lhs_count > kMaxAssignTargets)
                 error("Too many targets in multi-assign.");
             consume(TOK_EQ, "Expected '=' in multi-assign.");
@@ -3123,7 +3206,67 @@ namespace zen
             multi_assign_rhs_ = saved_multi_rhs;
 
             int src_base = rhs_base;
-            if (check(TOK_COMMA))
+            if (star_idx >= 0)
+            {
+                /* The right-hand side is one sequence (several values are gathered into a list);
+                ** each plain target takes its element, the starred one the slice between. */
+                int holder = alloc_reg();
+                if (check(TOK_COMMA))
+                {
+                    state_->emitter.emit_abc(OP_NEWARRAY, holder, 0, 0, previous_.line);
+                    state_->emitter.emit_abc(OP_APPEND, holder, r0, 0, previous_.line);
+                    while (match(TOK_COMMA))
+                    {
+                        int e = expression(-1);
+                        state_->emitter.emit_abc(OP_APPEND, holder, e, 0, previous_.line);
+                        free_reg(e);
+                    }
+                }
+                else
+                {
+                    /* list(x): strings, ranges and the like give a list of their items */
+                    const int list_fn = alloc_reg();
+                    const int list_arg = alloc_reg();
+                    state_->emitter.emit_abx(OP_GETGLOBAL, list_fn, find_or_add_global("list", 4), previous_.line);
+                    emit_move(list_arg, r0);
+                    state_->emitter.emit_abc(OP_CALL, list_fn, 1, 1, previous_.line);
+                    emit_move(holder, list_fn);
+                    free_reg(list_arg);
+                    free_reg(list_fn);
+                }
+                const int after = lhs_count - 1 - star_idx;
+                const int index = alloc_reg();
+                for (int i = 0; i < lhs_count; i++)
+                {
+                    if (i < star_idx)
+                    {
+                        state_->emitter.emit_asbx(OP_LOADI, index, i, previous_.line);
+                        state_->emitter.emit_abc(OP_GETINDEX, rhs_base + i, holder, index, previous_.line);
+                    }
+                    else if (i == star_idx)
+                    {
+                        const int sbase = alloc_reg();
+                        const int sstop = alloc_reg();
+                        const int sstep = alloc_reg();
+                        state_->emitter.emit_asbx(OP_LOADI, sbase, star_idx, previous_.line);
+                        if (after > 0)
+                            state_->emitter.emit_asbx(OP_LOADI, sstop, -after, previous_.line);
+                        else
+                            state_->emitter.emit_abc(OP_LOADNIL, sstop, 0, 0, previous_.line);
+                        state_->emitter.emit_abc(OP_LOADNIL, sstep, 0, 0, previous_.line);
+                        state_->emitter.emit_abc(OP_GETSLICE, rhs_base + i, holder, sbase, previous_.line);
+                        free_reg(sstep);
+                        free_reg(sstop);
+                        free_reg(sbase);
+                    }
+                    else
+                    {
+                        state_->emitter.emit_asbx(OP_LOADI, index, -(lhs_count - i), previous_.line);
+                        state_->emitter.emit_abc(OP_GETINDEX, rhs_base + i, holder, index, previous_.line);
+                    }
+                }
+            }
+            else if (check(TOK_COMMA))
             {
                 /* Tuple RHS */
                 if (r0 != rhs_base) emit_move(rhs_base, r0);
@@ -3239,7 +3382,8 @@ namespace zen
             return;
         }
 
-        free_reg(reg);
+        if (reg >= 0)
+            free_reg(reg);
         state_->next_reg = saved;
     }
 

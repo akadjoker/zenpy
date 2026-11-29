@@ -273,6 +273,9 @@ namespace zen
         void declaration();
         void fun_declaration(bool force_async = false);
         void param_type_hint(int param_reg);
+        /* `(n := expr)` inside a function makes n a local of that function: found by reading ahead over the body, before it compiles. */
+        bool has_walrus_ = false;
+        void declare_walrus_locals();
         /* A parameter default that is not a plain literal (a tuple, a list, a name, a call...).
         ** Python evaluates it once, when the def runs: it is evaluated here in the enclosing
         ** function into a hidden variable, the function's defaults array holds a marker, and
@@ -330,6 +333,8 @@ namespace zen
         ** kTargetsLoopLocals gives every name a fresh local (for loop). */
         enum { kTargetsKeep, kTargetsFunctionLocals, kTargetsLoopLocals };
         int scan_target_list(int declare, bool *declared);
+        int star_index_ = -1; /* position of the starred target found by the last scan_target_list, or -1 */
+        int target_depth_ = 0;
         int unpack_to_temps(int src, int count);
         void store_target_list(int src_base);
         bool for_targets_complex();

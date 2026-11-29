@@ -258,6 +258,11 @@ namespace zen
                 return scan_number();
             return make_token(TOK_DOT);
         case ':':
+            if (peek() == '=')
+            {
+                advance_char();
+                return make_token(TOK_WALRUS);
+            }
             return make_token(TOK_COLON);
         case ';':
             return make_token(TOK_SEMICOLON);

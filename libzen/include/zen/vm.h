@@ -1,6 +1,7 @@
 #ifndef ZEN_VM_H
 #define ZEN_VM_H
 
+#include <atomic>
 #include "memory.h"
 #include "opcodes.h"
 #include "module.h"
@@ -141,6 +142,13 @@ namespace zen
         const NativeLib *find_lib(const char *name) const;
         int open_lib_globals(const NativeLib *lib, bool warn_shadows = false); /* returns base gidx */
         const NativeLib *try_load_plugin(const char *name); /* dlopen fallback */
+        /* For scripts the host does not trust. `import name` of a .py file then looks only in the
+        ** directories given to add_search_path() (not the working directory, not next to the importing
+        ** script), by a name without `..`, an absolute path or a drive. Off by default. */
+        void set_import_sandbox(bool on) { import_sandbox_ = on; }
+        /* Loading native libraries (dlopen of <name>.so for an unknown module name) is on by default;
+        ** a host that runs scripts it did not write turns it off. */
+        void set_plugins_enabled(bool on) { plugins_enabled_ = on; }
         void resolve_native_globals(); /* fill nil globals from registered libs */
 
         /* --- Script module import (.py files) --- */
@@ -408,6 +416,16 @@ namespace zen
 
         /* --- Dispatch (hot path) — implementado em vm_dispatch.cpp --- */
         void execute(ObjFiber *fiber);
+        void execute_plain(ObjFiber *fiber);   /* the interpreter loop */
+        void execute_metered(ObjFiber *fiber); /* the same loop, counting instructions (vm_execute.inl) */
+        bool metered_ = false;
+        bool budget_enabled_ = false;
+        bool stop_enabled_ = false;
+        int64_t budget_left_ = 0;
+        int64_t meter_chunk_ = 0;
+        int64_t meter_left_ = 0;
+        std::atomic<bool> stop_requested_{false};
+        bool meter_refill();
 
         /* --- Helpers internos --- */
         ObjUpvalue *capture_upvalue(ObjFiber *fiber, Value *local);
@@ -445,6 +463,9 @@ namespace zen
         ** indices, never raw pointers into the array, so realloc is safe. */
         Value *globals_;
         uint32_t hidden_serial_ = 0;
+        bool import_sandbox_ = false;
+        bool plugins_enabled_ = true;
+        char *read_import_file(const char *path, long *out_size, char *resolved_path, int resolved_max);
         bool import_error_reported_ = false; /* the module was found but failed: its own error was already printed */
         ObjMap *import_module_ = nullptr; /* the module map OP_IMPORT is filling while init_fn runs */
         ObjString **global_names_;
@@ -630,6 +651,29 @@ namespace zen
 
     public:
         bool had_error() const { return had_error_; }
+
+        /* --- Running untrusted scripts ---
+        ** A VM that never calls these runs the plain interpreter loop, with no counting and
+        ** no check in it. After set_instruction_budget() or enable_stop_requests() it runs the
+        ** metered loop: one decrement per instruction, and the budget and the stop request
+        ** looked at every few thousand. */
+        /* The script is stopped with a RuntimeError nothing in the script can catch once it has run n
+        ** instructions (counted from here, across every run and call). 0 lifts the limit. */
+        void set_instruction_budget(int64_t n);
+        int64_t instruction_budget_left() const { return budget_enabled_ ? budget_left_ : 0; }
+        /* The most bytes of heap the script may hold, 0 for no limit. Checked when the collector runs (a heap that
+        ** reaches the limit is collected, and one still over it afterwards is the end of the script: a MemoryError
+        ** nothing can catch) and by check_alloc() before the operations that allocate a lot at once. */
+        void set_memory_limit(size_t bytes) { gc_.limit = bytes; if (bytes && gc_.next_gc > bytes && gc_.pause_depth == 0) gc_.next_gc = bytes; }
+        size_t memory_limit() const { return gc_.limit; }
+        void memory_exceeded();
+        /* False, with the MemoryError raised, when `bytes` more would pass the limit. */
+        bool check_alloc(size_t bytes);
+        /* Lets request_stop() work: it stops the script the same way a spent budget does. */
+        void enable_stop_requests(bool on = true);
+        /* May be called from any thread. False (and nothing happens) when stop requests are not enabled. */
+        bool request_stop();
+        void clear_stop_request() { stop_requested_.store(false, std::memory_order_release); }
         /* A host that goes on after a failed load or call puts the flag back here. */
         void clear_error() { had_error_ = false; pending_exception_ = val_nil(); fatal_error_ = false; }
 

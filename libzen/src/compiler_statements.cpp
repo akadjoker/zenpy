@@ -426,6 +426,8 @@ namespace zen
         name_buf[len] = '\0';
 
         fn_state.emitter.begin(name_buf, 0, current_file_);
+        const char *saved_fn_name = current_fn_name_;
+        current_fn_name_ = name_buf;
 
         /* Pre-declare the function name as a local in the enclosing scope
         ** BEFORE compiling the body, so recursive calls can resolve as upvalue. */
@@ -607,6 +609,7 @@ namespace zen
         store_locvars(fn);
         /* Restore enclosing state */
         state_ = enclosing;
+        current_fn_name_ = saved_fn_name;
 
         /* Store function as closure */
         int ki = state_->emitter.add_constant(val_obj((Obj *)fn));
@@ -788,6 +791,8 @@ namespace zen
                 snprintf(fn_name, sizeof(fn_name), "%s.%.*s", name_buf, method_len, method_name.start);
 
                 fn_state.emitter.begin(fn_name, 0, current_file_);
+                const char *saved_fn_name = current_fn_name_;
+                current_fn_name_ = fn_name;
 
                 CompilerState *enclosing = state_;
                 state_ = &fn_state;
@@ -975,6 +980,7 @@ namespace zen
 
                 store_locvars(fn);
                 state_ = enclosing;
+                current_fn_name_ = saved_fn_name;
 
                 /* Store method on class: emit closure, then set on class */
                 int ki = state_->emitter.add_constant(val_obj((Obj *)fn));

@@ -26,7 +26,8 @@ void arena_init(Arena *a)
     a->bytes_allocated = 0;
     a->bytes_reserved = 0;
 
-    if (!Arena::s_lookup_initialized)
+    /* One table for every Arena in the process: built once, thread-safely, on the first one. */
+    static const bool lookup_ready = []()
     {
         int j = 0;
         for (int i = 1; i <= kArenaMaxBlockSize; i++)
@@ -41,7 +42,9 @@ void arena_init(Arena *a)
             }
         }
         Arena::s_lookup_initialized = true;
-    }
+        return true;
+    }();
+    (void)lookup_ready;
 }
 
 void arena_destroy(Arena *a)

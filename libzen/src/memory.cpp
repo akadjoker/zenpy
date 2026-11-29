@@ -86,6 +86,7 @@ namespace zen
         gc->gray_count = 0;
         gc->gray_capacity = 0;
         gc->bytes_allocated = 0;
+        gc->limit = 0;
         gc->collections = 0;
         gc->min_threshold = kGCDefaultMinThreshold;
         gc->grow_factor = kGCDefaultGrowFactor;
@@ -2149,8 +2150,23 @@ namespace zen
         gc->next_gc = (size_t)((double)gc->bytes_allocated * (double)gc->grow_factor);
         if (gc->next_gc < gc->min_threshold)
             gc->next_gc = gc->min_threshold;
-      while (gc->next_gc <= gc->bytes_allocated)
+        while (gc->next_gc <= gc->bytes_allocated)
             gc->next_gc *= 2;
+        if (gc->limit)
+        {
+            /* A collection runs when the heap reaches the limit; if what survives it is over the limit,
+            ** the script has used its memory: the VM raises the error and every allocation from here
+            ** on lands in a collection, so the next safepoint sees it. */
+            if (gc->bytes_allocated > gc->limit)
+            {
+                gc->vm = saved_vm;
+                vm->memory_exceeded();
+                gc->next_gc = 0;
+                return;
+            }
+            if (gc->next_gc > gc->limit)
+                gc->next_gc = gc->limit;
+        }
 #ifdef ZEN_DEBUG_GC
         fprintf(stderr, "[GC] collected %zu bytes (%zu -> %zu), next at %zu\n",
                 before - gc->bytes_allocated, before, gc->bytes_allocated, gc->next_gc);

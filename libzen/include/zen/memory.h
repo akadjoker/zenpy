@@ -41,6 +41,7 @@ namespace zen
         size_t bytes_allocated;
         size_t collections; /* completed GC cycles (diagnostics/tests) */
         size_t next_gc; /* threshold para próximo ciclo */
+        size_t limit;   /* the VM's memory limit in bytes, 0 = none (see VM::set_memory_limit) */
         size_t pause_saved_next_gc;
         int pause_depth;
         size_t min_threshold; /* smallest heap that triggers a collection */

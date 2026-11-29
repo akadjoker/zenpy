@@ -13,6 +13,8 @@
 #include "memory.h"
 #include <cmath>
 #include <cstdlib>
+#include <ctime>
+#include <cstdint>
 
 namespace zen
 {
@@ -267,7 +269,15 @@ namespace zen
     static int nat_math_random(VM *vm, Value *args, int nargs)
     {
         (void)vm;
-        double r = (double)::rand() / ((double)RAND_MAX + 1.0);
+        /* xorshift64*, one state per thread: libc rand() is one generator shared by every VM */
+        static thread_local uint64_t state = 0;
+        if (state == 0)
+            state = ((uint64_t)(uintptr_t)&state ^ (uint64_t)time(nullptr)) * 0x9E3779B97F4A7C15ULL | 1ULL;
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        const uint64_t bits = (state * 0x2545F4914F6CDD1DULL) >> 11;
+        double r = (double)bits * (1.0 / 9007199254740992.0);
         if (nargs == 0) {
             args[0] = val_float(r);
         } else if (nargs == 1) {

@@ -499,4 +499,79 @@ namespace zen
         }
     }
 
+    /* ---- the metered loop: instruction budget and stop requests ---- */
+
+    static const int64_t kMeterChunk = 4096;
+
+    void VM::set_instruction_budget(int64_t n)
+    {
+        budget_enabled_ = n > 0;
+        budget_left_ = n;
+        meter_chunk_ = budget_enabled_ && n < kMeterChunk ? n : kMeterChunk;
+        meter_left_ = meter_chunk_;
+        metered_ = budget_enabled_ || stop_enabled_;
+    }
+
+    void VM::enable_stop_requests(bool on)
+    {
+        stop_enabled_ = on;
+        if (!on)
+            stop_requested_.store(false, std::memory_order_release);
+        if (on && meter_chunk_ <= 0)
+        {
+            meter_chunk_ = kMeterChunk;
+            meter_left_ = kMeterChunk;
+        }
+        metered_ = budget_enabled_ || stop_enabled_;
+    }
+
+    bool VM::request_stop()
+    {
+        if (!stop_enabled_)
+            return false;
+        stop_requested_.store(true, std::memory_order_release);
+        return true;
+    }
+
+    /* A chunk of instructions has run: charge it to the budget, look for a stop request, start the next chunk. */
+    bool VM::meter_refill()
+    {
+        if (budget_enabled_)
+        {
+            budget_left_ -= meter_chunk_;
+            if (budget_left_ <= 0)
+            {
+                fatal_error_ = true;
+                runtime_error("RuntimeError: instruction budget exceeded");
+                return false;
+            }
+        }
+        if (stop_enabled_ && stop_requested_.load(std::memory_order_acquire))
+        {
+            stop_requested_.store(false, std::memory_order_release);
+            fatal_error_ = true;
+            runtime_error("RuntimeError: execution stopped by the host");
+            return false;
+        }
+        meter_chunk_ = budget_enabled_ && budget_left_ < kMeterChunk ? budget_left_ : kMeterChunk;
+        meter_left_ = meter_chunk_;
+        return true;
+    }
+
+    void VM::memory_exceeded()
+    {
+        if (fatal_error_)
+            return;
+        fatal_error_ = true;
+        runtime_error("MemoryError: memory limit exceeded (%zu bytes)", gc_.limit);
+    }
+
+    bool VM::check_alloc(size_t bytes)
+    {
+        if (gc_.limit == 0 || gc_.bytes_allocated + bytes <= gc_.limit)
+            return true;
+        memory_exceeded();
+        return false;
+    }
+
 } /* namespace zen */

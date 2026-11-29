@@ -66,6 +66,9 @@ namespace zen
         sig_classes_ = nullptr; sig_class_count_ = 0; sig_class_cap_ = 0;
         prescan_signatures(source, filename);
         has_walrus_ = source && strstr(source, ":=") != nullptr;
+        src_begin_ = source;
+        src_end_ = source ? source + strlen(source) : nullptr;
+        current_fn_name_ = nullptr;
         module_var_count_ = 0;
         if (private_globals_ && filename)
             scan_module_vars(source);
@@ -157,6 +160,9 @@ namespace zen
         sig_classes_ = nullptr; sig_class_count_ = 0; sig_class_cap_ = 0;
         prescan_signatures(source, filename);
         has_walrus_ = source && strstr(source, ":=") != nullptr;
+        src_begin_ = source;
+        src_end_ = source ? source + strlen(source) : nullptr;
+        current_fn_name_ = nullptr;
         module_var_count_ = 0;
 
         lexer_.init(source, filename);
@@ -328,9 +334,31 @@ namespace zen
                 zen_writeerr(text, (size_t)(n < (int)sizeof(text) ? n : (int)sizeof(text) - 1));
             if (current_file_)
             {
-                n = snprintf(text, sizeof(text), "  File \"%s\", line %d\n", current_file_, token.line);
+                const char *fname = current_fn_name_ ? current_fn_name_ : "<module>";
+                n = snprintf(text, sizeof(text), "  File \"%s\", line %d, in %s\n", current_file_, token.line, fname);
                 if (n > 0)
                     zen_writeerr(text, (size_t)(n < (int)sizeof(text) ? n : (int)sizeof(text) - 1));
+                /* The line itself, and where in it the compiler stopped */
+                if (src_begin_ && token.start >= src_begin_ && token.start <= src_end_)
+                {
+                    const char *ls = token.start;
+                    while (ls > src_begin_ && ls[-1] != '\n')
+                        ls--;
+                    const char *le = token.start;
+                    while (le < src_end_ && *le != '\n' && *le != '\r')
+                        le++;
+                    const char *shown = ls;
+                    while (shown < le && (*shown == ' ' || *shown == '\t'))
+                        shown++;
+                    const int shown_len = (int)(le - shown) < 300 ? (int)(le - shown) : 300;
+                    const int col = (int)(token.start - shown);
+                    if (col >= 0 && col <= shown_len)
+                    {
+                        n = snprintf(text, sizeof(text), "    %.*s\n    %*s^\n", shown_len, shown, col, "");
+                        if (n > 0)
+                            zen_writeerr(text, (size_t)(n < (int)sizeof(text) ? n : (int)sizeof(text) - 1));
+                    }
+                }
             }
 
             if (error_count_ >= kMaxCompileErrors)

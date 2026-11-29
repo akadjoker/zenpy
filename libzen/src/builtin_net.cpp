@@ -74,8 +74,9 @@ namespace zen
         bool is_udp;
     };
 
-    static SocketSlot sock_table[MAX_SOCKETS];
-    static bool sock_table_init = false;
+    /* Per thread: two VMs on two threads do not share sockets (or a table to race on). */
+    static thread_local SocketSlot sock_table[MAX_SOCKETS];
+    static thread_local bool sock_table_init = false;
 
     static void init_sock_table()
     {

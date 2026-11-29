@@ -1311,6 +1311,8 @@ namespace zen
     ** ========================================================= */
     const NativeLib *VM::try_load_plugin(const char *name)
     {
+        if (!plugins_enabled_)
+            return nullptr;
 #if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
         if (num_plugins_ >= MAX_PLUGINS)
             return nullptr;
@@ -2652,6 +2654,38 @@ namespace zen
         return buf;
     }
 
+    /* The import of a sandboxed VM: a module is found only in a directory the host added
+    ** (add_search_path), by a name that cannot leave it. */
+    char *VM::read_import_file(const char *path, long *out_size, char *resolved_path, int resolved_max)
+    {
+        if (path[0] == '/' || strchr(path, '\\') || strchr(path, ':'))
+            return nullptr;
+        for (const char *p = path; *p; p++)
+            if (p[0] == '.' && p[1] == '.' && (p == path || p[-1] == '/') && (p[2] == '/' || p[2] == 0))
+                return nullptr;
+        char fullpath[1024];
+        for (int i = 0; i < num_search_paths_; i++)
+        {
+            const int dlen = (int)strlen(search_paths_[i]);
+            const int plen = (int)strlen(path);
+            if (dlen + 1 + plen >= (int)sizeof(fullpath))
+                continue;
+            memcpy(fullpath, search_paths_[i], (size_t)dlen);
+            fullpath[dlen] = '/';
+            memcpy(fullpath + dlen + 1, path, (size_t)plen + 1);
+            char *result = try_read_cb(fullpath, out_size);
+            if (result)
+            {
+                if (resolved_path && resolved_max > 0)
+                {
+                    snprintf(resolved_path, (size_t)resolved_max, "%s", fullpath);
+                }
+                return result;
+            }
+        }
+        return nullptr;
+    }
+
     char *VM::read_file(const char *path, const char *relative_to, long *out_size,
                         char *resolved_path, int resolved_max)
     {
@@ -2908,13 +2942,18 @@ namespace zen
                 relative_to = cf->func->source->chars;
         }
 
-        char *source = read_file(filepath, relative_to, &src_size, resolved, sizeof(resolved));
+        auto read_module = [&](const char *path) -> char *
+        {
+            return import_sandbox_ ? read_import_file(path, &src_size, resolved, (int)sizeof(resolved))
+                                   : read_file(path, relative_to, &src_size, resolved, sizeof(resolved));
+        };
+        char *source = read_module(filepath);
         if (!source)
         {
             /* Try __init__.py (package) */
             written = snprintf(filepath, sizeof(filepath), "%s/__init__.py", filename);
             if (written >= 0 && written < (int)sizeof(filepath))
-                source = read_file(filepath, relative_to, &src_size, resolved, sizeof(resolved));
+                source = read_module(filepath);
         }
         if (!source)
             return nullptr;

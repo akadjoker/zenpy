@@ -38,7 +38,7 @@ case ARR_POP:
     /* arr.pop() → remove+return last element; arr.pop(i) → at index i */
     if (arr_count(arr) == 0)
     {
-        RT_ERROR("pop() on empty array");
+        RT_ERROR("pop from empty list");
     }
     if (arg_count >= 1 && is_int(args[0]))
     {
@@ -350,6 +350,6 @@ case ARR_COPY:
 }
 default:
 {
-    RT_ERROR("array has no method '%s'", mname);
+    RT_ERROR("'list' object has no attribute '%s'", mname);
 }
 }

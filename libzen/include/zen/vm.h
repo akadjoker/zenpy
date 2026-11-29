@@ -368,8 +368,29 @@ namespace zen
         void unref(int h);
         int ref_count() const; /* live references (for tests / leak checks) */
 
-        /* --- Error reporting (for native functions) --- */
+        /* --- Error reporting (for native functions) ---
+        ** The message may start "ValueError: " (or any builtin exception name) to pick the
+        ** exception class a `try` sees; otherwise the class is read from the text. */
         void runtime_error(const char *fmt, ...);
+
+        /* --- Exceptions: try / except / finally / raise ---
+        ** The builtin classes are opened with the base lib. */
+        enum ExcKind : uint8_t
+        {
+            EXC_BASE, EXC_EXCEPTION, EXC_ARITHMETIC, EXC_ZERODIV, EXC_OVERFLOW, EXC_ASSERTION,
+            EXC_ATTRIBUTE, EXC_EOF, EXC_IMPORT, EXC_MODULE_NOT_FOUND, EXC_LOOKUP, EXC_INDEX, EXC_KEY,
+            EXC_MEMORY, EXC_NAME, EXC_OS, EXC_FILE_NOT_FOUND, EXC_PERMISSION, EXC_TIMEOUT, EXC_RUNTIME,
+            EXC_NOT_IMPLEMENTED, EXC_RECURSION, EXC_STOP_ITERATION, EXC_SYNTAX, EXC_TYPE, EXC_VALUE,
+            EXC_KEYBOARD_INTERRUPT, EXC_SYSTEM_EXIT, EXC_COUNT
+        };
+        void define_exceptions();
+        ObjClass *exception_class(ExcKind kind) const { return exception_classes_[kind]; }
+        bool is_exception_instance(Value v) const;
+        bool exception_matches(Value exc, Value types) const;
+        /* A new exception instance of `kind` with `message` as its only argument. */
+        Value make_exception(ExcKind kind, const char *message);
+        /* `raise value`: an instance, or a class that is instantiated. Starts the unwinding. */
+        void raise_value(Value value, bool reraise);
 
     private:
 /*
@@ -424,6 +445,7 @@ namespace zen
         ** indices, never raw pointers into the array, so realloc is safe. */
         Value *globals_;
         uint32_t hidden_serial_ = 0;
+        bool import_error_reported_ = false; /* the module was found but failed: its own error was already printed */
         ObjMap *import_module_ = nullptr; /* the module map OP_IMPORT is filling while init_fn runs */
         ObjString **global_names_;
         int num_globals_;
@@ -437,6 +459,15 @@ namespace zen
         int run_depth_;           /* nested VM::run() depth — see run_nested */
         int external_call_stop_depth_; /* return to C++ when nested script call unwinds here */
         bool had_error_;          /* runtime error occurred */
+        /* An exception in flight: raised, and a handler somewhere will take it. Nil
+        ** otherwise. When no handler exists the error is printed at once, as always. */
+        Value pending_exception_ = val_nil();
+        ObjClass *exception_classes_[EXC_COUNT] = {};
+        bool fatal_error_ = false; /* the error in flight cannot be caught (instruction budget, stop request) */
+        bool handler_in_reach();
+        bool unwind_to_handler(ObjFiber *fiber);
+        void report_uncaught(Value exc);
+        void emit_error_text(const char *text, int len);
 
         DebugHook debug_hook_ = nullptr;
         void *debug_user_ = nullptr;
@@ -600,7 +631,7 @@ namespace zen
     public:
         bool had_error() const { return had_error_; }
         /* A host that goes on after a failed load or call puts the flag back here. */
-        void clear_error() { had_error_ = false; }
+        void clear_error() { had_error_ = false; pending_exception_ = val_nil(); fatal_error_ = false; }
 
         /* `obj.name` read as a value, for natives such as getattr/hasattr:
         ** instance field, then native property (its getter runs), then a

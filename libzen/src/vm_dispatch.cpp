@@ -1084,13 +1084,23 @@ namespace zen
 
 #define SAVE_IP() frame->ip = ip
 
+/* An error is over for this execute() when nothing catches it; with an exception
+** in flight and a handler in one of its frames, the loop resumes at the handler. */
+#define ERROR_EXIT()                                                          \
+    do                                                                        \
+    {                                                                         \
+        if (__builtin_expect(!is_nil(pending_exception_), 0))                 \
+            goto op_unwind;                                                   \
+        return;                                                               \
+    } while (0)
+
 /* Save IP before runtime errors so stack traces report correct lines */
 #define RT_ERROR(...)               \
     do                              \
     {                               \
         SAVE_IP();                  \
         runtime_error(__VA_ARGS__); \
-        return;                     \
+        ERROR_EXIT();               \
     } while (0)
 
 /* GC safe point: between two instructions every live value sits in a
@@ -1152,7 +1162,7 @@ namespace zen
         else if (__builtin_expect(is_numeric_like(vb) && is_numeric_like(vc), 1)) \
             R[ZEN_A(i)] = val_float(to_number(vb) op to_number(vc));          \
         else                                                                  \
-            RT_ERROR("unsupported operand type(s) for " #op ": %s and %s",    \
+            RT_ERROR("unsupported operand type(s) for " #op ": '%s' and '%s'",    \
                      zen_type_name_of(vb), zen_type_name_of(vc));             \
     } while (0)
 
@@ -1166,9 +1176,9 @@ namespace zen
         if (__builtin_expect(vst_ == 0, 1))                                   \
             R[ZEN_A(i)] = vr_;                                                \
         else if (vst_ == 2)                                                   \
-            RT_ERROR("division by zero");                                     \
+            RT_ERROR((is_float(vb) || is_float(vc)) ? "float division by zero" : "division by zero");                                     \
         else                                                                  \
-            RT_ERROR("unsupported operand type(s) for " OPSTR ": %s and %s",  \
+            RT_ERROR("unsupported operand type(s) for " OPSTR ": '%s' and '%s'",  \
                      zen_type_name_of(vb), zen_type_name_of(vc));             \
     } while (0)
 
@@ -1176,7 +1186,7 @@ namespace zen
 ** branch coerces with to_number, so refuse a vector before it gets there. */
 #define VEC_CMP_GUARD(OPSTR)                                                  \
     if (__builtin_expect(is_vec(vb) || is_vec(vc), 0))                        \
-    RT_ERROR("unsupported operand type(s) for %s: %s and %s", OPSTR,          \
+    RT_ERROR("unsupported operand type(s) for %s: '%s' and '%s'", OPSTR,          \
              zen_type_name_of(vb), zen_type_name_of(vc))
 
         /* =================================================================
@@ -1310,12 +1320,13 @@ namespace zen
             &&lbl_OP_CLASSFIELDDEF_R,
             &&lbl_OP_LOADNAME,
             &&lbl_OP_KWTAKE,
+            &&lbl_OP_RAISE,
         };
 
         /* Same rule as s_opnames in debug.cpp, and worse when it breaks: a
         ** missing entry here shifts every later label, so DISPATCH() jumps
         ** into the wrong handler and the VM misbehaves with a clean build. */
-        static_assert(sizeof(dispatch_table) / sizeof(dispatch_table[0]) == (size_t)OP_KWTAKE + 1,
+        static_assert(sizeof(dispatch_table) / sizeof(dispatch_table[0]) == (size_t)OP_RAISE + 1,
                       "dispatch_table is out of sync with the OpCode enum");
 
 #ifdef ZEN_OPCODE_PROFILE
@@ -1612,7 +1623,7 @@ namespace zen
                 SAVE_IP();
                 if (try_binary_operator(this, vb, vc, SLOT_ADD, SLOT_RADD, &result))
                 {
-                    if (had_error_) return;
+                    if (had_error_) ERROR_EXIT();
                     LOAD_STATE();
                     R[ZEN_A(i)] = result;
                 }
@@ -1627,7 +1638,7 @@ namespace zen
                             sv = str_result;
                         else
                             sv = default_to_string(&gc_, sv);
-                        if (had_error_) return;
+                        if (had_error_) ERROR_EXIT();
                     }
                     if (!is_string(sc))
                     {
@@ -1636,7 +1647,7 @@ namespace zen
                             sc = str_result;
                         else
                             sc = default_to_string(&gc_, sc);
-                        if (had_error_) return;
+                        if (had_error_) ERROR_EXIT();
                     }
                     LOAD_STATE();
                     R[ZEN_A(i)] = val_obj((Obj *)new_string_concat(&gc_, as_string(sv), as_string(sc)));
@@ -1749,7 +1760,7 @@ namespace zen
                 if (try_binary_operator(this, vb, vc, SLOT_SUB, SLOT_RSUB, &result))
                 {
                     if (had_error_)
-                        return;
+                        ERROR_EXIT();
                     LOAD_STATE();
                     R[ZEN_A(i)] = result;
                 }
@@ -1843,7 +1854,7 @@ namespace zen
                 if (try_binary_operator(this, vb, vc, SLOT_MUL, SLOT_RMUL, &result))
                 {
                     if (had_error_)
-                        return;
+                        ERROR_EXIT();
                     LOAD_STATE();
                     R[ZEN_A(i)] = result;
                 }
@@ -1872,7 +1883,7 @@ namespace zen
                 double divisor = to_number(vc);
                 if (divisor == 0.0)
                 {
-                    RT_ERROR("division by zero");
+                    RT_ERROR((is_float(vb) || is_float(vc)) ? "float division by zero" : "division by zero");
                 }
                 R[ZEN_A(i)] = val_float(to_number(vb) / divisor);
             }
@@ -1883,7 +1894,7 @@ namespace zen
                 if (try_binary_operator(this, vb, vc, SLOT_DIV, SLOT_RDIV, &result))
                 {
                     if (had_error_)
-                        return;
+                        ERROR_EXIT();
                     LOAD_STATE();
                     R[ZEN_A(i)] = result;
                 }
@@ -1893,7 +1904,7 @@ namespace zen
                     double divisor = to_number(vc);
                     if (divisor == 0.0)
                     {
-                        RT_ERROR("division by zero");
+                        RT_ERROR((is_float(vb) || is_float(vc)) ? "float division by zero" : "division by zero");
                     }
                     R[ZEN_A(i)] = val_float(to_number(vb) / divisor);
                 }
@@ -1907,7 +1918,7 @@ namespace zen
                 double divisor = to_number(vc);
                 if (divisor == 0.0)
                 {
-                    RT_ERROR("division by zero");
+                    RT_ERROR((is_float(vb) || is_float(vc)) ? "float division by zero" : "division by zero");
                 }
                 R[ZEN_A(i)] = val_float(to_number(vb) / divisor);
             }
@@ -1924,7 +1935,7 @@ namespace zen
                     int64_t b = vb.as.integer, c = vc.as.integer;
                     if (c == 0)
                     {
-                        RT_ERROR("floor division by zero");
+                        RT_ERROR("integer division or modulo by zero");
                     }
                     int64_t q;
                     if (c == -1)
@@ -1942,7 +1953,7 @@ namespace zen
                     double a = to_number(vb), b = to_number(vc);
                     if (b == 0.0)
                     {
-                        RT_ERROR("floor division by zero");
+                        RT_ERROR("float floor division by zero");
                     }
                     R[ZEN_A(i)] = val_float(floor(a / b));
                 }
@@ -1950,12 +1961,12 @@ namespace zen
             else
             {
                 if (is_vec(vb) || is_vec(vc))
-                    RT_ERROR("unsupported operand type(s) for //: %s and %s",
+                    RT_ERROR("unsupported operand type(s) for //: '%s' and '%s'",
                              zen_type_name_of(vb), zen_type_name_of(vc));
                 double a = to_number(vb), b = to_number(vc);
                 if (b == 0.0)
                 {
-                    RT_ERROR("floor division by zero");
+                    RT_ERROR("float floor division by zero");
                 }
                 R[ZEN_A(i)] = val_float(floor(a / b));
             }
@@ -1971,7 +1982,7 @@ namespace zen
                 {
                     int64_t divisor = vc.as.integer;
                     if (divisor == 0)
-                        RT_ERROR("modulo by zero");
+                        RT_ERROR("integer modulo by zero");
                     else
                     {
 
@@ -1984,7 +1995,7 @@ namespace zen
                 {
                     double a = to_number(vb), b = to_number(vc);
                     if (b == 0.0)
-                        RT_ERROR("modulo by zero");
+                        RT_ERROR("float modulo by zero");
                     else
                     {
                         double r = fmod(a, b);
@@ -2001,7 +2012,7 @@ namespace zen
                 if (try_binary_operator(this, vb, vc, SLOT_MOD, SLOT_RMOD, &result))
                 {
                     if (had_error_)
-                        return;
+                        ERROR_EXIT();
                     LOAD_STATE();
                     R[ZEN_A(i)] = result;
                 }
@@ -2010,7 +2021,7 @@ namespace zen
                     LOAD_STATE();
                     double a = to_number(vb), b = to_number(vc);
                     if (b == 0.0)
-                        RT_ERROR("modulo by zero");
+                        RT_ERROR("float modulo by zero");
                     else
                     {
                         double r = fmod(a, b);
@@ -2026,13 +2037,13 @@ namespace zen
                 SAVE_IP();
                 Value r = zen_percent_format(this, vb, vc);
                 if (had_error_)
-                    return;
+                    ERROR_EXIT();
                 LOAD_STATE();
                 R[ZEN_A(i)] = r;
             }
             else
             {
-                RT_ERROR("unsupported operand type(s) for %%: %s and %s", zen_type_name_of(vb), zen_type_name_of(vc));
+                RT_ERROR("unsupported operand type(s) for %%: '%s' and '%s'", zen_type_name_of(vb), zen_type_name_of(vc));
             }
             NEXT();
         }
@@ -2064,7 +2075,7 @@ namespace zen
                 }
             }
             if (__builtin_expect(is_vec(vb) || is_vec(vc), 0))
-                RT_ERROR("unsupported operand type(s) for **: %s and %s",
+                RT_ERROR("unsupported operand type(s) for **: '%s' and '%s'",
                          zen_type_name_of(vb), zen_type_name_of(vc));
             R[ZEN_A(i)] = val_float(pow(to_number(vb), to_number(vc)));
             NEXT();
@@ -2092,7 +2103,7 @@ namespace zen
                 if (try_unary_operator(this, v, SLOT_NEG, &result))
                 {
                     if (had_error_)
-                        return;
+                        ERROR_EXIT();
                     LOAD_STATE();
                     R[ZEN_A(i)] = result;
                 }
@@ -2119,7 +2130,7 @@ namespace zen
             if (try_binary_operator(this, vb, vc, SLOT_ADD, SLOT_RADD, &result))
             {
                 if (had_error_)
-                    return;
+                    ERROR_EXIT();
                 LOAD_STATE();
                 R[dst] = result;
                 NEXT();
@@ -2137,7 +2148,7 @@ namespace zen
                     else
                         sv = default_to_string(&gc_, sv);
                     if (had_error_)
-                        return;
+                        ERROR_EXIT();
                 }
                 if (!is_string(sc))
                 {
@@ -2147,7 +2158,7 @@ namespace zen
                     else
                         sc = default_to_string(&gc_, sc);
                     if (had_error_)
-                        return;
+                        ERROR_EXIT();
                 }
                 LOAD_STATE();
                 R[dst] = val_obj((Obj *)new_string_concat(&gc_, as_string(sv), as_string(sc)));
@@ -2168,7 +2179,7 @@ namespace zen
             if (try_binary_operator(this, R[ZEN_B(i)], R[ZEN_C(i)], SLOT_SUB, SLOT_RSUB, &result))
             {
                 if (had_error_)
-                    return;
+                    ERROR_EXIT();
                 LOAD_STATE();
                 R[dst] = result;
                 NEXT();
@@ -2186,7 +2197,7 @@ namespace zen
             if (try_binary_operator(this, R[ZEN_B(i)], R[ZEN_C(i)], SLOT_MUL, SLOT_RMUL, &result))
             {
                 if (had_error_)
-                    return;
+                    ERROR_EXIT();
                 LOAD_STATE();
                 R[dst] = result;
                 NEXT();
@@ -2205,19 +2216,19 @@ namespace zen
             if (try_binary_operator(this, vb, vc, SLOT_DIV, SLOT_RDIV, &result))
             {
                 if (had_error_)
-                    return;
+                    ERROR_EXIT();
                 LOAD_STATE();
                 R[dst] = result;
                 NEXT();
             }
             LOAD_STATE();
             if (is_vec(vb) || is_vec(vc))
-                RT_ERROR("unsupported operand type(s) for /: %s and %s",
+                RT_ERROR("unsupported operand type(s) for /: '%s' and '%s'",
                          zen_type_name_of(vb), zen_type_name_of(vc));
             double divisor = to_number(vc);
             if (divisor == 0.0)
             {
-                RT_ERROR("division by zero");
+                RT_ERROR((is_float(vb) || is_float(vc)) ? "float division by zero" : "division by zero");
             }
             R[dst] = val_float(to_number(vb) / divisor);
             NEXT();
@@ -2232,20 +2243,20 @@ namespace zen
             if (try_binary_operator(this, vb, vc, SLOT_MOD, SLOT_RMOD, &result))
             {
                 if (had_error_)
-                    return;
+                    ERROR_EXIT();
                 LOAD_STATE();
                 R[dst] = result;
                 NEXT();
             }
             LOAD_STATE();
             if (is_vec(vb) || is_vec(vc))
-                RT_ERROR("unsupported operand type(s) for %%: %s and %s",
+                RT_ERROR("unsupported operand type(s) for %%: '%s' and '%s'",
                          zen_type_name_of(vb), zen_type_name_of(vc));
             if (vb.type == VAL_INT && vc.type == VAL_INT)
             {
                 int64_t divisor = vc.as.integer;
                 if (divisor == 0)
-                    RT_ERROR("modulo by zero");
+                    RT_ERROR("integer modulo by zero");
                 else
                     R[dst] = val_int(divisor == -1 ? 0 : vb.as.integer % divisor);
             }
@@ -2253,7 +2264,7 @@ namespace zen
             {
                 double a = to_number(vb), b = to_number(vc);
                 if (b == 0.0)
-                    RT_ERROR("modulo by zero");
+                    RT_ERROR("float modulo by zero");
                 else
                     R[dst] = val_float(a - (int64_t)(a / b) * b);
             }
@@ -2271,7 +2282,7 @@ namespace zen
                 RT_ERROR("object does not implement unary operator -");
             }
             if (had_error_)
-                return;
+                ERROR_EXIT();
             LOAD_STATE();
             R[dst] = result;
             NEXT();
@@ -2289,7 +2300,7 @@ namespace zen
                 NEXT();
             }
             if (had_error_)
-                return;
+                ERROR_EXIT();
             LOAD_STATE();
             R[dst] = val_bool(is_truthy_full(result));
             NEXT();
@@ -2306,7 +2317,7 @@ namespace zen
                 RT_ERROR("object does not implement operator <");
             }
             if (had_error_)
-                return;
+                ERROR_EXIT();
             LOAD_STATE();
             R[dst] = val_bool(is_truthy_full(result));
             NEXT();
@@ -2323,7 +2334,7 @@ namespace zen
                 RT_ERROR("object does not implement operator <=");
             }
             if (had_error_)
-                return;
+                ERROR_EXIT();
             LOAD_STATE();
             R[dst] = val_bool(is_truthy_full(result));
             NEXT();
@@ -2349,7 +2360,7 @@ namespace zen
             else if (__builtin_expect(vb.type == VAL_FLOAT, 1))
                 R[ZEN_A(i)] = val_float(vb.as.number + imm);
             else if (!is_obj(vb))
-                RT_ERROR("unsupported operand type(s) for +: %s and int", zen_type_name_of(vb));
+                RT_ERROR("unsupported operand type(s) for +: '%s' and 'int'", zen_type_name_of(vb));
             else if (is_instance(vb))
             {
                 Value vc = val_int((int64_t)imm);
@@ -2357,7 +2368,7 @@ namespace zen
                 SAVE_IP();
                 if (try_binary_operator(this, vb, vc, SLOT_ADD, SLOT_RADD, &result))
                 {
-                    if (had_error_) return;
+                    if (had_error_) ERROR_EXIT();
                     LOAD_STATE();
                     R[ZEN_A(i)] = result;
                 }
@@ -2370,12 +2381,12 @@ namespace zen
                         sv = str_result;
                     else
                         sv = default_to_string(&gc_, sv);
-                    if (had_error_) return;
+                    if (had_error_) ERROR_EXIT();
                     if (try_string_operator(this, sc, &str_result))
                         sc = str_result;
                     else
                         sc = default_to_string(&gc_, sc);
-                    if (had_error_) return;
+                    if (had_error_) ERROR_EXIT();
                     LOAD_STATE();
                     R[ZEN_A(i)] = val_obj((Obj *)new_string_concat(&gc_, as_string(sv), as_string(sc)));
                 }
@@ -2414,14 +2425,14 @@ namespace zen
             else if (__builtin_expect(vb.type == VAL_FLOAT, 1))
                 R[ZEN_A(i)] = val_float(vb.as.number - imm);
             else if (!is_obj(vb))
-                RT_ERROR("unsupported operand type(s) for -: %s and int", zen_type_name_of(vb));
+                RT_ERROR("unsupported operand type(s) for -: '%s' and 'int'", zen_type_name_of(vb));
             else if (is_instance(vb))
             {
                 Value result;
                 SAVE_IP();
                 if (try_binary_operator(this, vb, val_int((int64_t)imm), SLOT_SUB, SLOT_RSUB, &result))
                 {
-                    if (had_error_) return;
+                    if (had_error_) ERROR_EXIT();
                     LOAD_STATE();
                     R[ZEN_A(i)] = result;
                 }
@@ -2523,7 +2534,7 @@ namespace zen
                 if (try_binary_operator(this, vb, vc, SLOT_EQ, SLOT_EQ, &result))
                 {
                     if (had_error_)
-                        return;
+                        ERROR_EXIT();
                     LOAD_STATE();
                     R[ZEN_A(i)] = val_bool(is_truthy_full(result));
                 }
@@ -2550,7 +2561,7 @@ namespace zen
                 if (try_binary_operator(this, vb, vc, SLOT_LT, SLOT_GT, &result))
                 {
                     if (had_error_)
-                        return;
+                        ERROR_EXIT();
                     LOAD_STATE();
                     R[ZEN_A(i)] = val_bool(is_truthy_full(result));
                 }
@@ -2585,7 +2596,7 @@ namespace zen
                 if (try_binary_operator(this, vb, vc, SLOT_LE, SLOT_GE, &result))
                 {
                     if (had_error_)
-                        return;
+                        ERROR_EXIT();
                     LOAD_STATE();
                     R[ZEN_A(i)] = val_bool(is_truthy_full(result));
                 }
@@ -2830,11 +2841,12 @@ namespace zen
                 {
                     /* ClassBuilder convention: args[-1] = self. */
                     ObjNative *nat = as_native(callee);
+                    SAVE_IP();
                     kwargs_ = kwmap;
                     int nret = call_native(this, nat, &R[a + 1], nargs);
                     kwargs_ = nullptr;
                     if (had_error_)
-                        return;
+                        ERROR_EXIT();
                     copy_native_results(&gc_, &R[a], &R[a + 1], nret, nresults);
                     DISPATCH();
                 }
@@ -2950,11 +2962,12 @@ namespace zen
             if (is_native(callee))
             {
                 ObjNative *nat = as_native(callee);
+                SAVE_IP();
                 kwargs_ = kwmap;
                 int nret = call_native(this, nat, &R[a + 1], nargs);
                 kwargs_ = nullptr;
                 if (had_error_)
-                    return;
+                    ERROR_EXIT();
                 copy_native_results(&gc_, &R[a], &R[a + 1], nret, nresults);
                 DISPATCH();
             }
@@ -2987,7 +3000,7 @@ namespace zen
                     inst->native_data = ctor_src->native_ctor(this, nargs, &R[a + 1]);
                     gc_resume(&gc_);
                     if (had_error_)
-                        return;
+                        ERROR_EXIT();
                 }
 
                 /* __init__ sits in the vtable at its selector's slot like
@@ -3084,9 +3097,10 @@ namespace zen
                 {
                     /* Native __init__ — call it directly with self at R[a] */
                     ObjNative *nat = as_native(init_method);
+                    SAVE_IP();
                     call_native(this, nat, &R[a + 1], nargs);
                     if (had_error_)
-                        return;
+                        ERROR_EXIT();
                     /* Result is still R[a] = the instance */
                     DISPATCH();
                 }
@@ -3112,7 +3126,7 @@ namespace zen
                 call_make_native_struct(R, a, nargs, callee);
                 DISPATCH();
             }
-            RT_ERROR("attempt to call non-function (got %s)", val_type_str(R[a]));
+            RT_ERROR("'%s' object is not callable", zen_type_name_of(R[a]));
         }
 
         CASE(OP_CALL_GENERIC)
@@ -3258,9 +3272,10 @@ namespace zen
                             if (__builtin_expect(is_obj(av) && is_string(av), 0))
                                 av.as.obj->flags |= OBJ_FLAG_SHARED;
                         }
+                        SAVE_IP();
                         int nret = call_native(this, nat, &R[call_a + 1], call_nargs);
                         if (had_error_)
-                            return;
+                            ERROR_EXIT();
                         copy_native_results(&gc_, &R[call_a], &R[call_a + 1], nret, call_nresults);
                         DISPATCH();
                     }
@@ -3316,7 +3331,7 @@ namespace zen
             current_fiber_ = fiber;
 
             if (had_error_ || target->state == FIBER_ERROR)
-                return;
+                ERROR_EXIT();
 
             LOAD_STATE();
 
@@ -3685,7 +3700,7 @@ namespace zen
                 current_fiber_ = fiber;
 
                 if (had_error_)
-                    return;
+                    ERROR_EXIT();
             }
 
             /* The return value was stored in fiber->transfer_value by the
@@ -3747,7 +3762,7 @@ namespace zen
 
                 if (had_error_ || target->state == FIBER_ERROR)
                 {
-                    return;
+                    ERROR_EXIT();
                 }
 
                 LOAD_STATE();
@@ -3876,7 +3891,7 @@ namespace zen
 
                 if (had_error_ || target->state == FIBER_ERROR)
                 {
-                    return;
+                    ERROR_EXIT();
                 }
 
                 LOAD_STATE();
@@ -4190,7 +4205,7 @@ namespace zen
                 }
                 RT_ERROR("class '%s' has no attribute '%s'", klass->name->chars, name->chars);
             }
-            RT_ERROR("cannot access field '%s' on this type", name->chars);
+            RT_ERROR("'%s' object has no attribute '%s'", zen_type_name_of(receiver), name->chars);
         getfield_done:
             NEXT();
         }
@@ -4481,7 +4496,7 @@ namespace zen
             {
                 if (!is_int(key))
                 {
-                    RT_ERROR("array index must be integer");
+                    RT_ERROR("list indices must be integers or slices, not %s", zen_type_name_of(key));
                 }
                 int64_t idx = key.as.integer; /* stays 64-bit: a 32-bit cast would wrap 2^32 to index 0 */
                 ObjArray *arr = as_array(container);
@@ -4489,7 +4504,7 @@ namespace zen
                     idx += arr_count(arr);
                 if ((uint64_t)idx >= (uint64_t)arr_count(arr))
                 {
-                    RT_ERROR("array index out of bounds");
+                    RT_ERROR("list index out of range");
                 }
                 R[ZEN_A(i)] = arr->data[idx];
             }
@@ -4525,7 +4540,7 @@ namespace zen
             {
                 if (!is_int(key))
                 {
-                    RT_ERROR("string index must be integer");
+                    RT_ERROR("string indices must be integers, not '%s'", zen_type_name_of(key));
                 }
                 ObjString *s = as_string(container);
                 int64_t idx = key.as.integer;
@@ -4533,7 +4548,7 @@ namespace zen
                     idx += s->length;
                 if ((uint64_t)idx >= (uint64_t)s->length)
                 {
-                    RT_ERROR("string index out of bounds");
+                    RT_ERROR("string index out of range");
                 }
                 R[ZEN_A(i)] = val_obj((Obj *)new_string(&gc_, &s->chars[idx], 1));
             }
@@ -4548,7 +4563,7 @@ namespace zen
             }
             else
             {
-                RT_ERROR("cannot index value");
+                RT_ERROR("'%s' object is not subscriptable", zen_type_name_of(container));
             }
             NEXT();
         }
@@ -4580,7 +4595,7 @@ namespace zen
                 ObjString *s = as_string(container);
                 if ((uint32_t)idx >= (uint32_t)s->length)
                 {
-                    RT_ERROR("string index out of bounds");
+                    RT_ERROR("string index out of range");
                 }
                 R[ZEN_A(i)] = val_obj((Obj *)new_string(&gc_, &s->chars[idx], 1));
             }
@@ -4647,7 +4662,7 @@ namespace zen
             {
                 if (!is_int(key))
                 {
-                    RT_ERROR("array index must be integer");
+                    RT_ERROR("list indices must be integers or slices, not %s", zen_type_name_of(key));
                 }
                 int64_t idx = key.as.integer;
                 ObjArray *arr = as_array(container);
@@ -4659,7 +4674,7 @@ namespace zen
                 }
                 else
                 {
-                    RT_ERROR("array index out of bounds");
+                    RT_ERROR("list index out of range");
                 }
             }
             else if (is_map(container))
@@ -4708,7 +4723,7 @@ namespace zen
             {
                 if (!is_int(key))
                 {
-                    RT_ERROR("array index must be integer");
+                    RT_ERROR("list indices must be integers or slices, not %s", zen_type_name_of(key));
                 }
                 ObjArray *arr = as_array(container);
                 int64_t idx = key.as.integer;
@@ -5080,6 +5095,7 @@ namespace zen
                 {
                     ObjNative *nat = as_native(mval);
                     /* ClassBuilder convention: args[-1]=self, args[0..n-1]=arguments */
+                    SAVE_IP();
                     kwargs_ = kwmap;
                     int nret = call_native(this, nat, &R[base + 1], arg_count);
                     kwargs_ = nullptr;
@@ -5134,7 +5150,7 @@ namespace zen
                 Value result = call_fn(bound, args + 1, arg_count - 1);
                 kwargs_ = nullptr;
                 if (had_error_)
-                    return;
+                    ERROR_EXIT();
                 LOAD_STATE();
                 R[base] = result;
                 for (int ri = 1; ri < nresults; ri++)
@@ -5247,7 +5263,7 @@ namespace zen
                     gc_resume(&gc_);
                 cur->stack_top = saved_top;
                 if (had_error_)
-                    return;
+                    ERROR_EXIT();
                 if (nret < 0)
                 {
                     RT_ERROR("generic native method '%s' returned error", mname);
@@ -5422,7 +5438,7 @@ namespace zen
                     if (__builtin_expect(nret < 0, 0))
                     {
                         if (had_error_)
-                            return;
+                            ERROR_EXIT();
                         RT_ERROR("native method '%s' returned error", nat->name ? nat->name->chars : "?");
                     }
                     copy_native_results(&gc_, &R[base], &R[base + 1], nret, nresults);
@@ -5628,6 +5644,7 @@ namespace zen
             {
                 ObjNative *nat = as_native(mval);
                 /* ClassBuilder convention: args[-1]=self, args[0..n-1]=arguments */
+                SAVE_IP();
                 int nret = call_native(this, nat, &R[base + 1], arg_count);
                 if (nret > 0)
                     R[base] = R[base + 1];
@@ -5842,6 +5859,15 @@ namespace zen
             uint32_t i = *ip;
             ObjClass *klass = as_class(R[ZEN_A(i)]);
             ObjClass *p = klass->parent;
+            if (p)
+            {
+                /* __str__, __add__ and the other operator methods are inherited too */
+                for (int si = 0; si < SLOT_OPERATOR_COUNT; si++)
+                {
+                    if (is_nil(klass->operator_slots[si]))
+                        klass->operator_slots[si] = p->operator_slots[si];
+                }
+            }
             if (p && p->vtable_size > 0)
             {
                 if (klass->vtable_size < p->vtable_size)
@@ -6102,7 +6128,7 @@ namespace zen
                     NEXT();
                 }
                 if (had_error_)
-                    return;
+                    ERROR_EXIT();
                 LOAD_STATE();
                 if (!is_string(result))
                 {
@@ -6129,7 +6155,7 @@ namespace zen
                 RT_ERROR("object does not implement __str__");
             }
             if (had_error_)
-                return;
+                ERROR_EXIT();
             LOAD_STATE();
             if (!is_string(result))
             {
@@ -6181,7 +6207,7 @@ namespace zen
                              as_instance(v)->klass->name->chars);
                 }
                 if (had_error_)
-                    return;
+                    ERROR_EXIT();
                 LOAD_STATE();
                 if (!is_int(result))
                 {
@@ -6222,7 +6248,7 @@ namespace zen
                         goto print_end;
                     }
                     if (had_error_)
-                        return;
+                        ERROR_EXIT();
                     LOAD_STATE();
                     if (!is_string(result))
                     {
@@ -6264,7 +6290,7 @@ namespace zen
                 if (try_binary_operator(this, vb, vc, SLOT_LT, SLOT_GT, &result))
                 {
                     if (had_error_)
-                        return;
+                        ERROR_EXIT();
                     LOAD_STATE();
                     less = is_truthy_full(result);
                 }
@@ -6310,7 +6336,7 @@ namespace zen
                 if (try_binary_operator(this, vb, vc, SLOT_EQ, SLOT_EQ, &result))     \
                 {                                                                     \
                     if (had_error_)                                                   \
-                        return;                                                       \
+                        ERROR_EXIT();                                                       \
                     LOAD_STATE();                                                     \
                     eq = is_truthy_full(result);                                      \
                 }                                                                     \
@@ -6349,7 +6375,7 @@ namespace zen
                 if (try_binary_operator(this, vb, vc, SLOT_LE, SLOT_GE, &result))
                 {
                     if (had_error_)
-                        return;
+                        ERROR_EXIT();
                     LOAD_STATE();
                     le = is_truthy_full(result);
                 }
@@ -6406,7 +6432,7 @@ namespace zen
                                             (LE) ? SLOT_GE : SLOT_GT, &result))                  \
                     {                                                                            \
                         if (had_error_)                                                          \
-                            return;                                                              \
+                            ERROR_EXIT();                                                              \
                         LOAD_STATE();                                                            \
                         hold = is_truthy_full(result);                                           \
                     }                                                                            \
@@ -6455,7 +6481,7 @@ namespace zen
                 if (try_binary_operator(this, vx, val_int(imm), SLOT_EQ, SLOT_EQ, &result))      \
                 {                                                                                \
                     if (had_error_)                                                              \
-                        return;                                                                  \
+                        ERROR_EXIT();                                                                  \
                     LOAD_STATE();                                                                \
                     eq = is_truthy_full(result);                                                 \
                 }                                                                                \
@@ -6505,7 +6531,7 @@ namespace zen
                 if (try_binary_operator(this, v, val_nil(), SLOT_EQ, SLOT_EQ, &result))          \
                 {                                                                                \
                     if (had_error_)                                                              \
-                        return;                                                                  \
+                        ERROR_EXIT();                                                                  \
                     LOAD_STATE();                                                                \
                     eq = is_truthy_full(result);                                                 \
                 }                                                                                \
@@ -6790,7 +6816,19 @@ namespace zen
                         globals_[gidx] = R[dest];
                     NEXT();
                 }
-                RT_ERROR("module '%s' not found", mod_name->chars);
+                /* ip moves past the import so the error reports this line, not the one before */
+                ++ip;
+                if (!is_nil(pending_exception_))
+                {
+                    SAVE_IP();
+                    ERROR_EXIT();
+                }
+                if (import_error_reported_)
+                {
+                    import_error_reported_ = false;
+                    RT_ERROR("ImportError: cannot import module '%s' (its own error is shown above)", mod_name->chars);
+                }
+                RT_ERROR("ModuleNotFoundError: No module named '%s'", mod_name->chars);
             }
 
             /* Build ObjMap: name_string → Value(native) */
@@ -6842,6 +6880,31 @@ namespace zen
         {
             K[kFarConstantSlot] = K[ZEN_BX(*ip)];
             NEXT();
+        }
+
+        op_unwind:
+        {
+            if (!unwind_to_handler(fiber))
+            {
+                if (fiber != main_fiber_)
+                    fiber->state = FIBER_ERROR;
+                if (!fatal_error_ && !is_nil(pending_exception_) && !handler_in_reach())
+                {
+                    report_uncaught(pending_exception_);
+                    pending_exception_ = val_nil();
+                }
+                return;
+            }
+            LOAD_STATE();
+            DISPATCH();
+        }
+
+        CASE(OP_RAISE)
+        {
+            uint32_t i = *ip;
+            SAVE_IP();
+            raise_value(R[ZEN_A(i)], ZEN_B(i) != 0);
+            ERROR_EXIT();
         }
 
         CASE(OP_KWTAKE)

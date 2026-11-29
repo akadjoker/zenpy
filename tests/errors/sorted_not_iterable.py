@@ -1,2 +1,2 @@
-# expect: sorted: object is not iterable
+# expect: object is not iterable
 sorted(5)

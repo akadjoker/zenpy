@@ -150,6 +150,18 @@ namespace zen
         int32_t end_pc;
     };
 
+    /* A try statement as a table row: an error raised while the frame's pc is in
+    ** [start, end] goes to `target` with the exception in R[exc_reg]; registers from
+    ** close_reg up belong to the try body and their upvalues are closed on the way. */
+    struct ExcHandler
+    {
+        int32_t start;
+        int32_t end;
+        int32_t target;
+        int32_t exc_reg;
+        int32_t close_reg;
+    };
+
     struct ObjFunc
     {
         Obj obj;
@@ -176,8 +188,10 @@ namespace zen
         ObjClass *return_class; /* return type hint (class), NULL if unknown */
         bool is_generator;      /* true if function contains yield */
         bool has_kwargs;        /* def f(..., **kw): the first instructions are OP_KWTAKE */
-        ObjString **param_names; /* the names of the positional params (no self, no *args/**kw), for keyword arguments by name */
+        ObjString **param_names; /* names of the positional params (not self, *args or the keyword dict): what keyword arguments are matched to */
         int32_t param_name_count;
+        ExcHandler *handlers; /* innermost first */
+        int32_t handler_count;
     };
 
     inline bool is_func(Value v) { return is_obj_type(v, OBJ_FUNC); }

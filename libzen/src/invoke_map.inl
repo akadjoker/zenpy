@@ -193,6 +193,7 @@ default:
     {
         ObjNative *nat = as_native(callable);
         /* Module functions don't take receiver (no self) */
+        SAVE_IP();
         kwargs_ = kwmap;
         int nret = call_native(this, nat, args, arg_count);
         kwargs_ = nullptr;

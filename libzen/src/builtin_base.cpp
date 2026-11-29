@@ -276,11 +276,13 @@ namespace zen
             char *end;
             int64_t n = strtoll(p, &end, base);
             if (neg) n = -n;
-            if (end == p)
-                end = s->chars; /* nothing parsed: same error as before */
+            while (*end == ' ' || *end == '\t' || *end == '\n' || *end == '\r')
+                end++;
+            if (end == p || *end != '\0')
+                end = s->chars; /* nothing parsed, or text left over: int('12abc') is an error */
             if (end == s->chars)
             {
-                vm->runtime_error("int(): cannot convert '%s' to int.", s->chars);
+                vm->runtime_error("ValueError: invalid literal for int() with base %d: '%s'", base, s->chars);
                 return -1;
             }
             args[0] = val_int(n);
@@ -328,7 +330,7 @@ namespace zen
             double d = strtod(s->chars, &end);
             if (end == s->chars)
             {
-                vm->runtime_error("float(): cannot convert '%s' to float.", s->chars);
+                vm->runtime_error("ValueError: could not convert string to float: '%s'", s->chars);
                 return -1;
             }
             args[0] = val_float(d);
@@ -649,7 +651,7 @@ namespace zen
 
         if (step == 0)
         {
-            vm->runtime_error("range(): step cannot be 0.");
+            vm->runtime_error("ValueError: range() arg 3 must not be zero");
             return -1;
         }
 
@@ -1512,7 +1514,7 @@ namespace zen
                 out.push_back(item);
             return !vm->had_error();
         }
-        vm->runtime_error("%s: object is not iterable", who);
+        vm->runtime_error("TypeError: '%s' object is not iterable", zen_type_name(v));
         return false;
     }
 
@@ -1586,6 +1588,22 @@ namespace zen
         else if (is_instance(v))
         {
             ObjInstance *inst = as_instance(v);
+            if (repr && vm->is_exception_instance(v))
+            {
+                out += inst->klass->name->chars;
+                out += '(';
+                if (inst->num_fields > 0 && is_array(inst->fields[0]))
+                {
+                    ObjArray *list = as_array(inst->fields[0]);
+                    for (int i = 0; i < arr_count(list); i++)
+                    {
+                        if (i) out += ", ";
+                        py_append_value(vm, out, list->data[i], true);
+                    }
+                }
+                out += ')';
+                return;
+            }
             Value slot = inst->klass->operator_slots[VM::SLOT_STR];
             if (!is_nil(slot))
             {
@@ -1642,7 +1660,7 @@ namespace zen
         if (is_int(v)) args[0] = val_int(v.as.integer < 0 ? -v.as.integer : v.as.integer);
         else if (is_float(v)) args[0] = val_float(fabs(v.as.number));
         else if (is_bool(v)) args[0] = val_int(v.as.boolean ? 1 : 0);
-        else { vm->runtime_error("abs(): bad operand type"); return -1; }
+        else { vm->runtime_error("TypeError: bad operand type for abs(): '%s'", zen_type_name(v)); return -1; }
         return 1;
     }
 
@@ -1659,7 +1677,7 @@ namespace zen
         if (items.empty())
         {
             if (kwarg_get(vm, "default", &dflt)) { args[0] = dflt; return 1; }
-            vm->runtime_error("%s() arg is an empty sequence", want_max ? "max" : "min");
+            vm->runtime_error("ValueError: %s() iterable argument is empty", want_max ? "max" : "min");
             return -1;
         }
         Value keyfn;
@@ -2263,6 +2281,8 @@ namespace zen
             .method("count",      signal_count,       0)
             .method("clear",      signal_clear,       0)
             .end();
+
+        vm->define_exceptions();
 
         /* The script the host runs is __main__; import_script_module sets
         ** the module's own name while a module runs. */

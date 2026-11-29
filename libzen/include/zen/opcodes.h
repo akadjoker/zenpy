@@ -284,10 +284,17 @@ namespace zen
         /* R[A] = the keyword arguments this call did not match to a named
         ** parameter (a fresh {} when there were none). Opens every function
         ** declared with **kw; bind_keyword_args() leaves the map in the VM. */
-        OP_KWTAKE, /* LAST opcode — s_opnames (debug.cpp) and dispatch_table
-                   ** (vm_dispatch.cpp) are sized against this one and
-                   ** static_assert on it. Add new opcodes BELOW this line
-                   ** and move the mark, and add their entry to both tables. */
+        OP_KWTAKE,
+
+        /* raise R[A]: an exception instance, or an exception class (instantiated
+        ** without arguments). B=1 re-raises a caught exception: its traceback is
+        ** kept. The handlers are not code but a table (ObjFunc::handlers): an
+        ** error looks its frame's ranges up, so a try costs nothing until
+        ** something is raised. */
+        OP_RAISE, /* LAST opcode — s_opnames (debug.cpp) and dispatch_table
+                  ** (vm_dispatch.cpp) are sized against this one and
+                  ** static_assert on it. Add new opcodes BELOW this line
+                  ** and move the mark, and add their entry to both tables. */
     };
 
 /* Encode/Decode — ABC format */

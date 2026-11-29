@@ -47,6 +47,10 @@ namespace zen
         TOK_CONTINUE,
         TOK_PASS,
         TOK_ASSERT,
+        TOK_TRY,
+        TOK_EXCEPT,
+        TOK_FINALLY,
+        TOK_RAISE,
         TOK_TRUE,
         TOK_FALSE,
         TOK_NONE,       /* Python uses None, not nil */

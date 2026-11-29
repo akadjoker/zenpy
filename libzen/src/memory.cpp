@@ -413,6 +413,8 @@ namespace zen
         fn->has_kwargs = false;
         fn->param_names = nullptr;
         fn->param_name_count = 0;
+        fn->handlers = nullptr;
+        fn->handler_count = 0;
         return fn;
     }
 
@@ -1849,6 +1851,8 @@ namespace zen
                 zen_free(gc, fn->locvars, sizeof(LocVar) * fn->locvar_count);
             if (fn->param_names)
                 zen_free(gc, fn->param_names, sizeof(ObjString *) * fn->param_name_count);
+            if (fn->handlers)
+                zen_free(gc, fn->handlers, sizeof(ExcHandler) * fn->handler_count);
             break;
         }
         case OBJ_NATIVE:

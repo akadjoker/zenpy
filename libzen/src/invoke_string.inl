@@ -677,6 +677,6 @@ case STR_FORMAT:
 }
 default:
 {
-    RT_ERROR("string has no method '%s'", mname);
+    RT_ERROR("'str' object has no attribute '%s'", mname);
 }
 }

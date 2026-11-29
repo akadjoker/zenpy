@@ -306,6 +306,7 @@ namespace zen
     void VM::run_nested(ObjClosure *closure)
     {
         had_error_ = false;
+        pending_exception_ = val_nil();
 
         ObjFiber *fiber = new_fiber(closure, 256);
         fiber->frame_count = 1;
@@ -341,6 +342,8 @@ namespace zen
         }
 
         had_error_ = false;
+        pending_exception_ = val_nil();
+        fatal_error_ = false;
         /* Setup main fiber com o closure */
         main_fiber_->frame_count = 1;
         CallFrame *frame = &main_fiber_->frames[0];
@@ -1597,6 +1600,10 @@ namespace zen
 
         if (kw_extras_)
             gc_mark_obj(gc, (Obj *)kw_extras_);
+        gc_mark_value(gc, pending_exception_);
+        for (int i = 0; i < EXC_COUNT; i++)
+            if (exception_classes_[i])
+                gc_mark_obj(gc, (Obj *)exception_classes_[i]);
 
         /* 1. Mark globals (values and names) */
         for (int i = 0; i < num_globals_; i++)
@@ -1894,64 +1901,6 @@ namespace zen
     /* =========================================================
     ** Error
     ** ========================================================= */
-
-    void VM::runtime_error(const char *fmt, ...)
-    {
-        had_error_ = true;
-
-        /* Format the error message */
-        va_list args;
-        va_start(args, fmt);
-        char msg[512];
-        vsnprintf(msg, sizeof(msg), fmt, args);
-        va_end(args);
-
-        /* Populate fiber->error so callers (e.g. await) can read the message.
-           Pause GC to avoid a collection between new_string() and the store. */
-        if (current_fiber_)
-        {
-            int mlen = (int)strlen(msg);
-            gc_.pause_depth++;
-            current_fiber_->error = new_string(&gc_, msg, mlen);
-            gc_.pause_depth--;
-        }
-
-        /* Emit via callback if configured, otherwise fall back to stderr */
-        auto emit = [&](const char *s, int len)
-        {
-            if (callbacks_.print_err)
-                callbacks_.print_err(s, len, callbacks_.userdata);
-            else
-                fwrite(s, 1, (size_t)len, stderr);
-        };
-
-        char header[600];
-        int hlen = snprintf(header, sizeof(header), "[zen runtime error] %s\n", msg);
-        emit(header, hlen);
-
-        /* Stack trace */
-        if (current_fiber_)
-        {
-            for (int i = current_fiber_->frame_count - 1; i >= 0; i--)
-            {
-                CallFrame *frame = &current_fiber_->frames[i];
-                ObjFunc *func = frame->func;
-                int offset = (int)(frame->ip - func->code - 1);
-                int line = (offset >= 0 && offset < func->code_count) ? func->lines[offset] : 0;
-                const char *fname = func->name ? func->name->chars : "<script>";
-                const char *src = func->source ? func->source->chars : "?";
-                char trace[256];
-                int tlen = snprintf(trace, sizeof(trace),
-                                    "  File \"%s\", line %d, in %s\n", src, line, fname);
-                emit(trace, tlen);
-            }
-        }
-
-        if (current_fiber_ && current_fiber_ != main_fiber_)
-        {
-            current_fiber_->state = FIBER_ERROR;
-        }
-    }
 
     /* =========================================================
     ** Builders (stub — implementar quando tiver classes a funcionar)
@@ -2984,6 +2933,7 @@ namespace zen
         {
             /* Compilation failed — rollback NEW globals only */
             num_globals_ = saved_globals;
+            import_error_reported_ = true;
             return nullptr;
         }
 
@@ -3050,7 +3000,10 @@ namespace zen
             /* Module had a runtime error — rollback globals */
             free(snapshot);
             num_globals_ = saved_globals;
+            if (!is_nil(pending_exception_))
+                return nullptr; /* an exception the importer will catch: it goes on from here */
             had_error_ = false;
+            import_error_reported_ = true;
             return nullptr;
         }
 

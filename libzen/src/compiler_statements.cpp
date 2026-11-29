@@ -1529,6 +1529,14 @@ namespace zen
         {
             return_statement();
         }
+        else if (match(TOK_TRY))
+        {
+            try_statement();
+        }
+        else if (match(TOK_RAISE))
+        {
+            raise_statement();
+        }
         else if (match(TOK_BREAK))
         {
             break_statement();
@@ -2473,6 +2481,28 @@ namespace zen
 
     void Compiler::return_statement()
     {
+        if (state_->finally_depth > 0)
+        {
+            /* Inside try/finally: the value waits in the try's register while the finally body runs. */
+            CompilerState::FinallyCtx &ctx = state_->finallies[state_->finally_depth - 1];
+            if (check(TOK_NEWLINE) || check(TOK_EOF) || check(TOK_DEDENT) || check(TOK_SEMICOLON))
+                state_->emitter.emit_abc(OP_LOADNIL, ctx.val_reg, 0, 0, previous_.line);
+            else
+            {
+                int reg = expression(-1);
+                if (check(TOK_COMMA))
+                {
+                    error("A return of several values inside try/finally is not supported: return a list.");
+                    while (match(TOK_COMMA))
+                        expression(-1);
+                }
+                emit_move(ctx.val_reg, reg);
+                free_reg(reg);
+            }
+            ctx.saw_return = true;
+            finally_jump(2, previous_.line);
+            return;
+        }
         if (check(TOK_NEWLINE) || check(TOK_EOF) || check(TOK_DEDENT) || check(TOK_SEMICOLON))
         {
             /* return None */
@@ -2593,11 +2623,31 @@ namespace zen
     ** break / continue
     ** ========================================================= */
 
-    void Compiler::break_statement()
+    bool Compiler::finally_crossing() const
     {
-        if (state_->loop_depth == 0)
+        return state_->finally_depth > 0 &&
+               state_->finallies[state_->finally_depth - 1].loop_depth == state_->loop_depth;
+    }
+
+    /* Leaves the try body for its finally: the action in act_reg, a jump the finally body will be patched into. */
+    void Compiler::finally_jump(int action, int line)
+    {
+        CompilerState::FinallyCtx &ctx = state_->finallies[state_->finally_depth - 1];
+        if (ctx.jump_count >= 64)
         {
-            error("'break' outside loop.");
+            error("Too many return, break or continue statements in one try/finally.");
+            return;
+        }
+        state_->emitter.emit_asbx(OP_LOADI, ctx.act_reg, action, line);
+        ctx.jumps[ctx.jump_count++] = state_->emitter.emit_jump(OP_JMP, 0, line);
+    }
+
+    void Compiler::emit_break(int line)
+    {
+        if (finally_crossing())
+        {
+            state_->finallies[state_->finally_depth - 1].saw_break = true;
+            finally_jump(3, line);
             return;
         }
         LoopInfo &loop = state_->loops[state_->loop_depth - 1];
@@ -2606,14 +2656,15 @@ namespace zen
             error("Too many break statements in loop.");
             return;
         }
-        loop.breaks[loop.break_count++] = state_->emitter.emit_jump(OP_JMP, 0, previous_.line);
+        loop.breaks[loop.break_count++] = state_->emitter.emit_jump(OP_JMP, 0, line);
     }
 
-    void Compiler::continue_statement()
+    void Compiler::emit_continue(int line)
     {
-        if (state_->loop_depth == 0)
+        if (finally_crossing())
         {
-            error("'continue' outside loop.");
+            state_->finallies[state_->finally_depth - 1].saw_continue = true;
+            finally_jump(4, line);
             return;
         }
         LoopInfo &loop = state_->loops[state_->loop_depth - 1];
@@ -2624,10 +2675,324 @@ namespace zen
                 error("Too many continue statements in loop.");
                 return;
             }
-            loop.continues[loop.continue_count++] = state_->emitter.emit_jump(OP_JMP, 0, previous_.line);
+            loop.continues[loop.continue_count++] = state_->emitter.emit_jump(OP_JMP, 0, line);
             return;
         }
-        state_->emitter.emit_loop(loop.start_offset, 0, previous_.line);
+        state_->emitter.emit_loop(loop.start_offset, 0, line);
+    }
+
+    /* The return a finally body ends with when a `return` led into it. */
+    void Compiler::emit_return_value(int val_reg, int line)
+    {
+        if (state_->finally_depth > 0)
+        {
+            CompilerState::FinallyCtx &outer = state_->finallies[state_->finally_depth - 1];
+            emit_move(outer.val_reg, val_reg);
+            outer.saw_return = true;
+            finally_jump(2, line);
+            return;
+        }
+        close_captured_locals();
+        emit_move(0, val_reg);
+        state_->emitter.emit_abc(OP_RETURN, 0, 1, 0, line);
+    }
+
+    void Compiler::break_statement()
+    {
+        if (state_->loop_depth == 0)
+        {
+            error("'break' outside loop.");
+            return;
+        }
+        emit_break(previous_.line);
+    }
+
+    void Compiler::continue_statement()
+    {
+        if (state_->loop_depth == 0)
+        {
+            error("'continue' outside loop.");
+            return;
+        }
+        emit_continue(previous_.line);
+    }
+
+    /* =========================================================
+    ** try / except / else / finally, raise
+    ** ========================================================= */
+
+    static bool is_open_bracket(TokenType t);
+    static bool is_close_bracket(TokenType t);
+
+    void Compiler::add_handler(int start, int end, int target, int exc_reg, int close_reg)
+    {
+        CompilerState &st = *state_;
+        if (st.handler_count == st.handler_capacity)
+        {
+            const int capacity = st.handler_capacity ? st.handler_capacity * 2 : 4;
+            st.handlers = (CompilerState::HandlerRec *)zen_realloc(gc_, st.handlers,
+                                                                   sizeof(CompilerState::HandlerRec) * st.handler_capacity,
+                                                                   sizeof(CompilerState::HandlerRec) * capacity);
+            st.handler_capacity = capacity;
+        }
+        st.handlers[st.handler_count++] = CompilerState::HandlerRec{start, end, target, exc_reg, close_reg};
+    }
+
+    /* Does the try statement starting at the ':' now current end in a finally clause? The tokens ahead are skipped, not compiled. */
+    bool Compiler::try_has_finally()
+    {
+        const LexerState saved = lexer_.save_state();
+        bool result = false;
+        Token t = current_;
+        for (;;)
+        {
+            t = lexer_.next_token();
+            if (t.type == TOK_NEWLINE)
+            {
+                Token n = lexer_.next_token();
+                if (n.type == TOK_INDENT)
+                {
+                    int depth = 1;
+                    while (depth > 0)
+                    {
+                        n = lexer_.next_token();
+                        if (n.type == TOK_INDENT) depth++;
+                        else if (n.type == TOK_DEDENT) depth--;
+                        else if (n.type == TOK_EOF || n.type == TOK_ERROR) goto done;
+                    }
+                    t = lexer_.next_token();
+                }
+                else
+                    t = n;
+            }
+            else
+            {
+                while (t.type != TOK_NEWLINE && t.type != TOK_EOF && t.type != TOK_ERROR)
+                    t = lexer_.next_token();
+                t = lexer_.next_token();
+            }
+            if (t.type == TOK_FINALLY)
+            {
+                result = true;
+                break;
+            }
+            if (t.type == TOK_EXCEPT || t.type == TOK_ELSE)
+            {
+                int d = 0;
+                while (!(t.type == TOK_COLON && d == 0) && t.type != TOK_EOF && t.type != TOK_ERROR)
+                {
+                    if (is_open_bracket(t.type)) d++;
+                    else if (is_close_bracket(t.type)) d--;
+                    t = lexer_.next_token();
+                }
+                continue;
+            }
+            break;
+        }
+    done:
+        lexer_.restore_state(saved);
+        return result;
+    }
+
+    void Compiler::raise_statement()
+    {
+        const int line = previous_.line;
+        if (check(TOK_NEWLINE) || check(TOK_EOF) || check(TOK_DEDENT) || check(TOK_SEMICOLON))
+        {
+            if (state_->except_depth == 0)
+            {
+                error("No active exception to re-raise.");
+                return;
+            }
+            state_->emitter.emit_abc(OP_RAISE, state_->except_regs[state_->except_depth - 1], 1, 0, line);
+            return;
+        }
+        const int top = state_->next_reg;
+        int reg = expression(-1);
+        if (match(TOK_FROM))
+        {
+            int cause = expression(-1); /* evaluated for its effects; no chaining */
+            free_reg(cause);
+        }
+        state_->emitter.emit_abc(OP_RAISE, reg, 0, 0, line);
+        state_->next_reg = top;
+    }
+
+    void Compiler::try_statement()
+    {
+        const int line = previous_.line;
+        const int saved_reg = state_->next_reg;
+        const bool has_finally = try_has_finally();
+
+        const int val_reg = alloc_reg();
+        int act_reg = -1;
+        if (has_finally)
+        {
+            act_reg = alloc_reg();
+            state_->emitter.emit_asbx(OP_LOADI, act_reg, 0, line);
+        }
+        const int close_reg = state_->next_reg;
+
+        if (has_finally)
+        {
+            if (state_->finally_depth >= CompilerState::kMaxFinally)
+            {
+                error("try/finally nested too deeply.");
+                return;
+            }
+            CompilerState::FinallyCtx &ctx = state_->finallies[state_->finally_depth++];
+            ctx.act_reg = act_reg;
+            ctx.val_reg = val_reg;
+            ctx.loop_depth = state_->loop_depth;
+            ctx.jump_count = 0;
+            ctx.saw_return = ctx.saw_break = ctx.saw_continue = false;
+        }
+
+        /* A harmless instruction between whatever came before and the body: a call there reports
+        ** its frame's ip as the instruction after it (the first of the body, but for this one), and
+        ** the handler ranges are closed at the end, so that position would otherwise read as inside. */
+        state_->emitter.emit_abc(OP_MOVE, val_reg, val_reg, 0, line);
+        const int body_start = state_->emitter.current_offset();
+        colon_block();
+        const int body_end = state_->emitter.current_offset();
+        const int over_handlers = state_->emitter.emit_jump(OP_JMP, 0, line);
+
+        int end_jumps[32];
+        int end_jump_count = 0;
+        bool saw_except = false;
+        if (check(TOK_EXCEPT))
+        {
+            saw_except = true;
+            const int handler_target = state_->emitter.current_offset();
+            add_handler(body_start, body_end, handler_target, val_reg, close_reg);
+            bool caught_all = false;
+            while (match(TOK_EXCEPT))
+            {
+                const int clause_line = previous_.line;
+                int skip_clause = -1;
+                if (caught_all)
+                    error("A bare 'except:' must be the last clause.");
+                if (!check(TOK_COLON))
+                {
+                    const int top = state_->next_reg;
+                    int fn_reg = alloc_reg();
+                    int exc_arg = alloc_reg();
+                    int types_arg = alloc_reg();
+                    state_->emitter.emit_abx(OP_GETGLOBAL, fn_reg, find_or_add_global("__exc_match__", 13), clause_line);
+                    emit_move(exc_arg, val_reg);
+                    int t = expression(types_arg);
+                    if (t != types_arg)
+                        emit_move(types_arg, t);
+                    state_->emitter.emit_abc(OP_CALL, fn_reg, 2, 1, clause_line);
+                    skip_clause = state_->emitter.emit_jump(OP_JMPIFNOT, fn_reg, clause_line);
+                    state_->next_reg = top;
+                }
+                else
+                    caught_all = true;
+
+                begin_scope();
+                if (match_as())
+                {
+                    consume(TOK_IDENTIFIER, "Expected a name after 'as'.");
+                    const int bound = add_local(previous_);
+                    start_local(state_->local_count - 1);
+                    emit_move(bound, val_reg);
+                }
+                if (state_->except_depth < 16)
+                    state_->except_regs[state_->except_depth++] = val_reg;
+                else
+                    error("except clauses nested too deeply.");
+                colon_block();
+                if (state_->except_depth > 0)
+                    state_->except_depth--;
+                end_scope();
+                if (end_jump_count < 32)
+                    end_jumps[end_jump_count++] = state_->emitter.emit_jump(OP_JMP, 0, clause_line);
+                else
+                    error("Too many except clauses.");
+                if (skip_clause >= 0)
+                    state_->emitter.patch_jump(skip_clause);
+            }
+            if (!caught_all)
+                state_->emitter.emit_abc(OP_RAISE, val_reg, 1, 0, line);
+        }
+
+        state_->emitter.patch_jump(over_handlers);
+        bool saw_else = false;
+        if (check(TOK_ELSE))
+        {
+            if (!saw_except)
+                error("'else' needs an except clause.");
+            advance();
+            saw_else = true;
+            colon_block();
+        }
+        const int protected_end = state_->emitter.current_offset();
+        for (int i = 0; i < end_jump_count; i++)
+            state_->emitter.patch_jump(end_jumps[i]);
+        (void)saw_else;
+
+        if (!has_finally)
+        {
+            if (!saw_except)
+                error("A 'try' needs an 'except' or a 'finally' clause.");
+            state_->next_reg = saved_reg;
+            return;
+        }
+
+        /* The normal end of the body and of the clauses runs the finally body; an exception in any of them
+        ** arrives at `catch_all` and runs it with act = 1. */
+        CompilerState::FinallyCtx ctx = state_->finallies[state_->finally_depth - 1];
+        state_->finally_depth--;
+        const int to_finally = state_->emitter.emit_jump(OP_JMP, 0, line);
+        const int catch_all = state_->emitter.current_offset();
+        state_->emitter.emit_asbx(OP_LOADI, act_reg, 1, line);
+        state_->emitter.patch_jump(to_finally);
+        add_handler(body_start, protected_end, catch_all, val_reg, close_reg);
+        for (int i = 0; i < ctx.jump_count; i++)
+            state_->emitter.patch_jump(ctx.jumps[i]);
+
+        consume(TOK_FINALLY, "Expected 'finally'.");
+        colon_block();
+
+        /* What the finally body does after it: carry out the action that brought control here. */
+        const int tmp = alloc_reg();
+        state_->emitter.emit_asbx(OP_LOADI, tmp, 0, line);
+        state_->emitter.emit_abc(OP_EQ, tmp, act_reg, tmp, line);
+        const int normal = state_->emitter.emit_jump(OP_JMPIF, tmp, line);
+
+        state_->emitter.emit_asbx(OP_LOADI, tmp, 1, line);
+        state_->emitter.emit_abc(OP_EQ, tmp, act_reg, tmp, line);
+        int not_raise = state_->emitter.emit_jump(OP_JMPIFNOT, tmp, line);
+        state_->emitter.emit_abc(OP_RAISE, val_reg, 1, 0, line);
+        state_->emitter.patch_jump(not_raise);
+
+        if (ctx.saw_return)
+        {
+            state_->emitter.emit_asbx(OP_LOADI, tmp, 2, line);
+            state_->emitter.emit_abc(OP_EQ, tmp, act_reg, tmp, line);
+            int skip = state_->emitter.emit_jump(OP_JMPIFNOT, tmp, line);
+            emit_return_value(val_reg, line);
+            state_->emitter.patch_jump(skip);
+        }
+        if (ctx.saw_break)
+        {
+            state_->emitter.emit_asbx(OP_LOADI, tmp, 3, line);
+            state_->emitter.emit_abc(OP_EQ, tmp, act_reg, tmp, line);
+            int skip = state_->emitter.emit_jump(OP_JMPIFNOT, tmp, line);
+            emit_break(line);
+            state_->emitter.patch_jump(skip);
+        }
+        if (ctx.saw_continue)
+        {
+            state_->emitter.emit_asbx(OP_LOADI, tmp, 4, line);
+            state_->emitter.emit_abc(OP_EQ, tmp, act_reg, tmp, line);
+            int skip = state_->emitter.emit_jump(OP_JMPIFNOT, tmp, line);
+            emit_continue(line);
+            state_->emitter.patch_jump(skip);
+        }
+        state_->emitter.patch_jump(normal);
+        state_->next_reg = saved_reg;
     }
 
     bool Compiler::builtin_range_call_ahead()

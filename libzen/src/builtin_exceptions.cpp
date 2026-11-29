@@ -1,0 +1,502 @@
+/* =========================================================
+** builtin_exceptions.cpp — try / except / finally / raise
+**
+** The exception classes are native classes opened with the base lib.
+** A try statement costs nothing while it runs: the compiler leaves a row in
+** ObjFunc::handlers, and only an error looks the table up. VM::runtime_error
+** turns a runtime error into an exception object when some frame has a
+** handler for it; with none, the message is printed on the spot as before.
+** ========================================================= */
+
+#include <ct/string.hpp>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include "module.h"
+#include "vm.h"
+#include "memory.h"
+#include "text_internal.h"
+
+namespace zen
+{
+    namespace
+    {
+        struct ExcSpec
+        {
+            VM::ExcKind kind;
+            const char *name;
+            VM::ExcKind parent;
+        };
+
+        const ExcSpec kSpecs[] = {
+            {VM::EXC_BASE, "BaseException", VM::EXC_BASE},
+            {VM::EXC_EXCEPTION, "Exception", VM::EXC_BASE},
+            {VM::EXC_ARITHMETIC, "ArithmeticError", VM::EXC_EXCEPTION},
+            {VM::EXC_ZERODIV, "ZeroDivisionError", VM::EXC_ARITHMETIC},
+            {VM::EXC_OVERFLOW, "OverflowError", VM::EXC_ARITHMETIC},
+            {VM::EXC_ASSERTION, "AssertionError", VM::EXC_EXCEPTION},
+            {VM::EXC_ATTRIBUTE, "AttributeError", VM::EXC_EXCEPTION},
+            {VM::EXC_EOF, "EOFError", VM::EXC_EXCEPTION},
+            {VM::EXC_IMPORT, "ImportError", VM::EXC_EXCEPTION},
+            {VM::EXC_MODULE_NOT_FOUND, "ModuleNotFoundError", VM::EXC_IMPORT},
+            {VM::EXC_LOOKUP, "LookupError", VM::EXC_EXCEPTION},
+            {VM::EXC_INDEX, "IndexError", VM::EXC_LOOKUP},
+            {VM::EXC_KEY, "KeyError", VM::EXC_LOOKUP},
+            {VM::EXC_MEMORY, "MemoryError", VM::EXC_EXCEPTION},
+            {VM::EXC_NAME, "NameError", VM::EXC_EXCEPTION},
+            {VM::EXC_OS, "OSError", VM::EXC_EXCEPTION},
+            {VM::EXC_FILE_NOT_FOUND, "FileNotFoundError", VM::EXC_OS},
+            {VM::EXC_PERMISSION, "PermissionError", VM::EXC_OS},
+            {VM::EXC_TIMEOUT, "TimeoutError", VM::EXC_OS},
+            {VM::EXC_RUNTIME, "RuntimeError", VM::EXC_EXCEPTION},
+            {VM::EXC_NOT_IMPLEMENTED, "NotImplementedError", VM::EXC_RUNTIME},
+            {VM::EXC_RECURSION, "RecursionError", VM::EXC_RUNTIME},
+            {VM::EXC_STOP_ITERATION, "StopIteration", VM::EXC_EXCEPTION},
+            {VM::EXC_SYNTAX, "SyntaxError", VM::EXC_EXCEPTION},
+            {VM::EXC_TYPE, "TypeError", VM::EXC_EXCEPTION},
+            {VM::EXC_VALUE, "ValueError", VM::EXC_EXCEPTION},
+            {VM::EXC_KEYBOARD_INTERRUPT, "KeyboardInterrupt", VM::EXC_BASE},
+            {VM::EXC_SYSTEM_EXIT, "SystemExit", VM::EXC_BASE},
+        };
+
+        const int kFieldArgs = 0;
+        const int kFieldTrace = 1;
+
+        ObjInstance *self_of(Value *args) { return as_instance(args[-1]); }
+
+        Value pack_args(VM *vm, Value *args, int nargs)
+        {
+            GC *gc = &vm->get_gc();
+            ObjArray *list = new_array(gc);
+            for (int i = 0; i < nargs; i++)
+                array_push(gc, list, args[i]);
+            return val_obj((Obj *)list);
+        }
+
+        int exc_init(VM *vm, Value *args, int nargs)
+        {
+            ObjInstance *self = self_of(args);
+            if (self->num_fields <= kFieldArgs)
+                return 0;
+            self->fields[kFieldArgs] = pack_args(vm, args, nargs);
+            return 0;
+        }
+
+        void args_text(VM *vm, ObjInstance *self, ct::String &out, bool key_repr)
+        {
+            if (self->num_fields <= kFieldArgs || !is_array(self->fields[kFieldArgs]))
+                return;
+            ObjArray *list = as_array(self->fields[kFieldArgs]);
+            const int n = arr_count(list);
+            if (n == 0)
+                return;
+            if (n == 1)
+            {
+                zen_append_value(vm, out, list->data[0], key_repr);
+                return;
+            }
+            out += '(';
+            for (int i = 0; i < n; i++)
+            {
+                if (i)
+                    out += ", ";
+                zen_append_value(vm, out, list->data[i], true);
+            }
+            out += ')';
+        }
+
+        int exc_str(VM *vm, Value *args, int)
+        {
+            ct::String out;
+            args_text(vm, self_of(args), out, false);
+            args[0] = val_obj((Obj *)vm->make_string(out.c_str(), (int)out.size()));
+            return 1;
+        }
+
+        int key_error_str(VM *vm, Value *args, int)
+        {
+            ct::String out;
+            args_text(vm, self_of(args), out, true);
+            args[0] = val_obj((Obj *)vm->make_string(out.c_str(), (int)out.size()));
+            return 1;
+        }
+
+        int exc_repr(VM *vm, Value *args, int)
+        {
+            ObjInstance *self = self_of(args);
+            ct::String out;
+            out += self->klass->name->chars;
+            out += '(';
+            if (self->num_fields > kFieldArgs && is_array(self->fields[kFieldArgs]))
+            {
+                ObjArray *list = as_array(self->fields[kFieldArgs]);
+                for (int i = 0; i < arr_count(list); i++)
+                {
+                    if (i)
+                        out += ", ";
+                    zen_append_value(vm, out, list->data[i], true);
+                }
+            }
+            out += ')';
+            args[0] = val_obj((Obj *)vm->make_string(out.c_str(), (int)out.size()));
+            return 1;
+        }
+
+        /* __exc_match__(exc, types): `except T:` and `except (A, B):` */
+        int nat_exc_match(VM *vm, Value *args, int)
+        {
+            args[0] = val_bool(vm->exception_matches(args[0], args[1]));
+            return 1;
+        }
+
+        bool starts_with(const char *s, const char *prefix)
+        {
+            return strncmp(s, prefix, strlen(prefix)) == 0;
+        }
+
+        /* The class for a runtime error's message and the text without any "Name: " prefix. */
+        VM::ExcKind classify(const char *msg, const char **text)
+        {
+            *text = msg;
+            for (const ExcSpec &spec : kSpecs)
+            {
+                const size_t n = strlen(spec.name);
+                if (strncmp(msg, spec.name, n) == 0 && msg[n] == ':' && (msg[n + 1] == ' ' || msg[n + 1] == 0))
+                {
+                    *text = msg[n + 1] ? msg + n + 2 : msg + n + 1;
+                    return spec.kind;
+                }
+            }
+            if (strstr(msg, "division by zero") || strstr(msg, "modulo by zero"))
+                return VM::EXC_ZERODIV;
+            if (strstr(msg, "stack overflow"))
+                return VM::EXC_RECURSION;
+            if (strstr(msg, "shift amount") || strstr(msg, "step cannot") || strstr(msg, "substring not found") ||
+                strstr(msg, "invalid literal") || strstr(msg, "cannot convert") || strstr(msg, "not in set") ||
+                strstr(msg, "could not convert") || strstr(msg, "argument is empty") || strstr(msg, "must not be zero") ||
+                strstr(msg, "not in list") || strstr(msg, "not enough values") || strstr(msg, "too many values"))
+                return VM::EXC_VALUE;
+            if (strstr(msg, "is not defined"))
+                return VM::EXC_NAME;
+            if (strstr(msg, "out of bounds") || strstr(msg, "out of range") || strstr(msg, "on empty array") || strstr(msg, "pop from empty") ||
+                strstr(msg, "pop index"))
+                return VM::EXC_INDEX;
+            if (strstr(msg, "key not found"))
+                return VM::EXC_KEY;
+            if (strstr(msg, "has no attribute") || strstr(msg, "has no field") || strstr(msg, "has no method") ||
+                strstr(msg, "no method '"))
+                return VM::EXC_ATTRIBUTE;
+            if (strstr(msg, "module") && strstr(msg, "not found"))
+                return VM::EXC_MODULE_NOT_FOUND;
+            if (strstr(msg, "exhausted generator"))
+                return VM::EXC_STOP_ITERATION;
+            if (strstr(msg, "unsupported operand") || strstr(msg, "not callable") || strstr(msg, "expects") ||
+                strstr(msg, "must be") || strstr(msg, "requires") || strstr(msg, "has no len") ||
+                strstr(msg, "not iterable") || strstr(msg, "not subscriptable") || strstr(msg, "not supported between") ||
+                strstr(msg, "indices must be") || strstr(msg, "can only concatenate") || strstr(msg, "bad operand type") || strstr(msg, "argument unpacking") || strstr(msg, "must return") ||
+                strstr(msg, "cannot be instantiated") || strstr(msg, "object does not implement"))
+                return VM::EXC_TYPE;
+            if (strstr(msg, "memory limit"))
+                return VM::EXC_MEMORY;
+            return VM::EXC_RUNTIME;
+        }
+
+        void trace_text(VM *vm, ct::String &out)
+        {
+            ObjFiber *fiber = vm->current_fiber();
+            if (!fiber)
+                return;
+            for (int i = fiber->frame_count - 1; i >= 0; i--)
+            {
+                CallFrame *frame = &fiber->frames[i];
+                ObjFunc *func = frame->func;
+                const int offset = (int)(frame->ip - func->code - 1);
+                const int line = (offset >= 0 && offset < func->code_count) ? func->lines[offset] : 0;
+                const char *fname = func->name ? func->name->chars : "<script>";
+                const char *src = func->source ? func->source->chars : "?";
+                char buf[256];
+                const int n = snprintf(buf, sizeof buf, "  File \"%s\", line %d, in %s\n", src, line, fname);
+                out.append(buf, (size_t)(n < (int)sizeof buf ? n : (int)sizeof buf - 1));
+            }
+        }
+    } /* namespace */
+
+    const char *zen_type_name(Value v)
+    {
+        if (is_nil(v)) return "NoneType";
+        if (is_bool(v)) return "bool";
+        if (is_int(v)) return "int";
+        if (is_float(v)) return "float";
+        if (is_string(v)) return "str";
+        if (is_array(v)) return "list";
+        if (is_map(v)) return "dict";
+        if (is_set(v)) return "set";
+        if (is_instance(v)) return as_instance(v)->klass->name->chars;
+        if (is_closure(v) || is_native(v)) return "function";
+        if (is_class(v)) return "type";
+        if (is_vec2(v)) return "Vec2";
+        if (is_vec3(v)) return "Vec3";
+        return "object";
+    }
+
+    void VM::define_exceptions()
+    {
+        for (const ExcSpec &spec : kSpecs)
+        {
+            ClassBuilder b = def_class(spec.name);
+            if (spec.kind != EXC_BASE)
+                b.parent(kSpecs[spec.parent].name);
+            b.field("args").field("__traceback__");
+            if (spec.kind == EXC_BASE)
+                b.method("__init__", exc_init, -1).method("__str__", exc_str, 1).method("__repr__", exc_repr, 1);
+            else if (spec.kind == EXC_KEY)
+                b.method("__str__", key_error_str, 1);
+            exception_classes_[spec.kind] = b.end();
+        }
+        def_native("__exc_match__", nat_exc_match, 2);
+        /* Aliases Python code uses */
+        def_global("IOError", val_obj((Obj *)exception_classes_[EXC_OS]));
+        def_global("EnvironmentError", val_obj((Obj *)exception_classes_[EXC_OS]));
+    }
+
+    bool VM::is_exception_instance(Value v) const
+    {
+        if (!is_instance(v) || !exception_classes_[EXC_BASE])
+            return false;
+        for (ObjClass *k = as_instance(v)->klass; k; k = k->parent)
+            if (k == exception_classes_[EXC_BASE])
+                return true;
+        return false;
+    }
+
+    bool VM::exception_matches(Value exc, Value types) const
+    {
+        if (!is_instance(exc))
+            return false;
+        if (is_array(types))
+        {
+            ObjArray *list = as_array(types);
+            for (int i = 0; i < arr_count(list); i++)
+                if (exception_matches(exc, list->data[i]))
+                    return true;
+            return false;
+        }
+        if (!is_class(types))
+            return false;
+        for (ObjClass *k = as_instance(exc)->klass; k; k = k->parent)
+            if (k == as_class(types))
+                return true;
+        return false;
+    }
+
+    Value VM::make_exception(ExcKind kind, const char *message)
+    {
+        ObjClass *klass = exception_classes_[kind];
+        if (!klass)
+            return val_nil();
+        gc_pause(&gc_);
+        ObjInstance *inst = as_instance(make_instance(klass));
+        ObjArray *list = new_array(&gc_);
+        array_push(&gc_, list, val_obj((Obj *)make_string(message)));
+        if (inst->num_fields > kFieldArgs)
+            inst->fields[kFieldArgs] = val_obj((Obj *)list);
+        gc_resume(&gc_);
+        return val_obj((Obj *)inst);
+    }
+
+    void VM::emit_error_text(const char *text, int len)
+    {
+        if (callbacks_.print_err)
+            callbacks_.print_err(text, len, callbacks_.userdata);
+        else
+            fwrite(text, 1, (size_t)len, stderr);
+    }
+
+    /* Is there a try around some frame the error could unwind to? */
+    bool VM::handler_in_reach()
+    {
+        if (fatal_error_)
+            return false;
+        for (ObjFiber *fiber = current_fiber_; fiber; fiber = fiber->caller)
+        {
+            for (int i = fiber->frame_count - 1; i >= 0; i--)
+            {
+                CallFrame *frame = &fiber->frames[i];
+                ObjFunc *fn = frame->func;
+                if (!fn->handler_count)
+                    continue;
+                const int pc = (int)(frame->ip - fn->code);
+                for (int h = 0; h < fn->handler_count; h++)
+                {
+                    const ExcHandler &eh = fn->handlers[h];
+                    /* A frame's ip is the failing instruction or the one after a call: the ranges are
+                    ** closed at the end for that, and open at the start by the compiler's guard. */
+                    if (pc >= eh.start && pc <= eh.end)
+                        return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    bool VM::unwind_to_handler(ObjFiber *fiber)
+    {
+        if (fatal_error_)
+            return false;
+        const int floor = (external_call_stop_depth_ >= 0 && external_call_stop_depth_ < fiber->frame_count)
+                              ? external_call_stop_depth_ : 0;
+        for (int fi = fiber->frame_count - 1; fi >= floor; fi--)
+        {
+            CallFrame *frame = &fiber->frames[fi];
+            ObjFunc *fn = frame->func;
+            if (!fn->handler_count)
+                continue;
+            const int pc = (int)(frame->ip - fn->code);
+            const ExcHandler *found = nullptr;
+            for (int h = 0; h < fn->handler_count && !found; h++)
+            {
+                const ExcHandler &eh = fn->handlers[h];
+                if (pc >= eh.start && pc <= eh.end)
+                    found = &eh;
+            }
+            if (!found)
+                continue;
+            close_upvalues(fiber, frame->base + found->close_reg);
+            fiber->frame_count = fi + 1;
+            frame->ip = fn->code + found->target;
+            fiber->stack_top = frame->base + fn->num_regs;
+            frame->base[found->exc_reg] = pending_exception_;
+            pending_exception_ = val_nil();
+            had_error_ = false;
+            kw_extras_ = nullptr;
+            return true;
+        }
+        return false;
+    }
+
+    void VM::report_uncaught(Value exc)
+    {
+        ct::String header = "[zen runtime error] ";
+        if (is_instance(exc))
+        {
+            ObjInstance *inst = as_instance(exc);
+            header += inst->klass->name->chars;
+            ct::String text;
+            zen_append_value(this, text, exc, false);
+            if (!text.empty())
+            {
+                header += ": ";
+                header += text;
+            }
+            header += '\n';
+            emit_error_text(header.c_str(), (int)header.size());
+            if (inst->num_fields > kFieldTrace && is_string(inst->fields[kFieldTrace]))
+                emit_error_text(as_string(inst->fields[kFieldTrace])->chars, as_string(inst->fields[kFieldTrace])->length);
+            else
+            {
+                ct::String trace;
+                trace_text(this, trace);
+                emit_error_text(trace.c_str(), (int)trace.size());
+            }
+        }
+        if (current_fiber_ && current_fiber_ != main_fiber_)
+            current_fiber_->state = FIBER_ERROR;
+    }
+
+    void VM::raise_value(Value value, bool reraise)
+    {
+        had_error_ = true;
+        if (is_class(value))
+        {
+            ObjClass *klass = as_class(value);
+            bool is_exc = false;
+            for (ObjClass *k = klass; k; k = k->parent)
+                is_exc = is_exc || k == exception_classes_[EXC_BASE];
+            if (!is_exc)
+            {
+                runtime_error("TypeError: exceptions must derive from BaseException");
+                return;
+            }
+            value = make_instance(klass, nullptr, 0);
+            if (had_error_ && !is_nil(pending_exception_))
+                return;
+        }
+        if (!is_exception_instance(value))
+        {
+            runtime_error("TypeError: exceptions must derive from BaseException");
+            return;
+        }
+        ObjInstance *inst = as_instance(value);
+        if (!reraise && inst->num_fields > kFieldTrace)
+        {
+            ct::String trace;
+            trace_text(this, trace);
+            inst->fields[kFieldTrace] = val_obj((Obj *)make_string(trace.c_str(), (int)trace.size()));
+        }
+        had_error_ = true;
+        if (handler_in_reach())
+        {
+            pending_exception_ = value;
+            return;
+        }
+        report_uncaught(value);
+        pending_exception_ = val_nil();
+    }
+
+    void VM::runtime_error(const char *fmt, ...)
+    {
+        had_error_ = true;
+        if (!is_nil(pending_exception_))
+            return;
+
+        va_list args;
+        va_start(args, fmt);
+        char msg[512];
+        vsnprintf(msg, sizeof(msg), fmt, args);
+        va_end(args);
+
+        /* Populate fiber->error so callers (e.g. await) can read the message.
+           Pause GC to avoid a collection between new_string() and the store. */
+        if (current_fiber_)
+        {
+            int mlen = (int)strlen(msg);
+            gc_.pause_depth++;
+            current_fiber_->error = new_string(&gc_, msg, mlen);
+            gc_.pause_depth--;
+        }
+
+        if (exception_classes_[EXC_BASE] && handler_in_reach())
+        {
+            const char *text;
+            const ExcKind kind = classify(msg, &text);
+            Value exc = make_exception(kind, text);
+            if (!is_nil(exc))
+            {
+                ObjInstance *inst = as_instance(exc);
+                ct::String trace;
+                trace_text(this, trace);
+                if (inst->num_fields > kFieldTrace)
+                    inst->fields[kFieldTrace] = val_obj((Obj *)make_string(trace.c_str(), (int)trace.size()));
+                pending_exception_ = exc;
+                return;
+            }
+        }
+
+        char header[600];
+        int hlen = snprintf(header, sizeof(header), "[zen runtime error] %s\n", msg);
+        emit_error_text(header, hlen);
+
+        if (current_fiber_)
+        {
+            ct::String trace;
+            trace_text(this, trace);
+            emit_error_text(trace.c_str(), (int)trace.size());
+        }
+
+        if (current_fiber_ && current_fiber_ != main_fiber_)
+        {
+            current_fiber_->state = FIBER_ERROR;
+        }
+    }
+
+} /* namespace zen */

@@ -731,6 +731,22 @@ namespace zen
         state_->locvar_records = nullptr;
         state_->locvar_record_count = 0;
         state_->locvar_record_capacity = 0;
+
+        if (state_->handler_count > 0)
+        {
+            fn->handlers = (ExcHandler *)zen_alloc(gc_, sizeof(ExcHandler) * (size_t)state_->handler_count);
+            fn->handler_count = state_->handler_count;
+            for (int i = 0; i < state_->handler_count; i++)
+            {
+                const CompilerState::HandlerRec &h = state_->handlers[i];
+                fn->handlers[i] = ExcHandler{h.start, h.end, h.target, h.exc_reg, h.close_reg};
+            }
+        }
+        if (state_->handlers)
+            zen_free(gc_, state_->handlers, sizeof(CompilerState::HandlerRec) * state_->handler_capacity);
+        state_->handlers = nullptr;
+        state_->handler_count = 0;
+        state_->handler_capacity = 0;
     }
 
     int Compiler::add_local(const Token &name)

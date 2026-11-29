@@ -581,6 +581,10 @@ namespace zen
         static const KW keywords[] = {
             {"and",      TOK_AND},
             {"assert",   TOK_ASSERT},
+            {"try",      TOK_TRY},
+            {"except",   TOK_EXCEPT},
+            {"finally",  TOK_FINALLY},
+            {"raise",    TOK_RAISE},
             {"async",    TOK_ASYNC},
             {"await",    TOK_AWAIT},
             {"break",    TOK_BREAK},

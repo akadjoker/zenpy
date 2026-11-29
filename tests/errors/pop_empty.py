@@ -1,2 +1,2 @@
-# expect: pop() on empty array
+# expect: pop from empty list
 [].pop()

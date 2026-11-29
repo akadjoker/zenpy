@@ -212,6 +212,33 @@ namespace zen
         Token globals[kMaxGlobals];
         int global_count;
 
+        /* try statements: the rows of ObjFunc::handlers, filled as each try closes
+        ** (an inner try closes before the one around it, which is the order the VM reads them). */
+        struct HandlerRec { int start, end, target, exc_reg, close_reg; };
+        HandlerRec *handlers = nullptr;
+        int handler_count = 0;
+        int handler_capacity = 0;
+
+        /* The try/finally statements being compiled around the code now emitted. A return,
+        ** break or continue that leaves one stores what it wants done in act_reg (2 return,
+        ** 3 break, 4 continue; 0 normal end, 1 exception in val_reg) and jumps to the finally
+        ** body, which ends by carrying the action out. */
+        struct FinallyCtx
+        {
+            int act_reg;
+            int val_reg;
+            int loop_depth;
+            int jumps[64];
+            int jump_count;
+            bool saw_return, saw_break, saw_continue;
+        };
+        static const int kMaxFinally = 8;
+        FinallyCtx finallies[kMaxFinally];
+        int finally_depth = 0;
+        /* The exception registers of the except clauses being compiled: a bare `raise` re-raises the innermost. */
+        int except_regs[16];
+        int except_depth = 0;
+
         /* Flags */
         bool is_method;             /* inside a class method? (self in reg 0) */
         bool eval_mode;             /* top-level: last expression becomes return value */
@@ -311,6 +338,15 @@ namespace zen
         ** arguments only — the shape for_statement lowers to FORPREP/FORLOOP. */
         bool builtin_range_call_ahead();
         void return_statement();
+        void try_statement();
+        void raise_statement();
+        bool try_has_finally();
+        void add_handler(int start, int end, int target, int exc_reg, int close_reg);
+        bool finally_crossing() const;
+        void finally_jump(int action, int line);
+        void emit_break(int line);
+        void emit_continue(int line);
+        void emit_return_value(int val_reg, int line);
         void break_statement();
         void continue_statement();
         void pass_statement();

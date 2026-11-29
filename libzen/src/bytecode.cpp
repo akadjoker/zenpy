@@ -562,6 +562,17 @@ namespace
         if (!w.write_u8(fn->has_kwargs ? 1 : 0))
             return false;
 
+        /* minor 12: the try statements' handler table. */
+        if (!w.write_i32(fn->handler_count))
+            return false;
+        for (int32_t i = 0; i < fn->handler_count; i++)
+        {
+            const ExcHandler &h = fn->handlers[i];
+            if (!w.write_i32(h.start) || !w.write_i32(h.end) || !w.write_i32(h.target) ||
+                !w.write_i32(h.exc_reg) || !w.write_i32(h.close_reg))
+                return false;
+        }
+
         return true;
     }
 
@@ -1171,6 +1182,31 @@ namespace
                 return nullptr;
             }
             fn->has_kwargs = kw_flag != 0;
+        }
+
+        if (minor >= 12)
+        {
+            int32_t handler_count = 0;
+            if (!r.read_i32(&handler_count) || handler_count < 0 || handler_count > 65536)
+            {
+                set_error(err, err_len, "invalid handler count");
+                return nullptr;
+            }
+            if (handler_count > 0)
+            {
+                fn->handlers = (ExcHandler *)zen_alloc(gc, sizeof(ExcHandler) * (size_t)handler_count);
+                fn->handler_count = handler_count;
+                for (int32_t i = 0; i < handler_count; i++)
+                {
+                    ExcHandler &h = fn->handlers[i];
+                    if (!r.read_i32(&h.start) || !r.read_i32(&h.end) || !r.read_i32(&h.target) ||
+                        !r.read_i32(&h.exc_reg) || !r.read_i32(&h.close_reg))
+                    {
+                        set_error(err, err_len, "truncated handler table");
+                        return nullptr;
+                    }
+                }
+            }
         }
 
         return fn;

@@ -51,6 +51,14 @@ specially: a host that cares keeps links out of its plugin folders. `set_plugins
 The native modules a script can import are the ones the host registered with `register_lib`; the
 `io`, `os`, `net` and `http` modules do real file and network access, so a sandbox does not register them.
 
+## What the script can name
+
+`vm.set_sandbox(true)`, called after the libraries are opened, takes `open`, `input`, `gc_pause`, `gc_resume`,
+`gc_tune` and `collect` out of the globals, and the compiler refuses them, `eval` and the internal `__name__`
+helpers (`__format__`, `__kwupdate__`, `__import_star__`, `__exc_match__`) when they appear in a script: a compile
+error, `This name is not available in a sandbox.` (`__name__` stays). So a script has only what the host registered.
+Off by default.
+
 ## Two VMs, two threads
 
 Each VM owns its heap, its string table, its globals, its exception state and the generator behind `random`.

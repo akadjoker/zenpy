@@ -1037,6 +1037,17 @@ namespace zen
         return state->upvalue_count++;
     }
 
+    bool Compiler::sandbox_refuses(const Token &name) const
+    {
+        static const char *const removed[] = {"open", "input", "gc_pause", "gc_resume", "gc_tune", "collect", "eval"};
+        for (const char *r : removed)
+            if (name.length == (int)strlen(r) && memcmp(name.start, r, name.length) == 0)
+                return true;
+        return name.length > 4 && memcmp(name.start, "__", 2) == 0 &&
+               memcmp(name.start + name.length - 2, "__", 2) == 0 &&
+               !(name.length == 8 && memcmp(name.start, "__name__", 8) == 0);
+    }
+
     int Compiler::named_variable(const Token &name, int dest, bool can_assign)
     {
         int reg = resolve_local(state_, name);
@@ -1216,6 +1227,12 @@ namespace zen
             state_->next_reg = (dest >= 0 && top > r + 1) ? top : r + 1;
             if (state_->next_reg > state_->max_reg) state_->max_reg = state_->next_reg;
             return r;
+        }
+
+        if (vm_ && vm_->sandbox() && sandbox_refuses(name))
+        {
+            error("This name is not available in a sandbox.");
+            return dest >= 0 ? dest : alloc_reg();
         }
 
         /* Global */

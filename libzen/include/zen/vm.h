@@ -149,6 +149,11 @@ namespace zen
         /* Loading native libraries (dlopen of <name>.so for an unknown module name) is on by default;
         ** a host that runs scripts it did not write turns it off. */
         void set_plugins_enabled(bool on) { plugins_enabled_ = on; }
+        /* For scripts the host does not trust, call it after the libraries are opened. It takes from the
+        ** globals `open`, `input`, `gc_pause`, `gc_resume`, `gc_tune` and `collect`; the compiler then refuses
+        ** those names, `eval` and the internal `__name__` helpers in a script. Off by default. */
+        void set_sandbox(bool on);
+        bool sandbox() const { return sandbox_; }
         void resolve_native_globals(); /* fill nil globals from registered libs */
 
         /* --- Script module import (.py files) --- */
@@ -465,6 +470,7 @@ namespace zen
         uint32_t hidden_serial_ = 0;
         bool import_sandbox_ = false;
         bool plugins_enabled_ = true;
+        bool sandbox_ = false;
         char *read_import_file(const char *path, long *out_size, char *resolved_path, int resolved_max);
         bool import_error_reported_ = false; /* the module was found but failed: its own error was already printed */
         ObjMap *import_module_ = nullptr; /* the module map OP_IMPORT is filling while init_fn runs */

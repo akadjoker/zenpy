@@ -576,6 +576,7 @@ namespace zen
         /* The function's named locals, from the records, into fn. */
         void store_locvars(ObjFunc *fn);
         int named_variable(const Token &name, int dest, bool can_assign);
+        bool sandbox_refuses(const Token &name) const;
 
         /* --- Scope management --- */
         void begin_scope();

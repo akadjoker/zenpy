@@ -734,7 +734,8 @@ namespace zen
     int Compiler::variable(Token token, int dest, bool can_assign)
     {
         /* Intercept eval("...") as OP_EVAL intrinsic */
-        if (token.length == 4 && memcmp(token.start, "eval", 4) == 0 && check(TOK_LPAREN))
+        if (token.length == 4 && memcmp(token.start, "eval", 4) == 0 && check(TOK_LPAREN) &&
+            !(vm_ && vm_->sandbox()))
         {
             advance(); /* consume '(' */
             const int top = state_->next_reg;

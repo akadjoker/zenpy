@@ -739,6 +739,16 @@ namespace zen
             globals_[idx] = val;
     }
 
+    void VM::set_sandbox(bool on)
+    {
+        sandbox_ = on;
+        if (!on)
+            return;
+        static const char *const removed[] = {"open", "input", "gc_pause", "gc_resume", "gc_tune", "collect"};
+        for (const char *name : removed)
+            set_global(name, val_nil());
+    }
+
     /* --- Method selector table (vtable slots) --- */
 
     int VM::find_selector(const char *name, int len) const

@@ -305,12 +305,14 @@
             &&lbl_OP_KWTAKE,
             &&lbl_OP_RAISE,
             &&lbl_OP_CHKDEF,
+            &&lbl_OP_UNPACK,
+            &&lbl_OP_UNPACK_STAR,
         };
 
         /* Same rule as s_opnames in debug.cpp, and worse when it breaks: a
         ** missing entry here shifts every later label, so DISPATCH() jumps
         ** into the wrong handler and the VM misbehaves with a clean build. */
-        static_assert(sizeof(dispatch_table) / sizeof(dispatch_table[0]) == (size_t)OP_CHKDEF + 1,
+        static_assert(sizeof(dispatch_table) / sizeof(dispatch_table[0]) == (size_t)OP_UNPACK_STAR + 1,
                       "dispatch_table is out of sync with the OpCode enum");
 
 /* The metered loop takes one tick per instruction; op_meter runs when the chunk is used up. */
@@ -1861,7 +1863,10 @@
                     kwargs_ = nullptr;
                     if (had_error_)
                         ERROR_EXIT();
-                    copy_native_results(&gc_, &R[a], &R[a + 1], nret, nresults);
+                    if (__builtin_expect(nresults > 1, 0))
+                        SAVE_IP();
+                    if (__builtin_expect(!copy_native_results(this, &R[a], &R[a + 1], nret, nresults), 0))
+                        ERROR_EXIT();
                     DISPATCH();
                 }
                 /* kwmap != nullptr never gets here: the check above already
@@ -1918,6 +1923,12 @@
                         gf->base[ai] = cbase[ai];
                     gen->state = FIBER_SUSPENDED;
                     R[a] = val_obj((Obj *)gen);
+                    if (__builtin_expect(nresults > 1, 0))
+                    {
+                        SAVE_IP();
+                        if (!zen_unpack_values(this, R[a], &R[a], nresults, -1))
+                            ERROR_EXIT();
+                    }
                     DISPATCH();
                 }
 
@@ -1982,7 +1993,10 @@
                 kwargs_ = nullptr;
                 if (had_error_)
                     ERROR_EXIT();
-                copy_native_results(&gc_, &R[a], &R[a + 1], nret, nresults);
+                if (__builtin_expect(nresults > 1, 0))
+                    SAVE_IP();
+                if (__builtin_expect(!copy_native_results(this, &R[a], &R[a + 1], nret, nresults), 0))
+                    ERROR_EXIT();
                 DISPATCH();
             }
 
@@ -2290,7 +2304,10 @@
                         int nret = call_native(this, nat, &R[call_a + 1], call_nargs);
                         if (had_error_)
                             ERROR_EXIT();
-                        copy_native_results(&gc_, &R[call_a], &R[call_a + 1], nret, call_nresults);
+                        if (__builtin_expect(call_nresults > 1, 0))
+                            SAVE_IP();
+                        if (__builtin_expect(!copy_native_results(this, &R[call_a], &R[call_a + 1], nret, call_nresults), 0))
+                            ERROR_EXIT();
                         DISPATCH();
                     }
                 }
@@ -2442,16 +2459,39 @@
             if (copy_count > nresults)
                 copy_count = nresults;
 
+            /* `a, b = f()` where f did not return two values: one is a sequence
+            ** to unpack, anything else is an error as in CPython. The error
+            ** belongs to the caller's line. */
+            if (__builtin_expect(ret_count > 1 && nresults != ret_count, 0))
+            {
+                bool unpacked;
+                if (nresults == 1)
+                    unpacked = zen_unpack_values(this, R[a], &caller_base[ret_reg], ret_count, -1);
+                else
+                {
+                    if (nresults <= 0)
+                        runtime_error("TypeError: cannot unpack non-iterable NoneType object");
+                    else if (nresults > ret_count)
+                        runtime_error("ValueError: too many values to unpack (expected %d)", ret_count);
+                    else
+                        runtime_error("ValueError: not enough values to unpack (expected %d, got %d)", ret_count, nresults);
+                    unpacked = false;
+                }
+                if (!unpacked)
+                {
+                    fiber->stack_top = caller_base + caller_frame->func->num_regs;
+                    LOAD_STATE_FROM(caller_frame);
+                    ERROR_EXIT();
+                }
+                copy_count = ret_count;
+                goto ret_copied;
+            }
+
             /* Fast path: single return (most common), then void, then multi */
             if (__builtin_expect(copy_count == 1, 1))
             {
                 if (__builtin_expect(ret_count == 1 && nresults > 1, 0))
                     caller_base[ret_reg] = pack_results(&gc_, &R[a], nresults);
-                else if (__builtin_expect(ret_count > 1 && is_array(R[a]), 0))
-                {
-                    unpack_result(&caller_base[ret_reg], R[a], ret_count);
-                    copy_count = ret_count;
-                }
                 else
                     caller_base[ret_reg] = R[a];
             }
@@ -2469,6 +2509,7 @@
             {
                 caller_base[ret_reg + j] = val_nil();
             }
+        ret_copied:
 
             /* The callee's registers that overlap the caller's frame keep
             ** whatever the callee left there. They were live (scanned)
@@ -4124,7 +4165,10 @@
                     int nret = call_native(this, nat, &R[base + 1], arg_count);
                     kwargs_ = nullptr;
                     if (nret >= 0)
-                        copy_native_results(&gc_, &R[base], &R[base + 1], nret, nresults);
+                    {
+                        if (__builtin_expect(!copy_native_results(this, &R[base], &R[base + 1], nret, nresults), 0))
+                            ERROR_EXIT();
+                    }
                     else
                         RT_ERROR("native method '%s' returned error", mname);
                 }
@@ -4183,6 +4227,14 @@
             else
             {
                 RT_ERROR("cannot invoke method '%s' on this type", mname);
+            }
+            /* A builtin method gave one value; `a, b = s.split()` unpacks it
+            ** (instance natives did their own copy above). */
+            if (__builtin_expect(nresults > 1 && !is_instance(receiver), 0))
+            {
+                SAVE_IP();
+                if (!zen_unpack_values(this, R[base], &R[base], nresults, -1))
+                    ERROR_EXIT();
             }
             NEXT();
         }
@@ -4292,7 +4344,10 @@
                 {
                     RT_ERROR("generic native method '%s' returned error", mname);
                 }
-                copy_native_results(&gc_, &R[base], value_args, nret, nresults);
+                if (__builtin_expect(nresults > 1, 0))
+                    SAVE_IP();
+                if (__builtin_expect(!copy_native_results(this, &R[base], value_args, nret, nresults), 0))
+                    ERROR_EXIT();
                 /* Advance past word2+word3 ourselves — NEXT() only adds 1
                 ** more, for a total of 3, matching this instruction's real
                 ** width (ip is still on word1 at this point). */
@@ -4465,7 +4520,10 @@
                             ERROR_EXIT();
                         RT_ERROR("native method '%s' returned error", nat->name ? nat->name->chars : "?");
                     }
-                    copy_native_results(&gc_, &R[base], &R[base + 1], nret, nresults);
+                    if (__builtin_expect(nresults > 1, 0))
+                        SAVE_IP();
+                    if (__builtin_expect(!copy_native_results(this, &R[base], &R[base + 1], nret, nresults), 0))
+                        ERROR_EXIT();
                     DISPATCH();
                 }
                 goto op_invoke_entry;
@@ -5950,6 +6008,25 @@
                 const char *colon = strrchr(gname, ':');
                 RT_ERROR("NameError: name '%s' is not defined", colon ? colon + 1 : gname);
             }
+            NEXT();
+        }
+
+        CASE(OP_UNPACK)
+        {
+            uint32_t i = *ip;
+            SAVE_IP();
+            if (__builtin_expect(!zen_unpack_values(this, R[ZEN_B(i)], &R[ZEN_A(i)], ZEN_C(i), -1), 0))
+                ERROR_EXIT();
+            NEXT();
+        }
+
+        CASE(OP_UNPACK_STAR)
+        {
+            uint32_t i = *ip;
+            const int64_t cfg = R[ZEN_C(i)].as.integer;
+            SAVE_IP();
+            if (!zen_unpack_values(this, R[ZEN_B(i)], &R[ZEN_A(i)], (int)(cfg >> 8), (int)(cfg & 0xFF)))
+                ERROR_EXIT();
             NEXT();
         }
 

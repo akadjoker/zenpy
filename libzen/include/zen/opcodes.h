@@ -295,7 +295,15 @@ namespace zen
 
         /* NameError if R[A], just read from globals[Bx], is a global nobody has defined. Only a
         ** compile with set_sandbox(true) emits it. */
-        OP_CHKDEF, /* LAST opcode — s_opnames (debug.cpp) and dispatch_table
+        OP_CHKDEF,
+
+        /* R[A..A+C-1] = the items of the iterable R[B] (`a, b = seq`). ValueError
+        ** when the count differs, TypeError when R[B] is not iterable. */
+        OP_UNPACK,
+
+        /* The same with one starred target: R[C] holds count*256 + star index. The
+        ** starred slot gets a list of the items between. */
+        OP_UNPACK_STAR, /* LAST opcode — s_opnames (debug.cpp) and dispatch_table
                    ** (vm_dispatch.cpp) are sized against this one and
                    ** static_assert on it. Add new opcodes BELOW this line
                    ** and move the mark, and add their entry to both tables. */

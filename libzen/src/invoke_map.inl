@@ -198,10 +198,13 @@ default:
         int nret = call_native(this, nat, args, arg_count);
         kwargs_ = nullptr;
         if (nret >= 0)
-            copy_native_results(&gc_, &R[base], args, nret, nresults);
+        {
+            if (__builtin_expect(!copy_native_results(this, &R[base], args, nret, nresults), 0))
+                ERROR_EXIT();
+        }
         else
             RT_ERROR("native function '%s' returned error", mname);
-        break;
+        NEXT();
     }
     if (found && (is_closure(callable) || is_class(callable) || is_bound_method(callable)))
     {

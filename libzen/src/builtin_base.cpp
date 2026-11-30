@@ -1546,6 +1546,64 @@ namespace zen
         return val_obj((Obj *)r);
     }
 
+    /* `a, b = seq` / `a, *m, b = seq`: the items of any iterable into count
+    ** slots starting at dst (star = index of the starred one, or -1; it takes a
+    ** new list). The messages are CPython's. dst may be the slot seq came from. */
+    bool zen_unpack_values(VM *vm, Value seq, Value *dst, int count, int star)
+    {
+        GC *gc = &vm->get_gc();
+        ct::Vector<Value> tmp;
+        const Value *items;
+        int n;
+        if (is_array(seq))
+        {
+            items = as_array(seq)->data;
+            n = arr_count(as_array(seq));
+        }
+        else if (is_string(seq) || is_map(seq) || is_set(seq) || is_range(seq) || is_fiber(seq))
+        {
+            gc_pause(gc);
+            const bool ok = py_collect(vm, seq, tmp, "unpack");
+            gc_resume(gc);
+            if (!ok)
+                return false;
+            items = tmp.data();
+            n = (int)tmp.size();
+        }
+        else
+        {
+            vm->runtime_error("TypeError: cannot unpack non-iterable %s object", zen_type_name(seq));
+            return false;
+        }
+        if (star < 0 ? n != count : n < count - 1)
+        {
+            if (n > count && star < 0)
+                vm->runtime_error("ValueError: too many values to unpack (expected %d)", count);
+            else
+                vm->runtime_error("ValueError: not enough values to unpack (expected %s%d, got %d)",
+                                  star < 0 ? "" : "at least ", star < 0 ? count : count - 1, n);
+            return false;
+        }
+        if (star < 0)
+        {
+            for (int i = 0; i < count; i++)
+                dst[i] = items[i];
+            return true;
+        }
+        const int after = count - 1 - star;
+        gc_pause(gc);
+        ObjArray *mid = new_array(gc);
+        for (int i = star; i < n - after; i++)
+            array_push(gc, mid, items[i]);
+        for (int i = 0; i < star; i++)
+            dst[i] = items[i];
+        for (int j = 0; j < after; j++)
+            dst[star + 1 + j] = items[n - after + j];
+        dst[star] = val_obj((Obj *)mid);
+        gc_resume(gc);
+        return true;
+    }
+
     /* Text of a value exactly as print() shows it (repr: strings quoted). */
     static void py_append_value(VM *vm, ct::String &out, Value v, bool repr)
     {

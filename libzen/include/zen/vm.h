@@ -766,6 +766,9 @@ namespace zen
     /* builtin_base.cpp: ordering with __lt__ on instances, values_compare() otherwise */
     int zen_compare_vm(VM *vm, Value a, Value b);
 
+    /* builtin_base.cpp: unpack an iterable into count slots (star = index of the starred target or -1); false with the error set */
+    bool zen_unpack_values(VM *vm, Value seq, Value *dst, int count, int star);
+
 } /* namespace zen */
 
 #endif /* ZEN_VM_H */

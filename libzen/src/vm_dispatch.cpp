@@ -33,32 +33,41 @@ namespace zen
         return val_obj((Obj *)arr);
     }
 
-    static void unpack_result(Value *dst, Value list, int wanted)
+    /* A native gave nret values where the call wants nresults > 1. One value is
+    ** a sequence to unpack; none is None; several that do not fit are an error,
+    ** as in CPython. False with the error set. */
+    static ZEN_NOINLINE bool native_results_slow(VM *vm, Value *dst, Value *src, int nret, int nresults)
     {
-        ObjArray *arr = as_array(list);
-        const int count = arr_count(arr);
-        for (int j = 0; j < wanted; j++)
-            dst[j] = j < count ? arr->data[j] : val_nil();
+        if (nret == 1)
+            return zen_unpack_values(vm, src[0], dst, nresults, -1);
+        if (nret <= 0)
+        {
+            vm->runtime_error("TypeError: cannot unpack non-iterable NoneType object");
+            return false;
+        }
+        if (nret > nresults)
+            vm->runtime_error("ValueError: too many values to unpack (expected %d)", nresults);
+        else
+            vm->runtime_error("ValueError: not enough values to unpack (expected %d, got %d)", nresults, nret);
+        return false;
     }
 
-    static inline void copy_native_results(GC *gc, Value *dst, Value *src, int nret, int nresults)
+    static inline bool copy_native_results(VM *vm, Value *dst, Value *src, int nret, int nresults)
     {
         if (__builtin_expect(nresults == 1 && nret > 1, 0))
         {
-            dst[0] = pack_results(gc, src, nret);
-            return;
+            dst[0] = pack_results(&vm->get_gc(), src, nret);
+            return true;
         }
-        if (__builtin_expect(nresults > 1 && nret == 1 && is_array(src[0]), 0))
-        {
-            unpack_result(dst, src[0], nresults);
-            return;
-        }
+        if (__builtin_expect(nresults > 1 && nret != nresults, 0))
+            return native_results_slow(vm, dst, src, nret, nresults);
         int wanted = nresults <= 0 ? 0 : nresults;
         int copy_count = nret > 0 ? (nret < wanted ? nret : wanted) : 0;
         for (int j = 0; j < copy_count; j++)
             dst[j] = src[j];
         for (int j = copy_count; j < wanted; j++)
             dst[j] = val_nil();
+        return true;
     }
 
     /* Call a native function. The default convention pauses the GC for the

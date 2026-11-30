@@ -3386,13 +3386,7 @@ namespace zen
         const int base = alloc_reg();
         for (int j = 1; j < count; j++)
             alloc_reg();
-        const int index = alloc_reg();
-        for (int j = 0; j < count; j++)
-        {
-            state_->emitter.emit_asbx(OP_LOADI, index, j, previous_.line);
-            state_->emitter.emit_abc(OP_GETINDEX, base + j, src, index, previous_.line);
-        }
-        free_reg(index);
+        state_->emitter.emit_abc(OP_UNPACK, base, src, count, previous_.line);
         return base;
     }
 
@@ -3594,54 +3588,24 @@ namespace zen
                     }
                 }
                 else
-                {
-                    /* list(x): strings, ranges and the like give a list of their items */
-                    const int list_fn = alloc_reg();
-                    const int list_arg = alloc_reg();
-                    state_->emitter.emit_abx(OP_GETGLOBAL, list_fn, find_or_add_global("list", 4), previous_.line);
-                    emit_move(list_arg, r0);
-                    state_->emitter.emit_abc(OP_CALL, list_fn, 1, 1, previous_.line);
-                    emit_move(holder, list_fn);
-                    free_reg(list_arg);
-                    free_reg(list_fn);
-                }
-                const int after = lhs_count - 1 - star_idx;
-                const int index = alloc_reg();
-                for (int i = 0; i < lhs_count; i++)
-                {
-                    if (i < star_idx)
-                    {
-                        state_->emitter.emit_asbx(OP_LOADI, index, i, previous_.line);
-                        state_->emitter.emit_abc(OP_GETINDEX, rhs_base + i, holder, index, previous_.line);
-                    }
-                    else if (i == star_idx)
-                    {
-                        const int sbase = alloc_reg();
-                        const int sstop = alloc_reg();
-                        const int sstep = alloc_reg();
-                        state_->emitter.emit_asbx(OP_LOADI, sbase, star_idx, previous_.line);
-                        if (after > 0)
-                            state_->emitter.emit_asbx(OP_LOADI, sstop, -after, previous_.line);
-                        else
-                            state_->emitter.emit_abc(OP_LOADNIL, sstop, 0, 0, previous_.line);
-                        state_->emitter.emit_abc(OP_LOADNIL, sstep, 0, 0, previous_.line);
-                        state_->emitter.emit_abc(OP_GETSLICE, rhs_base + i, holder, sbase, previous_.line);
-                        free_reg(sstep);
-                        free_reg(sstop);
-                        free_reg(sbase);
-                    }
-                    else
-                    {
-                        state_->emitter.emit_asbx(OP_LOADI, index, -(lhs_count - i), previous_.line);
-                        state_->emitter.emit_abc(OP_GETINDEX, rhs_base + i, holder, index, previous_.line);
-                    }
-                }
+                    holder = r0;
+                const int cfg = alloc_reg();
+                state_->emitter.emit_asbx(OP_LOADI, cfg, lhs_count * 256 + star_idx, previous_.line);
+                state_->emitter.emit_abc(OP_UNPACK_STAR, rhs_base, holder, cfg, previous_.line);
+                free_reg(cfg);
             }
             else if (check(TOK_COMMA))
             {
                 /* Tuple RHS */
                 if (r0 != rhs_base) emit_move(rhs_base, r0);
                 int rhs_count = 1;
+                int holder = -1;
+                auto gather = [&](int upto) {
+                    holder = alloc_reg();
+                    state_->emitter.emit_abc(OP_NEWARRAY, holder, 0, 0, previous_.line);
+                    for (int k = 0; k < upto; k++)
+                        state_->emitter.emit_abc(OP_APPEND, holder, rhs_base + k, 0, previous_.line);
+                };
                 while (match(TOK_COMMA))
                 {
                     if (rhs_count < lhs_count)
@@ -3652,26 +3616,19 @@ namespace zen
                     }
                     else
                     {
-                        /* Extra value beyond lhs_count — parse it to consume tokens */
-                        expression(-1);
+                        /* More values than targets: all are evaluated, then
+                        ** OP_UNPACK raises the ValueError. */
+                        if (holder < 0) gather(lhs_count);
+                        int e = expression(-1);
+                        state_->emitter.emit_abc(OP_APPEND, holder, e, 0, previous_.line);
+                        free_reg(e);
                     }
                     rhs_count++;
                 }
-                if (rhs_count != lhs_count)
-                {
-                    char errbuf[128];
-                    if (rhs_count < lhs_count)
-                        snprintf(errbuf, sizeof(errbuf),
-                                 "not enough values to unpack (expected %d, got %d)",
-                                 lhs_count, rhs_count);
-                    else
-                        snprintf(errbuf, sizeof(errbuf),
-                                 "too many values to unpack (expected %d, got %d)",
-                                 lhs_count, rhs_count);
-                    error(errbuf);
-                    state_->next_reg = saved;
-                    return;
-                }
+                if (rhs_count < lhs_count)
+                    gather(rhs_count);
+                if (holder >= 0)
+                    state_->emitter.emit_abc(OP_UNPACK, rhs_base, holder, lhs_count, previous_.line);
                 int needed = rhs_base + lhs_count;
                 if (needed > state_->max_reg) state_->max_reg = needed;
             }
@@ -3710,29 +3667,11 @@ namespace zen
                         }
                     }
                 }
+                if (lhs_count < 2)
+                    call_offset = -1; /* `a, = f()`: one result, a sequence of one */
                 if (call_offset < 0)
                 {
-                    const int holder = alloc_reg();
-                    emit_move(holder, r0);
-                    if (vm_ && vm_->sandbox())
-                    {
-                        const int fn = alloc_reg();
-                        const int seq = alloc_reg();
-                        const int want = alloc_reg();
-                        state_->emitter.emit_abx(OP_GETGLOBAL, fn, find_or_add_global("__unpack_check__", 16), previous_.line);
-                        emit_move(seq, holder);
-                        state_->emitter.emit_asbx(OP_LOADI, want, lhs_count, previous_.line);
-                        state_->emitter.emit_abc(OP_CALL, fn, 2, 1, previous_.line);
-                        free_reg(want);
-                        free_reg(seq);
-                        free_reg(fn);
-                    }
-                    const int index = alloc_reg();
-                    for (int i = 0; i < lhs_count; i++)
-                    {
-                        state_->emitter.emit_asbx(OP_LOADI, index, i, previous_.line);
-                        state_->emitter.emit_abc(OP_GETINDEX, rhs_base + i, holder, index, previous_.line);
-                    }
+                    state_->emitter.emit_abc(OP_UNPACK, rhs_base, r0, lhs_count, previous_.line);
                 }
                 else
                 {

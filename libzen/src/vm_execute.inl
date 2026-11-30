@@ -73,6 +73,21 @@
 ** in flight and a handler in one of its frames, the loop resumes at the handler. */
 #define ERROR_EXIT() goto op_error
 
+/* A native's results into the registers of the call. A count that does not
+** fit what the call asks for (`a, b = s.split()`) is taken out of line. */
+#define COPY_NATIVE_RESULTS(dst_, src_, nret_, nresults_)                                    \
+    do                                                                                       \
+    {                                                                                        \
+        if (__builtin_expect((nresults_) > 1 && (nret_) != (nresults_), 0))                  \
+        {                                                                                    \
+            SAVE_IP();                                                                       \
+            if (!native_results_slow(this, dst_, src_, nret_, nresults_))                    \
+                ERROR_EXIT();                                                                \
+        }                                                                                    \
+        else                                                                                 \
+            copy_native_results(&gc_, dst_, src_, nret_, nresults_);                         \
+    } while (0)
+
 /* Save IP before runtime errors so stack traces report correct lines */
 #define RT_ERROR(...)               \
     do                              \
@@ -1863,10 +1878,7 @@
                     kwargs_ = nullptr;
                     if (had_error_)
                         ERROR_EXIT();
-                    if (__builtin_expect(nresults > 1, 0))
-                        SAVE_IP();
-                    if (__builtin_expect(!copy_native_results(this, &R[a], &R[a + 1], nret, nresults), 0))
-                        ERROR_EXIT();
+                    COPY_NATIVE_RESULTS(&R[a], &R[a + 1], nret, nresults);
                     DISPATCH();
                 }
                 /* kwmap != nullptr never gets here: the check above already
@@ -1993,10 +2005,7 @@
                 kwargs_ = nullptr;
                 if (had_error_)
                     ERROR_EXIT();
-                if (__builtin_expect(nresults > 1, 0))
-                    SAVE_IP();
-                if (__builtin_expect(!copy_native_results(this, &R[a], &R[a + 1], nret, nresults), 0))
-                    ERROR_EXIT();
+                COPY_NATIVE_RESULTS(&R[a], &R[a + 1], nret, nresults);
                 DISPATCH();
             }
 
@@ -2304,10 +2313,7 @@
                         int nret = call_native(this, nat, &R[call_a + 1], call_nargs);
                         if (had_error_)
                             ERROR_EXIT();
-                        if (__builtin_expect(call_nresults > 1, 0))
-                            SAVE_IP();
-                        if (__builtin_expect(!copy_native_results(this, &R[call_a], &R[call_a + 1], nret, call_nresults), 0))
-                            ERROR_EXIT();
+                        COPY_NATIVE_RESULTS(&R[call_a], &R[call_a + 1], nret, call_nresults);
                         DISPATCH();
                     }
                 }
@@ -4166,8 +4172,7 @@
                     kwargs_ = nullptr;
                     if (nret >= 0)
                     {
-                        if (__builtin_expect(!copy_native_results(this, &R[base], &R[base + 1], nret, nresults), 0))
-                            ERROR_EXIT();
+                        COPY_NATIVE_RESULTS(&R[base], &R[base + 1], nret, nresults);
                     }
                     else
                         RT_ERROR("native method '%s' returned error", mname);
@@ -4344,10 +4349,7 @@
                 {
                     RT_ERROR("generic native method '%s' returned error", mname);
                 }
-                if (__builtin_expect(nresults > 1, 0))
-                    SAVE_IP();
-                if (__builtin_expect(!copy_native_results(this, &R[base], value_args, nret, nresults), 0))
-                    ERROR_EXIT();
+                COPY_NATIVE_RESULTS(&R[base], value_args, nret, nresults);
                 /* Advance past word2+word3 ourselves — NEXT() only adds 1
                 ** more, for a total of 3, matching this instruction's real
                 ** width (ip is still on word1 at this point). */
@@ -4520,10 +4522,7 @@
                             ERROR_EXIT();
                         RT_ERROR("native method '%s' returned error", nat->name ? nat->name->chars : "?");
                     }
-                    if (__builtin_expect(nresults > 1, 0))
-                        SAVE_IP();
-                    if (__builtin_expect(!copy_native_results(this, &R[base], &R[base + 1], nret, nresults), 0))
-                        ERROR_EXIT();
+                    COPY_NATIVE_RESULTS(&R[base], &R[base + 1], nret, nresults);
                     DISPATCH();
                 }
                 goto op_invoke_entry;

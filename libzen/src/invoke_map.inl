@@ -199,8 +199,7 @@ default:
         kwargs_ = nullptr;
         if (nret >= 0)
         {
-            if (__builtin_expect(!copy_native_results(this, &R[base], args, nret, nresults), 0))
-                ERROR_EXIT();
+            COPY_NATIVE_RESULTS(&R[base], args, nret, nresults);
         }
         else
             RT_ERROR("native function '%s' returned error", mname);

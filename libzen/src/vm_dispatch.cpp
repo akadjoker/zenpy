@@ -52,22 +52,19 @@ namespace zen
         return false;
     }
 
-    static inline bool copy_native_results(VM *vm, Value *dst, Value *src, int nret, int nresults)
+    static inline void copy_native_results(GC *gc, Value *dst, Value *src, int nret, int nresults)
     {
         if (__builtin_expect(nresults == 1 && nret > 1, 0))
         {
-            dst[0] = pack_results(&vm->get_gc(), src, nret);
-            return true;
+            dst[0] = pack_results(gc, src, nret);
+            return;
         }
-        if (__builtin_expect(nresults > 1 && nret != nresults, 0))
-            return native_results_slow(vm, dst, src, nret, nresults);
         int wanted = nresults <= 0 ? 0 : nresults;
         int copy_count = nret > 0 ? (nret < wanted ? nret : wanted) : 0;
         for (int j = 0; j < copy_count; j++)
             dst[j] = src[j];
         for (int j = copy_count; j < wanted; j++)
             dst[j] = val_nil();
-        return true;
     }
 
     /* Call a native function. The default convention pauses the GC for the

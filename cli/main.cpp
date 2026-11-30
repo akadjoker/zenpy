@@ -122,6 +122,9 @@ static void register_default_libs(VM &vm)
 #ifndef ZEN_NO_MODULE_HTTP
     vm.register_lib(&zen_lib_http);
 #endif
+#if !defined(ZEN_NO_MODULE_SUBPROCESS) && !defined(__EMSCRIPTEN__)
+    vm.register_lib(&zen_lib_subprocess);
+#endif
 
     for (int i = 0; i < g_num_search_paths; i++)
         vm.add_search_path(g_search_paths[i]);

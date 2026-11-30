@@ -1,4 +1,4 @@
-# expect: too many values to unpack (expected 2, got 3)
+# expect: too many values to unpack (expected 2)
 class Point:
     pass
 

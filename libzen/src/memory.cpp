@@ -1298,7 +1298,8 @@ namespace zen
         int elem_sz = buffer_elem_size[btype];
         size_t bytes = (size_t)count * elem_sz;
         buf->data = (uint8_t *)zen_alloc_now(gc, bytes);
-        memset(buf->data, 0, bytes);
+        if (bytes > 0)
+            memset(buf->data, 0, bytes);
         return buf;
     }
 

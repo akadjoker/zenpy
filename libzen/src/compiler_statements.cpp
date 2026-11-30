@@ -3313,6 +3313,36 @@ namespace zen
         return group;
     }
 
+    /* `(a, b) = ...` / `[a, b] = ...` at the start of a statement: a bracketed
+    ** target list followed directly by '='. */
+    bool Compiler::group_assign_ahead()
+    {
+        if (!check(TOK_LPAREN) && !check(TOK_LBRACKET))
+            return false;
+        const bool paren = check(TOK_LPAREN);
+        const LexerState ls = lexer_.save_state();
+        int depth = 1;
+        bool comma = false;
+        for (;;)
+        {
+            const Token t = lexer_.next_token();
+            if (t.type == TOK_EOF || t.type == TOK_ERROR)
+            {
+                depth = -1;
+                break;
+            }
+            if (is_open_bracket(t.type))
+                depth++;
+            else if (is_close_bracket(t.type) && --depth == 0)
+                break;
+            else if (depth == 1 && t.type == TOK_COMMA)
+                comma = true;
+        }
+        const bool group = depth == 0 && (!paren || comma) && lexer_.next_token().type == TOK_EQ;
+        lexer_.restore_state(ls);
+        return group;
+    }
+
     void Compiler::skip_target()
     {
         int depth = 0;
@@ -3524,7 +3554,9 @@ namespace zen
         Token prev_saved = previous_;
         int glob_saved = vm_->num_globals();
 
-        const bool star_first = check(TOK_STAR); /* `*a, b = seq` */
+        /* `(a, b) = seq` and `[a, b] = seq`: the brackets only group the targets */
+        const bool group_outer = !check(TOK_STAR) && group_assign_ahead();
+        const bool star_first = check(TOK_STAR) || group_outer; /* `*a, b = seq` */
         int reg = star_first ? -1 : expression(-1);
 
         /* Multi-assign detected when next token is ',' */
@@ -3546,9 +3578,13 @@ namespace zen
             bool declared = false;
             star_index_ = -1;
             target_depth_ = 0;
+            if (group_outer)
+                advance();
             const int lhs_count = scan_target_list(kTargetsFunctionLocals, &declared);
             const int star_idx = star_index_;
             star_index_ = -1;
+            if (group_outer && !match(TOK_RPAREN) && !match(TOK_RBRACKET))
+                error_at_current("Expected a closing bracket after the targets.");
             if (lhs_count > kMaxAssignTargets)
                 error("Too many targets in multi-assign.");
             consume(TOK_EQ, "Expected '=' in multi-assign.");
@@ -3696,6 +3732,8 @@ namespace zen
             lexer_.restore_state(lex_saved);
             current_  = cur_saved;
             previous_ = prev_saved;
+            if (group_outer)
+                advance();
             store_target_list(src_base);
             lexer_.restore_state(rhs_end_lex);
             current_  = rhs_end_cur;

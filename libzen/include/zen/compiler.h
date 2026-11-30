@@ -366,6 +366,7 @@ namespace zen
         bool assignment_ahead();
         Token peek_token();
         bool target_group_ahead();
+        bool group_assign_ahead();
         void skip_target();
         /* declare: kTargetsKeep leaves the names alone, kTargetsFunctionLocals
         ** makes new names inside a function locals (assignment),

@@ -2199,19 +2199,14 @@ namespace zen
     {
         begin_scope();
 
-        /* Loop variable(s): `for v`, `for k, v`, and one level of nesting,
-        ** `for i, (a, b)`. Each name records the element it comes from:
-        ** var_outer[] in the iterated value, var_inner[] inside that (-1: none). */
+        /* Loop variable(s): `for v` and `for k, v` (plain names, no star): the
+        ** element is unpacked straight into the locals by one OP_UNPACK. */
         Token var_names[8];
-        int var_outer[8];
-        int var_inner[8];
         int var_count = 0;
-        int top_count = 0;
-        bool nested = false;
 
-        /* A target that is an attribute or an index (`for p.x, xs[i] in
-        ** pairs`) is stored like a multi-assign target, from the source
-        ** text again at the top of each iteration. */
+        /* Anything else (an attribute or an index `for p.x, xs[i] in pairs`,
+        ** a star, brackets) is stored like a multi-assign target, from the
+        ** source text again at the top of each iteration. */
         const bool general = for_targets_complex();
         const LexerState tgt_lex = lexer_.save_state();
         const Token tgt_cur = current_;
@@ -2222,42 +2217,16 @@ namespace zen
         {
             do
             {
-                if (match(TOK_LPAREN))
-                {
-                    nested = true;
-                    int inner = 0;
-                    do
-                    {
-                        if (!match(TOK_UNDERSCORE))
-                            consume(TOK_IDENTIFIER, "Expected variable name in for-unpack.");
-                        if (var_count < 8)
-                        {
-                            var_names[var_count] = previous_;
-                            var_outer[var_count] = top_count;
-                            var_inner[var_count] = inner;
-                            var_count++;
-                        }
-                        inner++;
-                    } while (match(TOK_COMMA));
-                    consume(TOK_RPAREN, "Expected ')' after the names in for-unpack.");
-                }
+                if (!match(TOK_UNDERSCORE))
+                    consume(TOK_IDENTIFIER, var_count == 0 ? "Expected variable name after 'for'."
+                                                           : "Expected variable name in for-unpack.");
+                if (var_count < 8)
+                    var_names[var_count++] = previous_;
                 else
-                {
-                    if (!match(TOK_UNDERSCORE))
-                        consume(TOK_IDENTIFIER, var_count == 0 ? "Expected variable name after 'for'."
-                                                               : "Expected variable name in for-unpack.");
-                    if (var_count < 8)
-                    {
-                        var_names[var_count] = previous_;
-                        var_outer[var_count] = top_count;
-                        var_inner[var_count] = -1;
-                        var_count++;
-                    }
-                }
-                top_count++;
+                    error("At most 8 plain names in a for target; use brackets.");
             } while (match(TOK_COMMA));
         }
-        const bool unpack = general || var_count > 1 || nested;
+        const bool unpack = general || var_count > 1;
 
         consume(TOK_IN, "Expected 'in' after variable name.");
 
@@ -2391,7 +2360,9 @@ namespace zen
                 current_ = tgt_cur;
                 previous_ = tgt_prev;
                 bool declared = false;
+                star_index_ = -1;
                 scan_target_list(kTargetsLoopLocals, &declared);
+                star_index_ = -1;
                 lexer_.restore_state(after_lex);
                 current_ = after_cur;
                 previous_ = after_prev;
@@ -2429,40 +2400,23 @@ namespace zen
             previous_ = tgt_prev;
             const int top = state_->next_reg;
             bool declared = false;
+            star_index_ = -1;
             const int count = scan_target_list(kTargetsKeep, &declared);
+            const int star = star_index_;
+            star_index_ = -1;
             lexer_.restore_state(tgt_lex);
             current_ = tgt_cur;
             previous_ = tgt_prev;
-            store_target_list(count == 1 ? var_reg : unpack_to_temps(var_reg, count));
+            store_target_list(count == 1 && star < 0 ? var_reg : unpack_to_temps(var_reg, count, star));
             state_->next_reg = top;
             lexer_.restore_state(after_lex);
             current_ = after_cur;
             previous_ = after_prev;
         }
-        /* Tuple unpack: R[var_reg] is an array — extract into individual locals */
+        /* Plain names: the locals were added right after var_reg, so they
+        ** are the registers OP_UNPACK writes. */
         else if (unpack)
-        {
-            /* locals were added after var_reg, so they start at var_reg+1 */
-            int base_local = var_reg + 1;
-            int idx_tmp = alloc_reg(); /* temporary reg to hold index constant */
-            int elem_tmp = nested ? alloc_reg() : -1;
-            for (int vi = 0; vi < var_count; vi++)
-            {
-                int dest = base_local + vi;
-                state_->emitter.emit_asbx(OP_LOADI, idx_tmp, var_outer[vi], previous_.line);
-                if (var_inner[vi] < 0)
-                {
-                    state_->emitter.emit_abc(OP_GETINDEX, dest, var_reg, idx_tmp, previous_.line);
-                    continue;
-                }
-                state_->emitter.emit_abc(OP_GETINDEX, elem_tmp, var_reg, idx_tmp, previous_.line);
-                state_->emitter.emit_asbx(OP_LOADI, idx_tmp, var_inner[vi], previous_.line);
-                state_->emitter.emit_abc(OP_GETINDEX, dest, elem_tmp, idx_tmp, previous_.line);
-            }
-            if (elem_tmp >= 0)
-                free_reg(elem_tmp);
-            free_reg(idx_tmp);
-        }
+            state_->emitter.emit_abc(OP_UNPACK, var_reg + 1, var_reg, var_count, previous_.line);
 
         /* Body */
         colon_block();
@@ -3411,12 +3365,20 @@ namespace zen
         return count;
     }
 
-    int Compiler::unpack_to_temps(int src, int count)
+    int Compiler::unpack_to_temps(int src, int count, int star)
     {
         const int base = alloc_reg();
         for (int j = 1; j < count; j++)
             alloc_reg();
-        state_->emitter.emit_abc(OP_UNPACK, base, src, count, previous_.line);
+        if (star < 0)
+            state_->emitter.emit_abc(OP_UNPACK, base, src, count, previous_.line);
+        else
+        {
+            const int cfg = alloc_reg();
+            state_->emitter.emit_asbx(OP_LOADI, cfg, count * 256 + star, previous_.line);
+            state_->emitter.emit_abc(OP_UNPACK_STAR, base, src, cfg, previous_.line);
+            free_reg(cfg);
+        }
         return base;
     }
 
@@ -3431,7 +3393,7 @@ namespace zen
                 break;
             if (t.type == TOK_IN && depth == 0)
                 break;
-            if (t.type == TOK_DOT || t.type == TOK_LBRACKET)
+            if (t.type == TOK_DOT || t.type == TOK_LBRACKET || t.type == TOK_STAR || t.type == TOK_LPAREN)
                 complex = true;
             if (is_open_bracket(t.type))
                 depth++;

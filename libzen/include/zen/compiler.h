@@ -375,7 +375,7 @@ namespace zen
         int scan_target_list(int declare, bool *declared);
         int star_index_ = -1; /* position of the starred target found by the last scan_target_list, or -1 */
         int target_depth_ = 0;
-        int unpack_to_temps(int src, int count);
+        int unpack_to_temps(int src, int count, int star = -1);
         void store_target_list(int src_base);
         bool for_targets_complex();
         void skip_for_targets();

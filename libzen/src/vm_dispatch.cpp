@@ -415,13 +415,27 @@ namespace zen
 
     void VM::define_iterator()
     {
+        /* Neither a global (end(false)) nor a selector (the methods go into `methods`
+        ** by hand; VM::intern_selector gives them a vtable entry when the name is
+        ** first interned): the slot numbers a .zbc file holds do not move. */
         iterator_class_ = def_class("iterator")
                               .field("__iterable")
                               .field("__position")
-                              .method("__iter__", iterator_self, 0)
-                              .method("__next__", iterator_next, 0)
                               .constructable(false)
                               .end(false);
+        gc_pause(&gc_);
+        const struct
+        {
+            const char *name;
+            NativeFn fn;
+        } methods[] = {{"__iter__", iterator_self}, {"__next__", iterator_next}};
+        for (const auto &m : methods)
+        {
+            ObjString *s = intern_string(&gc_, m.name, (int)strlen(m.name), hash_string(m.name, (int)strlen(m.name)));
+            ObjNative *nat = new_native(&gc_, m.fn, 0, s);
+            map_set(&gc_, iterator_class_->methods, val_obj((Obj *)s), val_obj((Obj *)nat));
+        }
+        gc_resume(&gc_);
     }
 
     /* Clear unused registers in a new call frame so GC never sees stale Values.

@@ -1335,16 +1335,6 @@ namespace zen
         return 1;
     }
 
-    /* iter(x): the iterator `for` would walk (VM::iter_of); next(it) is OP_NEXT */
-    static int nat_iter(VM *vm, Value *args, int)
-    {
-        Value it;
-        if (!vm->iter_of(args[0], &it))
-            return -1;
-        args[0] = it;
-        return 1;
-    }
-
     /* =========================================================
     ** map(fn, iterable) → [fn(v0), fn(v1), ...]
     ** ========================================================= */
@@ -2256,7 +2246,6 @@ namespace zen
         {"clock",    nat_clock,    0},
         {"enumerate", nat_enumerate, -1},
         {"zip",      nat_zip,      -1},
-        {"iter",     nat_iter,     1},
         {"map",      nat_map,      2},
         {"filter",   nat_filter,   2},
         {"open",     nat_open,     -1},

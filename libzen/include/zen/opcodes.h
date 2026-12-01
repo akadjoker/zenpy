@@ -311,7 +311,11 @@ namespace zen
         ** of this opcode, so the plain OP_INVOKE has no such test.
         ** OP_INVOKE_VT stays as it is and sends a receiver that is not an
         ** instance to the same unpacking. */
-        OP_INVOKE_N, /* LAST opcode — s_opnames (debug.cpp) and dispatch_table
+        OP_INVOKE_N,
+
+        /* R[A] = iter(R[B]): VM::iter_of. An opcode and not a native because a
+        ** native takes a global slot, and the slots of a .zbc file are numbered. */
+        OP_ITER, /* LAST opcode — s_opnames (debug.cpp) and dispatch_table
                    ** (vm_dispatch.cpp) are sized against this one and
                    ** static_assert on it. Add new opcodes BELOW this line
                    ** and move the mark, and add their entry to both tables. */

@@ -1224,6 +1224,25 @@ namespace zen
             return r;
         }
 
+        /* Intrinsic: iter(x) → OP_ITER. Not a native: a native takes a global
+        ** slot, and the slots are numbered in a .zbc file. A global the
+        ** program or the host defined under that name (found at this point of
+        ** the compile) wins, as a local or an upvalue did above. */
+        if (name.length == 4 && memcmp(name.start, "iter", 4) == 0 && check(TOK_LPAREN) &&
+            (!vm_ || vm_->find_global("iter") < 0))
+        {
+            advance(); /* consume '(' */
+            const int top = state_->next_reg;
+            int r = (dest >= 0) ? dest : alloc_reg();
+            int arg = expression(-1);
+            consume(TOK_RPAREN, "Expected ')' after argument to iter().");
+            state_->emitter.emit_abc(OP_ITER, r, arg, 0, previous_.line);
+            free_reg(arg);
+            state_->next_reg = (dest >= 0 && top > r + 1) ? top : r + 1;
+            if (state_->next_reg > state_->max_reg) state_->max_reg = state_->next_reg;
+            return r;
+        }
+
         /* Intrinsic: len(x) → OP_LEN */
         if (name.length == 3 && memcmp(name.start, "len", 3) == 0 && check(TOK_LPAREN))
         {

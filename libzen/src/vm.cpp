@@ -781,6 +781,32 @@ namespace zen
         return -1;
     }
 
+    /* The class iter() makes has its two methods in `methods` only: giving them
+    ** selectors when the VM starts would number them ahead of every selector a
+    ** .zbc file already holds. Each gets its vtable entry the moment something
+    ** interns the name (the compiler, or a file's selector table at its own slot). */
+    static void bind_iterator_selector(GC *gc, ObjClass *k, ObjString *name, int slot)
+    {
+        bool found;
+        Value m = map_get(k->methods, val_obj((Obj *)name), &found);
+        if (!found)
+            return;
+        if (slot >= k->vtable_size)
+        {
+            const int new_size = slot + 1;
+            Value *new_vt = (Value *)zen_alloc(gc, sizeof(Value) * new_size);
+            for (int i = 0; i < k->vtable_size; i++)
+                new_vt[i] = k->vtable[i];
+            for (int i = k->vtable_size; i < new_size; i++)
+                new_vt[i] = val_nil();
+            if (k->vtable)
+                zen_free(gc, k->vtable, sizeof(Value) * k->vtable_size);
+            k->vtable = new_vt;
+            k->vtable_size = new_size;
+        }
+        k->vtable[slot] = m;
+    }
+
     int VM::intern_selector(const char *name, int len)
     {
         int idx = find_selector(name, len);
@@ -810,6 +836,9 @@ namespace zen
         selectors_[idx] = intern_string(&gc_, name, len, hash_string(name, len));
         if (len == 8 && memcmp(name, "__init__", 8) == 0)
             init_selector_ = idx; /* constructors are found through this slot */
+        if (len == 8 && iterator_class_ &&
+            (memcmp(name, "__iter__", 8) == 0 || memcmp(name, "__next__", 8) == 0))
+            bind_iterator_selector(&gc_, iterator_class_, selectors_[idx], idx);
         return idx;
     }
 

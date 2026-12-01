@@ -354,12 +354,13 @@
             &&lbl_OP_UNPACK,
             &&lbl_OP_UNPACK_STAR,
             &&lbl_OP_INVOKE_N,
+            &&lbl_OP_ITER,
         };
 
         /* Same rule as s_opnames in debug.cpp, and worse when it breaks: a
         ** missing entry here shifts every later label, so DISPATCH() jumps
         ** into the wrong handler and the VM misbehaves with a clean build. */
-        static_assert(sizeof(dispatch_table) / sizeof(dispatch_table[0]) == (size_t)OP_INVOKE_N + 1,
+        static_assert(sizeof(dispatch_table) / sizeof(dispatch_table[0]) == (size_t)OP_ITER + 1,
                       "dispatch_table is out of sync with the OpCode enum");
 
 /* The metered loop takes one tick per instruction; op_meter runs when the chunk is used up. */
@@ -2531,6 +2532,19 @@
                 RT_ERROR("next() on an exhausted generator");
             }
             R[ZEN_A(i)] = target->transfer_value;
+            NEXT();
+        }
+
+        CASE(OP_ITER)
+        {
+            /* iter(x): what `for` would walk. __iter__ of an instance is a nested call. */
+            const uint32_t i = *ip;
+            Value it;
+            SAVE_IP();
+            if (!iter_of(R[ZEN_B(i)], &it))
+                ERROR_EXIT();
+            LOAD_STATE();
+            R[ZEN_A(i)] = it;
             NEXT();
         }
 

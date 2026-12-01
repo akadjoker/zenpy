@@ -894,6 +894,11 @@ namespace zen
     ** Load factor ≤ 1.0 → grow when count >= bucket_count.
     ** ========================================================= */
 
+    static ZEN_NOINLINE uint32_t string_hash_slow(ObjString *str)
+    {
+        return str->obj.hash = hash_string(str->chars, str->length);
+    }
+
     static inline uint32_t hash_value(Value v)
     {
         uint32_t h;
@@ -931,10 +936,7 @@ namespace zen
             case VAL_OBJ:
                 h = v.as.obj->hash;
                 if (__builtin_expect(h == 0 && v.as.obj->type == OBJ_STRING, 0))
-                {
-                    ObjString *str = (ObjString *)v.as.obj;
-                    h = str->obj.hash = hash_string(str->chars, str->length);
-                }
+                    h = string_hash_slow((ObjString *)v.as.obj);
                 break;
             case VAL_VEC2:
             case VAL_VEC3:

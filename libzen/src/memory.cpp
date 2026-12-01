@@ -930,6 +930,11 @@ namespace zen
             }
             case VAL_OBJ:
                 h = v.as.obj->hash;
+                if (__builtin_expect(h == 0 && v.as.obj->type == OBJ_STRING, 0))
+                {
+                    ObjString *str = (ObjString *)v.as.obj;
+                    h = str->obj.hash = hash_string(str->chars, str->length);
+                }
                 break;
             case VAL_VEC2:
             case VAL_VEC3:
@@ -1088,7 +1093,11 @@ namespace zen
         map->count++;
 
         if (__builtin_expect(key.type == VAL_OBJ, 0))
+        {
+            if (key.as.obj->type == OBJ_STRING)
+                key.as.obj->flags |= OBJ_FLAG_SHARED;
             gc_write_barrier(gc, (Obj *)map, key.as.obj);
+        }
         if (__builtin_expect(val.type == VAL_OBJ, 0))
             gc_write_barrier(gc, (Obj *)map, val.as.obj);
         return true; /* new entry */
@@ -1312,7 +1321,11 @@ namespace zen
         set->count++;
 
         if (__builtin_expect(key.type == VAL_OBJ, 0))
+        {
+            if (key.as.obj->type == OBJ_STRING)
+                key.as.obj->flags |= OBJ_FLAG_SHARED;
             gc_write_barrier(gc, (Obj *)set, key.as.obj);
+        }
         return true;
     }
 

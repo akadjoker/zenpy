@@ -121,7 +121,8 @@ namespace zen
             h ^= (uint8_t)str[i];
             h *= 16777619u;
         }
-        return h;
+        /* obj.hash == 0 means "not computed", so a real hash is never 0 */
+        return h ? h : 1u;
     }
 
     /* =========================================================

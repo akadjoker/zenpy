@@ -88,6 +88,20 @@
             copy_native_results(&gc_, dst_, src_, nret_, nresults_);                         \
     } while (0)
 
+/* A call that produced one value in R[a_] where it was asked for several
+** (`a, b = Point()`, `a, b = Struct(1, 2)`): the value is a sequence to
+** unpack, or an error as in CPython. */
+#define UNPACK_SINGLE_RESULT(a_, nresults_)                                                  \
+    do                                                                                       \
+    {                                                                                        \
+        if (__builtin_expect((nresults_) > 1, 0))                                            \
+        {                                                                                    \
+            SAVE_IP();                                                                       \
+            if (!zen_unpack_values(this, R[a_], &R[a_], (nresults_), -1))                    \
+                ERROR_EXIT();                                                                \
+        }                                                                                    \
+    } while (0)
+
 /* Save IP before runtime errors so stack traces report correct lines */
 #define RT_ERROR(...)               \
     do                              \
@@ -2139,6 +2153,7 @@
                     if (had_error_)
                         ERROR_EXIT();
                     /* Result is still R[a] = the instance */
+                    UNPACK_SINGLE_RESULT(a, nresults);
                     DISPATCH();
                 }
                 else if (nargs > 0 && !ctor_src)
@@ -2147,6 +2162,7 @@
                     RT_ERROR("class '%s' has no init() but received %d args", klass->name->chars, nargs);
                 }
                 /* No init and no args (or native_ctor consumed them) — just return the instance */
+                UNPACK_SINGLE_RESULT(a, nresults);
                 DISPATCH();
             }
             /* Struct construction: allocate and fill, no frame pushed and no
@@ -2156,11 +2172,13 @@
             {
                 if (!call_make_struct(R, a, nargs, callee))
                     return;
+                UNPACK_SINGLE_RESULT(a, nresults);
                 DISPATCH();
             }
             if (is_native_struct_def(callee))
             {
                 call_make_native_struct(R, a, nargs, callee);
+                UNPACK_SINGLE_RESULT(a, nresults);
                 DISPATCH();
             }
             RT_ERROR("'%s' object is not callable", zen_type_name_of(R[a]));

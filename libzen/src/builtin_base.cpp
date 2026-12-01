@@ -1353,21 +1353,23 @@ namespace zen
         (void)nargs;
         GC *gc = &vm->get_gc();
         Value fn = args[0];
-        Value iterable = args[1];
+        Value src = args[1], idx = val_int(0), item;
 
-        if (!is_obj(iterable) || iterable.as.obj->type != OBJ_ARRAY)
-        {
-            vm->runtime_error("map: second argument must be an array");
-            return 0;
-        }
-
-        ObjArray *src = as_array(iterable);
         ObjArray *result = new_array(gc);
         Value call_arg[1];
-        for (int32_t i = 0; i < arr_count(src); i++)
+        for (;;)
         {
-            call_arg[0] = src->data[i];
+            const int step = vm->iter_step(&src, &idx, &item);
+            if (step < 0)
+                return -1;
+            if (step == 0)
+                break;
+            if (step == 2)
+                continue;
+            call_arg[0] = item;
             Value r = vm->call_fn(fn, call_arg, 1);
+            if (vm->had_error())
+                return -1;
             array_push(gc, result, r);
         }
 
@@ -1383,23 +1385,25 @@ namespace zen
         (void)nargs;
         GC *gc = &vm->get_gc();
         Value fn = args[0];
-        Value iterable = args[1];
+        Value src = args[1], idx = val_int(0), item;
 
-        if (!is_obj(iterable) || iterable.as.obj->type != OBJ_ARRAY)
-        {
-            vm->runtime_error("filter: second argument must be an array");
-            return 0;
-        }
-
-        ObjArray *src = as_array(iterable);
         ObjArray *result = new_array(gc);
         Value call_arg[1];
-        for (int32_t i = 0; i < arr_count(src); i++)
+        for (;;)
         {
-            call_arg[0] = src->data[i];
+            const int step = vm->iter_step(&src, &idx, &item);
+            if (step < 0)
+                return -1;
+            if (step == 0)
+                break;
+            if (step == 2)
+                continue;
+            call_arg[0] = item;
             Value r = vm->call_fn(fn, call_arg, 1);
+            if (vm->had_error())
+                return -1;
             if (py_truthy(r))
-                array_push(gc, result, src->data[i]);
+                array_push(gc, result, item);
         }
 
         args[0] = val_obj((Obj *)result);

@@ -67,6 +67,10 @@ namespace zen
         int string_count;
         int string_capacity;
 
+        /* The one-character strings split hands out, made on first use and
+        ** marked as roots by every collection. */
+        ObjString *char_strings[256];
+
         /* Pool allocator for small objects */
         Arena arena;
 

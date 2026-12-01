@@ -96,6 +96,7 @@ namespace zen
         gc->vm = nullptr;
         gc->extra_mark = nullptr;
         gc->extra_mark_ud = nullptr;
+        memset(gc->char_strings, 0, sizeof(gc->char_strings));
 
         /* Pool allocator */
         arena_init(&gc->arena);
@@ -462,6 +463,24 @@ namespace zen
         return arr;
     }
 
+    static ObjString *char_string(GC *gc, uint8_t c)
+    {
+        ObjString *s = gc->char_strings[c];
+        if (!s)
+        {
+            const char ch = (char)c;
+            s = alloc_string_raw(gc, &ch, 1, hash_string(&ch, 1));
+            s->obj.flags = OBJ_FLAG_SHARED;
+            gc->char_strings[c] = s;
+        }
+        return s;
+    }
+
+    static ObjString *split_piece(GC *gc, const char *p, int len)
+    {
+        return len == 1 ? char_string(gc, (uint8_t)*p) : create_string(gc, p, len);
+    }
+
     struct SplitIter
     {
         const char *p;
@@ -535,12 +554,12 @@ namespace zen
         if (n <= kSpans)
         {
             for (int i = 0; i < n; i++)
-                array_push(gc, result, val_obj((Obj *)create_string(gc, spans[i].p, spans[i].len)));
+                array_push(gc, result, val_obj((Obj *)split_piece(gc, spans[i].p, spans[i].len)));
             return result;
         }
         it = {s->chars, s->chars + s->length, sep, false};
         while (split_next(it, piece, len))
-            array_push(gc, result, val_obj((Obj *)create_string(gc, piece, len)));
+            array_push(gc, result, val_obj((Obj *)split_piece(gc, piece, len)));
         return result;
     }
 

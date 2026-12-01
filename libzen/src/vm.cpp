@@ -1659,6 +1659,10 @@ namespace zen
             if (selectors_[i])
                 gc_mark_obj(gc, (Obj *)selectors_[i]);
 
+        for (int i = 0; i < 256; i++)
+            if (gc->char_strings[i])
+                gc_mark_obj(gc, (Obj *)gc->char_strings[i]);
+
         /* 2. Mark all fibers (main + current + any others reachable from them) */
         if (main_fiber_)
             gc_mark_obj(gc, (Obj *)main_fiber_);

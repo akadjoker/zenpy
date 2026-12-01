@@ -4308,22 +4308,20 @@
         ** here, so the plain OP_INVOKE carries no such test. */
         CASE(OP_INVOKE_N)
         {
-            if (is_instance(R[ZEN_A(*ip)]))
-            {
-                invoke_nresults = ZEN_C(*ip);
-                goto op_invoke_entry;
-            }
             invoke_nresults = ZEN_C(*ip);
-            {
+            if (is_instance(R[ZEN_A(*ip)]))
+                goto op_invoke_entry;
+        }
+        op_invoke_n_builtin: /* OP_INVOKE_VT re-enters here when its receiver is not an instance */
+        {
 #include "invoke_prologue.inl"
-                {
+            {
 #include "invoke_chain.inl"
-                }
-                SAVE_IP();
-                if (!zen_unpack_values(this, R[base], &R[base], nresults, -1))
-                    ERROR_EXIT();
-                NEXT();
             }
+            SAVE_IP();
+            if (!zen_unpack_values(this, R[base], &R[base], nresults, -1))
+                ERROR_EXIT();
+            NEXT();
         }
 
         CASE(OP_INVOKE_GENERIC)
@@ -4574,7 +4572,13 @@
             uint16_t slot = (uint16_t)(ip[1] >> 16);
             Value receiver = R[base];
             if (__builtin_expect(!is_instance(receiver) || (arg_count & 0xC0), 0))
-                goto op_invoke_entry; /* not an instance, or spread/keyword arguments */
+            {
+                /* Not an instance, or spread/keyword arguments. `a, b = x.m()`
+                ** on a builtin receiver gets its one result unpacked. */
+                if (nresults > 1 && !is_instance(receiver))
+                    goto op_invoke_n_builtin;
+                goto op_invoke_entry;
+            }
             ObjClass *klass = as_instance(receiver)->klass;
             if (__builtin_expect(slot >= klass->vtable_size, 0))
                 goto op_invoke_entry;

@@ -1048,18 +1048,17 @@ namespace
         }
     }
 
-    /* Files older than 2.14 wrote `a, b = obj.m()` as OP_INVOKE / OP_INVOKE_VT
-    ** with C >= 2, and the VM unpacked a builtin method's one result there.
-    ** That now lives in OP_INVOKE_N, so such an instruction is rewritten as
-    ** it is read. */
+    /* Files older than 2.14 wrote `a, b = obj.m()` as OP_INVOKE with C >= 2,
+    ** and the VM unpacked a builtin method's one result there. That now lives
+    ** in OP_INVOKE_N, so such an instruction is rewritten as it is read.
+    ** OP_INVOKE_VT keeps its own meaning and handles C >= 2 itself. */
     static void upgrade_invoke_results(Instruction *code, int32_t count)
     {
         int32_t i = 0;
         while (i < count)
         {
             const uint32_t instr = code[i];
-            const OpCode op = (OpCode)(instr >> 24);
-            if ((op == OP_INVOKE || op == OP_INVOKE_VT) && ZEN_C(instr) >= 2)
+            if ((OpCode)(instr >> 24) == OP_INVOKE && ZEN_C(instr) >= 2)
                 code[i] = ZEN_ENCODE(OP_INVOKE_N, ZEN_A(instr), ZEN_B(instr), ZEN_C(instr));
             i += instruction_words(instr);
         }

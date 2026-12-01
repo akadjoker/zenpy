@@ -3674,11 +3674,8 @@ namespace zen
                 else
                 {
                     state_->emitter.patch_c_at(call_offset, lhs_count);
-                    {
-                        const OpCode co = (OpCode)ZEN_OP(state_->emitter.instruction_at(call_offset));
-                        if (co == OP_INVOKE || co == OP_INVOKE_VT)
-                            state_->emitter.rewrite_opcode_at(call_offset, OP_INVOKE_N);
-                    }
+                    if ((OpCode)ZEN_OP(state_->emitter.instruction_at(call_offset)) == OP_INVOKE)
+                        state_->emitter.rewrite_opcode_at(call_offset, OP_INVOKE_N);
                     src_base = (int)ZEN_A(state_->emitter.instruction_at(call_offset));
                     int needed = src_base + lhs_count;
                     if (needed > state_->max_reg) state_->max_reg = needed;

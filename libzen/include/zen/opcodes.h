@@ -307,9 +307,10 @@ namespace zen
 
         /* OP_INVOKE with C = nresults >= 2 (`a, b = obj.m()`), two words like
         ** OP_INVOKE. Only the compiler's multi-assign patch emits it, in place
-        ** of OP_INVOKE / OP_INVOKE_VT: a builtin method's one result is
-        ** unpacked at the end of this opcode, so the plain OP_INVOKE has no
-        ** such test. */
+        ** of OP_INVOKE: a builtin method's one result is unpacked at the end
+        ** of this opcode, so the plain OP_INVOKE has no such test.
+        ** OP_INVOKE_VT stays as it is and sends a receiver that is not an
+        ** instance to the same unpacking. */
         OP_INVOKE_N, /* LAST opcode — s_opnames (debug.cpp) and dispatch_table
                    ** (vm_dispatch.cpp) are sized against this one and
                    ** static_assert on it. Add new opcodes BELOW this line

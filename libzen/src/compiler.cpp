@@ -1203,8 +1203,18 @@ namespace zen
             const int top = state_->next_reg;
             int r = (dest >= 0) ? dest : alloc_reg();
             int arg = expression(-1);
+            /* next(it, default): C holds the default's register plus one, 0 for none */
+            int dflt = -1;
+            if (match(TOK_COMMA))
+            {
+                dflt = expression(-1);
+                if (dflt >= 255)
+                    error("next(): the default is in a register that is too high.");
+            }
             consume(TOK_RPAREN, "Expected ')' after argument to next().");
-            state_->emitter.emit_abc(OP_NEXT, r, arg, 0, previous_.line);
+            state_->emitter.emit_abc(OP_NEXT, r, arg, dflt >= 0 && dflt < 255 ? dflt + 1 : 0, previous_.line);
+            if (dflt >= 0)
+                free_reg(dflt);
             free_reg(arg);
             /* A destination the caller picked may sit below registers it
             ** has reserved for later operands (`a, b, c = next(g), x, next(g)`):

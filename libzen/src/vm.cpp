@@ -1635,6 +1635,8 @@ namespace zen
         for (int i = 0; i < EXC_COUNT; i++)
             if (exception_classes_[i])
                 gc_mark_obj(gc, (Obj *)exception_classes_[i]);
+        if (iterator_class_)
+            gc_mark_obj(gc, (Obj *)iterator_class_);
 
         /* 1. Mark globals (values and names) */
         for (int i = 0; i < num_globals_; i++)

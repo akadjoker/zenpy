@@ -273,6 +273,15 @@ namespace zen
         ** they are swallowed here. *src and *idx must live where the collector
         ** sees them (registers) or it must be paused. */
         int iter_instance_next(Value *src, Value *idx, Value *out);
+        /* One step over any iterable the `for` statement takes (list, tuple, str,
+        ** dict keys, set, range, generator, instance), with the same contract and
+        ** the same state as iter_instance_next: *idx starts at 0 and belongs to
+        ** the loop. `for` itself, iter()/next(), list(), map(), filter() and the
+        ** other natives that consume an iterable all step through it. */
+        int iter_step(Value *src, Value *idx, Value *out);
+        /* iter(x): x itself for a generator or an iterator, what __iter__ gave for
+        ** an instance, a new iterator for the rest. False with the error set. */
+        bool iter_of(Value x, Value *out);
         /* The method `name` of the instance, if it has one. */
         bool find_instance_method(Value instance, const char *name, Value *out);
         /* fn called with `self` as its first argument (no bound method made). */
@@ -420,6 +429,8 @@ namespace zen
             EXC_KEYBOARD_INTERRUPT, EXC_SYSTEM_EXIT, EXC_COUNT
         };
         void define_exceptions();
+        /* The class of the objects iter() makes over a list, string, dict, set or range. */
+        void define_iterator();
         ObjClass *exception_class(ExcKind kind) const { return exception_classes_[kind]; }
         bool is_exception_instance(Value v) const;
         bool exception_matches(Value exc, Value types) const;
@@ -514,6 +525,7 @@ namespace zen
         ** otherwise. When no handler exists the error is printed at once, as always. */
         Value pending_exception_ = val_nil();
         ObjClass *exception_classes_[EXC_COUNT] = {};
+        ObjClass *iterator_class_ = nullptr; /* fields: the iterable, the position (see iter_step) */
         /* While a script method runs for the iteration protocol, an exception it
         ** raises must come out as a value even without a try around: the caller
         ** looks at it (StopIteration ends the loop) before deciding to report. */

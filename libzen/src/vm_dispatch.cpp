@@ -170,6 +170,20 @@ namespace zen
 
     int VM::iter_instance_next(Value *src, Value *idx, Value *out)
     {
+        /* An iterator iter() made: its own fields are the state, *idx is not used. */
+        if (iterator_class_ && is_instance(*src) && as_instance(*src)->klass == iterator_class_)
+        {
+            ObjInstance *it = as_instance(*src);
+            Value s = it->fields[0], pos = it->fields[1];
+            if (is_nil(s))
+                return 0;
+            int r;
+            while ((r = iter_step(&s, &pos, out)) == 2)
+                ;
+            it->fields[0] = r == 0 ? val_nil() : s;
+            it->fields[1] = pos;
+            return r;
+        }
         Value fn;
         ObjFiber *fiber = current_fiber_;
         /* The callee's frames and registers are dropped when its exception is the
@@ -246,6 +260,163 @@ namespace zen
         }
         runtime_error("TypeError: '%s' object is not iterable", zen_type_name(*src));
         return -1;
+    }
+
+    int VM::iter_step(Value *src, Value *idx, Value *out)
+    {
+        const Value it = *src;
+        if (is_array(it))
+        {
+            ObjArray *a = as_array(it);
+            const int64_t i = idx->as.integer;
+            if (i >= arr_count(a))
+                return 0;
+            *out = a->data[i];
+            *idx = val_int(i + 1);
+            return 1;
+        }
+        if (is_string(it))
+        {
+            const int64_t i = idx->as.integer;
+            if (i >= safe_string_len(it))
+                return 0;
+            *out = val_obj((Obj *)new_string(&gc_, safe_string_chars(it) + i, 1));
+            *idx = val_int(i + 1);
+            return 1;
+        }
+        if (is_map(it))
+        {
+            ObjMap *m = as_map(it);
+            int32_t i = (int32_t)idx->as.integer;
+            while (i < m->capacity && m->nodes[i].hash == 0xFFFFFFFFu)
+                i++;
+            if (i >= m->capacity)
+                return 0;
+            *out = m->nodes[i].key;
+            *idx = val_int(i + 1);
+            return 1;
+        }
+        if (is_set(it))
+        {
+            ObjSet *s = as_set(it);
+            int32_t i = (int32_t)idx->as.integer;
+            while (i < s->capacity && s->nodes[i].hash == 0xFFFFFFFFu)
+                i++;
+            if (i >= s->capacity)
+                return 0;
+            *out = s->nodes[i].key;
+            *idx = val_int(i + 1);
+            return 1;
+        }
+        if (is_range(it))
+        {
+            ObjRange *r = as_range(it);
+            const int64_t i = idx->as.integer;
+            const int64_t cur = r->start + i * r->step;
+            if (r->step > 0 ? cur >= r->stop : cur <= r->stop)
+                return 0;
+            *out = val_int(cur);
+            *idx = val_int(i + 1);
+            return 1;
+        }
+        if (is_fiber(it))
+        {
+            if (as_fiber(it)->state == FIBER_RUNNING)
+            {
+                runtime_error("cannot iterate running fiber");
+                return -1;
+            }
+            if (generator_next(as_fiber(it), out))
+                return 1;
+            return had_error_ ? -1 : 0;
+        }
+        if (is_instance(it))
+            return iter_instance_next(src, idx, out);
+        runtime_error("TypeError: '%s' object is not iterable", zen_type_name(it));
+        return -1;
+    }
+
+    bool VM::iter_of(Value x, Value *out)
+    {
+        if (is_fiber(x) || (is_instance(x) && iterator_class_ && as_instance(x)->klass == iterator_class_))
+        {
+            *out = x;
+            return true;
+        }
+        if (is_instance(x))
+        {
+            Value fn;
+            if (find_instance_method(x, "__iter__", &fn))
+            {
+                /* what the `for` statement does with __iter__: the same call, the same checks */
+                Value src = x, idx = val_int(0), unused;
+                const int r = iter_instance_next(&src, &idx, &unused);
+                if (r < 0)
+                    return false;
+                if (r == 0)
+                {
+                    runtime_error("TypeError: iter() returned non-iterator of type '%s'", zen_type_name(x));
+                    return false;
+                }
+                if (is_fiber(src) || is_instance(src))
+                {
+                    *out = src;
+                    return true;
+                }
+                x = src;
+            }
+            else if (!find_instance_method(x, "__getitem__", &fn))
+            {
+                runtime_error("TypeError: '%s' object is not iterable", zen_type_name(x));
+                return false;
+            }
+        }
+        else if (!(is_array(x) || is_string(x) || is_map(x) || is_set(x) || is_range(x)))
+        {
+            runtime_error("TypeError: '%s' object is not iterable", zen_type_name(x));
+            return false;
+        }
+        if (is_string(x))
+            x.as.obj->flags |= OBJ_FLAG_SHARED;
+        gc_pause(&gc_);
+        ObjInstance *it = new_instance(&gc_, iterator_class_);
+        it->fields[0] = x;
+        it->fields[1] = val_int(0);
+        gc_resume(&gc_);
+        *out = val_obj((Obj *)it);
+        return true;
+    }
+
+    static int iterator_self(VM *, Value *args, int)
+    {
+        args[0] = args[-1];
+        return 1;
+    }
+
+    static int iterator_next(VM *vm, Value *args, int)
+    {
+        Value self = args[-1], pos = val_int(0), item;
+        const int r = vm->iter_instance_next(&self, &pos, &item);
+        if (r < 0)
+            return -1;
+        if (r == 0)
+        {
+            vm->runtime_error("StopIteration: ");
+            return -1;
+        }
+        args[0] = item;
+        return 1;
+    }
+
+    void VM::define_iterator()
+    {
+        iterator_class_ = def_class("iterator")
+                              .field("__iterable")
+                              .field("__position")
+                              .method("__iter__", iterator_self, 0)
+                              .method("__next__", iterator_next, 0)
+                              .constructable(false)
+                              .end(false);
     }
 
     /* Clear unused registers in a new call frame so GC never sees stale Values.

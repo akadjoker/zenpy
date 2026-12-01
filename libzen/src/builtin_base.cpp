@@ -1335,6 +1335,16 @@ namespace zen
         return 1;
     }
 
+    /* iter(x): the iterator `for` would walk (VM::iter_of); next(it) is OP_NEXT */
+    static int nat_iter(VM *vm, Value *args, int)
+    {
+        Value it;
+        if (!vm->iter_of(args[0], &it))
+            return -1;
+        args[0] = it;
+        return 1;
+    }
+
     /* =========================================================
     ** map(fn, iterable) → [fn(v0), fn(v1), ...]
     ** ========================================================= */
@@ -1482,7 +1492,10 @@ namespace zen
         return is_truthy(v);
     }
 
-    /* limit: stop after that many items (a generator is left where it stopped) */
+    /* limit: stop after that many items (a generator is left where it stopped).
+    ** Every iterable but a list goes through VM::iter_step, the step `for` takes.
+    ** The native runs with the collector paused, so what a generator yields stays
+    ** alive in `out` until it is returned. */
     static bool py_collect(VM *vm, Value v, ct::Vector<Value> &out, const char *who, size_t limit)
     {
         if (is_array(v))
@@ -1494,69 +1507,20 @@ namespace zen
                 out.push_back(a->data[i]);
             return true;
         }
-        if (is_string(v))
+        (void)who;
+        Value src = v, idx = val_int(0), item;
+        while (out.size() < limit)
         {
-            ObjString *s = as_string(v);
-            for (int i = 0; i < s->length; i++)
-                out.push_back(val_obj((Obj *)vm->make_string(s->chars + i, 1)));
-            return true;
+            const int r = vm->iter_step(&src, &idx, &item);
+            if (r < 0)
+                return false;
+            if (r == 0)
+                break;
+            if (r == 2)
+                continue;
+            out.push_back(item);
         }
-        if (is_map(v))
-        {
-            ObjMap *m = as_map(v);
-            for (int32_t i = 0; i < m->capacity; i++)
-                if (m->nodes[i].hash != 0xFFFFFFFFu)
-                    out.push_back(m->nodes[i].key);
-            return true;
-        }
-        if (is_set(v))
-        {
-            ObjSet *st = as_set(v);
-            for (int32_t i = 0; i < st->capacity; i++)
-                if (st->nodes[i].hash != 0xFFFFFFFFu)
-                    out.push_back(st->nodes[i].key);
-            return true;
-        }
-        if (is_range(v))
-        {
-            ObjRange *r = as_range(v);
-            if (r->step > 0)
-                for (int64_t x = r->start; x < r->stop && out.size() < limit; x += r->step) out.push_back(val_int(x));
-            else if (r->step < 0)
-                for (int64_t x = r->start; x > r->stop && out.size() < limit; x += r->step) out.push_back(val_int(x));
-            return true;
-        }
-        if (is_fiber(v))
-        {
-            /* The native runs with the collector paused, so what the
-            ** generator yields stays alive in `out` until it is returned. */
-            Value item;
-            while (out.size() < limit && vm->generator_next(as_fiber(v), &item))
-                out.push_back(item);
-            return !vm->had_error();
-        }
-        if (is_instance(v))
-        {
-            Value src = v, idx = val_int(0), item;
-            while (out.size() < limit)
-            {
-                const int r = vm->iter_instance_next(&src, &idx, &item);
-                if (r < 0)
-                    return false;
-                if (r == 0)
-                    break;
-                if (r == 2)
-                {
-                    if (!is_instance(src))
-                        return py_collect(vm, src, out, who, limit);
-                    continue;
-                }
-                out.push_back(item);
-            }
-            return true;
-        }
-        vm->runtime_error("TypeError: '%s' object is not iterable", zen_type_name(v));
-        return false;
+        return true;
     }
 
     bool zen_spread_to_array(VM *vm, Value v, Value *out)
@@ -2288,6 +2252,7 @@ namespace zen
         {"clock",    nat_clock,    0},
         {"enumerate", nat_enumerate, -1},
         {"zip",      nat_zip,      -1},
+        {"iter",     nat_iter,     1},
         {"map",      nat_map,      2},
         {"filter",   nat_filter,   2},
         {"open",     nat_open,     -1},
@@ -2421,6 +2386,7 @@ namespace zen
             .end();
 
         vm->define_exceptions();
+        vm->define_iterator();
 
         /* The script the host runs is __main__; import_script_module sets
         ** the module's own name while a module runs. */

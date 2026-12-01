@@ -586,6 +586,19 @@ namespace zen
             bound_self = bm->receiver;
             callee = bm->method;
         }
+        return call_fn_bound(callee, bound, bound_self, args, nargs);
+    }
+
+    /* fn with `self` as its first argument, as OP_INVOKE passes it, without
+    ** making a bound method for it. */
+    Value VM::call_method(Value self, Value fn, Value *args, int nargs)
+    {
+        had_error_ = false;
+        return call_fn_bound(fn, true, self, args, nargs);
+    }
+
+    Value VM::call_fn_bound(Value callee, bool bound, Value bound_self, Value *args, int nargs)
+    {
         if (is_native(callee))
         {
             ObjNative *nat = as_native(callee);
@@ -605,6 +618,20 @@ namespace zen
                 return val_nil();
             }
             ObjFiber *fiber = current_fiber_;
+            if (cl->func->is_generator)
+            {
+                /* a generator function gives its suspended fiber, as OP_CALL does */
+                const int so_gen = bound ? 1 : 0;
+                int gen_stack = cl->func->num_regs < 256 ? 256 : cl->func->num_regs;
+                ObjFiber *gen = new_fiber(cl, gen_stack);
+                CallFrame *gf = &gen->frames[0];
+                if (bound)
+                    gf->base[0] = bound_self;
+                for (int i = 0; i < nargs; i++)
+                    gf->base[so_gen + i] = args[i];
+                gen->state = FIBER_SUSPENDED;
+                return val_obj((Obj *)gen);
+            }
             if (fiber->frame_count == 0)
                 return call_closure_from_cpp(cl, args, nargs, bound ? &bound_self : nullptr);
             const int so = bound ? 1 : 0;

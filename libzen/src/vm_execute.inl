@@ -27,6 +27,23 @@
         ** travels through here (RETURNNIL substitutes `RETURN R[0], 1`). */
         uint32_t ret_word = 0;
 
+/* `f(*xs)` takes a list as it is; any other iterable (a generator, a range,
+** a string, an instance with __iter__) is collected into one first. */
+#define SPREAD_AS_LIST(spread_val_)                                                             \
+    if (!is_array(spread_val_))                                                                 \
+    {                                                                                           \
+        if (!(is_fiber(spread_val_) || is_range(spread_val_) || is_string(spread_val_) ||       \
+              is_set(spread_val_) || is_map(spread_val_) ||                                     \
+              (is_instance(spread_val_) && instance_iterable(spread_val_))))                    \
+        {                                                                                       \
+            RT_ERROR("argument unpacking requires a list");                                     \
+        }                                                                                       \
+        SAVE_IP();                                                                              \
+        if (!zen_spread_to_array(this, spread_val_, &spread_val_))                              \
+            ERROR_EXIT();                                                                       \
+        LOAD_STATE();                                                                           \
+    }
+
 /* Macro para reload após CALL/RETURN (frame mudou) */
 #define LOAD_STATE()                                \
     frame = &fiber->frames[fiber->frame_count - 1]; \
@@ -1709,6 +1726,97 @@
                 else if (n->length <= h->length)
                     found = strstr(h->chars, n->chars) != nullptr;
             }
+            else if (is_instance(haystack))
+            {
+                /* __contains__, else walk the iteration protocol */
+                Value fn;
+                SAVE_IP();
+                if (find_instance_method(haystack, "__contains__", &fn))
+                {
+                    Value arg = needle;
+                    Value r = call_method(haystack, fn, &arg, 1);
+                    LOAD_STATE();
+                    if (had_error_)
+                        ERROR_EXIT();
+                    found = is_truthy(r);
+                }
+                else if (instance_iterable(haystack))
+                {
+                    /* The iterator and the position sit above the frame's
+                    ** registers, which the collector marks, so it can run
+                    ** between two steps and the items already seen are freed. */
+                    Value *const roots = fiber->stack_top;
+                    if (roots + 2 > fiber->stack_end)
+                    {
+                        RT_ERROR("stack overflow (data)");
+                    }
+                    roots[0] = haystack;
+                    roots[1] = val_int(0);
+                    fiber->stack_top = roots + 2;
+                    Value item;
+                    bool failed = false;
+                    for (;;)
+                    {
+                        /* __next__ and __getitem__ run as nested calls, which
+                        ** reach no safe point of their own when they have no loop */
+                        if (__builtin_expect(gc_.bytes_allocated > gc_.next_gc, 0) && gc_.pause_depth == 0)
+                        {
+                            SAVE_IP();
+                            gc_collect(this);
+                            if (had_error_)
+                            {
+                                failed = true;
+                                break;
+                            }
+                        }
+                        const int step = iter_instance_next(&roots[0], &roots[1], &item);
+                        if (step < 0)
+                        {
+                            failed = true;
+                            break;
+                        }
+                        if (step == 0)
+                            break;
+                        if (step == 2)
+                        {
+                            const Value it = roots[0];
+                            if (is_instance(it))
+                                continue;
+                            if (is_array(it))
+                                found = array_find(as_array(it), needle) >= 0;
+                            else if (is_fiber(it))
+                            {
+                                /* a generator: one item at a time, not all of it */
+                                while (!found && generator_next(as_fiber(it), &item))
+                                    found = values_equal(item, needle);
+                                failed = had_error_;
+                            }
+                            else
+                            {
+                                Value all;
+                                if (!zen_spread_to_array(this, it, &all))
+                                    failed = true;
+                                else
+                                    found = array_find(as_array(all), needle) >= 0;
+                            }
+                            break;
+                        }
+                        if (values_equal(item, needle))
+                        {
+                            found = true;
+                            break;
+                        }
+                    }
+                    fiber->stack_top = roots;
+                    LOAD_STATE();
+                    if (failed)
+                        ERROR_EXIT();
+                }
+                else
+                {
+                    RT_ERROR("argument of type '%s' is not iterable", zen_type_name_of(haystack));
+                }
+            }
             else
             {
                 RT_ERROR("argument of type '%s' is not iterable", val_type_str(haystack));
@@ -1821,10 +1929,7 @@
             {
                 int fixed = (nargs & 0x7F) - 1; /* fixed args before the spread */
                 Value spread_val = R[a + 1 + fixed];
-                if (!is_array(spread_val))
-                {
-                    RT_ERROR("argument unpacking requires a list");
-                }
+                SPREAD_AS_LIST(spread_val)
                 ObjArray *arr = as_array(spread_val);
                 int arr_len = arr_count(arr);
                 if (&R[a + 1 + fixed + arr_len] + 1 > fiber->stack_end)
@@ -3037,6 +3142,27 @@
                 }
                 DISPATCH();
             }
+            else if (is_instance(iterable))
+            {
+                /* __iter__ / __next__ / __getitem__: R[b] becomes the iterator
+                ** on the first step, R[b+1] counts for __getitem__. */
+                Value src = iterable, idx = R[b + 1], item;
+                SAVE_IP();
+                const int step = iter_instance_next(&src, &idx, &item);
+                LOAD_STATE();
+                if (step < 0)
+                    ERROR_EXIT();
+                R[b] = src;
+                R[b + 1] = idx;
+                if (step == 0)
+                    DISPATCH();
+                if (step == 2)
+                {
+                    ip -= 2; /* ask again, now of what __iter__ gave */
+                    DISPATCH();
+                }
+                R[a] = item;
+            }
             else
             {
                 RT_ERROR("'for' requires an iterable (array, string, or generator)");
@@ -3650,6 +3776,21 @@
                 }
                 ObjRange *r = as_range(container);
                 R[ZEN_A(i)] = val_int(r->start + key.as.integer * r->step);
+            }
+            else if (is_instance(container))
+            {
+                Value fn;
+                if (!find_instance_method(container, "__getitem__", &fn))
+                {
+                    RT_ERROR("'%s' object is not subscriptable", zen_type_name_of(container));
+                }
+                SAVE_IP();
+                Value arg = key;
+                Value r = call_method(container, fn, &arg, 1);
+                LOAD_STATE();
+                if (had_error_)
+                    ERROR_EXIT();
+                R[ZEN_A(i)] = r;
             }
             else
             {
@@ -4524,10 +4665,7 @@
             {
                 int fixed = (arg_count & 0x7F) - 1;
                 Value spread_val = R[base + 1 + fixed];
-                if (!is_array(spread_val))
-                {
-                    RT_ERROR("argument unpacking requires a list");
-                }
+                SPREAD_AS_LIST(spread_val)
                 ObjArray *arr = as_array(spread_val);
                 int arr_len = arr_count(arr);
                 if (&R[base + 1 + fixed] + arr_len > fiber->stack_end)

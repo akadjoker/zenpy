@@ -33,10 +33,7 @@
             {
                 int fixed = (arg_count & 0x7F) - 1;
                 Value spread_val = args[fixed];
-                if (!is_array(spread_val))
-                {
-                    RT_ERROR("argument unpacking requires a list");
-                }
+                SPREAD_AS_LIST(spread_val)
                 ObjArray *arr = as_array(spread_val);
                 int arr_len = arr_count(arr);
                 if (args + fixed + arr_len > fiber->stack_end)

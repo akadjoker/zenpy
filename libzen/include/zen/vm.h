@@ -262,6 +262,22 @@ namespace zen
         Value invoke(Value instance, int slot, Value *args, int nargs); /* vtable slot, O(1) */
         Value invoke_operator(Value instance, int slot, Value *args, int nargs);
 
+        /* --- Script instances as iterables: __iter__, __next__, __getitem__ --- */
+        /* Does the class (or an ancestor) have __iter__ or __getitem__? */
+        bool instance_iterable(Value v);
+        /* One step over an instance, with `*src` the iterable and `*idx` an int
+        ** that starts at 0. 1: an item is in *out. 0: finished. 2: __iter__ gave
+        ** something else and *src now holds it (an instance with __next__, then
+        ** with *idx = -1; a list or generator otherwise): ask again. -1: an error
+        ** is in flight. StopIteration ends a __next__, IndexError a __getitem__;
+        ** they are swallowed here. *src and *idx must live where the collector
+        ** sees them (registers) or it must be paused. */
+        int iter_instance_next(Value *src, Value *idx, Value *out);
+        /* The method `name` of the instance, if it has one. */
+        bool find_instance_method(Value instance, const char *name, Value *out);
+        /* fn called with `self` as its first argument (no bound method made). */
+        Value call_method(Value self, Value fn, Value *args, int nargs);
+
         enum OperatorSlot : int
         {
             SLOT_ADD = 0,
@@ -491,6 +507,12 @@ namespace zen
         ** otherwise. When no handler exists the error is printed at once, as always. */
         Value pending_exception_ = val_nil();
         ObjClass *exception_classes_[EXC_COUNT] = {};
+        /* While a script method runs for the iteration protocol, an exception it
+        ** raises must come out as a value even without a try around: the caller
+        ** looks at it (StopIteration ends the loop) before deciding to report. */
+        int exception_probe_ = 0;
+        bool take_exception(ExcKind a, ExcKind b);
+        Value call_fn_bound(Value callee, bool bound, Value bound_self, Value *args, int nargs);
         bool fatal_error_ = false; /* the error in flight cannot be caught (instruction budget, stop request) */
         bool handler_in_reach();
         bool unwind_to_handler(ObjFiber *fiber);
@@ -768,6 +790,8 @@ namespace zen
 
     /* builtin_base.cpp: unpack an iterable into count slots (star = index of the starred target or -1); false with the error set */
     bool zen_unpack_values(VM *vm, Value seq, Value *dst, int count, int star);
+    /* `f(*xs)`: any iterable into a new list in *out; false with the error set */
+    bool zen_spread_to_array(VM *vm, Value v, Value *out);
 
 } /* namespace zen */
 

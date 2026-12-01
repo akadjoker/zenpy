@@ -212,6 +212,7 @@ namespace zen
     static bool kwarg_get(VM *vm, const char *name, Value *out);
     static bool py_truthy(Value v);
     static bool py_collect(VM *vm, Value v, ct::Vector<Value> &out, const char *who, size_t limit = (size_t)-1);
+    static Value py_array_from(VM *vm, const ct::Vector<Value> &items);
 
     static int nat_str(VM *vm, Value *args, int nargs)
     {
@@ -1534,8 +1535,40 @@ namespace zen
                 out.push_back(item);
             return !vm->had_error();
         }
+        if (is_instance(v))
+        {
+            Value src = v, idx = val_int(0), item;
+            while (out.size() < limit)
+            {
+                const int r = vm->iter_instance_next(&src, &idx, &item);
+                if (r < 0)
+                    return false;
+                if (r == 0)
+                    break;
+                if (r == 2)
+                {
+                    if (!is_instance(src))
+                        return py_collect(vm, src, out, who, limit);
+                    continue;
+                }
+                out.push_back(item);
+            }
+            return true;
+        }
         vm->runtime_error("TypeError: '%s' object is not iterable", zen_type_name(v));
         return false;
+    }
+
+    bool zen_spread_to_array(VM *vm, Value v, Value *out)
+    {
+        GC *gc = &vm->get_gc();
+        ct::Vector<Value> items;
+        gc_pause(gc);
+        const bool ok = py_collect(vm, v, items, "spread", (size_t)-1);
+        if (ok)
+            *out = py_array_from(vm, items);
+        gc_resume(gc);
+        return ok;
     }
 
     static Value py_array_from(VM *vm, const ct::Vector<Value> &items)
@@ -1581,7 +1614,8 @@ namespace zen
             items = tmp.data();
             n = (int)tmp.size();
         }
-        else if (is_string(seq) || is_map(seq) || is_set(seq) || is_range(seq) || is_fiber(seq))
+        else if (is_string(seq) || is_map(seq) || is_set(seq) || is_range(seq) || is_fiber(seq) ||
+                 (is_instance(seq) && vm->instance_iterable(seq)))
         {
             gc_pause(gc);
             /* without a star one more than count is enough to know it is too many */

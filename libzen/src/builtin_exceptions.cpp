@@ -323,6 +323,8 @@ namespace zen
     {
         if (fatal_error_)
             return false;
+        if (exception_probe_)
+            return true;
         for (ObjFiber *fiber = current_fiber_; fiber; fiber = fiber->caller)
         {
             for (int i = fiber->frame_count - 1; i >= 0; i--)
@@ -342,6 +344,20 @@ namespace zen
                 }
             }
         }
+        return false;
+    }
+
+    /* The exception in flight is one of the two kinds: forget it and carry on. */
+    bool VM::take_exception(ExcKind a, ExcKind b)
+    {
+        if (!had_error_ || fatal_error_ || is_nil(pending_exception_))
+            return false;
+        for (ExcKind kind : {a, b})
+            if (exception_classes_[kind] && exception_matches(pending_exception_, val_obj((Obj *)exception_classes_[kind])))
+            {
+                clear_error();
+                return true;
+            }
         return false;
     }
 

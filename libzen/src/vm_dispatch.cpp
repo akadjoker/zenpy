@@ -153,6 +153,101 @@ namespace zen
         return false;
     }
 
+    bool VM::find_instance_method(Value instance, const char *name, Value *out)
+    {
+        if (!is_instance(instance))
+            return false;
+        const int len = (int)strlen(name);
+        ObjString *key = intern_string(&gc_, name, len, hash_string(name, len));
+        return find_method_in_chain(as_instance(instance)->klass, key, out);
+    }
+
+    bool VM::instance_iterable(Value v)
+    {
+        Value m;
+        return find_instance_method(v, "__iter__", &m) || find_instance_method(v, "__getitem__", &m);
+    }
+
+    int VM::iter_instance_next(Value *src, Value *idx, Value *out)
+    {
+        Value fn;
+        ObjFiber *fiber = current_fiber_;
+        /* The callee's frames and registers are dropped when its exception is the
+        ** end of the iteration. */
+        Value *const base = fiber->stack_top;
+        const int frames = fiber->frame_count;
+        auto call = [&](Value m, Value *args, int n, VM::ExcKind stop, bool *ended) -> Value {
+            ++exception_probe_;
+            Value r = call_method(*src, m, args, n);
+            --exception_probe_;
+            *ended = false;
+            if (had_error_)
+            {
+                if (take_exception(stop, VM::EXC_STOP_ITERATION))
+                {
+                    close_upvalues(fiber, base);
+                    fiber->frame_count = frames;
+                    fiber->stack_top = base;
+                    fiber->state = FIBER_RUNNING;
+                    *ended = true;
+                }
+                return val_nil();
+            }
+            return r;
+        };
+        bool ended;
+        const int64_t at = idx->as.integer;
+        if (at == 0 && find_instance_method(*src, "__iter__", &fn))
+        {
+            Value it = call(fn, nullptr, 0, VM::EXC_STOP_ITERATION, &ended);
+            if (had_error_ || ended)
+                return had_error_ ? -1 : 0;
+            if (is_instance(it))
+            {
+                Value nx;
+                if (!find_instance_method(it, "__next__", &nx))
+                {
+                    runtime_error("TypeError: iter() returned non-iterator of type '%s'", zen_type_name(it));
+                    return -1;
+                }
+                *idx = val_int(-1); /* from here on: __next__ */
+            }
+            else
+                *idx = val_int(0);
+            *src = it;
+            return 2;
+        }
+        if (at < 0)
+        {
+            if (!find_instance_method(*src, "__next__", &fn))
+            {
+                runtime_error("TypeError: '%s' object is not an iterator", zen_type_name(*src));
+                return -1;
+            }
+            Value r = call(fn, nullptr, 0, VM::EXC_STOP_ITERATION, &ended);
+            if (had_error_)
+                return -1;
+            if (ended)
+                return 0;
+            *out = r;
+            return 1;
+        }
+        if (find_instance_method(*src, "__getitem__", &fn))
+        {
+            Value arg = *idx;
+            Value r = call(fn, &arg, 1, VM::EXC_INDEX, &ended);
+            if (had_error_)
+                return -1;
+            if (ended)
+                return 0;
+            *idx = val_int(at + 1);
+            *out = r;
+            return 1;
+        }
+        runtime_error("TypeError: '%s' object is not iterable", zen_type_name(*src));
+        return -1;
+    }
+
     /* Clear unused registers in a new call frame so GC never sees stale Values.
        Call AFTER setting stack_top = base + num_regs. */
     static inline void clear_new_regs(Value *base, int first_used, int num_regs)

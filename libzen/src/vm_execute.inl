@@ -2453,9 +2453,10 @@
             ** nil. */
             uint32_t i = *ip;
             Value it = R[ZEN_B(i)];
-            /* C: 0 for next(it); the register of the default plus one for next(it, default). */
-            const int next_default = ZEN_C(i);
-            if (!is_fiber(it))
+            /* C (next_default below): 0 for next(it); the register of the default plus
+            ** one for next(it, default). Read only where it is needed: a live
+            ** generator, the common case, never looks at it. */
+            if (__builtin_expect(!is_fiber(it), 0))
             {
                 /* An iterator iter() made, or an instance with __next__: the step
                 ** `for` takes. The default stands for StopIteration. */
@@ -2465,12 +2466,13 @@
                 }
                 Value item, pos = val_int(-1);
                 SAVE_IP();
-                const int step = iter_instance_next(&it, &pos, &item);
+                const int step = iter_step(&it, &pos, &item);
                 LOAD_STATE();
                 if (step < 0)
                     ERROR_EXIT();
                 if (step == 0)
                 {
+                    const int next_default = ZEN_C(i);
                     if (next_default == 0)
                     {
                         RT_ERROR("StopIteration: ");
@@ -2484,6 +2486,7 @@
             ObjFiber *target = as_fiber(it);
             if (target->state == FIBER_DONE)
             {
+                const int next_default = ZEN_C(i);
                 if (next_default != 0)
                 {
                     R[ZEN_A(i)] = R[next_default - 1];
@@ -2524,6 +2527,7 @@
 
             if (target->state == FIBER_DONE)
             {
+                const int next_default = ZEN_C(i);
                 if (next_default != 0)
                 {
                     R[ZEN_A(i)] = R[next_default - 1];
@@ -3144,31 +3148,58 @@
             }
             else if (is_range(iterable))
             {
-                ObjRange *rng = as_range(iterable);
-                int64_t idx = R[b + 1].as.integer;
-                int64_t cur = rng->start + idx * rng->step;
-                if (rng->step > 0 ? cur >= rng->stop : cur <= rng->stop)
+                int64_t pos = R[b + 1].as.integer;
+                if (!iter_step_range(as_range(iterable), pos, R[a]))
                 {
                     DISPATCH(); /* done: fall through to the code after the loop */
                 }
-                R[a] = val_int(cur);
-                R[b + 1] = val_int(idx + 1);
+                R[b + 1] = val_int(pos);
             }
-            else if (is_string(iterable) || is_map(iterable) || is_set(iterable) || is_instance(iterable))
+            else if (is_string(iterable))
             {
-                /* The step every consumer of an iterable shares (iter_step):
-                ** for an instance R[b] becomes the iterator on the first step,
-                ** R[b+1] counts for __getitem__. */
+                /* the step iter_step takes, with no call and nothing saved */
+                int64_t pos = R[b + 1].as.integer;
+                if (!iter_step_string(&gc_, iterable, pos, R[a]))
+                {
+                    DISPATCH(); /* done: fall through to the code after the loop */
+                }
+                R[b + 1] = val_int(pos);
+            }
+            else if (is_map(iterable))
+            {
+                /* for k in d: the keys, in table order */
+                int64_t pos = R[b + 1].as.integer;
+                if (iter_step_table(as_map(iterable), pos, R[a]))
+                {
+                    R[b + 1] = val_int(pos);
+                    ip += offset;
+                }
+                DISPATCH();
+            }
+            else if (is_set(iterable))
+            {
+                int64_t pos = R[b + 1].as.integer;
+                if (iter_step_table(as_set(iterable), pos, R[a]))
+                {
+                    R[b + 1] = val_int(pos);
+                    ip += offset;
+                }
+                DISPATCH();
+            }
+            else if (is_instance(iterable))
+            {
+                /* __iter__ / __next__ / __getitem__: R[b] becomes the iterator
+                ** on the first step, R[b+1] counts for __getitem__. */
                 Value src = iterable, idx = R[b + 1], item;
                 SAVE_IP();
-                const int step = iter_step(&src, &idx, &item);
+                const int step = iter_instance_next(&src, &idx, &item);
                 LOAD_STATE();
                 if (step < 0)
                     ERROR_EXIT();
                 R[b] = src;
                 R[b + 1] = idx;
                 if (step == 0)
-                    DISPATCH(); /* done: fall through to the code after the loop */
+                    DISPATCH();
                 if (step == 2)
                 {
                     ip -= 2; /* ask again, now of what __iter__ gave */

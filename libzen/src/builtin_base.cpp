@@ -22,6 +22,7 @@
 #include "vm.h"
 #include "memory.h"
 #include "text_internal.h"
+#include "iter_steps.h"
 #include "platform_time.h"
 #include <cstdio>
 #include <cstdlib>
@@ -1347,6 +1348,21 @@ namespace zen
 
         ObjArray *result = new_array(gc);
         Value call_arg[1];
+        if (is_array(src))
+        {
+            /* a list: the length is read at every turn, the function may change it */
+            ObjArray *list = as_array(src);
+            for (int32_t i = 0; i < arr_count(list); i++)
+            {
+                call_arg[0] = list->data[i];
+                Value r = vm->call_fn(fn, call_arg, 1);
+                if (vm->had_error())
+                    return -1;
+                array_push(gc, result, r);
+            }
+            args[0] = val_obj((Obj *)result);
+            return 1;
+        }
         for (;;)
         {
             const int step = vm->iter_step(&src, &idx, &item);
@@ -1379,6 +1395,23 @@ namespace zen
 
         ObjArray *result = new_array(gc);
         Value call_arg[1];
+        if (is_array(src))
+        {
+            /* a list: the length is read at every turn, the function may change it */
+            ObjArray *list = as_array(src);
+            for (int32_t i = 0; i < arr_count(list); i++)
+            {
+                item = list->data[i];
+                call_arg[0] = item;
+                Value r = vm->call_fn(fn, call_arg, 1);
+                if (vm->had_error())
+                    return -1;
+                if (py_truthy(r))
+                    array_push(gc, result, item);
+            }
+            args[0] = val_obj((Obj *)result);
+            return 1;
+        }
         for (;;)
         {
             const int step = vm->iter_step(&src, &idx, &item);
@@ -1487,9 +1520,9 @@ namespace zen
     }
 
     /* limit: stop after that many items (a generator is left where it stopped).
-    ** Every iterable but a list goes through VM::iter_step, the step `for` takes.
-    ** The native runs with the collector paused, so what a generator yields stays
-    ** alive in `out` until it is returned. */
+    ** One loop for each kind of iterable, over the step `for` and VM::iter_step take
+    ** (iter_steps.h). The native runs with the collector paused, so what a generator
+    ** yields stays alive in `out` until it is returned. */
     static bool py_collect(VM *vm, Value v, ct::Vector<Value> &out, const char *who, size_t limit)
     {
         if (is_array(v))
@@ -1501,20 +1534,60 @@ namespace zen
                 out.push_back(a->data[i]);
             return true;
         }
-        (void)who;
-        Value src = v, idx = val_int(0), item;
-        while (out.size() < limit)
+        Value item;
+        int64_t pos = 0;
+        if (is_string(v))
         {
-            const int r = vm->iter_step(&src, &idx, &item);
-            if (r < 0)
-                return false;
-            if (r == 0)
-                break;
-            if (r == 2)
-                continue;
-            out.push_back(item);
+            while (out.size() < limit && iter_step_string(&vm->get_gc(), v, pos, item))
+                out.push_back(item);
+            return true;
         }
-        return true;
+        if (is_map(v))
+        {
+            while (out.size() < limit && iter_step_table(as_map(v), pos, item))
+                out.push_back(item);
+            return true;
+        }
+        if (is_set(v))
+        {
+            while (out.size() < limit && iter_step_table(as_set(v), pos, item))
+                out.push_back(item);
+            return true;
+        }
+        if (is_range(v))
+        {
+            while (out.size() < limit && iter_step_range(as_range(v), pos, item))
+                out.push_back(item);
+            return true;
+        }
+        if (is_fiber(v))
+        {
+            while (out.size() < limit && vm->generator_next(as_fiber(v), &item))
+                out.push_back(item);
+            return !vm->had_error();
+        }
+        if (is_instance(v))
+        {
+            Value src = v, idx = val_int(0);
+            while (out.size() < limit)
+            {
+                const int r = vm->iter_step(&src, &idx, &item);
+                if (r < 0)
+                    return false;
+                if (r == 0)
+                    break;
+                if (r == 2)
+                {
+                    if (!is_instance(src))
+                        return py_collect(vm, src, out, who, limit);
+                    continue;
+                }
+                out.push_back(item);
+            }
+            return true;
+        }
+        vm->runtime_error("TypeError: '%s' object is not iterable", zen_type_name(v));
+        return false;
     }
 
     bool zen_spread_to_array(VM *vm, Value v, Value *out)

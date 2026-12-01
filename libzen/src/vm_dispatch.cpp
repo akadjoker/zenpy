@@ -11,6 +11,7 @@
 #include "compiler.h"
 #include "debug.h"
 #include "name_tables.h"
+#include "iter_steps.h"
 #include "zenconf.h"
 #include "text_internal.h"
 #include <cassert>
@@ -170,20 +171,6 @@ namespace zen
 
     int VM::iter_instance_next(Value *src, Value *idx, Value *out)
     {
-        /* An iterator iter() made: its own fields are the state, *idx is not used. */
-        if (iterator_class_ && is_instance(*src) && as_instance(*src)->klass == iterator_class_)
-        {
-            ObjInstance *it = as_instance(*src);
-            Value s = it->fields[0], pos = it->fields[1];
-            if (is_nil(s))
-                return 0;
-            int r;
-            while ((r = iter_step(&s, &pos, out)) == 2)
-                ;
-            it->fields[0] = r == 0 ? val_nil() : s;
-            it->fields[1] = pos;
-            return r;
-        }
         Value fn;
         ObjFiber *fiber = current_fiber_;
         /* The callee's frames and registers are dropped when its exception is the
@@ -277,46 +264,34 @@ namespace zen
         }
         if (is_string(it))
         {
-            const int64_t i = idx->as.integer;
-            if (i >= safe_string_len(it))
+            int64_t pos = idx->as.integer;
+            if (!iter_step_string(&gc_, it, pos, *out))
                 return 0;
-            *out = val_obj((Obj *)new_string(&gc_, safe_string_chars(it) + i, 1));
-            *idx = val_int(i + 1);
+            *idx = val_int(pos);
             return 1;
         }
         if (is_map(it))
         {
-            ObjMap *m = as_map(it);
-            int32_t i = (int32_t)idx->as.integer;
-            while (i < m->capacity && m->nodes[i].hash == 0xFFFFFFFFu)
-                i++;
-            if (i >= m->capacity)
+            int64_t pos = idx->as.integer;
+            if (!iter_step_table(as_map(it), pos, *out))
                 return 0;
-            *out = m->nodes[i].key;
-            *idx = val_int(i + 1);
+            *idx = val_int(pos);
             return 1;
         }
         if (is_set(it))
         {
-            ObjSet *s = as_set(it);
-            int32_t i = (int32_t)idx->as.integer;
-            while (i < s->capacity && s->nodes[i].hash == 0xFFFFFFFFu)
-                i++;
-            if (i >= s->capacity)
+            int64_t pos = idx->as.integer;
+            if (!iter_step_table(as_set(it), pos, *out))
                 return 0;
-            *out = s->nodes[i].key;
-            *idx = val_int(i + 1);
+            *idx = val_int(pos);
             return 1;
         }
         if (is_range(it))
         {
-            ObjRange *r = as_range(it);
-            const int64_t i = idx->as.integer;
-            const int64_t cur = r->start + i * r->step;
-            if (r->step > 0 ? cur >= r->stop : cur <= r->stop)
+            int64_t pos = idx->as.integer;
+            if (!iter_step_range(as_range(it), pos, *out))
                 return 0;
-            *out = val_int(cur);
-            *idx = val_int(i + 1);
+            *idx = val_int(pos);
             return 1;
         }
         if (is_fiber(it))
@@ -331,7 +306,25 @@ namespace zen
             return had_error_ ? -1 : 0;
         }
         if (is_instance(it))
+        {
+            /* An iterator iter() made: its own fields are the state, *idx is not used.
+            ** Tested here and not in iter_instance_next, which `for` calls for every
+            ** step over an instance of a script class. */
+            ObjInstance *inst = as_instance(it);
+            if (inst->klass == iterator_class_)
+            {
+                Value s = inst->fields[0], pos = inst->fields[1];
+                if (is_nil(s))
+                    return 0;
+                int r;
+                while ((r = iter_step(&s, &pos, out)) == 2)
+                    ;
+                inst->fields[0] = r == 0 ? val_nil() : s;
+                inst->fields[1] = pos;
+                return r;
+            }
             return iter_instance_next(src, idx, out);
+        }
         runtime_error("TypeError: '%s' object is not iterable", zen_type_name(it));
         return -1;
     }
@@ -401,7 +394,7 @@ namespace zen
     static int iterator_next(VM *vm, Value *args, int)
     {
         Value self = args[-1], pos = val_int(0), item;
-        const int r = vm->iter_instance_next(&self, &pos, &item);
+        const int r = vm->iter_step(&self, &pos, &item);
         if (r < 0)
             return -1;
         if (r == 0)

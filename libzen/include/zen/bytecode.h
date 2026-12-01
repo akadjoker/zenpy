@@ -16,7 +16,7 @@ namespace zen
     ** minor 4: ObjFunc gained generic_arity (reified generics, f<T>(...)) —
     **          written at the end of write_func(); read_func() defaults it
     **          to 0 for minor < 4. See read_func()/write_func(). */
-    static constexpr uint16_t ZEN_BYTECODE_VERSION_MINOR = 12; /* 12: handler tables, OP_RAISE; 11: parameter names and **kw, OP_KWTAKE; 7: EQJMPIFNOT / NEJMPIFNOT, RETURNNIL; 8: record and enum globals; 9: BC_VEC2 / BC_VEC3 constants */
+    static constexpr uint16_t ZEN_BYTECODE_VERSION_MINOR = 13; /* 13: OP_UNPACK, OP_UNPACK_STAR (an older VM would run them as unknown opcodes); 12: handler tables, OP_RAISE; 11: parameter names and **kw, OP_KWTAKE; 7: EQJMPIFNOT / NEJMPIFNOT, RETURNNIL; 8: record and enum globals; 9: BC_VEC2 / BC_VEC3 constants */
 
     struct BytecodeStats
     {

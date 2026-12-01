@@ -13,6 +13,7 @@ All notable changes to Zen are documented in this file.
 - Embedding: `set_instruction_budget`, `enable_stop_requests`/`request_stop` (any thread), `set_memory_limit`, `set_import_sandbox`, `set_plugins_enabled` ([docs/zenpy_sandbox.md](docs/zenpy_sandbox.md)). A VM that uses none of them runs the same interpreter loop as before; the loop that counts is a second copy of it (`vm_execute.inl`).
 - Two VMs on two threads share no mutable state: the arena table is built once under a lock, the `net` socket table is per thread, `math.random` no longer uses libc `rand()`.
 - Bytecode format 2.12: functions carry parameter names, the `**kw` flag and the handler table; new opcodes `OP_KWTAKE` and `OP_RAISE` at the end.
+- Bytecode format 2.13: new opcodes `OP_UNPACK` and `OP_UNPACK_STAR` at the end; a VM that reads only up to 2.12 refuses the file.
 
 - A multi-assign takes attributes, indices and groups of them as targets, not only names: `self.x, self.y = pair()`, `xs[i], xs[j] = xs[j], xs[i]`, `d["a"], obj.b = 1, 2`, `(a, o.b), c = ...`. The right-hand side runs first, then each target is evaluated and stored from left to right, as in CPython (`t, xs[t] = 1, 5` writes `xs[1]`). The same targets work in `for p.a, xs[i] in pairs:`. Covered by `tests/85_multi_assign_targets.py`, `tests/86_multi_assign_vec.py`, `tests/errors/multi_assign_*.py` and `tests/diff/12_multi_assign_targets.py`.
 - `xs[i], xs[j] = xs[j], xs[i]` compiles to two fewer MOVEs: the container is no longer copied before the right-hand side.

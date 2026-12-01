@@ -481,85 +481,73 @@ namespace zen
         return len == 1 ? char_string(gc, (uint8_t)*p) : create_string(gc, p, len);
     }
 
-    struct SplitIter
+    struct Span
     {
         const char *p;
-        const char *end;
-        const ObjString *sep;
-        bool done;
+        int len;
     };
 
-    __attribute__((noinline)) static bool split_next(SplitIter &it, const char *&piece, int &len)
+    static int split_spans(const ObjString *s, const ObjString *sep, Span *out, int cap)
     {
-        if (!it.sep)
+        const char *p = s->chars;
+        const char *end = p + s->length;
+        int n = 0;
+        if (!sep)
         {
             const uint8_t *ws = get_ws_table();
-            const char *p = it.p;
-            while (p < it.end && ws[(uint8_t)*p])
-                p++;
-            if (p >= it.end)
+            for (;;)
             {
-                it.p = p;
-                return false;
+                while (p < end && ws[(uint8_t)*p])
+                    p++;
+                if (p >= end)
+                    break;
+                const char *start = p;
+                while (p < end && !ws[(uint8_t)*p])
+                    p++;
+                if (n < cap)
+                    out[n] = {start, (int)(p - start)};
+                n++;
             }
-            piece = p;
-            while (p < it.end && !ws[(uint8_t)*p])
-                p++;
-            len = (int)(p - piece);
-            it.p = p;
-            return true;
         }
-        if (it.done)
-            return false;
-        if (it.sep->length == 0)
+        else if (sep->length == 0)
         {
-            if (it.p >= it.end)
-                return false;
-            piece = it.p++;
-            len = 1;
-            return true;
+            for (; p < end; p++, n++)
+                if (n < cap)
+                    out[n] = {p, 1};
         }
-        piece = it.p;
-        const char *found = find_sep(it.p, (int)(it.end - it.p), it.sep->chars, it.sep->length);
-        if (!found)
+        else
         {
-            len = (int)(it.end - it.p);
-            it.done = true;
-            return true;
+            for (;;)
+            {
+                const char *found = find_sep(p, (int)(end - p), sep->chars, sep->length);
+                const char *stop = found ? found : end;
+                if (n < cap)
+                    out[n] = {p, (int)(stop - p)};
+                n++;
+                if (!found)
+                    break;
+                p = found + sep->length;
+            }
         }
-        len = (int)(found - it.p);
-        it.p = found + it.sep->length;
-        return true;
+        return n;
     }
 
     ObjArray *string_split(GC *gc, const ObjString *s, const ObjString *sep)
     {
         constexpr int kSpans = 32;
-        struct Span
+        Span local[kSpans];
+        Span *spans = local;
+        const int n = split_spans(s, sep, local, kSpans);
+        if (n > kSpans)
         {
-            const char *p;
-            int len;
-        } spans[kSpans];
-        const char *piece;
-        int len;
-        int32_t n = 0;
-        SplitIter it = {s->chars, s->chars + s->length, sep, false};
-        while (split_next(it, piece, len))
-        {
-            if (n < kSpans)
-                spans[n] = {piece, len};
-            n++;
+            spans = (Span *)malloc(sizeof(Span) * n);
+            split_spans(s, sep, spans, n);
         }
         ObjArray *result = new_array_sized(gc, n);
-        if (n <= kSpans)
-        {
-            for (int i = 0; i < n; i++)
-                array_push(gc, result, val_obj((Obj *)split_piece(gc, spans[i].p, spans[i].len)));
-            return result;
-        }
-        it = {s->chars, s->chars + s->length, sep, false};
-        while (split_next(it, piece, len))
-            array_push(gc, result, val_obj((Obj *)split_piece(gc, piece, len)));
+        for (int i = 0; i < n; i++)
+            array_push(gc, result, val_obj((Obj *)split_piece(gc, spans[i].p, spans[i].len)));
+        if (spans != local)
+            free(spans);
         return result;
     }
 

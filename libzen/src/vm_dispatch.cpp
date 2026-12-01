@@ -376,6 +376,11 @@ namespace zen
             runtime_error("TypeError: '%s' object is not iterable", zen_type_name(x));
             return false;
         }
+        if (!iterator_class_)
+        {
+            runtime_error("iter() is not available: the base library was not loaded");
+            return false;
+        }
         if (is_string(x))
             x.as.obj->flags |= OBJ_FLAG_SHARED;
         gc_pause(&gc_);

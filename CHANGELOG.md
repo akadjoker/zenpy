@@ -14,6 +14,7 @@ All notable changes to Zen are documented in this file.
 - Two VMs on two threads share no mutable state: the arena table is built once under a lock, the `net` socket table is per thread, `math.random` no longer uses libc `rand()`.
 - Bytecode format 2.12: functions carry parameter names, the `**kw` flag and the handler table; new opcodes `OP_KWTAKE` and `OP_RAISE` at the end.
 - Bytecode format 2.13: new opcodes `OP_UNPACK` and `OP_UNPACK_STAR` at the end; a VM that reads only up to 2.12 refuses the file.
+- Bytecode format 2.14: new opcode `OP_INVOKE_N` at the end (`OP_INVOKE` with `C` = result count >= 2, emitted for `a, b = obj.m()`); a VM that reads only up to 2.13 refuses the file. `OP_INVOKE` itself lost the test it had gained at its end for the one-value builtin methods, which `split` and the other native methods paid for (about 8 %).
 
 - A multi-assign takes attributes, indices and groups of them as targets, not only names: `self.x, self.y = pair()`, `xs[i], xs[j] = xs[j], xs[i]`, `d["a"], obj.b = 1, 2`, `(a, o.b), c = ...`. The right-hand side runs first, then each target is evaluated and stored from left to right, as in CPython (`t, xs[t] = 1, 5` writes `xs[1]`). The same targets work in `for p.a, xs[i] in pairs:`. Covered by `tests/85_multi_assign_targets.py`, `tests/86_multi_assign_vec.py`, `tests/errors/multi_assign_*.py` and `tests/diff/12_multi_assign_targets.py`.
 - `xs[i], xs[j] = xs[j], xs[i]` compiles to two fewer MOVEs: the container is no longer copied before the right-hand side.

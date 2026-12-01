@@ -1,0 +1,56 @@
+/*
+** invoke_chain.inl — OP_INVOKE on a receiver that is not a script instance: array, string,
+** map, set, buffer, vector, class, else an error. Included in OP_INVOKE's final else and in
+** OP_INVOKE_N, which unpacks the one value a builtin method gave after it.
+*/
+            if (is_array(receiver))
+            {
+#include "invoke_array.inl"
+            }
+            else if (is_string(receiver))
+            {
+#include "invoke_string.inl"
+            }
+            else if (is_map(receiver))
+            {
+#include "invoke_map.inl"
+            }
+            else if (is_set(receiver))
+            {
+#include "invoke_set.inl"
+            }
+            else if (is_buffer(receiver))
+            {
+#include "invoke_buffer.inl"
+            }
+            else if (is_vec(receiver))
+            {
+#include "invoke_vec.inl"
+            }
+            else if (is_class(receiver))
+            {
+                /* Cls.method(obj, ...): the class's own function, with the
+                ** instance passed by hand — `Base.__init__(self, x)`. */
+                Value fn;
+                if (!find_method_in_chain(as_class(receiver), method, &fn))
+                    RT_ERROR("class '%s' has no method '%s'", as_class(receiver)->name->chars, mname);
+                if (arg_count < 1)
+                    RT_ERROR("%s.%s() needs the instance as its first argument",
+                             as_class(receiver)->name->chars, mname);
+                SAVE_IP();
+                Value bound = val_obj((Obj *)new_bound_method(&gc_, args[0], fn));
+                R[base] = bound;
+                kwargs_ = kwmap;
+                Value result = call_fn(bound, args + 1, arg_count - 1);
+                kwargs_ = nullptr;
+                if (had_error_)
+                    ERROR_EXIT();
+                LOAD_STATE();
+                R[base] = result;
+                for (int ri = 1; ri < nresults; ri++)
+                    R[base + ri] = val_nil();
+            }
+            else
+            {
+                RT_ERROR("cannot invoke method '%s' on this type", mname);
+            }

@@ -143,6 +143,7 @@ namespace zen
         "CHKDEF",
         "UNPACK",
         "UNPACK_STAR",
+        "INVOKE_N",
     };
 
     /* Indexed by OpCode: opcode_name() reads it as s_opnames[(int)op], so an
@@ -150,7 +151,7 @@ namespace zen
     ** and the disassembler silently prints the wrong one — which is exactly
     ** what the comment above describes happening. This makes it a build
     ** error instead. */
-    static_assert(sizeof(s_opnames) / sizeof(s_opnames[0]) == (size_t)OP_UNPACK_STAR + 1,
+    static_assert(sizeof(s_opnames) / sizeof(s_opnames[0]) == (size_t)OP_INVOKE_N + 1,
                   "s_opnames is out of sync with the OpCode enum");
 
 
@@ -669,6 +670,7 @@ namespace zen
 
         /* === Method calls === */
         case OP_INVOKE:
+        case OP_INVOKE_N:
         {
             /* 2-word: word2 = (sel_slot << 16) | name_ki */
             uint32_t word2 = func->code[offset + 1];
@@ -677,7 +679,7 @@ namespace zen
             const char *mname = const_str(func, name_ki);
             const char *sname = selector_name_safe(vm, sel_slot);
             if (mname)
-                printf("R[%d] = R[%d].%s(%d args)  \t; sel=%d", a, a, mname, b, sel_slot);
+                printf("R[%d..%d] = R[%d].%s(%d args)  \t; sel=%d", a, a + (op == OP_INVOKE_N ? c : 1) - 1, a, mname, b, sel_slot);
             else if (sname)
                 printf("R[%d] = R[%d].%s(%d args)  \t; K[%d], sel=%d", a, a, sname, b, name_ki, sel_slot);
             else

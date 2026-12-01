@@ -336,12 +336,13 @@
             &&lbl_OP_CHKDEF,
             &&lbl_OP_UNPACK,
             &&lbl_OP_UNPACK_STAR,
+            &&lbl_OP_INVOKE_N,
         };
 
         /* Same rule as s_opnames in debug.cpp, and worse when it breaks: a
         ** missing entry here shifts every later label, so DISPATCH() jumps
         ** into the wrong handler and the VM misbehaves with a clean build. */
-        static_assert(sizeof(dispatch_table) / sizeof(dispatch_table[0]) == (size_t)OP_UNPACK_STAR + 1,
+        static_assert(sizeof(dispatch_table) / sizeof(dispatch_table[0]) == (size_t)OP_INVOKE_N + 1,
                       "dispatch_table is out of sync with the OpCode enum");
 
 /* The metered loop takes one tick per instruction; op_meter runs when the chunk is used up. */
@@ -3972,55 +3973,7 @@
         }
         op_invoke_entry: /* OP_INVOKE_VT/_R re-enter here on their slow path */
         {
-            uint32_t i = *ip;
-            uint8_t base = ZEN_A(i);
-            int arg_count = ZEN_B(i);
-            uint8_t nresults = (uint8_t)invoke_nresults;
-            uint32_t word2 = *(++ip); /* packed: (selector_slot << 16) | name_ki */
-            uint16_t sel_slot = (uint16_t)(word2 >> 16);
-            uint16_t name_ki = (uint16_t)(word2 & 0xFFFF);
-            Value receiver = R[base];
-            ObjString *method = as_string(K[name_ki]);
-            const char *mname = method->chars;
-            Value *args = &R[base + 1];
-
-            /* A keyword map (bit 6) is taken out before the spread is
-            ** unpacked: unpacking would run over its slot. */
-            ObjMap *kwmap = nullptr;
-            if (__builtin_expect(arg_count & 0x40, 0))
-            {
-                const int slots = arg_count & 0x3F;
-                kwmap = as_map(args[slots - 1]);
-                arg_count = (arg_count & 0x80) | (slots - 1);
-            }
-
-            /* `obj.m(a, *xs)`: B has bit 7 set and counts the spread list
-            ** as one argument. Unpack it in place, exactly as OP_CALL does
-            ** for a free function. */
-            if (__builtin_expect(arg_count & 0x80, 0))
-            {
-                int fixed = (arg_count & 0x7F) - 1;
-                Value spread_val = args[fixed];
-                if (!is_array(spread_val))
-                {
-                    RT_ERROR("argument unpacking requires a list");
-                }
-                ObjArray *arr = as_array(spread_val);
-                int arr_len = arr_count(arr);
-                if (args + fixed + arr_len > fiber->stack_end)
-                {
-                    RT_ERROR("stack overflow (data)");
-                }
-                for (int si = 0; si < arr_len; si++)
-                    args[fixed + si] = arr->data[si];
-                arg_count = fixed + arr_len;
-            }
-
-            /* Mark string args as shared — matches OP_CALL behaviour */
-            for (int ai = 0; ai < arg_count; ai++) {
-                if (__builtin_expect(is_string(args[ai]), 0))
-                    args[ai].as.obj->flags |= OBJ_FLAG_SHARED;
-            }
+#include "invoke_prologue.inl"
 
             if (is_instance(receiver))
             {
@@ -4200,66 +4153,36 @@
                     RT_ERROR("'%s.%s' is not callable", klass->name->chars, mname);
                 }
             }
-            else if (is_array(receiver))
-            {
-#include "invoke_array.inl"
-            }
-            else if (is_string(receiver))
-            {
-#include "invoke_string.inl"
-            }
-            else if (is_map(receiver))
-            {
-#include "invoke_map.inl"
-            }
-            else if (is_set(receiver))
-            {
-#include "invoke_set.inl"
-            }
-            else if (is_buffer(receiver))
-            {
-#include "invoke_buffer.inl"
-            }
-            else if (is_vec(receiver))
-            {
-#include "invoke_vec.inl"
-            }
-            else if (is_class(receiver))
-            {
-                /* Cls.method(obj, ...): the class's own function, with the
-                ** instance passed by hand — `Base.__init__(self, x)`. */
-                Value fn;
-                if (!find_method_in_chain(as_class(receiver), method, &fn))
-                    RT_ERROR("class '%s' has no method '%s'", as_class(receiver)->name->chars, mname);
-                if (arg_count < 1)
-                    RT_ERROR("%s.%s() needs the instance as its first argument",
-                             as_class(receiver)->name->chars, mname);
-                SAVE_IP();
-                Value bound = val_obj((Obj *)new_bound_method(&gc_, args[0], fn));
-                R[base] = bound;
-                kwargs_ = kwmap;
-                Value result = call_fn(bound, args + 1, arg_count - 1);
-                kwargs_ = nullptr;
-                if (had_error_)
-                    ERROR_EXIT();
-                LOAD_STATE();
-                R[base] = result;
-                for (int ri = 1; ri < nresults; ri++)
-                    R[base + ri] = val_nil();
-            }
             else
             {
-                RT_ERROR("cannot invoke method '%s' on this type", mname);
+#include "invoke_chain.inl"
             }
-            /* A builtin method gave one value; `a, b = s.split()` unpacks it
-            ** (instance natives did their own copy above). */
-            if (__builtin_expect(nresults > 1 && !is_instance(receiver), 0))
+            NEXT();
+        }
+
+        /* --- OP_INVOKE_N: OP_INVOKE with C = nresults >= 2 ---
+        ** A script instance goes the plain way (its method returns that many
+        ** values, an instance native copies them). Anything else gets the
+        ** builtin chain, and the one value a builtin method gave is unpacked
+        ** here, so the plain OP_INVOKE carries no such test. */
+        CASE(OP_INVOKE_N)
+        {
+            if (is_instance(R[ZEN_A(*ip)]))
             {
+                invoke_nresults = ZEN_C(*ip);
+                goto op_invoke_entry;
+            }
+            invoke_nresults = ZEN_C(*ip);
+            {
+#include "invoke_prologue.inl"
+                {
+#include "invoke_chain.inl"
+                }
                 SAVE_IP();
                 if (!zen_unpack_values(this, R[base], &R[base], nresults, -1))
                     ERROR_EXIT();
+                NEXT();
             }
-            NEXT();
         }
 
         CASE(OP_INVOKE_GENERIC)

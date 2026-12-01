@@ -236,6 +236,12 @@ namespace zen
         if (is_class(v)) return "type";
         if (is_vec2(v)) return "Vec2";
         if (is_vec3(v)) return "Vec3";
+        if (is_buffer(v))
+        {
+            static const char *const names[] = {"Int8Array", "Int16Array", "Int32Array", "Uint8Array",
+                                                "Uint16Array", "Uint32Array", "Float32Array", "Float64Array"};
+            return names[as_buffer(v)->btype];
+        }
         return "object";
     }
 

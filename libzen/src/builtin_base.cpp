@@ -1561,6 +1561,26 @@ namespace zen
             items = as_array(seq)->data;
             n = arr_count(as_array(seq));
         }
+        else if (is_buffer(seq))
+        {
+            ObjBuffer *buf = as_buffer(seq);
+            for (int32_t i = 0; i < buf->count; i++)
+            {
+                const double d = buffer_get(buf, i);
+                tmp.push_back(buf->btype >= BUF_FLOAT32 ? val_float(d) : val_int((int64_t)d));
+            }
+            items = tmp.data();
+            n = (int)tmp.size();
+        }
+        else if (is_vec(seq))
+        {
+            tmp.push_back(val_float(seq.vx));
+            tmp.push_back(val_float(seq.as.v.y));
+            if (is_vec3(seq))
+                tmp.push_back(val_float(seq.as.v.z));
+            items = tmp.data();
+            n = (int)tmp.size();
+        }
         else if (is_string(seq) || is_map(seq) || is_set(seq) || is_range(seq) || is_fiber(seq))
         {
             gc_pause(gc);

@@ -1,8 +1,8 @@
 /*
 ** invoke_prologue.inl — the head of OP_INVOKE and OP_INVOKE_N: decodes the two words
 ** (base, arg_count, nresults, sel_slot, name_ki, receiver, method, args), takes a keyword
-** map and a spread out of the arguments, marks string arguments shared. Included once
-** at op_invoke_entry and once in OP_INVOKE_N; invoke_nresults is set by the opcode.
+** map and a spread out of the arguments, marks string arguments shared. Included once, at
+** op_invoke_entry; invoke_nresults is set by the opcode.
 */
             uint32_t i = *ip;
             uint8_t base = ZEN_A(i);

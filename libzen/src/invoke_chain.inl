@@ -1,7 +1,7 @@
 /*
 ** invoke_chain.inl — OP_INVOKE on a receiver that is not a script instance: array, string,
-** map, set, buffer, vector, class, else an error. Included in OP_INVOKE's final else and in
-** OP_INVOKE_N, which unpacks the one value a builtin method gave after it.
+** map, set, buffer, vector, class, else an error. Included once, in OP_INVOKE's final else;
+** OP_INVOKE_N and the slow path of OP_INVOKE_VT reach it through op_invoke_entry.
 */
             if (is_array(receiver))
             {

@@ -4293,35 +4293,28 @@
                 {
                     RT_ERROR("'%s.%s' is not callable", klass->name->chars, mname);
                 }
+                NEXT(); /* a script instance, or an instance native */
             }
             else
             {
 #include "invoke_chain.inl"
             }
+            /* `a, b = x.m()` on a builtin receiver (OP_INVOKE_N): the one value the
+            ** method gave is unpacked here, once, for every kind of receiver. */
+            if (__builtin_expect(nresults > 1, 0))
+            {
+                SAVE_IP();
+                if (!zen_unpack_values(this, R[base], &R[base], nresults, -1))
+                    ERROR_EXIT();
+            }
             NEXT();
         }
 
-        /* --- OP_INVOKE_N: OP_INVOKE with C = nresults >= 2 ---
-        ** A script instance goes the plain way (its method returns that many
-        ** values, an instance native copies them). Anything else gets the
-        ** builtin chain, and the one value a builtin method gave is unpacked
-        ** here, so the plain OP_INVOKE carries no such test. */
+        /* --- OP_INVOKE_N: OP_INVOKE with C = nresults >= 2, same body --- */
         CASE(OP_INVOKE_N)
         {
             invoke_nresults = ZEN_C(*ip);
-            if (is_instance(R[ZEN_A(*ip)]))
-                goto op_invoke_entry;
-        }
-        op_invoke_n_builtin: /* OP_INVOKE_VT re-enters here when its receiver is not an instance */
-        {
-#include "invoke_prologue.inl"
-            {
-#include "invoke_chain.inl"
-            }
-            SAVE_IP();
-            if (!zen_unpack_values(this, R[base], &R[base], nresults, -1))
-                ERROR_EXIT();
-            NEXT();
+            goto op_invoke_entry;
         }
 
         CASE(OP_INVOKE_GENERIC)
@@ -4572,13 +4565,7 @@
             uint16_t slot = (uint16_t)(ip[1] >> 16);
             Value receiver = R[base];
             if (__builtin_expect(!is_instance(receiver) || (arg_count & 0xC0), 0))
-            {
-                /* Not an instance, or spread/keyword arguments. `a, b = x.m()`
-                ** on a builtin receiver gets its one result unpacked. */
-                if (nresults > 1 && !is_instance(receiver))
-                    goto op_invoke_n_builtin;
-                goto op_invoke_entry;
-            }
+                goto op_invoke_entry; /* not an instance, or spread/keyword arguments */
             ObjClass *klass = as_instance(receiver)->klass;
             if (__builtin_expect(slot >= klass->vtable_size, 0))
                 goto op_invoke_entry;

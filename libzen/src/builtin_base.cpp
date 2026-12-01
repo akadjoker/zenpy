@@ -211,7 +211,7 @@ namespace zen
     static void py_append_value(VM *vm, ct::String &out, Value v, bool repr);
     static bool kwarg_get(VM *vm, const char *name, Value *out);
     static bool py_truthy(Value v);
-    static bool py_collect(VM *vm, Value v, ct::Vector<Value> &out, const char *who);
+    static bool py_collect(VM *vm, Value v, ct::Vector<Value> &out, const char *who, size_t limit = (size_t)-1);
 
     static int nat_str(VM *vm, Value *args, int nargs)
     {
@@ -1481,7 +1481,8 @@ namespace zen
         return is_truthy(v);
     }
 
-    static bool py_collect(VM *vm, Value v, ct::Vector<Value> &out, const char *who)
+    /* limit: stop after that many items (a generator is left where it stopped) */
+    static bool py_collect(VM *vm, Value v, ct::Vector<Value> &out, const char *who, size_t limit)
     {
         if (is_array(v))
         {
@@ -1519,9 +1520,9 @@ namespace zen
         {
             ObjRange *r = as_range(v);
             if (r->step > 0)
-                for (int64_t x = r->start; x < r->stop; x += r->step) out.push_back(val_int(x));
+                for (int64_t x = r->start; x < r->stop && out.size() < limit; x += r->step) out.push_back(val_int(x));
             else if (r->step < 0)
-                for (int64_t x = r->start; x > r->stop; x += r->step) out.push_back(val_int(x));
+                for (int64_t x = r->start; x > r->stop && out.size() < limit; x += r->step) out.push_back(val_int(x));
             return true;
         }
         if (is_fiber(v))
@@ -1529,7 +1530,7 @@ namespace zen
             /* The native runs with the collector paused, so what the
             ** generator yields stays alive in `out` until it is returned. */
             Value item;
-            while (vm->generator_next(as_fiber(v), &item))
+            while (out.size() < limit && vm->generator_next(as_fiber(v), &item))
                 out.push_back(item);
             return !vm->had_error();
         }
@@ -1563,7 +1564,8 @@ namespace zen
         else if (is_string(seq) || is_map(seq) || is_set(seq) || is_range(seq) || is_fiber(seq))
         {
             gc_pause(gc);
-            const bool ok = py_collect(vm, seq, tmp, "unpack");
+            /* without a star one more than count is enough to know it is too many */
+            const bool ok = py_collect(vm, seq, tmp, "unpack", star < 0 ? (size_t)count + 1 : (size_t)-1);
             gc_resume(gc);
             if (!ok)
                 return false;

@@ -621,16 +621,8 @@ namespace zen
             if (cl->func->is_generator)
             {
                 /* a generator function gives its suspended fiber, as OP_CALL does */
-                const int so_gen = bound ? 1 : 0;
-                int gen_stack = cl->func->num_regs < 256 ? 256 : cl->func->num_regs;
-                ObjFiber *gen = new_fiber(cl, gen_stack);
-                CallFrame *gf = &gen->frames[0];
-                if (bound)
-                    gf->base[0] = bound_self;
-                for (int i = 0; i < nargs; i++)
-                    gf->base[so_gen + i] = args[i];
-                gen->state = FIBER_SUSPENDED;
-                return val_obj((Obj *)gen);
+                ObjFiber *gen = make_generator(cl, bound ? &bound_self : nullptr, args, nargs);
+                return gen ? val_obj((Obj *)gen) : val_nil();
             }
             if (fiber->frame_count == 0)
                 return call_closure_from_cpp(cl, args, nargs, bound ? &bound_self : nullptr);
@@ -1899,6 +1891,64 @@ namespace zen
         return fiber->transfer_value;
     }
 
+    /* The arity rules and the layout are call_closure's (so = 1 when `self` sits
+    ** in front of the parameters); the fiber is what OP_CALL has always made for a
+    ** generator function. */
+    ObjFiber *VM::make_generator(ObjClosure *cl, const Value *self, const Value *args, int nargs)
+    {
+        ObjFunc *func = cl->func;
+        const int so = self ? 1 : 0;
+        if (func->arity >= 0)
+        {
+            const int required = func->arity - func->default_count;
+            if (nargs < required || nargs > func->arity)
+            {
+                if (func->default_count > 0)
+                    runtime_error("expected %d to %d args but got %d", required, func->arity, nargs);
+                else
+                    runtime_error("expected %d args but got %d", func->arity, nargs);
+                return nullptr;
+            }
+        }
+        else if (nargs < (-func->arity) - 1 - func->default_count)
+        {
+            runtime_error("expected at least %d args but got %d", (-func->arity) - 1 - func->default_count, nargs);
+            return nullptr;
+        }
+
+        int stack = func->num_regs < 256 ? 256 : func->num_regs;
+        if (stack < so + nargs + 1)
+            stack = so + nargs + 1;
+        ObjFiber *gen = new_fiber(cl, stack);
+        Value *base = gen->frames[0].base;
+        if (self)
+            base[0] = *self;
+        for (int i = 0; i < nargs; i++)
+            base[so + i] = args[i];
+
+        if (func->arity >= 0)
+        {
+            const int required = func->arity - func->default_count;
+            for (int di = nargs; di < func->arity; di++)
+                base[so + di] = func->defaults[di - required];
+        }
+        else
+        {
+            const int min_args = (-func->arity) - 1;
+            for (int i = nargs; i < min_args && func->default_count > 0; i++)
+                base[so + i] = func->defaults[i - (min_args - func->default_count)];
+            const int extra = nargs - min_args;
+            gc_pause(&gc_);
+            ObjArray *rest = new_array(&gc_);
+            if (extra > 0)
+                array_push_n(&gc_, rest, base + so + min_args, extra);
+            base[so + min_args] = val_obj((Obj *)rest);
+            gc_resume(&gc_);
+        }
+        gen->state = FIBER_SUSPENDED;
+        return gen;
+    }
+
     bool VM::generator_next(ObjFiber *gen, Value *out)
     {
         if (gen->state == FIBER_DONE || gen->state == FIBER_ERROR)
@@ -2438,6 +2488,11 @@ namespace zen
                                       method_name);
                         return val_nil();
                     }
+                    if (cl->func->is_generator)
+                    {
+                        ObjFiber *gen = make_generator(cl, &instance, args, nargs);
+                        return gen ? val_obj((Obj *)gen) : val_nil();
+                    }
                     ObjFiber *fiber = current_fiber_;
                     if (fiber->frame_count >= fiber->frame_capacity)
                     {
@@ -2520,6 +2575,11 @@ namespace zen
                 runtime_error("'%s' is generic and must be invoked with <...> type arguments",
                               cl->func->name ? cl->func->name->chars : "?");
                 return val_nil();
+            }
+            if (cl->func->is_generator)
+            {
+                ObjFiber *gen = make_generator(cl, &instance, args, nargs);
+                return gen ? val_obj((Obj *)gen) : val_nil();
             }
             ObjFiber *fiber = current_fiber_;
             if (fiber->frame_count >= fiber->frame_capacity)

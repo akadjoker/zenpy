@@ -308,6 +308,13 @@ namespace zen
         ** yielded value, false when it has finished or failed (had_error()
         ** tells which). Natives use it to consume a generator. */
         bool generator_next(ObjFiber *gen, Value *out);
+        /* The call of a function with `yield` in it: a suspended fiber whose first
+        ** frame holds `self` (null: a plain function) and the arguments, with
+        ** defaults filled and *args packed as for any other call. Every path that
+        ** reaches a generator function ends here. nullptr: the arguments do not
+        ** fit and the error is raised. The result must be rooted by the caller
+        ** before anything else allocates. */
+        ObjFiber *make_generator(ObjClosure *cl, const Value *self, const Value *args, int nargs);
 
         /* --- File I/O (for import) --- */
         void add_search_path(const char *dir);

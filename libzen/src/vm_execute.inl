@@ -2047,13 +2047,9 @@
                 /* Generator function: create a suspended fiber instead of calling */
                 if (fn->is_generator)
                 {
-                    int gen_stack = fn->num_regs < 256 ? 256 : fn->num_regs;
-                    ObjFiber *gen = new_fiber(cl, gen_stack);
-                    /* Copy arguments into the fiber's first frame base */
-                    CallFrame *gf = &gen->frames[0];
-                    for (int ai = 0; ai < nargs + so; ai++)
-                        gf->base[ai] = cbase[ai];
-                    gen->state = FIBER_SUSPENDED;
+                    ObjFiber *gen = make_generator(cl, so ? cbase : nullptr, cbase + so, nargs);
+                    if (!gen)
+                        ERROR_EXIT();
                     R[a] = val_obj((Obj *)gen);
                     if (__builtin_expect(nresults > 1, 0))
                     {
@@ -4206,6 +4202,18 @@
                         RT_ERROR("'%s.%s' is generic and must be called with <...> type arguments",
                                   klass->name->chars, mname);
                     }
+                    /* A generator method gives its suspended fiber, as OP_CALL
+                    ** does for a function; the fast path above never takes it. */
+                    if (fn->is_generator)
+                    {
+                        SAVE_IP();
+                        ObjFiber *gen = make_generator(cl, &R[base], args, arg_count);
+                        if (!gen)
+                            ERROR_EXIT();
+                        R[base] = val_obj((Obj *)gen);
+                        UNPACK_SINGLE_RESULT(base, nresults);
+                        NEXT();
+                    }
                     if (fn->arity < 0)
                     {
                         /* Vararg method */
@@ -4450,6 +4458,10 @@
                 {
                     RT_ERROR("'%s.%s' is not generic — called with <...> but takes no type arguments",
                               klass->name->chars, mname);
+                }
+                if (fn->is_generator)
+                {
+                    RT_ERROR("generic generators are not supported yet");
                 }
                 if (ngeneric != fn->generic_arity)
                 {
@@ -4712,6 +4724,17 @@
                 {
                     const char *mname = as_string(frame->func->constants[name_ki])->chars;
                     RT_ERROR("'%s' is generic and cannot be called via super() yet", mname);
+                }
+                /* super().gen(): the parent's generator method runs as the fiber, not here */
+                if (fn->is_generator)
+                {
+                    SAVE_IP();
+                    ObjFiber *gen = make_generator(cl, &R[base], &R[base + 1], arg_count);
+                    if (!gen)
+                        ERROR_EXIT();
+                    R[base] = val_obj((Obj *)gen);
+                    ip += 2; /* skip word2+word3 */
+                    NEXT();
                 }
                 if (fn->arity < 0)
                 {

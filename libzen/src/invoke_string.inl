@@ -98,65 +98,7 @@ case STR_SPLIT:
     if (arg_count > 1 || (arg_count == 1 && !is_string(args[0])))
         RT_ERROR("split() expects zero args or a string separator");
 
-    gc_pause(&gc_);
-    ObjArray *result = new_array(&gc_);
-    R[base] = val_obj((Obj *)result);
-    const uint8_t *ws = get_ws_table();
-
-    if (arg_count == 0)
-    {
-        /* Lookup table — mais rápido que 4 comparisons por char */
-
-        int i = 0;
-        const char *chars = str->chars;
-        const int len = str->length;
-
-        while (i < len)
-        {
-            /* Skip whitespace */
-            while (i < len && ws[(uint8_t)chars[i]]) i++;
-            if (i >= len) break;
-
-            /* Find end of token */
-            int start = i;
-            while (i < len && !ws[(uint8_t)chars[i]]) i++;
-
-            array_push(&gc_, as_array(R[base]),
-                val_obj((Obj *)create_string(&gc_, chars + start, i - start)));
-        }
-    }
-    else
-    {
-        ObjString *sep = as_string(args[0]);
-        if (sep->length == 0)
-        {
-            for (int si = 0; si < str->length; si++)
-                array_push(&gc_, as_array(R[base]),
-                    val_obj((Obj *)create_string(&gc_, &str->chars[si], 1)));
-        }
-        else
-        {
-            const char *start_ptr = str->chars;
-            const char *end_ptr = str->chars + str->length;
-            while (start_ptr <= end_ptr)
-            {
-                const char *found = find_sep(
-                    start_ptr, end_ptr - start_ptr, sep->chars, sep->length);
-                if (!found)
-                {
-                    array_push(&gc_, as_array(R[base]),
-                        val_obj((Obj *)create_string(&gc_, start_ptr,
-                            (int)(end_ptr - start_ptr))));
-                    break;
-                }
-                array_push(&gc_, as_array(R[base]),
-                    val_obj((Obj *)create_string(&gc_, start_ptr,
-                        (int)(found - start_ptr))));
-                start_ptr = found + sep->length;
-            }
-        }
-    }
-    gc_resume(&gc_);
+    R[base] = val_obj((Obj *)string_split(&gc_, str, arg_count ? as_string(args[0]) : nullptr));
     break;
 }
 case STR_TRIM:

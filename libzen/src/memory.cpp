@@ -450,6 +450,100 @@ namespace zen
         return arr;
     }
 
+    static ObjArray *new_array_sized(GC *gc, int32_t n)
+    {
+        ObjArray *arr = new_array(gc);
+        if (n > 0)
+        {
+            arr->data = (Value *)zen_alloc_now(gc, sizeof(Value) * n);
+            arr->end = arr->data;
+            arr->cap_end = arr->data + n;
+        }
+        return arr;
+    }
+
+    struct SplitIter
+    {
+        const char *p;
+        const char *end;
+        const ObjString *sep;
+        bool done;
+    };
+
+    __attribute__((noinline)) static bool split_next(SplitIter &it, const char *&piece, int &len)
+    {
+        if (!it.sep)
+        {
+            const uint8_t *ws = get_ws_table();
+            const char *p = it.p;
+            while (p < it.end && ws[(uint8_t)*p])
+                p++;
+            if (p >= it.end)
+            {
+                it.p = p;
+                return false;
+            }
+            piece = p;
+            while (p < it.end && !ws[(uint8_t)*p])
+                p++;
+            len = (int)(p - piece);
+            it.p = p;
+            return true;
+        }
+        if (it.done)
+            return false;
+        if (it.sep->length == 0)
+        {
+            if (it.p >= it.end)
+                return false;
+            piece = it.p++;
+            len = 1;
+            return true;
+        }
+        piece = it.p;
+        const char *found = find_sep(it.p, (int)(it.end - it.p), it.sep->chars, it.sep->length);
+        if (!found)
+        {
+            len = (int)(it.end - it.p);
+            it.done = true;
+            return true;
+        }
+        len = (int)(found - it.p);
+        it.p = found + it.sep->length;
+        return true;
+    }
+
+    ObjArray *string_split(GC *gc, const ObjString *s, const ObjString *sep)
+    {
+        constexpr int kSpans = 32;
+        struct Span
+        {
+            const char *p;
+            int len;
+        } spans[kSpans];
+        const char *piece;
+        int len;
+        int32_t n = 0;
+        SplitIter it = {s->chars, s->chars + s->length, sep, false};
+        while (split_next(it, piece, len))
+        {
+            if (n < kSpans)
+                spans[n] = {piece, len};
+            n++;
+        }
+        ObjArray *result = new_array_sized(gc, n);
+        if (n <= kSpans)
+        {
+            for (int i = 0; i < n; i++)
+                array_push(gc, result, val_obj((Obj *)create_string(gc, spans[i].p, spans[i].len)));
+            return result;
+        }
+        it = {s->chars, s->chars + s->length, sep, false};
+        while (split_next(it, piece, len))
+            array_push(gc, result, val_obj((Obj *)create_string(gc, piece, len)));
+        return result;
+    }
+
     ObjMap *new_map(GC *gc)
     {
         ObjMap *map = (ObjMap *)alloc_obj(gc, sizeof(ObjMap), OBJ_MAP);

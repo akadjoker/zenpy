@@ -1008,6 +1008,63 @@ namespace
         return true;
     }
 
+    /* Words an instruction takes, counting the operand words after the first.
+    ** Mirrors the multi-word forms the compiler emits (see debug.cpp). */
+    static int instruction_words(uint32_t instr)
+    {
+        switch ((OpCode)(instr >> 24))
+        {
+        case OP_LTIJMPIFNOT:
+        case OP_LEIJMPIFNOT:
+        case OP_GTIJMPIFNOT:
+        case OP_GEIJMPIFNOT:
+        case OP_EQIJMPIFNOT:
+        case OP_NEIJMPIFNOT:
+        case OP_EQJMPIFNOT:
+        case OP_NEJMPIFNOT:
+        case OP_LTJMPIFNOT:
+        case OP_LEJMPIFNOT:
+        case OP_CALL_GENERIC:
+        case OP_CALLGLOBAL:
+        case OP_FOR_NEXT:
+        case OP_FOR_ITER:
+        case OP_GETFIELD_IDXC:
+        case OP_SETFIELD_IDXC:
+        case OP_GETFIELD_MUL:
+        case OP_GETFIELD_SUB:
+        case OP_INVOKE:
+        case OP_INVOKE_N:
+        case OP_INVOKE_VT:
+        case OP_INVOKE_R:
+        case OP_INVOKE_VT_R:
+            return 2;
+        case OP_SUPER_INVOKE:
+        case OP_INVOKE_GENERIC:
+            return 3;
+        case OP_FIELD_MULADD:
+            return 5;
+        default:
+            return 1;
+        }
+    }
+
+    /* Files older than 2.14 wrote `a, b = obj.m()` as OP_INVOKE / OP_INVOKE_VT
+    ** with C >= 2, and the VM unpacked a builtin method's one result there.
+    ** That now lives in OP_INVOKE_N, so such an instruction is rewritten as
+    ** it is read. */
+    static void upgrade_invoke_results(Instruction *code, int32_t count)
+    {
+        int32_t i = 0;
+        while (i < count)
+        {
+            const uint32_t instr = code[i];
+            const OpCode op = (OpCode)(instr >> 24);
+            if ((op == OP_INVOKE || op == OP_INVOKE_VT) && ZEN_C(instr) >= 2)
+                code[i] = ZEN_ENCODE(OP_INVOKE_N, ZEN_A(instr), ZEN_B(instr), ZEN_C(instr));
+            i += instruction_words(instr);
+        }
+    }
+
     static ObjFunc *read_func(VM *vm, BytecodeReader &r, uint16_t minor, char *err, int err_len)
     {
         GC *gc = &vm->get_gc();
@@ -1065,6 +1122,9 @@ namespace
             fn->code[i] = instr;
             fn->lines[i] = 0;
         }
+
+        if (minor < 14 && code_count > 0)
+            upgrade_invoke_results(fn->code, code_count);
 
         for (int32_t i = 0; i < line_count; i++)
         {

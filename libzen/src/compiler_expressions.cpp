@@ -388,7 +388,26 @@ namespace zen
         int reg = (dest >= 0) ? dest : alloc_reg();
         int ki = string_token_constant(token);
         state_->emitter.emit_abx(OP_LOADK, reg, ki, token.line);
+        adjacent_strings(reg);
         return reg;
+    }
+
+    /* "a" "b" and "a" f"{x}": string literals side by side are one string, as in Python (also across lines inside
+       brackets): each one after the first is added to reg */
+    void Compiler::adjacent_strings(int reg)
+    {
+        while (check(TOK_STRING) || check(TOK_FSTRING))
+        {
+            advance();
+            const Token next = previous_;
+            int tmp = alloc_reg();
+            if (next.type == TOK_STRING)
+                state_->emitter.emit_abx(OP_LOADK, tmp, string_token_constant(next), next.line);
+            else
+                fstring_literal_one(next, tmp);
+            state_->emitter.emit_abc(OP_ADD, reg, reg, tmp, next.line);
+            free_reg(tmp);
+        }
     }
 
     /* =========================================================
@@ -399,6 +418,13 @@ namespace zen
     int Compiler::fstring_literal(Token token, int dest)
     {
         int reg = (dest >= 0) ? dest : alloc_reg();
+        fstring_literal_one(token, reg);
+        adjacent_strings(reg);
+        return reg;
+    }
+
+    void Compiler::fstring_literal_one(Token token, int reg)
+    {
 
         /* Content is between f" and " — strip f" prefix and closing " */
         const char *raw = token.start + 2; /* skip f" */
@@ -412,7 +438,6 @@ namespace zen
             raw_len = token.length - 7;
         }
         fstring_body(raw, raw_len, token.line, reg);
-        return reg;
     }
 
     void Compiler::fstring_body(const char *raw, int raw_len, int line, int reg)

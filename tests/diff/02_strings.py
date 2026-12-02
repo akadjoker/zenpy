@@ -33,3 +33,10 @@ print("ß".upper(), "ǅ".lower(), "ﬁ".upper() if False else "fi", "İ".lower()
 print(int("0x1f", 16), int("101", 2), int("  42  "), float("  2.5 "), int("1_000"))
 print(hex(255), oct(8), bin(5), hex(-1))
 print("é" in "café", "café".index("é"), "café"[3], len("日本語"), "日本語"[1])
+
+# string literals side by side are one string, also across lines in brackets and with f-strings
+joined = "ab" "cd"
+print(joined, ("x"
+               "y"), [("p" 'q', 1)], len("a" "b" "c"))
+n = 4
+print(f"n={n}" " and " f"{n * 2}", "pre" f"{n}" "post")

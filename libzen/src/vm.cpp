@@ -3043,7 +3043,8 @@ namespace zen
         return "";
     }
 
-    ObjMap *VM::build_module_map(int saved_globals, int post_compile_globals, const Value *snapshot)
+    ObjMap *VM::build_module_map(int saved_globals, int post_compile_globals, const Value *snapshot,
+                                 const char *file)
     {
         /* Build ObjMap with module exports.
         ** Export any global that was:
@@ -3052,6 +3053,9 @@ namespace zen
         **      slot was pre-allocated by the caller's compiler, or the module
         **      had already run once and defines its functions again (a second
         **      import, or a host that compiled the file before). */
+        /* The module's own names are "<file>:<name>" (Compiler::set_module_namespace): all of them are
+        ** exported, without the prefix; another module's are not. */
+        const int file_len = (int)strlen(file) < 240 ? (int)strlen(file) : 240;
         ObjMap *mod = new_map(&gc_);
         mod->is_module = true;
         for (int gi = 0; gi < num_globals_; gi++)
@@ -3059,16 +3063,26 @@ namespace zen
             const char *gname = global_name(gi);
             if (!gname)
                 continue;
-            /* Skip private names (start with _) */
-            if (gname[0] == '_')
-                continue;
+            if (strchr(gname, ':'))
+            {
+                if (strncmp(gname, file, (size_t)file_len) != 0 || gname[file_len] != ':')
+                    continue;
+                gname += file_len + 1;
+                if (gname[0] == '_' || is_undefined_global(globals_[gi]))
+                    continue;
+            }
+            else
+            {
+                /* Skip private names (start with _) */
+                if (gname[0] == '_')
+                    continue;
 
-            bool is_new = (gi >= saved_globals);
-            bool was_modified = (gi < post_compile_globals &&
-                                 !values_equal(snapshot[gi], globals_[gi]));
+                bool is_new = (gi >= saved_globals);
+                bool was_modified = (gi < post_compile_globals && !values_equal(snapshot[gi], globals_[gi]));
 
-            if (!is_new && !was_modified)
-                continue;
+                if (!is_new && !was_modified)
+                    continue;
+            }
 
             int glen = (int)strlen(gname);
             ObjString *key = intern_string(&gc_, gname, glen, hash_string(gname, glen));
@@ -3088,6 +3102,7 @@ namespace zen
             int saved_globals;
             int post_compile_globals;
             const Value *snapshot;
+            const char *file;
         };
         constexpr int kMaxImportDepth = 64;
         thread_local ImportFrame import_frames[kMaxImportDepth];
@@ -3105,7 +3120,7 @@ namespace zen
         for (int i = import_depth - 1; i >= 0; i--)
             if (strcmp(import_frames[i].name, mod_name) == 0)
                 return build_module_map(import_frames[i].saved_globals, import_frames[i].post_compile_globals,
-                                        import_frames[i].snapshot);
+                                        import_frames[i].snapshot, import_frames[i].file);
         if (import_depth >= kMaxImportDepth)
         {
             runtime_error("ImportError: imports nested too deeply");
@@ -3164,6 +3179,7 @@ namespace zen
 
         /* Compile the module source */
         Compiler compiler;
+        compiler.set_module_namespace(true);
         ObjFunc *mod_func = compiler.compile(&gc_, this, source, resolved);
         free(source);
 
@@ -3229,6 +3245,7 @@ namespace zen
             fr.saved_globals = saved_globals;
             fr.post_compile_globals = post_compile_globals;
             fr.snapshot = snapshot;
+            fr.file = resolved;
         }
 
         /* Save current fiber and execute module */
@@ -3255,7 +3272,7 @@ namespace zen
             return nullptr;
         }
 
-        ObjMap *mod = build_module_map(saved_globals, post_compile_globals, snapshot);
+        ObjMap *mod = build_module_map(saved_globals, post_compile_globals, snapshot, resolved);
         free(snapshot);
         return mod;
     }

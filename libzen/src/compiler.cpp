@@ -946,7 +946,7 @@ namespace zen
                           : (int)sizeof(buf) - 1;
             memcpy(buf, parent_name.start, len);
             buf[len] = '\0';
-            int idx = vm_->find_global(buf);
+            int idx = find_global_slot(buf, len);
             if (idx >= 0 && is_class(vm_->get_global(idx)))
             {
                 ObjClass *pcls = as_class(vm_->get_global(idx));
@@ -1229,7 +1229,7 @@ namespace zen
         ** program or the host defined under that name (found at this point of
         ** the compile) wins, as a local or an upvalue did above. */
         if (name.length == 4 && memcmp(name.start, "iter", 4) == 0 && check(TOK_LPAREN) &&
-            (!vm_ || vm_->find_global("iter") < 0))
+            (!vm_ || find_global_slot("iter", 4) < 0))
         {
             advance(); /* consume '(' */
             const int top = state_->next_reg;
@@ -1604,6 +1604,13 @@ namespace zen
             }
         }
 
+        if (module_namespace_)
+        {
+            for (int d = 0; d < defined_count; d++)
+                add(module_vars_, module_var_count_, defined[d]);
+            return;
+        }
+
         /* What def, class or import binds stays shared. */
         int kept = 0;
         for (int i = 0; i < module_var_count_; i++)
@@ -1625,9 +1632,9 @@ namespace zen
         return false;
     }
 
-    int Compiler::require_global_slot(const char *name, int len)
+    /* buf holds at least 512 bytes: a file of 240, ':', a name of 255. */
+    void Compiler::global_slot_name(const char *name, int len, char *buf) const
     {
-        char buf[512];
         int n = len < 255 ? len : 255;
         if (private_globals_ && current_file_ && is_module_var(name, len))
         {
@@ -1642,6 +1649,19 @@ namespace zen
             memcpy(buf, name, n);
             buf[n] = '\0';
         }
+    }
+
+    int Compiler::find_global_slot(const char *name, int len) const
+    {
+        char buf[512];
+        global_slot_name(name, len, buf);
+        return vm_->find_global(buf);
+    }
+
+    int Compiler::require_global_slot(const char *name, int len)
+    {
+        char buf[512];
+        global_slot_name(name, len, buf);
 
         int gidx = vm_->find_global(buf);
         if (gidx >= 0)
@@ -2374,7 +2394,7 @@ namespace zen
         int n = pending_subscript_receiver_.length < 255 ? pending_subscript_receiver_.length : 255;
         memcpy(buf, pending_subscript_receiver_.start, n);
         buf[n] = '\0';
-        int gidx = vm_->find_global(buf);
+        int gidx = find_global_slot(buf, n);
         if (gidx < 0)
             return false;
         for (int i = 0; i < global_type_hint_count_; i++)
@@ -2415,7 +2435,7 @@ namespace zen
             int n = cls_len < 255 ? cls_len : 255;
             memcpy(buf, cls, n);
             buf[n] = '\0';
-            int gidx = vm_->find_global(buf);
+            int gidx = find_global_slot(buf, n);
             if (gidx >= 0 && is_class(vm_->get_global(gidx)))
             {
                 ObjClass *klass = as_class(vm_->get_global(gidx));
@@ -2445,7 +2465,7 @@ namespace zen
         int n = cls_len < 255 ? cls_len : 255;
         memcpy(buf, cls, n);
         buf[n] = '\0';
-        int gidx = vm_->find_global(buf);
+        int gidx = find_global_slot(buf, n);
         if (gidx < 0 || !is_class(vm_->get_global(gidx)))
             return false;
         return class_find_property(as_class(vm_->get_global(gidx)), fname) != nullptr;
@@ -2548,7 +2568,7 @@ namespace zen
         int n = pending_receiver_.length < 255 ? pending_receiver_.length : 255;
         memcpy(buf, pending_receiver_.start, n);
         buf[n] = '\0';
-        int gidx = vm_->find_global(buf);
+        int gidx = find_global_slot(buf, n);
         if (gidx < 0)
             return false;
         return global_type_hint(gidx, name, len, exact);
@@ -2562,7 +2582,7 @@ namespace zen
         memcpy(buf, cls_name, n);
         buf[n] = '\0';
 
-        int gidx = vm_->find_global(buf);
+        int gidx = find_global_slot(buf, n);
         if (gidx < 0)
             return false;
         Value cls_val = vm_->get_global(gidx);
@@ -2793,7 +2813,7 @@ namespace zen
             int n = name.length < 255 ? name.length : 255;
             memcpy(buf, name.start, n);
             buf[n] = '\0';
-            int gidx = vm_->find_global(buf);
+            int gidx = find_global_slot(buf, n);
             if (gidx >= 0 && is_class(vm_->get_global(gidx)))
                 return true;
         }

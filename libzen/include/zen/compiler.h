@@ -268,6 +268,14 @@ namespace zen
         ** instructions' global indices change: the VM and the bytecode format
         ** are the same. Off by default. */
         void set_private_globals(bool on) { private_globals_ = on; }
+        /* A module that is imported: as set_private_globals, but every name
+        ** its top level binds is its own, def, class, record, enum and
+        ** import included, as in a Python module. */
+        void set_module_namespace(bool on)
+        {
+            module_namespace_ = on;
+            private_globals_ = on;
+        }
         ObjFunc *compile_eval(GC *gc, VM *vm, const char *source, const char *filename, bool silent = false);
         bool had_error() const { return had_error_; }
 
@@ -626,6 +634,8 @@ namespace zen
 
         /* --- Global resolution (compile-time lookup) --- */
         int require_global_slot(const char *name, int len);
+        void global_slot_name(const char *name, int len, char *buf) const;
+        int find_global_slot(const char *name, int len) const;
         int find_or_add_global(const char *name, int len);
 
         /* --- Operator precedence --- */
@@ -656,6 +666,7 @@ namespace zen
         const char *current_file_;
 
         bool private_globals_ = false;
+        bool module_namespace_ = false;
         static const int kMaxModuleNames = 512;
         Token module_vars_[kMaxModuleNames];
         int module_var_count_ = 0;

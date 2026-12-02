@@ -1495,6 +1495,38 @@ namespace zen
                     /* `**mapping`: its entries join the keyword map, which the
                     ** callee unpacks by name at run time. */
                     advance();
+                    if (saw_keyword && !native_kw && highest >= nargs)
+                    {
+                        /* `f(c=7, **m)`: the names already bound to their
+                        ** registers move into the keyword map instead, so
+                        ** the parameters they jumped over are left for the
+                        ** mapping (filling them with defaults here would
+                        ** clash with its entries at run time). */
+                        int tmp = base + 1 + highest + 1;
+                        if (tmp + 2 >= kMaxRegisters)
+                        {
+                            error("Too many arguments.");
+                            return nargs;
+                        }
+                        while (state_->next_reg <= tmp)
+                            alloc_reg();
+                        state_->emitter.emit_abc(OP_NEWMAP, tmp, 0, 0, previous_.line);
+                        int kreg = alloc_reg();
+                        for (int i = nargs; i <= highest; i++)
+                        {
+                            if (!(filled & (1ull << i)))
+                                continue;
+                            const SigParam &p = sig_params_[sig->param_start + i];
+                            int name_ki = state_->emitter.add_string_constant(p.name, p.name_len);
+                            state_->emitter.emit_abx(OP_LOADK, kreg, name_ki, previous_.line);
+                            state_->emitter.emit_abc(OP_SETINDEX, tmp, kreg, base + 1 + i, previous_.line);
+                        }
+                        emit_move(base + 1 + nargs, tmp);
+                        state_->next_reg = base + 1 + nargs + 1;
+                        native_kw = true;
+                        filled = 0;
+                        highest = -1;
+                    }
                     if (!fill_gaps())
                         return nargs;
                     int map_reg = base + 1 + nargs;

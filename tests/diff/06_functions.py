@@ -99,3 +99,16 @@ def hanoi(n, a, b, c):
         return 0
     return hanoi(n - 1, a, c, b) + 1 + hanoi(n - 1, c, b, a)
 print(hanoi(10, "a", "b", "c"))
+
+# a keyword given by name before a **mapping: the mapping fills the parameters it jumped over
+def kw3(a=1, b=2, c=3):
+    return [a, b, c]
+base = {"a": 10, "b": 20}
+print(kw3(c=7, **base), kw3(**base, c=7), kw3(b=5, **{"c": 9}))
+def kw4(x, a=1, b=2, c=3):
+    return [x, a, b, c]
+print(kw4(0, c=9, **base), kw4(0, b=4, **{"a": 8}, c=6), kw4(0, **dict(base, a=5)))
+try:
+    kw3(a=1, **base)
+except TypeError:
+    print("TypeError")

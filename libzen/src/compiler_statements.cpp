@@ -1226,11 +1226,6 @@ namespace zen
         consume(TOK_IDENTIFIER, "Expected enum name.");
         Token name_tok = previous_;
 
-        char name_buf[128];
-        int nlen = name_tok.length < 127 ? name_tok.length : 127;
-        memcpy(name_buf, name_tok.start, nlen);
-        name_buf[nlen] = '\0';
-
         consume(TOK_LBRACE, "Expected '{' before enum body.");
 
         ObjMap *emap = new_map(gc_);
@@ -1269,7 +1264,7 @@ namespace zen
 
         consume(TOK_RBRACE, "Expected '}' after enum body.");
 
-        vm_->def_global(name_buf, val_obj((Obj *)emap));
+        vm_->set_global(require_global_slot(name_tok.start, name_tok.length), val_obj((Obj *)emap));
     }
 
     /* =========================================================

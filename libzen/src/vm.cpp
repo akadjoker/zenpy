@@ -79,6 +79,7 @@ namespace zen
         cb.io.exists = default_io_exists;
         cb.print = default_print;
         cb.print_err = default_print_err;
+        cb.resolve_path = nullptr;
         cb.userdata = nullptr;
         return cb;
     }

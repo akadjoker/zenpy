@@ -65,6 +65,10 @@ namespace zen
         /* Error output (used by runtime errors). */
         void (*print_err)(const char *str, int len, void *userdata);
 
+        /* Optional: the path a module opens or writes (image.open, Image.save). Returns path itself or buf
+           (cap bytes) with the host's path; nullptr keeps the path as written. */
+        const char *(*resolve_path)(const char *path, char *buf, int cap, void *userdata);
+
         /* Opaque user pointer passed to all callbacks. */
         void *userdata;
     };

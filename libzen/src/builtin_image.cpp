@@ -351,6 +351,15 @@ namespace zen
             return fb;
         }
 
+        const char *host_path(VM *vm, const char *path, char *buf, int cap)
+        {
+            const ZenCallbacks &cb = vm->callbacks();
+            if (!cb.resolve_path)
+                return path;
+            const char *out = cb.resolve_path(path, buf, cap, cb.userdata);
+            return out ? out : path;
+        }
+
         bool ends_with(const char *s, const char *ext)
         {
             size_t n = strlen(s), m = strlen(ext);
@@ -386,6 +395,8 @@ namespace zen
             const char *path;
             if (!a.ok || !a.text(0, path, ""))
                 return -1;
+            char buf[1024];
+            path = host_path(vm, path, buf, (int)sizeof(buf));
             Framebuffer fb{};
             if (!framebuffer_load_image(&fb, path))
             {
@@ -924,6 +935,8 @@ namespace zen
             const char *path;
             if (!fb || !a.ok || !a.text(0, path, ""))
                 return -1;
+            char buf[1024];
+            path = host_path(vm, path, buf, (int)sizeof(buf));
             bool ok;
             if (ends_with(path, ".png"))
                 ok = framebuffer_save_png(fb, path);

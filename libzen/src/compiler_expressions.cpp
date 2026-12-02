@@ -403,11 +403,13 @@ namespace zen
         /* Content is between f" and " — strip f" prefix and closing " */
         const char *raw = token.start + 2; /* skip f" */
         int raw_len = token.length - 3;    /* skip f" and closing " */
-        /* Handle triple-quoted f-strings: f"""...""" */
-        if (token.length >= 8 && token.start[2] == token.start[3] && token.start[3] == token.start[4])
+        /* Triple-quoted f-strings: f"""...""" (three of the same quote after the f, not any three equal characters:
+        ** f"aaa{x}" and f"   {x}" are plain f-strings). */
+        const char q = token.start[1];
+        if (token.length >= 7 && token.start[2] == q && token.start[3] == q)
         {
-            raw = token.start + 5;
-            raw_len = token.length - 8;
+            raw = token.start + 4;
+            raw_len = token.length - 7;
         }
         fstring_body(raw, raw_len, token.line, reg);
         return reg;

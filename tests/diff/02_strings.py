@@ -15,6 +15,7 @@ print("%s and %r" % ("str", "str"), "%%" % (), "%3s|%-3s|" % ("a", "b"), "%c" % 
 name = "Zen"; n = 3; f = 2.5
 print(f"{name} {n} {f} {n * 2} {f:.3f} {n:04d} {name!r} {name:>6}|{name:<6}|{name:^7}|")
 print(f"{'nested'} {[1, 2]} {{literal}} {n + f} {(lambda: 1)()} {n if n > 2 else 0}")
+print(f"aaa{n}|", f"   {n}|", f'   {name}|', f"    x {n}..{n - 1}, y|", f"bbb", f"""x {n} y""", f'''z {name}''', f"""   {n}""", f"""a "q" {n}""")
 print("{} {} {}".format(1, "two", 3.0), "{0}{1}{0}".format("a", "b"), "{x}-{y}".format(x=1, y=2), "{:>5}|{:<5}|{:^5}|".format("r", "l", "c"))
 print("{:.2f} {:d} {:5.1f} {:,} {:b} {:x} {:X} {:e}".format(3.14159, 42, 2.25, 1234567, 5, 255, 255, 1234.5))
 print(ord("A"), chr(66), ord("é"), chr(233), "é".encode("utf-8") if False else len("héllo"))

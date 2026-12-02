@@ -64,6 +64,7 @@ namespace zen
     extern const NativeLib zen_lib_xml;    /* import xml (ct::Xml) */
     extern const NativeLib zen_lib_net;    /* import net */
     extern const NativeLib zen_lib_http;   /* import http */
+    extern const NativeLib zen_lib_image;  /* import image (only with -DZEN_MODULE_IMAGE=ON) */
 
 } /* namespace zen */
 

@@ -50,6 +50,28 @@ foreach(mod IN LISTS ZEN_OPTIONAL_MODULES)
     endif()
 endforeach()
 
+# --- image: off by default, it needs zen_plataform ---
+# builtin_image.cpp draws, loads, edits and saves PNG/BMP images over the
+# Framebuffer of zen_plataform (platform.h), with no window: libzen links its
+# platform_image library. A host that has added zen_plataform already has the
+# target (the static `platform` links the same one); otherwise it is configured
+# from ZEN_PLATFORM_DIR with PLATFORM_IMAGE_ONLY (no X11, Wayland or GL).
+option(ZEN_MODULE_IMAGE "Build the image module (needs zen_plataform)" OFF)
+set(ZEN_PLATFORM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../zen_plataform" CACHE PATH "zen_plataform source directory, for the image module")
+if(ZEN_MODULE_IMAGE)
+    if(NOT TARGET platform_image)
+        if(NOT EXISTS ${ZEN_PLATFORM_DIR}/CMakeLists.txt)
+            message(FATAL_ERROR "ZEN_MODULE_IMAGE: no zen_plataform at ZEN_PLATFORM_DIR (${ZEN_PLATFORM_DIR})")
+        endif()
+        set(PLATFORM_IMAGE_ONLY ON CACHE BOOL "" FORCE)
+        add_subdirectory(${ZEN_PLATFORM_DIR} ${CMAKE_CURRENT_BINARY_DIR}/zen_plataform EXCLUDE_FROM_ALL)
+    endif()
+    list(APPEND ZEN_VENDOR_LIBS platform_image)
+    list(APPEND ZEN_DEFINITIONS ZEN_MODULE_IMAGE)
+else()
+    list(REMOVE_ITEM CORE_SRCS ${CMAKE_CURRENT_SOURCE_DIR}/src/builtin_image.cpp)
+endif()
+
 # --- libzen (static library) ---
 add_library(zen_static STATIC ${CORE_SRCS})
 target_include_directories(zen_static PUBLIC include include/zen PRIVATE src ${ZEN_CT_INCLUDES} ${ZEN_VENDOR_INCLUDES})

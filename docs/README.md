@@ -28,6 +28,12 @@ Always available in the `zen` binary.
 | [**http**](zenpy_http.md) | HTTP client operations | 5 functions + patterns |
 | [**net**](zenpy_net.md) | Network sockets & UDP | 13 functions + patterns |
 
+Optional, off by default (`-DZEN_MODULE_IMAGE=ON`, needs zen_plataform):
+
+| Module | Description | Functions |
+|--------|-------------|-----------|
+| [**image**](zenpy_image.md) | Draw, load, edit and save PNG/BMP images, no window | 3 functions + `Image` (36 methods) |
+
 ---
 
 ## Language and embedding

@@ -70,7 +70,9 @@ Coordinates are pixels, `x` to the right and `y` down; drawing past the edges is
 | `palette(max=256)` | the colours in order of first sight, rows top to bottom |
 
 **Draw and edit in place** (return `None` unless noted). `blend` is `"none"` (overwrite, the
-default) or `"alpha"` (source-over, for an opaque destination).
+default) or `"alpha"` (source-over in straight alpha: an opaque destination stays opaque, a
+transparent one takes the source as it is, so a sprite drawn on `image.new(w, h)` keeps its
+transparent background).
 
 | Method | Notes |
 |--------|-------|

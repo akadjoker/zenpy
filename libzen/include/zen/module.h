@@ -65,6 +65,9 @@ namespace zen
     extern const NativeLib zen_lib_net;    /* import net */
     extern const NativeLib zen_lib_http;   /* import http */
     extern const NativeLib zen_lib_image;  /* import image (only with -DZEN_MODULE_IMAGE=ON) */
+    /* import subprocess: not registered by the VM or the CLI's defaults; a host that wants a script to start
+    ** programs calls register_lib(&zen_lib_subprocess). Only the CLI does it. */
+    extern const NativeLib zen_lib_subprocess;
 
 } /* namespace zen */
 

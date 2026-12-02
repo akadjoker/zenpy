@@ -36,6 +36,12 @@ Optional, off by default (`-DZEN_MODULE_IMAGE=ON`, needs zen_plataform):
 
 ---
 
+## A module the host registers
+
+- [**subprocess**](zenpy_subprocess.md): `run`, `Popen`, pipes, timeouts, Linux and Windows. Only the `zen` command line registers it.
+
+---
+
 ## Language and embedding
 
 - [Python the way plugins write it](zenpy_python_compat.md): exceptions, `**kw`, `:=`, `a, *b = x`, formats, messages

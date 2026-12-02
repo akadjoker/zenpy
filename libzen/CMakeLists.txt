@@ -40,7 +40,7 @@ file(GLOB CORE_SRCS CONFIGURE_DEPENDS src/*.cpp)
 #   cmake -DZEN_MODULE_NUMPY=OFF ...
 #
 # `base` is not here: it is opened as globals, not imported.
-set(ZEN_OPTIONAL_MODULES math random time struct numpy io os path json net http)
+set(ZEN_OPTIONAL_MODULES math random time struct numpy io os path json net http subprocess)
 foreach(mod IN LISTS ZEN_OPTIONAL_MODULES)
     string(TOUPPER ${mod} MOD)
     option(ZEN_MODULE_${MOD} "Build the ${mod} module" ON)
@@ -70,6 +70,12 @@ if(ZEN_MODULE_IMAGE)
     list(APPEND ZEN_DEFINITIONS ZEN_MODULE_IMAGE)
 else()
     list(REMOVE_ITEM CORE_SRCS ${CMAKE_CURRENT_SOURCE_DIR}/src/builtin_image.cpp)
+endif()
+
+# The subprocess module is two backends behind process.h: without it neither is built.
+if(NOT ZEN_MODULE_SUBPROCESS)
+    list(REMOVE_ITEM CORE_SRCS ${CMAKE_CURRENT_SOURCE_DIR}/src/process_posix.cpp
+                               ${CMAKE_CURRENT_SOURCE_DIR}/src/process_win32.cpp)
 endif()
 
 # --- libzen (static library) ---

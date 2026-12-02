@@ -21,6 +21,10 @@
 - [ ] Inline `if x: y` — single-line blocks
 - [x] `del x[i]` — element deletion (OP_DELINDEX)
 - [ ] `with` statement — context managers
+- [ ] **Unpacking a native method's result is wrong**: `a, b = s.split()` gives `a` the whole list and `b` a stale register (also `dict.get`, `keys`, `pop`, `copy`, `partition`, `zip`, `range`); a wrong length raises no `ValueError`
+- [ ] `for x in obj` over an object with a native iterator (`for line in p.stdout`)
+- [ ] keyword arguments to native constructors
+- [x] `import subprocess` — `run`, `Popen`, pipes, timeout, Linux and Windows backends
 - [x] List methods — `push/append`, `pop`, `insert`, `remove`, `sort`, `reverse`, `index`
 - [x] Dict methods — `keys`, `values`, `items`, `get`
 - [x] `global`/`nonlocal` — scope control (parsed, Zen's scoping already resolves correctly)

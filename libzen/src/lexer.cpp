@@ -151,11 +151,12 @@ namespace zen
             current_++;
             int nl_line = line_;
             line_++;
-            at_line_start_ = true;
 
-            /* Suppress NEWLINE inside brackets */
+            /* Suppress NEWLINE inside brackets: a continuation line has no indentation */
             if (bracket_level_ > 0)
                 return next_token(); /* recurse: skip it */
+
+            at_line_start_ = true;
 
             start_ = current_ - 1;
             Token t;

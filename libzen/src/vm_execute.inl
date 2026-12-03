@@ -6036,6 +6036,7 @@
                         gidx = def_global(mod_name->chars, R[dest]);
                     else
                         globals_[gidx] = R[dest];
+                    remember_script_module(gidx);
                     NEXT();
                 }
                 /* ip moves past the import so the error reports this line, not the one before */

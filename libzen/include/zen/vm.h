@@ -144,6 +144,10 @@ namespace zen
         void register_lib(const NativeLib *lib);  /* make available for import */
         void open_lib(const NativeLib *lib);       /* register + put in globals */
         const NativeLib *find_lib(const char *name) const;
+        /* Forget the .py modules `import` has cached (each is a global named after the module), so the next
+        ** import reads and runs the file again. Native libs stay. For a host that keeps one VM across runs
+        ** and lets the files change in between (call it before a run, not during one). Returns how many. */
+        int forget_script_modules();
         int open_lib_globals(const NativeLib *lib, bool warn_shadows = false); /* returns base gidx */
         const NativeLib *try_load_plugin(const char *name); /* dlopen fallback */
         /* For scripts the host does not trust. `import name` of a .py file then looks only in the
@@ -513,6 +517,10 @@ namespace zen
         char *read_import_file(const char *path, long *out_size, char *resolved_path, int resolved_max);
         bool import_error_reported_ = false; /* the module was found but failed: its own error was already printed */
         ObjMap *import_module_ = nullptr; /* the module map OP_IMPORT is filling while init_fn runs */
+        int *script_module_slots_ = nullptr; /* the globals OP_IMPORT cached a .py module in */
+        int script_module_count_ = 0;
+        int script_module_capacity_ = 0;
+        void remember_script_module(int gidx);
         ObjString **global_names_;
         int num_globals_;
         int globals_capacity_;

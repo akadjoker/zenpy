@@ -23,6 +23,7 @@
 #include "zen_bind.hpp"
 
 #include <cstdio>
+#include <unistd.h>
 #include <cstdlib>
 #include <cstring>
 #include <utility>
@@ -2912,6 +2913,70 @@ static void test_private_globals()
           "a non-binding name was made private");
 }
 
+/* =========================================================
+** A host that keeps one VM across runs: `import` caches a .py module as a global, so a changed file was
+** not read again until the VM died. forget_script_modules() drops those caches (native libs stay).
+** ========================================================= */
+static bool write_text(const std::string &path, const char *text)
+{
+    FILE *f = fopen(path.c_str(), "wb");
+    if (!f) return false;
+    fputs(text, f);
+    fclose(f);
+    return true;
+}
+
+static int64_t global_int(VM &vm, const char *name)
+{
+    const Value v = vm.get_global(name);
+    return is_int(v) ? v.as.integer : -1;
+}
+
+static void test_forget_script_modules()
+{
+    printf("\n--- Reloading imported .py modules ---\n");
+    char dir[] = "/tmp/zen_reload_XXXXXX";
+    if (!mkdtemp(dir))
+    {
+        TEST("temporary directory");
+        FAIL("mkdtemp failed");
+        return;
+    }
+    const std::string mod = std::string(dir) + "/zreload_mod.py";
+    const std::string mainp = std::string(dir) + "/main.py";
+    const char *main_src = "import zreload_mod\n"
+                           "import math\n"
+                           "v = zreload_mod.ANKLE\n"
+                           "w = zreload_mod.twice()\n"
+                           "m = math.floor(2.5)\n";
+    VM vm;
+    vm.register_lib(&zen_lib_math);
+    write_text(mod, "ANKLE = 3\ndef twice():\n    return ANKLE * 2\n");
+    TEST("first run reads the module");
+    run_source(vm, main_src, mainp.c_str());
+    CHECK(!vm.had_error() && global_int(vm, "v") == 3 && global_int(vm, "w") == 6, "expected 3 and 6");
+
+    write_text(mod, "ANKLE = 5\ndef twice():\n    return ANKLE * 2\n");
+    TEST("without forgetting, the cache is kept");
+    run_source(vm, main_src, mainp.c_str());
+    CHECK(!vm.had_error() && global_int(vm, "v") == 3, "expected the cached 3");
+
+    TEST("forget_script_modules drops only the .py module");
+    const int n = vm.forget_script_modules();
+    CHECK(n == 1, "expected 1 forgotten (math is native)");
+
+    TEST("the next run reads the changed file");
+    run_source(vm, main_src, mainp.c_str());
+    CHECK(!vm.had_error() && global_int(vm, "v") == 5 && global_int(vm, "w") == 10 && global_int(vm, "m") == 2,
+          "expected 5, 10 and math still working");
+
+    TEST("nothing to forget twice");
+    vm.forget_script_modules();
+    CHECK(vm.forget_script_modules() == 0, "expected 0");
+    remove(mod.c_str());
+    rmdir(dir);
+}
+
 int main()
 {
     printf("=== Zen Embedding Tests (C++ <-> Script) ===\n");
@@ -2946,6 +3011,7 @@ int main()
     test_gc_tuning();
     test_native_properties();
     test_trace_source_survives_gc();
+    test_forget_script_modules();
 
     printf("\n========================================\n");
     printf("Results: %d passed, %d failed\n", g_tests_passed, g_tests_failed);

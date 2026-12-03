@@ -186,6 +186,9 @@ namespace zen
 
         free(globals_);
         free(global_names_);
+        free(script_module_slots_);
+        script_module_slots_ = nullptr;
+        script_module_count_ = 0;
         globals_ = nullptr;
         global_names_ = nullptr;
         globals_capacity_ = 0;
@@ -3113,6 +3116,42 @@ namespace zen
             bool pushed = false;
             ~ImportPop() { if (pushed) import_depth--; }
         };
+    }
+
+    void VM::remember_script_module(int gidx)
+    {
+        if (gidx < 0)
+            return;
+        for (int i = 0; i < script_module_count_; i++)
+            if (script_module_slots_[i] == gidx)
+                return;
+        if (script_module_count_ == script_module_capacity_)
+        {
+            const int capacity = script_module_capacity_ ? script_module_capacity_ * 2 : 16;
+            int *slots = (int *)realloc(script_module_slots_, (size_t)capacity * sizeof(int));
+            if (!slots)
+                return; /* not remembered: that module just stays cached */
+            script_module_slots_ = slots;
+            script_module_capacity_ = capacity;
+        }
+        script_module_slots_[script_module_count_++] = gidx;
+    }
+
+    int VM::forget_script_modules()
+    {
+        int forgotten = 0;
+        for (int i = 0; i < script_module_count_; i++)
+        {
+            const int gidx = script_module_slots_[i];
+            /* only if the slot still holds a module: a script may have put something else there since */
+            if (gidx < num_globals_ && is_map(globals_[gidx]) && as_map(globals_[gidx])->is_module)
+            {
+                globals_[gidx] = val_nil();
+                forgotten++;
+            }
+        }
+        script_module_count_ = 0;
+        return forgotten;
     }
 
     ObjMap *VM::import_script_module(const char *mod_name)

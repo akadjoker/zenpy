@@ -851,3 +851,75 @@ Resolvido em parte: como chave de dict ou membro de set uma lista tem hash e
 igualdade por valor, como um tuplo (`memory.cpp`: `array_key_hash`,
 `keys_equal`), e `d[(x, y)]`, `(x, y) in s`, `pop`, `del` acham a entrada com
 um tuplo novo igual. Fica: `type()` diz list e `(1,2) == [1,2]`.
+
+## Round 11 — achados a fazer os packs de assets no animator (2026-12-03)
+
+Encontrados pelos agentes que escrevem os scripts dos packs (`kinetix2d-games/packs/*`) e reproduzidos
+com o `zen` da linha de comandos (`animator/build/zen`, zenpy `662deeb`). Cada caso é um ficheiro que se corre tal e qual.
+
+### 8. Argumento por nome vai para o parâmetro errado, sem erro (GRAVE)
+
+Numa chamada de método, os argumentos por nome são resolvidos ao compilar contra **um método com o mesmo
+nome de uma classe do próprio ficheiro**, e não contra o método que de facto se chama. Se esse método tem
+os parâmetros noutra ordem, o valor cai no parâmetro errado e nada avisa; se não tem o nome, dá
+"Unknown parameter name in keyword argument" numa chamada que está certa.
+
+```python
+# moda.py
+class Fig:
+    def line(self, x0, y0, x1, y1, width=1, z=0):
+        print("Fig.line width", width, "z", z)
+# main.py
+import moda
+class Pen:
+    def line(self, x0, y0, x1, y1, z=0, width=1):
+        return 0
+moda.Fig().line(1, 2, 3, 4, z=7)     # zen: "width 7 z 0"   CPython: "width 1 z 7"
+```
+Sem a classe `Pen` no ficheiro sai certo. No pack do herói desenhou barras pretas de 60 px (o `z` foi para
+a largura de `toon.Figure.line`). Os agentes contornam passando tudo por posição.
+
+### 9. Função interior apanha a variável quando é definida, não quando corre
+
+```python
+def outer():
+    def inner():
+        return f + 1
+    f = 10
+    return inner()
+print(outer())   # zen: "unsupported operand type(s) for +: 'NoneType' and 'int'"   CPython: 11
+```
+A célula da closure tem de ser a variável de `outer`, lida no momento da chamada.
+
+### 10. Não se troca um atributo de um módulo
+
+```python
+import modb            # def flame(): return "orig"
+def mine(): return "mine"
+modb.flame = mine      # zen: "cannot set field 'flame' on this type"   CPython: troca
+print(modb.flame())
+```
+Também `modb.CONST = 3`. Usado para configurar um módulo de fora (o pack lit-props precisava).
+
+### 11. `json` não é o módulo do Python
+
+`import json` dá um dict com `parse` e `stringify`; `json.loads` e `json.dumps` não existem
+("module 'json' has no attribute 'dumps'"). Faltam `loads`/`dumps` (com `indent`) como nomes do mesmo,
+ou pelo menos a mensagem a dizer `parse`/`stringify`. O SCRIPTS.md do animator dá a entender o contrário.
+
+### 12. "Too many registers needed" numa expressão comprida
+
+Uma soma de 200 parcelas, ou uma lista literal de 150 elementos, não compila:
+```python
+def big(a, b, c):
+    return (a * 0 - b * (c + 0)) + (a * 1 - b * (c + 1)) + ...   # 200 parcelas
+# [line 2] Error at '41': Too many registers needed (expression too complex).
+```
+Uma cadeia de `+` à esquerda só precisa de dois registos de cada vez; os temporários de cada parcela não
+são libertados. A mensagem aponta para um token do meio e não diz a função. No pack dungeon apareceu numa
+função de desenho grande, com o erro numa linha inocente; partir a função resolveu. Ao lado: mais de ~200
+variáveis locais dá "Too many local variables" (o CPython não tem limite).
+
+### Verificado e que NÃO é bug
+Os módulos têm cada um as suas globais (`NAME` e `build` de um módulo importado não tapam os do
+script, na linha de comandos e no `run_script` do animator). O `API.md` dos packs dizia o contrário.

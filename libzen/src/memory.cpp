@@ -692,7 +692,8 @@ namespace zen
         int32_t count = arr_count(arr);
         for (int32_t i = 0; i < count; i++)
         {
-            if (values_equal(arr->data[i], val))
+            const Value item = arr->data[i];
+            if (values_equal(item, val) || (item.type == VAL_OBJ && val.type == VAL_OBJ && values_deep_equal(item, val)))
                 return i;
         }
         return -1;

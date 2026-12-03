@@ -1789,7 +1789,7 @@
                             {
                                 /* a generator: one item at a time, not all of it */
                                 while (!found && generator_next(as_fiber(it), &item))
-                                    found = values_equal(item, needle);
+                                    found = values_equal(item, needle) || (item.type == VAL_OBJ && needle.type == VAL_OBJ && values_deep_equal(item, needle));
                                 failed = had_error_;
                             }
                             else
@@ -1802,7 +1802,7 @@
                             }
                             break;
                         }
-                        if (values_equal(item, needle))
+                        if (values_equal(item, needle) || (item.type == VAL_OBJ && needle.type == VAL_OBJ && values_deep_equal(item, needle)))
                         {
                             found = true;
                             break;

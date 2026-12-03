@@ -930,6 +930,12 @@ print(f())   # zen: "unsupported operand type(s) for +: 'NoneType' and 'int'"   
 O erro aparece longe da causa e não diz o nome. Caso real (pack lit-props): um módulo usava `json["parse"]`
 sem `import json` e deu "'NoneType' object is not subscriptable".
 
+### 14. `os` não é o módulo do Python: não há `os.path`
+
+`import os` dá um dict; `os.path.exists(p)` falha com "module 'os' has no attribute 'path'" (o que existe é
+`os.isfile`). Como o `json` (11): faltam os nomes do Python (`os.path.exists`, `isfile`, `isdir`, `join`,
+`basename`, `dirname`) como nomes do mesmo, ou a mensagem a dizer o que há.
+
 ### Verificado e que NÃO é bug
 Os módulos têm cada um as suas globais (`NAME` e `build` de um módulo importado não tapam os do
 script, na linha de comandos e no `run_script` do animator). O `API.md` dos packs dizia o contrário.

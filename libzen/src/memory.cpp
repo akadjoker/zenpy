@@ -899,6 +899,9 @@ namespace zen
         return str->obj.hash = hash_string(str->chars, str->length);
     }
 
+    static uint32_t array_key_hash(ObjArray *arr, int depth);
+    static bool array_key_equal(ObjArray *a, ObjArray *b, int depth);
+
     static inline uint32_t hash_value(Value v)
     {
         uint32_t h;
@@ -937,6 +940,8 @@ namespace zen
                 h = v.as.obj->hash;
                 if (__builtin_expect(h == 0 && v.as.obj->type == OBJ_STRING, 0))
                     h = string_hash_slow((ObjString *)v.as.obj);
+                else if (__builtin_expect(v.as.obj->type == OBJ_ARRAY, 0))
+                    h = array_key_hash((ObjArray *)v.as.obj, 0); /* a list key is a tuple: by value */
                 break;
             case VAL_VEC2:
             case VAL_VEC3:
@@ -960,6 +965,57 @@ namespace zen
         }
         /* 0xFFFFFFFF is the free-node sentinel — never return it */
         return h + (h == 0xFFFFFFFFu);
+    }
+
+    /* Zen has no tuple: (x, y) is a list. As a dict key or set member a list hashes and compares by
+    ** value, element by element (nested lists too), as a Python tuple does; any other object keeps
+    ** identity. Mutating a list after using it as a key is the script's problem (Python forbids it).
+    ** Past 32 levels (or a list that holds itself) the hash stops descending and equality says no. */
+    static constexpr int kKeyMaxDepth = 32;
+
+    static ZEN_NOINLINE uint32_t array_key_hash(ObjArray *arr, int depth)
+    {
+        int len = arr_count(arr);
+        uint32_t h = 0x345678u ^ (uint32_t)len;
+        if (depth >= kKeyMaxDepth)
+            return h;
+        for (int i = 0; i < len; i++)
+        {
+            Value e = arr->data[i];
+            uint32_t eh = (e.type == VAL_OBJ && e.as.obj->type == OBJ_ARRAY)
+                              ? array_key_hash((ObjArray *)e.as.obj, depth + 1)
+                              : hash_value(e);
+            h = (h ^ eh) * 1000003u;
+            h ^= h >> 16;
+        }
+        return h;
+    }
+
+    static ZEN_NOINLINE bool array_key_equal(ObjArray *a, ObjArray *b, int depth)
+    {
+        int len = arr_count(a);
+        if (len != arr_count(b) || depth >= kKeyMaxDepth)
+            return false;
+        for (int i = 0; i < len; i++)
+        {
+            Value x = a->data[i], y = b->data[i];
+            if (values_equal(x, y))
+                continue;
+            if (x.type == VAL_OBJ && y.type == VAL_OBJ && x.as.obj->type == OBJ_ARRAY &&
+                y.as.obj->type == OBJ_ARRAY && array_key_equal((ObjArray *)x.as.obj, (ObjArray *)y.as.obj, depth + 1))
+                continue;
+            return false;
+        }
+        return true;
+    }
+
+    /* Key equality for map and set: values_equal, plus lists by value. Only reached once the hashes match. */
+    static inline bool keys_equal(Value a, Value b)
+    {
+        if (values_equal(a, b))
+            return true;
+        return a.type == VAL_OBJ && b.type == VAL_OBJ && a.as.obj->type == OBJ_ARRAY &&
+               b.as.obj->type == OBJ_ARRAY && array_key_equal((ObjArray *)a.as.obj, (ObjArray *)b.as.obj, 0);
     }
 
     /* ===== MAP (chained hash table with node pool) ===== */
@@ -1074,7 +1130,7 @@ namespace zen
         while (idx != -1)
         {
             MapNode *n = &map->nodes[idx];
-            if (n->hash == h && values_equal(n->key, key))
+            if (n->hash == h && keys_equal(n->key, key))
             {
                 n->value = val;
                 if (__builtin_expect(val.type == VAL_OBJ, 0))
@@ -1119,7 +1175,7 @@ namespace zen
         while (idx != -1)
         {
             MapNode *n = &map->nodes[idx];
-            if (n->hash == h && values_equal(n->key, key))
+            if (n->hash == h && keys_equal(n->key, key))
             {
                 *found = true;
                 return n->value;
@@ -1143,7 +1199,7 @@ namespace zen
         while (idx != -1)
         {
             MapNode *n = &map->nodes[idx];
-            if (n->hash == h && values_equal(n->key, key))
+            if (n->hash == h && keys_equal(n->key, key))
             {
                 /* Unlink from chain */
                 if (prev == -1)
@@ -1171,7 +1227,7 @@ namespace zen
         while (idx != -1)
         {
             MapNode *n = &map->nodes[idx];
-            if (n->hash == h && values_equal(n->key, key))
+            if (n->hash == h && keys_equal(n->key, key))
                 return true;
             idx = n->next;
         }
@@ -1309,7 +1365,7 @@ namespace zen
         while (idx != -1)
         {
             SetNode *n = &set->nodes[idx];
-            if (n->hash == h && values_equal(n->key, key))
+            if (n->hash == h && keys_equal(n->key, key))
                 return false; /* already exists */
             idx = n->next;
         }
@@ -1342,7 +1398,7 @@ namespace zen
         while (idx != -1)
         {
             SetNode *n = &set->nodes[idx];
-            if (n->hash == h && values_equal(n->key, key))
+            if (n->hash == h && keys_equal(n->key, key))
                 return true;
             idx = n->next;
         }
@@ -1362,7 +1418,7 @@ namespace zen
         while (idx != -1)
         {
             SetNode *n = &set->nodes[idx];
-            if (n->hash == h && values_equal(n->key, key))
+            if (n->hash == h && keys_equal(n->key, key))
             {
                 if (prev == -1)
                     set->buckets[bucket] = n->next;

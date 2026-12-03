@@ -846,3 +846,8 @@ falta.
 (CPython: False). Decisão de desenho defensável — um tipo a menos — mas
 divergente, e código Python que usa tuplos como chaves de dict ou que
 distingue os dois tipos vai comportar-se de outra forma.
+
+Resolvido em parte: como chave de dict ou membro de set uma lista tem hash e
+igualdade por valor, como um tuplo (`memory.cpp`: `array_key_hash`,
+`keys_equal`), e `d[(x, y)]`, `(x, y) in s`, `pop`, `del` acham a entrada com
+um tuplo novo igual. Fica: `type()` diz list e `(1,2) == [1,2]`.

@@ -93,7 +93,8 @@ shows the file, the line, the function, the line of source and a caret under the
 
 ## Where it still differs from Python
 
-- Tuples are lists: `print((1, 2))` writes `[1, 2]`, `type((1,))` is `list`.
+- Tuples are lists: `print((1, 2))` writes `[1, 2]`, `type((1,))` is `list`. As a dict key or set member a list hashes and
+  compares by value, as a tuple does (`d[(x, y)]`, `(x, y) in s`); mutating it after is not detected.
 - Integers are 64 bits: no big integers.
 - `d[k]` of a missing key is `None`, not a `KeyError` (`d.get(k)` is the same); `xs.remove(i)` removes an index.
 - A `for` variable is not visible after the loop.

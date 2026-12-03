@@ -920,6 +920,16 @@ são libertados. A mensagem aponta para um token do meio e não diz a função. 
 função de desenho grande, com o erro numa linha inocente; partir a função resolveu. Ao lado: mais de ~200
 variáveis locais dá "Too many local variables" (o CPython não tem limite).
 
+### 13. Um nome que não existe vale `None` em vez de `NameError`
+
+```python
+def f():
+    return nome_que_nao_existe + 1
+print(f())   # zen: "unsupported operand type(s) for +: 'NoneType' and 'int'"   CPython: NameError: name 'nome_que_nao_existe' is not defined
+```
+O erro aparece longe da causa e não diz o nome. Caso real (pack lit-props): um módulo usava `json["parse"]`
+sem `import json` e deu "'NoneType' object is not subscriptable".
+
 ### Verificado e que NÃO é bug
 Os módulos têm cada um as suas globais (`NAME` e `build` de um módulo importado não tapam os do
 script, na linha de comandos e no `run_script` do animator). O `API.md` dos packs dizia o contrário.

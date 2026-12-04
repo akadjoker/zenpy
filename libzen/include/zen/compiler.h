@@ -248,6 +248,20 @@ namespace zen
         ** null at the top level of a file) and the line where its def starts. */
         const char *fn_name = nullptr;
         int start_line = 0;
+        /* Names a function nested in this one read as globals because this function had not
+        ** declared them yet. If a local of that name appears afterwards, the nested function
+        ** was compiled against the wrong variable (Python would make it a closure over the
+        ** local): add_local() reports it. */
+        struct FreeRef
+        {
+            Token name;
+            int line;
+            char fn[48];
+        };
+        static const int kMaxFreeRefs = 24;
+        FreeRef free_refs[kMaxFreeRefs];
+        int free_ref_off[kMaxFreeRefs]; /* where in this function's code each was noted (see Emitter::watch_notes) */
+        int free_ref_count = 0;
     };
 
     /* =========================================================

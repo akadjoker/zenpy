@@ -796,6 +796,20 @@ namespace zen
             error("Too many local variables.");
             return -1;
         }
+        for (int k = 0; k < state_->free_ref_count; k++)
+        {
+            const CompilerState::FreeRef &fr = state_->free_refs[k];
+            if (!identifiers_equal(fr.name, name))
+                continue;
+            char text[320];
+            snprintf(text, sizeof(text),
+                     "'%.*s' is read by the nested function '%s' (line %d) before this function defines it, so that "
+                     "function would use a global, not this variable (Python reads it when the nested function "
+                     "runs): define '%.*s' before the nested function",
+                     (int)name.length, name.start, fr.fn, fr.line, (int)name.length, name.start);
+            error_at(name, text);
+            break;
+        }
         int reg = alloc_reg();
         Local &local = state_->locals[state_->local_count++];
         if (state_->locvar_record_count == state_->locvar_record_capacity)
@@ -1379,7 +1393,22 @@ namespace zen
             return r;
         }
 
-        /* Read global */
+        /* Read global.  A function nested in another one may be naming a local the
+        ** enclosing function only declares further down: note it for add_local(). */
+        for (CompilerState *anc = state_->parent; anc && anc->parent; anc = anc->parent)
+        {
+            bool known = false;
+            for (int k = 0; k < anc->free_ref_count && !known; k++)
+                known = identifiers_equal(anc->free_refs[k].name, name);
+            if (known || anc->free_ref_count >= CompilerState::kMaxFreeRefs)
+                continue;
+            anc->emitter.watch_notes(anc->free_ref_off, &anc->free_ref_count);
+            anc->free_ref_off[anc->free_ref_count] = anc->emitter.current_offset();
+            CompilerState::FreeRef &fr = anc->free_refs[anc->free_ref_count++];
+            fr.name = name;
+            fr.line = previous_.line;
+            snprintf(fr.fn, sizeof(fr.fn), "%s", state_->fn_name ? state_->fn_name : "?");
+        }
         state_->emitter.emit_abx(OP_GETGLOBAL, r, gidx, previous_.line);
         if (vm_ && vm_->strict())
             state_->emitter.emit_abx(OP_CHKDEF, r, gidx, previous_.line);

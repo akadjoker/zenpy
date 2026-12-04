@@ -440,6 +440,16 @@ namespace zen
         return false;
     }
 
+    /* The end of a block: its temporaries are dead, but a name first assigned inside it is a local of the
+    ** whole function (Python has no block scope) and keeps its register, so never drop the top below one. */
+    void Compiler::release_regs_to(int top)
+    {
+        for (int i = 0; i < state_->local_count; i++)
+            if (state_->locals[i].reg >= top)
+                top = state_->locals[i].reg + 1;
+        state_->next_reg = top;
+    }
+
     bool Compiler::retarget_last_producer(int rhs_start, int jumps_before, int src, int dst)
     {
         if (src == dst)

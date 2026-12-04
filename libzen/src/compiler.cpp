@@ -2665,12 +2665,19 @@ namespace zen
         return found;
     }
 
-    const FuncSig *Compiler::method_signature(int recv_reg, const Token &method) const
+    const FuncSig *Compiler::method_signature(int recv_reg, const Token &method, bool *guessed) const
     {
         const char *cls = nullptr;
         int32_t cls_len = 0;
+        if (guessed)
+            *guessed = false;
         if (!receiver_class(recv_reg, cls, cls_len))
-            return unique_method_signature(method);
+        {
+            const FuncSig *u = unique_method_signature(method);
+            if (u && guessed)
+                *guessed = true;
+            return u;
+        }
 
         for (int hop = 0; hop < kMaxSigInherit && cls; hop++)
         {
@@ -2679,7 +2686,12 @@ namespace zen
                 return s;
             const SigClass *c = find_sig_class(cls, cls_len);
             if (!c || !c->parent)
-                return unique_method_signature(method);
+            {
+                const FuncSig *u = unique_method_signature(method);
+                if (u && guessed)
+                    *guessed = true;
+                return u;
+            }
             cls = c->parent;
             cls_len = c->parent_len;
         }

@@ -505,7 +505,7 @@ namespace zen
                                       const char *name, int name_len) const;
         const SigClass *find_sig_class(const char *name, int name_len) const;
         const FuncSig *callee_signature();
-        const FuncSig *method_signature(int recv_reg, const Token &method) const;
+        const FuncSig *method_signature(int recv_reg, const Token &method, bool *guessed = nullptr) const;
         const FuncSig *unique_method_signature(const Token &method) const;
         const FuncSig *super_signature(const Token &method) const;
         bool receiver_class(int reg, const char *&name, int32_t &len, bool *exact = nullptr) const;

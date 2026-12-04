@@ -254,7 +254,8 @@ namespace zen
         ** local): add_local() reports it. */
         struct FreeRef
         {
-            Token name;
+            char name[64]; /* a copy: the token's text may be a buffer that is gone by the time it is compared */
+            int name_len;
             int line;
             char fn[48];
         };

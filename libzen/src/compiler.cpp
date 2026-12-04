@@ -799,7 +799,7 @@ namespace zen
         for (int k = 0; k < state_->free_ref_count; k++)
         {
             const CompilerState::FreeRef &fr = state_->free_refs[k];
-            if (!identifiers_equal(fr.name, name))
+            if (fr.name_len != name.length || memcmp(fr.name, name.start, (size_t)name.length) != 0)
                 continue;
             char text[320];
             snprintf(text, sizeof(text),
@@ -1399,13 +1399,15 @@ namespace zen
         {
             bool known = false;
             for (int k = 0; k < anc->free_ref_count && !known; k++)
-                known = identifiers_equal(anc->free_refs[k].name, name);
+                known = anc->free_refs[k].name_len == name.length &&
+                        memcmp(anc->free_refs[k].name, name.start, (size_t)name.length) == 0;
             if (known || anc->free_ref_count >= CompilerState::kMaxFreeRefs)
                 continue;
             anc->emitter.watch_notes(anc->free_ref_off, &anc->free_ref_count);
             anc->free_ref_off[anc->free_ref_count] = anc->emitter.current_offset();
             CompilerState::FreeRef &fr = anc->free_refs[anc->free_ref_count++];
-            fr.name = name;
+            fr.name_len = name.length < (int)sizeof(fr.name) ? name.length : (int)sizeof(fr.name);
+            memcpy(fr.name, name.start, (size_t)fr.name_len);
             fr.line = previous_.line;
             snprintf(fr.fn, sizeof(fr.fn), "%s", state_->fn_name ? state_->fn_name : "?");
         }

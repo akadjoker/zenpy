@@ -975,6 +975,20 @@ Caso real: o pack vfx (`kinetix2d-games/packs/vfx/PROGRESS.md` ~231-236): o anim
   correr de verdade (no animator, `TEST_SCRIPT_RUN`).
 - Fuzz do compilador (os registos, os blocos `try`/`with`/`except` aninhados, as funções aninhadas) com ASAN.
 
+### 16b. Decidido com o utilizador (2026-12-04): fica o zenpy, e faz-se funcionar
+Não se muda para C# (Roslyn e .NET pesados, um script não se pára a meio, a web e o Android ficam difíceis, e os modelos
+escrevem melhor Python). O esforço vai para a qualidade e o desempenho do zenpy. Se, depois da bateria, os modelos
+continuarem a dar com bugs do zenpy ao fazer packs, a alternativa a estudar é meter o CPython no animator, não o C#.
+
+O primeiro ponto da bateria:
+- **Testes diferenciais contra o CPython:** um conjunto de scripts (os de `tests/`, os dos packs que só usam Python
+  puro, e scripts gerados ou escritos para cada área: argumentos por nome, classes com métodos do mesmo nome, closures,
+  `try`/`with`/`except` aninhados, módulos, dicts, fatias, f-strings) corre no `python3` e no `zen`, e a saída compara-se
+  linha a linha. Cada diferença é um bug ou um desvio documentado em `docs/zenpy_python_compat.md`. Um script
+  (`tools/diff_cpython.py`) que corre tudo e diz as diferenças, para correr sempre antes de um merge.
+- **Desempenho:** o `benchmark_vs_python.py` com os scripts reais dos packs (os mais pesados do vfx e do dungeon), com
+  os números guardados para se ver se uma mudança piora.
+
 ### 17. Ainda por ver (achados na J20, não investigados)
 - `with open(p) as f: d = json.parse(f.read())` deixa `d` como `bool` fora do `with`.
 - Ler ou escrever num ficheiro já fechado dá `RuntimeError` (Python: `ValueError`).

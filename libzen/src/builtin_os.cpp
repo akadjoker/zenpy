@@ -265,6 +265,50 @@ namespace zen
         return 1;
     }
 
+    /* os.path.exists(path) → bool: a file or a directory */
+    static int nat_exists(VM *vm, Value *args, int nargs)
+    {
+        if (nargs != 1 || !is_string(args[0]))
+        {
+            vm->runtime_error("os.path.exists: expected string path");
+            return -1;
+        }
+#if defined(_WIN32)
+        const bool result = GetFileAttributesA(as_cstring(args[0])) != INVALID_FILE_ATTRIBUTES;
+#else
+        struct stat st;
+        const bool result = stat(as_cstring(args[0]), &st) == 0;
+#endif
+        args[0] = val_bool(result);
+        return 1;
+    }
+
+    /* os.path: exists, isfile and isdir of this module, and what the path module has (join,
+    ** dirname, basename, splitext, ext, stem, isabs, norm). Built when `import os` fills the
+    ** module map; opened as plain globals there is no map to put it in. */
+    static void os_init(VM *vm)
+    {
+        if (!vm->importing_module())
+            return;
+        GC *gc = &vm->get_gc();
+        ObjMap *sub = new_map(gc);
+        sub->is_module = true;
+        Value held = val_obj((Obj *)sub);
+        (void)held;
+        auto add = [&](const char *name, NativeFn fn, int arity)
+        {
+            const int len = (int)strlen(name);
+            ObjString *key = intern_string(gc, name, len, hash_string(name, len));
+            map_set(gc, sub, val_obj((Obj *)key), val_obj((Obj *)new_native(gc, fn, arity, key)));
+        };
+        add("exists", nat_exists, 1);
+        add("isfile", nat_isfile, 1);
+        add("isdir", nat_isdir, 1);
+        for (int i = 0; i < zen_lib_path.num_functions; i++)
+            add(zen_lib_path.functions[i].name, zen_lib_path.functions[i].fn, zen_lib_path.functions[i].arity);
+        vm->module_define("path", val_obj((Obj *)sub));
+    }
+
     static const NativeReg os_functions[] = {
         {"getcwd",  nat_getcwd,  0},
         {"chdir",   nat_chdir,   1},
@@ -283,7 +327,7 @@ namespace zen
         "os",
         os_functions,
         10,
-        nullptr, 0, nullptr
+        nullptr, 0, os_init
     };
 
 } /* namespace zen */

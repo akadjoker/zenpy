@@ -182,6 +182,8 @@ namespace zen
         ** `import <lib>`, or in the globals when the lib is opened without a module
         ** (`using`, `from <lib> import *`). */
         void module_define(const char *name, Value value);
+        /* True while `import <lib>` is filling a module map: only then does module_define() reach it. */
+        bool importing_module() const { return import_module_ != nullptr; }
         /* A call that carries a keyword map (`f(a, k=1)` where the compiler could not see f, or `f(**d)`):
         ** moves the named values into the argument slots of `fn` after the `*nargs` positional ones, tops
         ** up from the defaults, and keeps the names `fn` does not have for its **kw (kw_extras_).

@@ -352,6 +352,7 @@ namespace zen
         void enum_declaration();
         void const_declaration();
         void import_statement();
+        void emit_import(int reg, const char *path, int len, int line);
         bool match_as(); /* `as` is a plain identifier everywhere else */
         void using_statement();
         void from_import_statement();

@@ -40,13 +40,24 @@ namespace zen
     /* time.sleep(seconds) → nil */
     static int nat_time_sleep(VM *vm, Value *args, int nargs)
     {
-        (void)vm; (void)nargs;
+        (void)nargs;
         double secs = to_number(args[0]);
-        if (secs > 0.0)
+        if (secs <= 0.0)
+            return 0;
+        /* In slices of 10 ms, looking at the host's stop request between them: a script asleep for
+        ** minutes ends within a slice of request_stop() (the interpreter only looks every few
+        ** thousand instructions, and a sleep executes none). */
+        const double kSlice = 0.010;
+        const double start = platform_monotonic_seconds();
+        for (;;)
         {
-            platform_sleep_seconds(secs);
+            if (vm->poll_stop())
+                return -1;
+            const double left = secs - (platform_monotonic_seconds() - start);
+            if (left <= 0.0)
+                return 0;
+            platform_sleep_seconds(left < kSlice ? left : kSlice);
         }
-        return 0;
     }
 
     static const NativeReg time_functions[] = {

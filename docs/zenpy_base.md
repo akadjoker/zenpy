@@ -49,6 +49,7 @@ Check value types. Predicate helpers return `bool`; `typeof` and `type` return s
 | `type` | 1 | The class of an instance (`type(obj) is Player`); a type name for other values. |
 | `len` | 1 | Length of a string, list, dict, set, range or an object with `__len__`; also a value (`key=len`). |
 | `getattr` / `hasattr` / `setattr` | 2–3 | Read, test or write an attribute by name. |
+| `dir` | 1 | The sorted list of names of a module, a class or an instance (fields, properties and methods, parents included): `dir(math)`. Other values (`dir(1)`, `dir("s")`) are a `TypeError`; the methods of the built-in types are not listed. |
 
 **Example:**
 ```python

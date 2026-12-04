@@ -26,6 +26,11 @@ vm.set_instruction_budget(50'000'000);   // or: vm.enable_stop_requests();
 - `enable_stop_requests()` then `request_stop()` from **any thread**: the script ends with
   `RuntimeError: execution stopped by the host` within a few thousand instructions. `request_stop()`
   returns `false` if stop requests were not enabled.
+- `time.sleep(s)` does not hold the host either: it sleeps in slices of 10 ms and looks at the stop request
+  between them, so a script asleep for minutes ends within about 10 ms of `request_stop()` (the interpreter
+  only looks every few thousand instructions, and a sleep runs none). The instruction budget does not count a
+  sleep. Other natives that wait (`net`, `http`, `subprocess`) do not look at the request: a host that runs
+  untrusted scripts does not register them.
 - Both end the run for good: the script cannot catch them, not even with `except:` or `finally:`.
   `vm.clear_error()` before the next run.
 - How it costs nothing when unused: the interpreter loop exists twice (`vm_execute.inl` is included
@@ -59,9 +64,32 @@ helpers (`__format__`, `__kwupdate__`, `__import_star__`, `__exc_match__`) when 
 error, `This name is not available in a sandbox.` (`__name__` stays). So a script has only what the host registered.
 Off by default.
 
-With it on, three silent mistakes become errors, for scripts compiled after the call: a global never defined
-(`print(naoexiste)`) is a `NameError`, a missing key in `d[k]` is a `KeyError` (`d.get(k)` still gives `None`), and
-`a, b = [1, 2, 3]` is a `ValueError`. Without it nothing changes. `for a, b in ...` is not checked yet.
+With it on, the silent mistakes of the next section become errors as well (it turns `set_strict` on).
+
+## Strict mode: errors instead of silent mistakes, without taking any name away
+
+A host that registers `io`, `os`, `path` or `open` (the animator does, for the scripts it runs) cannot use
+`set_sandbox(true)`, because that removes `open`. `vm.set_strict(true)` is the part of the sandbox that only
+turns silent mistakes into errors and removes no name. Call it before the script is compiled (it applies to
+the scripts compiled after the call; a global slot that an earlier compile created stays as it was):
+
+```cpp
+vm.open_lib_globals(&zen::zen_lib_base);
+vm.set_strict(true);          // open, io, os are still there
+```
+
+| Script | Default | With `set_strict(true)` (or `set_sandbox(true)`) |
+|--------|---------|---------------------------------------------------|
+| `print(naoexiste)` | `None` | `NameError: name 'naoexiste' is not defined` |
+| `d['b']` for a missing key | `None` | `KeyError: 'b'` (`d.get('b')` still gives `None`) |
+| `a, b = [1, 2, 3]` | `ValueError: too many values to unpack` always (since the `OP_UNPACK` change; it never needed a switch) | the same |
+| `1 + 'a'`, `'a' + 1`, `s + 1` | the string `1a` | `TypeError: unsupported operand type(s) for +: 'int' and 'str'` / `can only concatenate str (not "int") to str` |
+| `obj + 'a'` (an instance without `__add__`) | the text of `obj` joined with `a` | `TypeError: unsupported operand type(s) for +` |
+| `dir(x)` | works for modules, classes and instances | the same; a name that is not defined in the script is the `NameError` above |
+
+`1 + 'a'` stays the concatenation outside strict mode on purpose: scripts that were written for it
+(`"n=" + 5`) still run. `f"..."` and `str(x) + 'a'` are not affected. `vm.strict()` tells the state; it is
+true when either `set_strict` or `set_sandbox` is on. `for a, b in ...` is not checked yet.
 
 ## Two VMs, two threads
 

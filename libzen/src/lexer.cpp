@@ -620,6 +620,7 @@ namespace zen
             {"super",    TOK_SUPER},
             {"True",     TOK_TRUE},
             {"while",    TOK_WHILE},
+            {"with",     TOK_WITH},
             {"yield",    TOK_YIELD},
         };
         static const int num_kw = sizeof(keywords) / sizeof(keywords[0]);

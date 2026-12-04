@@ -768,6 +768,11 @@ namespace zen
             globals_[idx] = val;
     }
 
+    void VM::set_strict(bool on)
+    {
+        strict_ = on;
+    }
+
     void VM::set_sandbox(bool on)
     {
         sandbox_ = on;
@@ -3087,6 +3092,35 @@ namespace zen
                 return global_names_[gi]->chars;
         }
         return "";
+    }
+
+    void VM::module_missing_attr_text(const ObjMap *module, const char *attr, char *buf, int cap) const
+    {
+        const char *owner = module_name_of(module);
+        int n = owner[0] ? snprintf(buf, (size_t)cap, "module '%s' has no attribute '%s'; it has:", owner, attr)
+                         : snprintf(buf, (size_t)cap, "module has no attribute '%s'; it has:", attr);
+        if (n < 0 || n >= cap)
+            return;
+        bool first = true;
+        bool cut = false;
+        for (int32_t i = 0; i < module->capacity && !cut; i++)
+        {
+            if (module->nodes[i].hash == 0xFFFFFFFFu || !is_string(module->nodes[i].key))
+                continue;
+            const char *name = as_string(module->nodes[i].key)->chars;
+            const int need = (int)strlen(name) + 2 + 5; /* ", " + name + room for ", ..." */
+            if (n + need >= cap)
+            {
+                cut = true;
+                break;
+            }
+            n += snprintf(buf + n, (size_t)(cap - n), first ? " %s" : ", %s", name);
+            first = false;
+        }
+        if (cut)
+            snprintf(buf + n, (size_t)(cap - n), ", ...");
+        else if (first)
+            snprintf(buf + n, (size_t)(cap - n), " nothing");
     }
 
     ObjMap *VM::build_module_map(int saved_globals, int post_compile_globals, const Value *snapshot,

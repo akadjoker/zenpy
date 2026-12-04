@@ -474,7 +474,7 @@ namespace zen
 
         va_list args;
         va_start(args, fmt);
-        char msg[512];
+        char msg[1024];
         vsnprintf(msg, sizeof(msg), fmt, args);
         va_end(args);
 
@@ -505,7 +505,7 @@ namespace zen
             }
         }
 
-        char header[600];
+        char header[1100];
         int hlen = snprintf(header, sizeof(header), "[zen runtime error] %s\n", msg);
         emit_error_text(header, hlen);
 
@@ -553,6 +553,16 @@ namespace zen
         if (!stop_enabled_)
             return false;
         stop_requested_.store(true, std::memory_order_release);
+        return true;
+    }
+
+    bool VM::poll_stop()
+    {
+        if (!stop_enabled_ || !stop_requested_.load(std::memory_order_acquire))
+            return false;
+        stop_requested_.store(false, std::memory_order_release);
+        fatal_error_ = true;
+        runtime_error("RuntimeError: execution stopped by the host");
         return true;
     }
 

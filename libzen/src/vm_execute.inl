@@ -688,6 +688,9 @@
                 else
                 {
                     LOAD_STATE();
+                    if (__builtin_expect(strict(), 0))
+                        RT_ERROR("TypeError: unsupported operand type(s) for +: '%s' and '%s'",
+                                 zen_type_name_of(vb), zen_type_name_of(vc));
                     Value sv = vb, sc = vc;
                     if (!is_string(sv))
                     {
@@ -713,6 +716,12 @@
             }
             else if (is_string(vb) || is_string(vc))
             {
+                if (__builtin_expect(strict(), 0))
+                {
+                    if (is_string(vb))
+                        RT_ERROR("TypeError: can only concatenate str (not \"%s\") to str", zen_type_name_of(vc));
+                    RT_ERROR("TypeError: unsupported operand type(s) for +: '%s' and 'str'", zen_type_name_of(vb));
+                }
                 char buf[64], buf2[64];
                 const char *sa;
                 int la;
@@ -1202,6 +1211,9 @@
             /* Fallback: string concat with __str__ coercion for instances */
             if (is_string(vb) || is_string(vc) || is_instance(vb) || is_instance(vc))
             {
+                if (__builtin_expect(strict(), 0))
+                    RT_ERROR("TypeError: unsupported operand type(s) for +: '%s' and '%s'",
+                             zen_type_name_of(vb), zen_type_name_of(vc));
                 /* Coerce both sides to string, calling __str__ on instances */
                 Value sv = vb, sc = vc;
                 if (!is_string(sv))
@@ -1439,6 +1451,8 @@
                 else
                 {
                     LOAD_STATE();
+                    if (__builtin_expect(strict(), 0))
+                        RT_ERROR("TypeError: unsupported operand type(s) for +: '%s' and 'int'", zen_type_name_of(vb));
                     Value sv = vb, sc = vc;
                     Value str_result;
                     if (try_string_operator(this, sv, &str_result))
@@ -1457,6 +1471,8 @@
             }
             else if (is_string(vb))
             {
+                if (__builtin_expect(strict(), 0))
+                    RT_ERROR("TypeError: can only concatenate str (not \"int\") to str");
                 char buf2[64];
                 const char *sa = safe_string_chars(vb);
                 int la = safe_string_len(vb);
@@ -3415,11 +3431,12 @@
                 Value v = map_get(as_map(receiver), val_obj((Obj *)name), &found);
                 if (!found)
                 {
-                    const char *owner = as_map(receiver)->is_module ? module_name_of(as_map(receiver)) : "";
-                    if (owner[0])
-                        RT_ERROR("module '%s' has no attribute '%s'", owner, name->chars);
                     if (as_map(receiver)->is_module)
-                        RT_ERROR("module has no attribute '%s'", name->chars);
+                    {
+                        char text[900];
+                        module_missing_attr_text(as_map(receiver), name->chars, text, (int)sizeof(text));
+                        RT_ERROR("%s", text);
+                    }
                     RT_ERROR("'dict' object has no attribute '%s'", name->chars);
                 }
                 R[ZEN_A(i)] = v;
@@ -3764,7 +3781,7 @@
                 R[ZEN_A(i)] = map_get(as_map(container), key, &found);
                 if (!found)
                 {
-                    if (__builtin_expect(sandbox_, 0))
+                    if (__builtin_expect(strict(), 0))
                     {
                         if (is_string(key))
                             RT_ERROR("KeyError: '%s'", as_string(key)->chars);

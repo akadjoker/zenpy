@@ -294,7 +294,7 @@ namespace zen
         OP_RAISE,
 
         /* NameError if R[A], just read from globals[Bx], is a global nobody has defined. Only a
-        ** compile with set_sandbox(true) emits it. */
+        ** compile with set_strict(true) or set_sandbox(true) emits it. */
         OP_CHKDEF,
 
         /* R[A..A+C-1] = the items of the iterable R[B] (`a, b = seq`). ValueError

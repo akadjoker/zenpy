@@ -18,6 +18,7 @@
 #include "module.h"
 #include "vm.h"
 #include "memory.h"
+#include "text_internal.h"
 #include <cstring>
 #include <cstdlib>
 #include <cstdio>
@@ -58,6 +59,7 @@ namespace zen
         GC *gc;
         bool pretty;
         int indent_width;
+        bool python_style; /* dumps(): ", " and ": " between items, 1.0 stays 1.0, floats read back exactly */
         /* Cycle detection: simple stack of pointers */
         const void *stack[64];
         int stack_depth;
@@ -161,7 +163,11 @@ namespace zen
                 }
 
                 if (i + 1 < count)
+                {
                     sb_putc(sb, ',');
+                    if (ctx->python_style && !ctx->pretty)
+                        sb_putc(sb, ' ');
+                }
 
                 if (ctx->pretty)
                     sb_putc(sb, '\n');
@@ -201,6 +207,8 @@ namespace zen
                     sb_putc(sb, ',');
                     if (ctx->pretty)
                         sb_putc(sb, '\n');
+                    else if (ctx->python_style)
+                        sb_putc(sb, ' ');
                 }
 
                 if (ctx->pretty)
@@ -230,7 +238,7 @@ namespace zen
                 }
 
                 sb_putc(sb, ':');
-                if (ctx->pretty)
+                if (ctx->pretty || ctx->python_style)
                     sb_putc(sb, ' ');
 
                 if (!json_stringify_value(ctx, sb, n->value, depth + 1))
@@ -283,7 +291,21 @@ namespace zen
                 return false;
             }
             char buf[64];
-            int n = snprintf(buf, sizeof(buf), "%.17g", d);
+            int n = 0;
+            if (ctx->python_style)
+            {
+                /* the shortest digits that read back as the same double, and ".0" for a whole number */
+                for (int prec = 1; prec <= 17; prec++)
+                {
+                    n = snprintf(buf, sizeof(buf), "%.*g", prec, d);
+                    if (strtod(buf, nullptr) == d)
+                        break;
+                }
+                if (!strpbrk(buf, ".eEn"))
+                    n += snprintf(buf + n, sizeof(buf) - (size_t)n, ".0");
+            }
+            else
+                n = snprintf(buf, sizeof(buf), "%.17g", d);
             sb_puts(sb, buf, n);
             return true;
         }
@@ -835,11 +857,11 @@ namespace zen
     /* =========================================================
     ** json.parse(string) → value
     ** ========================================================= */
-    static int nat_json_parse(VM *vm, Value *args, int nargs)
+    static int json_parse_text(VM *vm, Value *args, int nargs, const char *fname)
     {
         if (nargs < 1 || !is_string(args[0]))
         {
-            vm->runtime_error("json.parse() expects a string.");
+            vm->runtime_error("json.%s() expects a string.", fname);
             return -1;
         }
 
@@ -856,7 +878,7 @@ namespace zen
         Value result;
         if (!jp_parse_value(&p, &result))
         {
-            vm->runtime_error("json.parse: %s", p.error);
+            vm->runtime_error("json.%s: %s", fname, p.error);
             return -1;
         }
 
@@ -864,12 +886,23 @@ namespace zen
         jp_skip_ws(&p);
         if (p.pos != p.len)
         {
-            vm->runtime_error("json.parse: unexpected trailing characters at pos %d", p.pos);
+            vm->runtime_error("json.%s: unexpected trailing characters at pos %d", fname, p.pos);
             return -1;
         }
 
         args[0] = result;
         return 1;
+    }
+
+    static int nat_json_parse(VM *vm, Value *args, int nargs)
+    {
+        return json_parse_text(vm, args, nargs, "parse");
+    }
+
+    /* json.loads(string) → value: parse() under the name Python gives it */
+    static int nat_json_loads(VM *vm, Value *args, int nargs)
+    {
+        return json_parse_text(vm, args, nargs, "loads");
     }
 
     /* =========================================================
@@ -889,6 +922,7 @@ namespace zen
         ctx.gc = &vm->get_gc();
         ctx.pretty = false;
         ctx.indent_width = 0;
+        ctx.python_style = false;
         ctx.stack_depth = 0;
         ctx.error[0] = '\0';
 
@@ -927,19 +961,95 @@ namespace zen
     }
 
     /* =========================================================
+    ** json.dumps(value, indent=None) → string, as Python's: ", " and ": " between items, indent=N
+    ** for N spaces per level (0 only puts each item on its own line), None for one line.
+    ** ========================================================= */
+    static int nat_json_dumps(VM *vm, Value *args, int nargs)
+    {
+        if (nargs < 1 || nargs > 2)
+        {
+            vm->runtime_error("TypeError: json.dumps() takes a value and an optional indent (%d given)", nargs);
+            return -1;
+        }
+        Value indent = nargs == 2 ? args[1] : val_nil();
+        ObjMap *kw = vm->kwargs();
+        if (kw && map_count(kw) > 0)
+        {
+            GC *gc = &vm->get_gc();
+            ObjArray *keys = new_array(gc);
+            Ref keep(*vm, val_obj((Obj *)keys));
+            map_keys(gc, kw, keys);
+            for (int k = 0; k < arr_count(keys); k++)
+            {
+                const char *key = is_string(keys->data[k]) ? as_string(keys->data[k])->chars : "?";
+                if (strcmp(key, "indent") != 0)
+                {
+                    vm->runtime_error("TypeError: json.dumps() got an unexpected keyword argument '%s'; it takes indent", key);
+                    return -1;
+                }
+                if (nargs == 2)
+                {
+                    vm->runtime_error("TypeError: json.dumps() got indent twice");
+                    return -1;
+                }
+                bool found = false;
+                indent = map_get(kw, keys->data[k], &found);
+            }
+        }
+
+        StringifyCtx ctx;
+        ctx.vm = vm;
+        ctx.gc = &vm->get_gc();
+        ctx.pretty = false;
+        ctx.indent_width = 0;
+        ctx.python_style = true;
+        ctx.stack_depth = 0;
+        ctx.error[0] = '\0';
+        if (is_int(indent))
+        {
+            if (indent.as.integer < 0 || indent.as.integer > 64)
+            {
+                vm->runtime_error("ValueError: json.dumps(): indent must be between 0 and 64 (got %lld)", (long long)indent.as.integer);
+                return -1;
+            }
+            ctx.pretty = true;
+            ctx.indent_width = (int)indent.as.integer;
+        }
+        else if (!is_nil(indent))
+        {
+            vm->runtime_error("TypeError: json.dumps(): indent must be an int or None, not '%s'", zen_type_name(indent));
+            return -1;
+        }
+
+        StrBuf sb;
+        sb_init(&sb);
+        if (!json_stringify_value(&ctx, &sb, args[0], 0))
+        {
+            sb_free(&sb);
+            vm->runtime_error("json.dumps: %s", ctx.error);
+            return -1;
+        }
+        args[0] = val_obj((Obj *)vm->make_string(sb.data(), (int)sb.size()));
+        sb_free(&sb);
+        return 1;
+    }
+
+    /* =========================================================
     ** Registration
     ** ========================================================= */
 
     static const NativeReg json_functions[] = {
         {"parse", nat_json_parse, 1},
         {"stringify", nat_json_stringify, -1},
+        {"loads", nat_json_loads, 1},
+        {"dumps", nat_json_dumps, -1},
         {nullptr, nullptr, 0}
     };
 
     extern const NativeLib zen_lib_json = {
         "json",
         json_functions,
-        2,
+        4,
         nullptr, 0, nullptr
     };
 

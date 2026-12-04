@@ -350,6 +350,10 @@ namespace zen
         bool builtin_range_call_ahead();
         void return_statement();
         void try_statement();
+        void with_statement();
+        void with_item(int line);
+        void emit_invoke_named(int base, int nargs, const char *name, int line);
+        void finally_dispatch(const CompilerState::FinallyCtx &ctx, int act_reg, int val_reg, int line);
         void raise_statement();
         bool try_has_finally();
         void add_handler(int start, int end, int target, int exc_reg, int close_reg);

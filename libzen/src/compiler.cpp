@@ -1369,7 +1369,7 @@ namespace zen
 
         /* Read global */
         state_->emitter.emit_abx(OP_GETGLOBAL, r, gidx, previous_.line);
-        if (vm_ && vm_->sandbox())
+        if (vm_ && vm_->strict())
             state_->emitter.emit_abx(OP_CHKDEF, r, gidx, previous_.line);
         return r;
     }
@@ -1532,7 +1532,7 @@ namespace zen
             /* A for's own variable is the loop's, not a global. */
             int body = at;
             if (head == TOK_IF || head == TOK_ELIF || head == TOK_ELSE || head == TOK_WHILE || head == TOK_FOR ||
-                head == TOK_MATCH)
+                head == TOK_MATCH || head == TOK_WITH)
             {
                 /* What follows the header's colon on the same line is a body. */
                 if (ends_block)
@@ -1666,7 +1666,7 @@ namespace zen
         int gidx = vm_->find_global(buf);
         if (gidx >= 0)
             return gidx;
-        return vm_->def_global(buf, vm_->sandbox() ? val_undefined_global() : val_nil());
+        return vm_->def_global(buf, vm_->strict() ? val_undefined_global() : val_nil());
     }
 
     int Compiler::find_or_add_global(const char *name, int len)
@@ -1902,6 +1902,7 @@ namespace zen
                 break;
             }
 
+            const bool receiver = first && owner; /* the first parameter of a method is the receiver, whatever its name */
             SigParam p;
             p.name = t.start;
             p.name_len = t.length;
@@ -1972,9 +1973,12 @@ namespace zen
                 }
             }
 
-            if (n < kMaxSigParams)
-                tmp[n] = p;
-            n++;
+            if (!receiver)
+            {
+                if (n < kMaxSigParams)
+                    tmp[n] = p;
+                n++;
+            }
             first = false;
 
             if (t.type != TOK_COMMA)

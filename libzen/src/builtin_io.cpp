@@ -209,6 +209,18 @@ namespace zen
         return 0;
     }
 
+    /* `with io.File(...) as f:` — __enter__ gives the file back, __exit__ closes it */
+    static int file_enter(VM *, Value *args, int)
+    {
+        args[0] = args[-1];
+        return 1;
+    }
+
+    static int file_exit(VM *vm, Value *args, int)
+    {
+        return file_close(vm, args, 0);
+    }
+
     /* f.readbytes(size?) → Uint8Array */
     static int file_readbytes(VM *vm, Value *args, int nargs)
     {
@@ -438,6 +450,8 @@ namespace zen
             .method("seek",       file_seek,       -1)
             .method("tell",       file_tell,        0)
             .method("close",      file_close,       0)
+            .method("__enter__",  file_enter,       0)
+            .method("__exit__",   file_exit,       -1)
             .method("readbytes",  file_readbytes,  -1)
             .method("writebytes", file_writebytes,  1)
             .end();

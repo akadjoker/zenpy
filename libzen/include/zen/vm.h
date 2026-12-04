@@ -162,6 +162,13 @@ namespace zen
         ** those names, `eval` and the internal `__name__` helpers in a script. Off by default. */
         void set_sandbox(bool on);
         bool sandbox() const { return sandbox_; }
+        /* Turns silent mistakes into errors without taking any name away (so a host that registers
+        ** `io`, `os` or `open` can still use it): a global never defined (`print(typo)`) is a NameError,
+        ** a missing key in `d[k]` is a KeyError (`d.get(k)` still gives nil), `a, b = [1, 2, 3]` is a
+        ** ValueError, and `1 + 'a'` / `'a' + 1` is a TypeError instead of a concatenation. Applies to
+        ** scripts compiled after the call. set_sandbox(true) turns it on as well. Off by default. */
+        void set_strict(bool on);
+        bool strict() const { return strict_ || sandbox_; }
         void resolve_native_globals(); /* fill nil globals from registered libs */
 
         /* --- Script module import (.py files) --- */
@@ -179,6 +186,9 @@ namespace zen
         ObjMap *kw_extras_ = nullptr; /* handed from bind_keyword_args to the OP_KWTAKE that opens the function */
         /* Numbers the hidden variables that hold parameter defaults (see Compiler::param_default). */
         uint32_t next_hidden_serial() { return ++hidden_serial_; }
+        /* "module 'json' has no attribute 'dumpz'; it has: parse, stringify, loads, dumps": the text of
+        ** the AttributeError for a name a module does not have, in `buf`, cut with "..." when long. */
+        void module_missing_attr_text(const ObjMap *module, const char *attr, char *buf, int cap) const;
         const char *module_name_of(const ObjMap *module) const; /* "" when it is not bound to a global */
 
         /* --- Class builder --- */
@@ -517,6 +527,7 @@ namespace zen
         bool import_sandbox_ = false;
         bool plugins_enabled_ = true;
         bool sandbox_ = false;
+        bool strict_ = false;
         ObjMap *build_module_map(int saved_globals, int post_compile_globals, const Value *snapshot, const char *file);
         char *read_import_file(const char *path, long *out_size, char *resolved_path, int resolved_max);
         bool import_error_reported_ = false; /* the module was found but failed: its own error was already printed */
@@ -741,6 +752,9 @@ namespace zen
         void enable_stop_requests(bool on = true);
         /* May be called from any thread. False (and nothing happens) when stop requests are not enabled. */
         bool request_stop();
+        /* For a native that waits (time.sleep): true, with the error set as when the interpreter finds the
+        ** request, when request_stop() was called and the native must return -1 at once. */
+        bool poll_stop();
         void clear_stop_request() { stop_requested_.store(false, std::memory_order_release); }
         /* A host that goes on after a failed load or call puts the flag back here. */
         void clear_error() { had_error_ = false; pending_exception_ = val_nil(); fatal_error_ = false; }

@@ -57,7 +57,7 @@ namespace zen
         }
         if (chdir(safe_string_chars(args[0])) != 0)
         {
-            vm->runtime_error("os.chdir: cannot change to '%s'", safe_string_chars(args[0]));
+            vm->runtime_error("FileNotFoundError: os.chdir: cannot change to '%s'", safe_string_chars(args[0]));
             return -1;
         }
         return 0;
@@ -79,14 +79,14 @@ namespace zen
         HANDLE handle = FindFirstFileA(pattern, &find_data);
         if (handle == INVALID_HANDLE_VALUE)
         {
-            vm->runtime_error("os.listdir: cannot open '%s'", path);
+            vm->runtime_error("FileNotFoundError: os.listdir: cannot open '%s'", path);
             return -1;
         }
 #else
         DIR *d = opendir(path);
         if (!d)
         {
-            vm->runtime_error("os.listdir: cannot open '%s'", path);
+            vm->runtime_error("FileNotFoundError: os.listdir: cannot open '%s'", path);
             return -1;
         }
 #endif
@@ -145,7 +145,7 @@ namespace zen
         if (mkdir(path, 0755) != 0)
 #endif
         {
-            vm->runtime_error("os.mkdir: cannot create '%s'", path);
+            vm->runtime_error("OSError: os.mkdir: cannot create '%s'", path);
             return -1;
         }
         return 0;
@@ -172,7 +172,7 @@ namespace zen
 #endif
         if (!ok)
         {
-            vm->runtime_error("os.remove: cannot remove '%s'", path);
+            vm->runtime_error("OSError: os.remove: cannot remove '%s'", path);
             return -1;
         }
         return 0;

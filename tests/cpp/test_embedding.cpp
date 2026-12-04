@@ -28,6 +28,8 @@
 #include <cstring>
 #include <utility>
 #include <string>
+#include <chrono>
+#include <thread>
 #include <vector>
 
 using namespace zen;
@@ -3162,6 +3164,47 @@ static void test_strict_mode()
     }
 }
 
+/* ---- time.sleep wakes up when the host asks to stop ---- */
+static void test_sleep_stop()
+{
+    printf("\n--- time.sleep and request_stop ---\n");
+    using Clock = std::chrono::steady_clock;
+    {
+        VM vm;
+        vm.open_lib_globals(&zen_lib_base);
+        vm.register_lib(&zen_lib_time);
+        vm.enable_stop_requests();
+        std::thread host([&vm]() {
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            vm.request_stop();
+        });
+        const Clock::time_point t0 = Clock::now();
+        run_source(vm, "import time\nslept = 0\ntime.sleep(5)\nslept = 1\n", "<sleep>");
+        const double secs = std::chrono::duration<double>(Clock::now() - t0).count();
+        host.join();
+        TEST("request_stop ends a time.sleep(5) in well under a second");
+        CHECK(secs < 1.5, "the sleep ran on");
+        TEST("the script stopped with an error, the line after the sleep did not run");
+        CHECK(vm.had_error() && global_int(vm, "slept") == 0, "expected the stop error");
+        vm.clear_error();
+        TEST("after clear_error the VM sleeps and runs again");
+        const Clock::time_point t1 = Clock::now();
+        run_source(vm, "import time\ntime.sleep(0.05)\nslept = 2\n", "<sleep2>");
+        const double again = std::chrono::duration<double>(Clock::now() - t1).count();
+        CHECK(!vm.had_error() && global_int(vm, "slept") == 2 && again >= 0.045, "expected a normal 50 ms sleep");
+    }
+    {
+        VM vm; /* no stop requests enabled: the sleep is the whole time */
+        vm.open_lib_globals(&zen_lib_base);
+        vm.register_lib(&zen_lib_time);
+        const Clock::time_point t0 = Clock::now();
+        run_source(vm, "import time\ntime.sleep(0.12)\nslept = 3\n", "<sleep3>");
+        const double secs = std::chrono::duration<double>(Clock::now() - t0).count();
+        TEST("without stop requests time.sleep sleeps the whole time");
+        CHECK(!vm.had_error() && global_int(vm, "slept") == 3 && secs >= 0.115, "expected the full 120 ms");
+    }
+}
+
 int main()
 {
     printf("=== Zen Embedding Tests (C++ <-> Script) ===\n");
@@ -3199,6 +3242,7 @@ int main()
     test_forget_script_modules();
     test_add_module_source();
     test_strict_mode();
+    test_sleep_stop();
 
     printf("\n========================================\n");
     printf("Results: %d passed, %d failed\n", g_tests_passed, g_tests_failed);

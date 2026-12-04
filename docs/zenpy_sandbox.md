@@ -26,6 +26,11 @@ vm.set_instruction_budget(50'000'000);   // or: vm.enable_stop_requests();
 - `enable_stop_requests()` then `request_stop()` from **any thread**: the script ends with
   `RuntimeError: execution stopped by the host` within a few thousand instructions. `request_stop()`
   returns `false` if stop requests were not enabled.
+- `time.sleep(s)` does not hold the host either: it sleeps in slices of 10 ms and looks at the stop request
+  between them, so a script asleep for minutes ends within about 10 ms of `request_stop()` (the interpreter
+  only looks every few thousand instructions, and a sleep runs none). The instruction budget does not count a
+  sleep. Other natives that wait (`net`, `http`, `subprocess`) do not look at the request: a host that runs
+  untrusted scripts does not register them.
 - Both end the run for good: the script cannot catch them, not even with `except:` or `finally:`.
   `vm.clear_error()` before the next run.
 - How it costs nothing when unused: the interpreter loop exists twice (`vm_execute.inl` is included

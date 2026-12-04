@@ -752,6 +752,9 @@ namespace zen
         void enable_stop_requests(bool on = true);
         /* May be called from any thread. False (and nothing happens) when stop requests are not enabled. */
         bool request_stop();
+        /* For a native that waits (time.sleep): true, with the error set as when the interpreter finds the
+        ** request, when request_stop() was called and the native must return -1 at once. */
+        bool poll_stop();
         void clear_stop_request() { stop_requested_.store(false, std::memory_order_release); }
         /* A host that goes on after a failed load or call puts the flag back here. */
         void clear_error() { had_error_ = false; pending_exception_ = val_nil(); fatal_error_ = false; }

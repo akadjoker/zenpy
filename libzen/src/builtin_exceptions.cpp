@@ -556,6 +556,16 @@ namespace zen
         return true;
     }
 
+    bool VM::poll_stop()
+    {
+        if (!stop_enabled_ || !stop_requested_.load(std::memory_order_acquire))
+            return false;
+        stop_requested_.store(false, std::memory_order_release);
+        fatal_error_ = true;
+        runtime_error("RuntimeError: execution stopped by the host");
+        return true;
+    }
+
     /* A chunk of instructions has run: charge it to the budget, look for a stop request, start the next chunk. */
     bool VM::meter_refill()
     {

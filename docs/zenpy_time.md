@@ -132,6 +132,8 @@ Sleep for N seconds. Accepts float (supports fractional seconds).
 
 **Precision:** Microsecond level (may sleep slightly longer due to OS scheduling).
 
+**Stop request:** the sleep is made of 10 ms slices; when the host called `request_stop()` (see [zenpy_sandbox.md](zenpy_sandbox.md)) the script ends with `RuntimeError: execution stopped by the host` within a slice.
+
 **Example:**
 ```python
 import time

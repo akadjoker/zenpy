@@ -429,6 +429,8 @@ namespace zen
         fn_state.emitter.begin(name_buf, 0, current_file_);
         const char *saved_fn_name = current_fn_name_;
         current_fn_name_ = name_buf;
+        fn_state.fn_name = name_buf;
+        fn_state.start_line = name.line;
 
         /* Pre-declare the function name as a local in the enclosing scope
         ** BEFORE compiling the body, so recursive calls can resolve as upvalue. */
@@ -794,6 +796,8 @@ namespace zen
                 fn_state.emitter.begin(fn_name, 0, current_file_);
                 const char *saved_fn_name = current_fn_name_;
                 current_fn_name_ = fn_name;
+                fn_state.fn_name = fn_name;
+                fn_state.start_line = method_name.line;
 
                 CompilerState *enclosing = state_;
                 state_ = &fn_state;
@@ -1336,6 +1340,23 @@ namespace zen
         return true;
     }
 
+    /* R[reg] = the module `path`.  `os.path` is a part of the os module, not a module of its own:
+    ** it is read from the os map. */
+    void Compiler::emit_import(int reg, const char *path, int len, int line)
+    {
+        const bool os_path = len == 7 && memcmp(path, "os.path", 7) == 0;
+        const char *name = os_path ? "os" : path;
+        const int name_len = os_path ? 2 : len;
+        ObjString *mod_str = intern_string(gc_, name, name_len, hash_string(name, name_len));
+        state_->emitter.emit_abx(OP_IMPORT, reg, state_->emitter.add_constant(val_obj((Obj *)mod_str)), line);
+        if (os_path)
+        {
+            ObjString *field = intern_string(gc_, "path", 4, hash_string("path", 4));
+            const int fki = state_->emitter.add_constant(val_obj((Obj *)field));
+            state_->emitter.emit_abc(OP_GETFIELD, reg, reg, name_operand(fki, line), line);
+        }
+    }
+
     void Compiler::import_statement()
     {
         do
@@ -1372,12 +1393,17 @@ namespace zen
                 alias_start = previous_.start;
                 alias_len = previous_.length;
             }
+            else if (mlen == 7 && memcmp(mod_path, "os.path", 7) == 0)
+            {
+                /* `import os.path` binds os, as in Python */
+                memcpy(mod_path, "os", 3);
+                mlen = 2;
+                alias_start = "os";
+                alias_len = 2;
+            }
 
-            ObjString *mod_str = intern_string(gc_, mod_path, mlen,
-                                               hash_string(mod_path, mlen));
-            int ki = state_->emitter.add_constant(val_obj((Obj *)mod_str));
             int reg = alloc_reg();
-            state_->emitter.emit_abx(OP_IMPORT, reg, ki, line);
+            emit_import(reg, mod_path, mlen, line);
 
             /* "import pkg.utils" binds "utils"; "import pkg.utils as u" binds "u" */
             int gidx = find_or_add_global(alias_start, alias_len);
@@ -1448,11 +1474,8 @@ namespace zen
         }
 
         /* Load the module into a temp register */
-        ObjString *mod_str = intern_string(gc_, mod_path, mlen,
-                                           hash_string(mod_path, mlen));
-        int ki = state_->emitter.add_constant(val_obj((Obj *)mod_str));
         int mod_reg = alloc_reg();
-        state_->emitter.emit_abx(OP_IMPORT, mod_reg, ki, line);
+        emit_import(mod_reg, mod_path, mlen, line);
 
         /* Loop over comma-separated names */
         do {

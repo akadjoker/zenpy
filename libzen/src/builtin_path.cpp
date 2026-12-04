@@ -110,6 +110,30 @@ namespace zen
         return 1;
     }
 
+    /* path.splitext(p) → [root, ext]: ext is the last dot of the basename and what follows, as in Python
+    ** (a leading dot, as in ".bashrc", is part of the name, not an extension). */
+    static int nat_splitext(VM *vm, Value *args, int nargs)
+    {
+        if (nargs != 1 || !is_string(args[0]))
+        { vm->runtime_error("path.splitext: expected string"); return -1; }
+        const char *p = as_cstring(args[0]);
+        const int len = as_string(args[0])->length;
+        int base = len;
+        while (base > 0 && !is_sep(p[base - 1])) base--;   /* start of the basename */
+        int dot = -1;
+        for (int i = len - 1; i >= base; i--)
+            if (p[i] == '.') { dot = i; break; }
+        /* leading dots of the basename are not an extension */
+        int first = base;
+        while (first < len && p[first] == '.') first++;
+        if (dot < first) dot = -1;
+        ObjArray *pair = new_array(&vm->get_gc());
+        args[0] = val_obj((Obj *)pair);   /* rooted before the strings are made */
+        array_push(&vm->get_gc(), pair, val_obj((Obj *)vm->make_string(p, dot < 0 ? len : dot)));
+        array_push(&vm->get_gc(), pair, val_obj((Obj *)vm->make_string(dot < 0 ? "" : p + dot, dot < 0 ? 0 : len - dot)));
+        return 1;
+    }
+
     /* path.stem(p) → string (basename without ext) */
     static int nat_stem(VM *vm, Value *args, int nargs)
     {
@@ -209,6 +233,7 @@ namespace zen
         {"dirname",  nat_dirname,   1},
         {"basename", nat_basename,  1},
         {"ext",      nat_ext,       1},
+        {"splitext", nat_splitext,  1},
         {"stem",     nat_stem,      1},
         {"isabs",    nat_isabs,     1},
         {"norm",     nat_norm,      1},
@@ -218,7 +243,7 @@ namespace zen
     extern const NativeLib zen_lib_path = {
         "path",
         path_functions,
-        7,
+        8,
         nullptr, 0, nullptr
     };
 

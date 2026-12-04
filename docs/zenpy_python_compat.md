@@ -43,6 +43,10 @@ raise                                   # inside an except clause: the same exce
   methods (`__exit__` closes the file). Not as in Python: `__exit__` gets three `None` also when an
   exception is leaving (the exception is not passed) and what it returns does not swallow the exception;
   the name after `as` must be a plain name (no tuple, attribute or index); `with` is now a reserved word.
+- A file or directory that cannot be opened is `FileNotFoundError` (reading: `open`, `io.read`, `os.listdir`, ...) or
+  `OSError` (writing, `os.mkdir`, `os.remove`), so `except OSError as e:` catches it, as in Python. The messages are
+  Zen's own (`File: cannot open 'x' (mode 'r')`), not `[Errno 2] ...`. A closed file is still a `RuntimeError`, not a
+  `ValueError`.
 - Not there: `except*`, exception chaining (`raise ... from` evaluates the cause and drops it),
   `return a, b` inside a `try` that has a `finally` (return a list).
 
@@ -88,6 +92,12 @@ sign, `#`, `0`, width, `,` and `_`, precision, types `b c d e E f F g G n o s x 
 ## Modules
 
 - `import a, b` and `import a as b`.
+- `module.attr = v` on an imported `.py` module works as in Python: the module's own functions see the new value
+  (`m.SCALE = 5`, `m.helper = other`), and `m.counter` reads what the module's functions changed with `global counter`.
+  A new attribute (`m.extra = 1`) can be read as `m.extra` but is not a name the module's code can use.
+- `os.path` exists (`exists`, `isfile`, `isdir`, `join`, `basename`, `dirname`, `splitext`, and `ext`, `stem`, `isabs`,
+  `norm` of the `path` module); `import os.path`, `import os.path as p` and `from os.path import join` work. `splitext`
+  returns a list `[root, ext]` (a tuple in Python).
 - `random`, and the rest of Python's `math` (see their pages).
 - A name a module does not have is `AttributeError`-style: `module 'math' has no attribute 'nope'`, for a read and for a
   call. `import nothere` says `ModuleNotFoundError: No module named 'nothere'` on the line of the import.
@@ -102,10 +112,23 @@ shows the file, the line, the function, the line of source and a caret under the
 
 ## Where it still differs from Python
 
+- **A nested function binds the names of the function around it when the `def` is compiled.** A variable the outer
+  function already has is shared, so a later `x = 2` is seen when the inner function runs (and `nonlocal` works). A name
+  the outer function only assigns *after* the `def` is not there yet: Python would read it from the outer function when
+  the inner one runs, Zen would read a global. That is now a compile error naming the nested function, the line and the
+  name ("define it before the nested function"), not a silent `None`. The same for two nested functions that call each
+  other: define the one that is called first.
+- A keyword argument to a method of a receiver the compiler cannot type (`self.f.line(x, z=7)`, `mod.Cls().m(k=1)`) is
+  matched by name when the call runs; it is never placed by looking at another class that has a method of that name.
+- The register limit is 250 per function. A function that needs more is `Too many registers needed in function 'f'
+  (defined at line N): split the function or the literal`. Literals of any length are fine (a list of 300 tuples
+  compiles); the limit is hit by one expression nested very deep next to very many locals.
 - Tuples are lists: `print((1, 2))` writes `[1, 2]`, `type((1,))` is `list`. As a dict key or set member a list hashes and
   compares by value, as a tuple does (`d[(x, y)]`, `(x, y) in s`); mutating it after is not detected.
 - Integers are 64 bits: no big integers.
-- `d[k]` of a missing key is `None`, not a `KeyError` (`d.get(k)` is the same); `xs.remove(i)` removes an index.
+- `d[k]` of a missing key is `None`, not a `KeyError` (`d.get(k)` is the same), unless the host turned on `set_strict`
+  (the animator does: there it is a `KeyError`, an undefined name is a `NameError` and `1 + 'a'` a `TypeError`; see
+  `zenpy_sandbox.md`); `xs.remove(i)` removes an index.
 - A `for` variable is not visible after the loop.
 - `math.sqrt(-1)` is `nan`; `math.random` exists.
 - No `dataclasses`, `match` is Zen's own.

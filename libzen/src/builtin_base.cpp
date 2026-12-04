@@ -53,7 +53,7 @@ namespace zen
         ZenFile h = cb.io.open(path, mode, cb.userdata);
         if (!h)
         {
-            vm->runtime_error("File: cannot open '%s' (mode '%s')", path, mode);
+            vm->runtime_error("%s: File: cannot open '%s' (mode '%s')", mode[0] == 'r' ? "FileNotFoundError" : "OSError", path, mode);
             return nullptr;
         }
         BaseFileData *fd = (BaseFileData *)malloc(sizeof(BaseFileData));

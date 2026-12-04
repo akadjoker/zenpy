@@ -415,6 +415,11 @@ namespace zen
         int32_t *buckets;     /* bucket_count entries, -1 = empty */
         MapNode *nodes;       /* flat node array */
         bool is_module;       /* true = module map, skip built-in methods */
+        /* A .py module: name -> the global slot that holds that name now. The
+        ** module's own functions read and write globals, so `mod.x` reads the
+        ** slot and `mod.x = v` writes it; the entries of the map itself are
+        ** only what the module held when it finished running. Null otherwise. */
+        ObjMap *slots;
     };
 
     inline bool is_map(Value v) { return is_obj_type(v, OBJ_MAP); }

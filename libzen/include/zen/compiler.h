@@ -244,6 +244,25 @@ namespace zen
         bool eval_mode;             /* top-level: last expression becomes return value */
         bool had_eval_return;       /* expression_statement emitted a return in eval mode */
         bool is_generator;          /* function contains yield → mark as generator */
+        /* For the error that names the function: its name ("Class.method", "<lambda>",
+        ** null at the top level of a file) and the line where its def starts. */
+        const char *fn_name = nullptr;
+        int start_line = 0;
+        /* Names a function nested in this one read as globals because this function had not
+        ** declared them yet. If a local of that name appears afterwards, the nested function
+        ** was compiled against the wrong variable (Python would make it a closure over the
+        ** local): add_local() reports it. */
+        struct FreeRef
+        {
+            char name[64]; /* a copy: the token's text may be a buffer that is gone by the time it is compared */
+            int name_len;
+            int line;
+            char fn[48];
+        };
+        static const int kMaxFreeRefs = 24;
+        FreeRef free_refs[kMaxFreeRefs];
+        int free_ref_off[kMaxFreeRefs]; /* where in this function's code each was noted (see Emitter::watch_notes) */
+        int free_ref_count = 0;
     };
 
     /* =========================================================
@@ -334,6 +353,7 @@ namespace zen
         void enum_declaration();
         void const_declaration();
         void import_statement();
+        void emit_import(int reg, const char *path, int len, int line);
         bool match_as(); /* `as` is a plain identifier everywhere else */
         void using_statement();
         void from_import_statement();
@@ -505,7 +525,7 @@ namespace zen
                                       const char *name, int name_len) const;
         const SigClass *find_sig_class(const char *name, int name_len) const;
         const FuncSig *callee_signature();
-        const FuncSig *method_signature(int recv_reg, const Token &method) const;
+        const FuncSig *method_signature(int recv_reg, const Token &method, bool *guessed = nullptr) const;
         const FuncSig *unique_method_signature(const Token &method) const;
         const FuncSig *super_signature(const Token &method) const;
         bool receiver_class(int reg, const char *&name, int32_t &len, bool *exact = nullptr) const;

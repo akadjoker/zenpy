@@ -103,6 +103,16 @@ namespace zen
             ** conservative (it now sits at the end) rather than forget it. */
             if (last_label_ > offset)
                 last_label_ = offset;
+            /* what the compiler noted at code that no longer exists goes with it */
+            while (watch_count_ && *watch_count_ > 0 && watch_offsets_[*watch_count_ - 1] >= offset)
+                --*watch_count_;
+        }
+        /* The compiler's notes (FreeRef) are made at the current offset, in increasing order: shrink_to()
+        ** drops the ones at or past the new end, so a parse that was rolled back leaves none behind. */
+        void watch_notes(int *offsets, int *count)
+        {
+            watch_offsets_ = offsets;
+            watch_count_ = count;
         }
         /* Highest offset any jump patched so far lands on (-1: none). If it
         ** equals current_offset(), control can reach the next instruction
@@ -141,6 +151,8 @@ namespace zen
         void clear_escape_error() { escape_error_[0] = '\0'; }
 
     private:
+        int *watch_offsets_ = nullptr;
+        int *watch_count_ = nullptr;
         void note_label(int target) { if (target > last_label_) last_label_ = target; }
         void grow_code();
         void grow_constants();

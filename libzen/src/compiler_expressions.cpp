@@ -238,6 +238,16 @@ namespace zen
                     free_reg(reg);
                     return dest;
                 }
+                /* The first element's temporary sits just under the array and
+                ** nothing frees it any more: a tuple of tuples (or a long list
+                ** of them) would burn two registers per tuple until the function
+                ** ran out.  Hand the array down into that register. */
+                if (r == reg - 1 && r != dest && !is_local_reg(r))
+                {
+                    emit_move(r, reg);
+                    free_reg(reg);
+                    return r;
+                }
                 return reg;
             }
             consume(TOK_RPAREN, "Expected ')' after expression.");
@@ -2029,7 +2039,8 @@ namespace zen
         ** UNLESS the receiver's static class is a native class with this
         ** name registered as a generic method (ClassBuilder::generic_method,
         ** which script pre-scan knows nothing about). */
-        const FuncSig *method_sig = method_signature(obj, field);
+        bool sig_guessed = false;
+        const FuncSig *method_sig = method_signature(obj, field, &sig_guessed);
         int native_generic_arity = 0;
         bool is_native_generic = false;
         const char *receiver_class_name = nullptr;
@@ -2365,7 +2376,12 @@ namespace zen
                                  check(TOK_LPAREN) && obj <= 255;
             if (base != obj && !receiver_in_c)
                 emit_move(base, obj);
-            const FuncSig *sig = method_sig;
+            /* A signature found only by name (the one class in this file that
+            ** declares the method) says nothing about what the receiver
+            ** really is: it may be an instance of a class from an imported
+            ** module with the same method name and other parameters.
+            ** Keywords then go to the callee by name at run time. */
+            const FuncSig *sig = sig_guessed ? nullptr : method_sig;
             int sel = vm_->intern_selector(field.start, field.length);
             int name_ki = state_->emitter.add_string_constant(field.start, field.length);
             bool plain_call = false;
@@ -2421,7 +2437,7 @@ namespace zen
             else
             {
                 int ngeneric = 0;
-                int nargs = generic_argument_list(base, sig, &ngeneric);
+                int nargs = generic_argument_list(base, method_sig, &ngeneric);
                 if (nargs & 0x80)
                 {
                     error("Cannot spread arguments into a generic call.");
@@ -3226,6 +3242,8 @@ namespace zen
         fn_state.global_count = 0;
 
         fn_state.emitter.begin("<lambda>", 0, current_file_);
+        fn_state.fn_name = "<lambda>";
+        fn_state.start_line = previous_.line;
 
         CompilerState *enclosing = state_;
         state_ = &fn_state;

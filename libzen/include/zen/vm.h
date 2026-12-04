@@ -174,10 +174,16 @@ namespace zen
         /* --- Script module import (.py files) --- */
         /* Try to import a .py file as a module. Returns ObjMap* or nullptr. */
         ObjMap *import_script_module(const char *mod_name);
+        /* `mod.name` of a .py module: the value its global slot holds now / store into that slot
+        ** (false when the name has none: a constant of a native module, a new attribute). */
+        bool module_global(ObjMap *module, Value key, Value *out);
+        bool module_set_global(ObjMap *module, Value key, Value val);
         /* Called from a lib's init_fn: puts `value` in the module map being built by
         ** `import <lib>`, or in the globals when the lib is opened without a module
         ** (`using`, `from <lib> import *`). */
         void module_define(const char *name, Value value);
+        /* True while `import <lib>` is filling a module map: only then does module_define() reach it. */
+        bool importing_module() const { return import_module_ != nullptr; }
         /* A call that carries a keyword map (`f(a, k=1)` where the compiler could not see f, or `f(**d)`):
         ** moves the named values into the argument slots of `fn` after the `*nargs` positional ones, tops
         ** up from the defaults, and keeps the names `fn` does not have for its **kw (kw_extras_).

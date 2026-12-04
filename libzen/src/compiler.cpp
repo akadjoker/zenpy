@@ -391,7 +391,19 @@ namespace zen
             state_->max_reg = state_->next_reg;
         if (reg >= kMaxRegisters)
         {
-            error("Too many registers needed (expression too complex).");
+            /* It is the function, not the token the parser stopped at, that has
+            ** run out: say which one, where it starts and what to do. */
+            char text[320];
+            if (state_->fn_name)
+                snprintf(text, sizeof(text),
+                         "Too many registers needed in function '%.100s' (defined at line %d): "
+                         "split the function or the literal.",
+                         state_->fn_name, state_->start_line);
+            else
+                snprintf(text, sizeof(text),
+                         "Too many registers needed at the top level of the file: "
+                         "move the code into functions or split the literal.");
+            error(text);
             return 0;
         }
         return reg;
@@ -783,6 +795,20 @@ namespace zen
         {
             error("Too many local variables.");
             return -1;
+        }
+        for (int k = 0; k < state_->free_ref_count; k++)
+        {
+            const CompilerState::FreeRef &fr = state_->free_refs[k];
+            if (fr.name_len != name.length || memcmp(fr.name, name.start, (size_t)name.length) != 0)
+                continue;
+            char text[320];
+            snprintf(text, sizeof(text),
+                     "'%.*s' is read by the nested function '%s' (line %d) before this function defines it, so that "
+                     "function would use a global, not this variable (Python reads it when the nested function "
+                     "runs): define '%.*s' before the nested function",
+                     (int)name.length, name.start, fr.fn, fr.line, (int)name.length, name.start);
+            error_at(name, text);
+            break;
         }
         int reg = alloc_reg();
         Local &local = state_->locals[state_->local_count++];
@@ -1367,7 +1393,24 @@ namespace zen
             return r;
         }
 
-        /* Read global */
+        /* Read global.  A function nested in another one may be naming a local the
+        ** enclosing function only declares further down: note it for add_local(). */
+        for (CompilerState *anc = state_->parent; anc && anc->parent; anc = anc->parent)
+        {
+            bool known = false;
+            for (int k = 0; k < anc->free_ref_count && !known; k++)
+                known = anc->free_refs[k].name_len == name.length &&
+                        memcmp(anc->free_refs[k].name, name.start, (size_t)name.length) == 0;
+            if (known || anc->free_ref_count >= CompilerState::kMaxFreeRefs)
+                continue;
+            anc->emitter.watch_notes(anc->free_ref_off, &anc->free_ref_count);
+            anc->free_ref_off[anc->free_ref_count] = anc->emitter.current_offset();
+            CompilerState::FreeRef &fr = anc->free_refs[anc->free_ref_count++];
+            fr.name_len = name.length < (int)sizeof(fr.name) ? name.length : (int)sizeof(fr.name);
+            memcpy(fr.name, name.start, (size_t)fr.name_len);
+            fr.line = previous_.line;
+            snprintf(fr.fn, sizeof(fr.fn), "%s", state_->fn_name ? state_->fn_name : "?");
+        }
         state_->emitter.emit_abx(OP_GETGLOBAL, r, gidx, previous_.line);
         if (vm_ && vm_->strict())
             state_->emitter.emit_abx(OP_CHKDEF, r, gidx, previous_.line);
@@ -2665,12 +2708,19 @@ namespace zen
         return found;
     }
 
-    const FuncSig *Compiler::method_signature(int recv_reg, const Token &method) const
+    const FuncSig *Compiler::method_signature(int recv_reg, const Token &method, bool *guessed) const
     {
         const char *cls = nullptr;
         int32_t cls_len = 0;
+        if (guessed)
+            *guessed = false;
         if (!receiver_class(recv_reg, cls, cls_len))
-            return unique_method_signature(method);
+        {
+            const FuncSig *u = unique_method_signature(method);
+            if (u && guessed)
+                *guessed = true;
+            return u;
+        }
 
         for (int hop = 0; hop < kMaxSigInherit && cls; hop++)
         {
@@ -2679,7 +2729,12 @@ namespace zen
                 return s;
             const SigClass *c = find_sig_class(cls, cls_len);
             if (!c || !c->parent)
-                return unique_method_signature(method);
+            {
+                const FuncSig *u = unique_method_signature(method);
+                if (u && guessed)
+                    *guessed = true;
+                return u;
+            }
             cls = c->parent;
             cls_len = c->parent_len;
         }

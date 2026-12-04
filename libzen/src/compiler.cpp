@@ -789,6 +789,36 @@ namespace zen
         state_->handler_capacity = 0;
     }
 
+    /* A name this function binds itself (a local, an import) is its own: what it read under that name
+    ** before the binding (a target the parser first tried as an expression, a read before the assignment)
+    ** was never something an enclosing function should be told about. */
+    void Compiler::forget_free_refs(const Token &name)
+    {
+        if (name.length <= 48 && state_->own_count < CompilerState::kMaxOwnNames)
+        {
+            memcpy(state_->own_name[state_->own_count], name.start, (size_t)name.length);
+            state_->own_len[state_->own_count++] = name.length;
+        }
+        for (CompilerState *anc = state_->parent; anc && anc->parent; anc = anc->parent)
+        {
+            int kept = 0;
+            for (int k = 0; k < anc->free_ref_count; k++)
+            {
+                const CompilerState::FreeRef &fr = anc->free_refs[k];
+                if (fr.origin == state_ && fr.name_len == name.length &&
+                    memcmp(fr.name, name.start, (size_t)name.length) == 0)
+                    continue;
+                if (kept != k)
+                {
+                    anc->free_refs[kept] = anc->free_refs[k];
+                    anc->free_ref_off[kept] = anc->free_ref_off[k];
+                }
+                kept++;
+            }
+            anc->free_ref_count = kept;
+        }
+    }
+
     int Compiler::add_local(const Token &name)
     {
         if (state_->local_count >= kMaxLocals)
@@ -796,6 +826,7 @@ namespace zen
             error("Too many local variables.");
             return -1;
         }
+        forget_free_refs(name);
         for (int k = 0; k < state_->free_ref_count; k++)
         {
             const CompilerState::FreeRef &fr = state_->free_refs[k];
@@ -1395,7 +1426,11 @@ namespace zen
 
         /* Read global.  A function nested in another one may be naming a local the
         ** enclosing function only declares further down: note it for add_local(). */
-        for (CompilerState *anc = state_->parent; anc && anc->parent; anc = anc->parent)
+        bool own = is_declared_global(name);
+        for (int k = 0; k < state_->own_count && !own; k++)
+            own = state_->own_len[k] == name.length && memcmp(state_->own_name[k], name.start, (size_t)name.length) == 0;
+        for (CompilerState *anc = own ? nullptr : state_->parent; anc && anc->parent;
+             anc = anc->parent)
         {
             bool known = false;
             for (int k = 0; k < anc->free_ref_count && !known; k++)
@@ -1406,6 +1441,7 @@ namespace zen
             anc->emitter.watch_notes(anc->free_ref_off, &anc->free_ref_count);
             anc->free_ref_off[anc->free_ref_count] = anc->emitter.current_offset();
             CompilerState::FreeRef &fr = anc->free_refs[anc->free_ref_count++];
+            fr.origin = state_;
             fr.name_len = name.length < (int)sizeof(fr.name) ? name.length : (int)sizeof(fr.name);
             memcpy(fr.name, name.start, (size_t)fr.name_len);
             fr.line = previous_.line;

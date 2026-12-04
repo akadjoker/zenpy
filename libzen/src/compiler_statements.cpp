@@ -1406,6 +1406,12 @@ namespace zen
             emit_import(reg, mod_path, mlen, line);
 
             /* "import pkg.utils" binds "utils"; "import pkg.utils as u" binds "u" */
+            {
+                Token bound_name = previous_;
+                bound_name.start = alias_start;
+                bound_name.length = alias_len;
+                forget_free_refs(bound_name);
+            }
             int gidx = find_or_add_global(alias_start, alias_len);
             state_->emitter.emit_abx(OP_SETGLOBAL, reg, gidx, line);
             free_reg(reg);
@@ -1498,6 +1504,7 @@ namespace zen
                 consume(TOK_IDENTIFIER, "Expected a name after 'as'.");
                 bound = previous_;
             }
+            forget_free_refs(bound);
             int gidx = find_or_add_global(bound.start, bound.length);
             state_->emitter.emit_abx(OP_SETGLOBAL, dest, gidx, field_name.line);
             free_reg(dest);

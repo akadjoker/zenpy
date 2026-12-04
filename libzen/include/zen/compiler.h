@@ -637,6 +637,8 @@ namespace zen
         void free_reg(int reg);
         void emit_move(int dst, int src);
         bool is_local_reg(int reg) const;
+        /* next_reg = top, but never below a live local's register (see compiler.cpp). */
+        void release_regs_to(int top);
         /* `dst = <expr>` where the expression's value sits in temporary
         ** `src`: instead of a MOVE, make the instruction that produced the
         ** value write `dst` directly. Only when that instruction is the

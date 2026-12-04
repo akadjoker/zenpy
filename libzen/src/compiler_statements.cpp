@@ -2944,7 +2944,7 @@ namespace zen
         {
             if (!saw_except)
                 error("A 'try' needs an 'except' or a 'finally' clause.");
-            state_->next_reg = saved_reg;
+            release_regs_to(saved_reg);
             return;
         }
 
@@ -2964,7 +2964,7 @@ namespace zen
         colon_block();
 
         finally_dispatch(ctx, act_reg, val_reg, line);
-        state_->next_reg = saved_reg;
+        release_regs_to(saved_reg);
     }
 
     /* What the finally body does after it: carry out the action that brought control here. */
@@ -3931,10 +3931,10 @@ namespace zen
         for (int k = 0; k < 3; k++)
             state_->emitter.emit_abc(OP_LOADNIL, alloc_reg(), 0, 0, line);
         emit_invoke_named(call, 3, "__exit__", line);
-        state_->next_reg = close_reg;
+        release_regs_to(close_reg);
 
         finally_dispatch(ctx, act_reg, val_reg, line);
-        state_->next_reg = keep_reg;
+        release_regs_to(keep_reg);
     }
 
     void Compiler::block()

@@ -1482,6 +1482,7 @@ namespace zen
         ** call. */
         uint64_t filled = 0;
         int highest = -1;
+        const Token open_paren = previous_; /* the '(' of the call: where an error about the call is placed */
         bool native_kw = false; /* keyword map for a callee without a signature */
         bool saw_keyword = false;
 
@@ -1499,7 +1500,12 @@ namespace zen
                 const SigParam &p = sig_params_[sig->param_start + i];
                 if (!p.has_default)
                 {
-                    error("Skipped parameter has no default value.");
+                    /* at the call, naming the function and the parameter the keywords jumped over */
+                    char text[256];
+                    snprintf(text, sizeof(text), "%.*s%s%.*s(): falta o argumento '%.*s' (sem valor por omissão)",
+                             sig->owner ? (int)sig->owner_len : 0, sig->owner ? sig->owner : "", sig->owner ? "." : "",
+                             (int)sig->name_len, sig->name, (int)p.name_len, p.name);
+                    error_at(open_paren, text);
                     return false;
                 }
                 int arg_reg = base + 1 + i;

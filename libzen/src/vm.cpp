@@ -156,6 +156,12 @@ namespace zen
         /* Free search paths */
         for (int i = 0; i < num_search_paths_; i++)
             free(search_paths_[i]);
+        for (int i = 0; i < num_mem_modules_; i++)
+        {
+            free(mem_modules_[i].name);
+            free(mem_modules_[i].source);
+        }
+        free(mem_modules_);
 
         /* Free selector table (the ObjString* it holds are GC-owned and
         ** will be released by gc_sweep_all below). */
@@ -2762,6 +2768,43 @@ namespace zen
         search_paths_[num_search_paths_++] = copy;
     }
 
+    void VM::add_module_source(const char *name, const char *source)
+    {
+        if (!name || !source)
+            return;
+        char *text = strdup(source);
+        if (!text)
+            return;
+        for (int i = 0; i < num_mem_modules_; i++)
+            if (strcmp(mem_modules_[i].name, name) == 0)
+            {
+                free(mem_modules_[i].source);
+                mem_modules_[i].source = text;
+                return;
+            }
+        if (num_mem_modules_ == mem_modules_capacity_)
+        {
+            const int capacity = mem_modules_capacity_ ? mem_modules_capacity_ * 2 : 8;
+            MemModule *grown = (MemModule *)realloc(mem_modules_, (size_t)capacity * sizeof(MemModule));
+            if (!grown)
+            {
+                free(text);
+                return;
+            }
+            mem_modules_ = grown;
+            mem_modules_capacity_ = capacity;
+        }
+        char *key = strdup(name);
+        if (!key)
+        {
+            free(text);
+            return;
+        }
+        mem_modules_[num_mem_modules_].name = key;
+        mem_modules_[num_mem_modules_].source = text;
+        num_mem_modules_++;
+    }
+
     /* Try to open and read a file via I/O callbacks. Returns malloc'd buffer or nullptr. */
     char *VM::try_read_cb(const char *path, long *out_size)
     {
@@ -3207,6 +3250,16 @@ namespace zen
             written = snprintf(filepath, sizeof(filepath), "%s/__init__.py", filename);
             if (written >= 0 && written < (int)sizeof(filepath))
                 source = read_module(filepath);
+        }
+        if (!source)
+        {
+            for (int i = 0; i < num_mem_modules_; i++)
+                if (strcmp(mem_modules_[i].name, mod_name) == 0)
+                {
+                    source = strdup(mem_modules_[i].source);
+                    snprintf(resolved, sizeof(resolved), "%s.py", mod_name);
+                    break;
+                }
         }
         if (!source)
             return nullptr;

@@ -3123,6 +3123,31 @@ namespace zen
             snprintf(buf + n, (size_t)(cap - n), " nothing");
     }
 
+    bool VM::module_global(ObjMap *module, Value key, Value *out)
+    {
+        bool found;
+        const Value slot = map_get(module->slots, key, &found);
+        if (!found || slot.as.integer < 0 || slot.as.integer >= num_globals_)
+            return false;
+        const Value v = globals_[slot.as.integer];
+        if (is_undefined_global(v))
+            return false;
+        *out = v;
+        return true;
+    }
+
+    bool VM::module_set_global(ObjMap *module, Value key, Value val)
+    {
+        if (!module->slots)
+            return false;
+        bool found;
+        const Value slot = map_get(module->slots, key, &found);
+        if (!found || slot.as.integer < 0 || slot.as.integer >= num_globals_)
+            return false;
+        globals_[slot.as.integer] = val;
+        return true;
+    }
+
     ObjMap *VM::build_module_map(int saved_globals, int post_compile_globals, const Value *snapshot,
                                  const char *file)
     {
@@ -3138,6 +3163,8 @@ namespace zen
         const int file_len = (int)strlen(file) < 240 ? (int)strlen(file) : 240;
         ObjMap *mod = new_map(&gc_);
         mod->is_module = true;
+        mod->slots = new_map(&gc_);
+        gc_write_barrier(&gc_, (Obj *)mod, (Obj *)mod->slots);
         for (int gi = 0; gi < num_globals_; gi++)
         {
             const char *gname = global_name(gi);
@@ -3167,6 +3194,7 @@ namespace zen
             int glen = (int)strlen(gname);
             ObjString *key = intern_string(&gc_, gname, glen, hash_string(gname, glen));
             map_set(&gc_, mod, val_obj((Obj *)key), globals_[gi]);
+            map_set(&gc_, mod->slots, val_obj((Obj *)key), val_int(gi));
         }
 
         return mod;

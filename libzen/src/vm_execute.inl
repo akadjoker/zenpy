@@ -3428,7 +3428,13 @@
             {
                 /* Module / dict field access: R[A] = map[name] */
                 bool found;
-                Value v = map_get(as_map(receiver), val_obj((Obj *)name), &found);
+                Value v;
+                if (as_map(receiver)->slots && module_global(as_map(receiver), val_obj((Obj *)name), &v))
+                {
+                    R[ZEN_A(i)] = v;
+                    goto getfield_done;
+                }
+                v = map_get(as_map(receiver), val_obj((Obj *)name), &found);
                 if (!found)
                 {
                     if (as_map(receiver)->is_module)
@@ -3617,6 +3623,14 @@
                     }
                 }
                 RT_ERROR("%s has no field '%s'", zen_type_name_of(receiver), name->chars);
+            }
+            if (is_map(receiver) && as_map(receiver)->slots)
+            {
+                /* mod.name = v: the module's own functions see it too. */
+                ObjMap *mod = as_map(receiver);
+                module_set_global(mod, val_obj((Obj *)name), val);
+                map_set(&gc_, mod, val_obj((Obj *)name), val);
+                goto setfield_done;
             }
             RT_ERROR("cannot set field '%s' on this type", name->chars);
         setfield_done:

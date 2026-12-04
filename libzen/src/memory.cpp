@@ -561,6 +561,7 @@ namespace zen
         map->buckets = nullptr;
         map->nodes = nullptr;
         map->is_module = false;
+        map->slots = nullptr;
         return map;
     }
 
@@ -1762,6 +1763,8 @@ namespace zen
                     gc_mark_value(gc, map->nodes[i].value);
                 }
             }
+            if (map->slots)
+                gc_mark_obj(gc, (Obj *)map->slots);
             break;
         }
 

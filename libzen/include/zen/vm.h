@@ -174,6 +174,10 @@ namespace zen
         /* --- Script module import (.py files) --- */
         /* Try to import a .py file as a module. Returns ObjMap* or nullptr. */
         ObjMap *import_script_module(const char *mod_name);
+        /* `mod.name` of a .py module: the value its global slot holds now / store into that slot
+        ** (false when the name has none: a constant of a native module, a new attribute). */
+        bool module_global(ObjMap *module, Value key, Value *out);
+        bool module_set_global(ObjMap *module, Value key, Value val);
         /* Called from a lib's init_fn: puts `value` in the module map being built by
         ** `import <lib>`, or in the globals when the lib is opened without a module
         ** (`using`, `from <lib> import *`). */

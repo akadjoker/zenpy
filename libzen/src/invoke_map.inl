@@ -188,7 +188,11 @@ default:
         key = intern_string(&gc_, mname, (int)strlen(mname),
                             hash_string(mname, (int)strlen(mname)));
     bool found;
-    Value callable = map_get(map, val_obj((Obj *)key), &found);
+    Value callable;
+    if (map->slots && module_global(map, val_obj((Obj *)key), &callable))
+        found = true;
+    else
+        callable = map_get(map, val_obj((Obj *)key), &found);
     if (found && is_native(callable))
     {
         ObjNative *nat = as_native(callable);

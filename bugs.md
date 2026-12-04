@@ -939,3 +939,44 @@ sem `import json` e deu "'NoneType' object is not subscriptable".
 ### Verificado e que NÃO é bug
 Os módulos têm cada um as suas globais (`NAME` e `build` de um módulo importado não tapam os do
 script, na linha de comandos e no `run_script` do animator). O `API.md` dos packs dizia o contrário.
+
+## Round 12 — o GC passa `nullptr` aos destrutores nativos; falta uma bateria de testes sob pressão do GC (2026-12-04)
+
+Para amanhã (2026-12-05): o foco é o zenpy, com uma bateria de testes extra. Os achados desta semana (J17, J17b,
+J19, J20) mostram que o animator faz ao zenpy muito mais força do que os jogos (scripts escritos por modelos, mais de
+700 scripts nos packs, centenas de imagens por corrida), e que os testes não cobriam esses caminhos.
+
+### 15. Crash: o destrutor de um ficheiro que ficou aberto recebe uma VM nula (desde o commit inicial `5bcb9ff`)
+
+`gc_collect` (`libzen/src/memory.cpp` ~2287) tira a VM do GC (`gc->vm = nullptr`) para não começar outra colecta a
+meio, e a limpeza passa esse `gc->vm` aos destrutores (`memory.cpp` ~1669 e ~2137; as structs nativas recebem
+`nullptr` à força, ~2107). O `file_dtor` (`builtin_io.cpp` ~76) e o `base_file_dtor` (`builtin_base.cpp` ~65) usam
+a VM para fechar um ficheiro que o script não fechou: `vm->callbacks()` com `vm == nullptr` dá SIGSEGV.
+```python
+for i in range(100000):
+    t = open("/tmp/x.txt").read()   # sem close: o File fica para o GC
+    junk = [0] * 1000               # alocacoes que disparam colectas
+```
+Caso real: o pack vfx (`kinetix2d-games/packs/vfx/PROGRESS.md` ~231-236): o animator morreu a meio de um
+`run_script` longo, sem nada no log. Reproduzido e confirmado com o gdb na J20 do animator (`rax=0` em
+`zen::file_dtor`). O prisma3d e o Kinetix não o vêem porque os scripts dos jogos não abrem ficheiros com `open()`.
+- **Remendo no animator (tirar quando isto estiver corrigido):** `animator/src/script/ScriptVm.cpp`,
+  `giveSweepAVm`: usa o gancho `extra_mark` para devolver a VM ao GC antes da limpeza. Mexe em campos internos
+  (`GC::vm`, `extra_mark`).
+- **Correcção certa:** os destrutores recebem a VM verdadeira (a limpeza só liberta, nunca aloca, por isso não começa
+  outra colecta); e, por defesa, `if (!vm)` nos destrutores que a usam.
+
+### 16. Bateria de testes extra (o trabalho de amanhã)
+- Correr todo o `run_tests.sh` também com `ZEN_DEBUG_STRESS_GC` (uma colecta a cada alocação): existe em
+  `libzen/include/zen/debug.h`, mas nenhum teste corre nesse modo.
+- Testes de objectos nativos libertados pelo GC: ficheiros abertos sem `close`, `with` a meio de uma excepção,
+  structs nativas, Images do host, módulos com estado; sob pressão do GC e com ASAN.
+- Os 714 scripts dos packs e dos exemplos do animator como bateria de compilação (`zen --check`), e os do animator a
+  correr de verdade (no animator, `TEST_SCRIPT_RUN`).
+- Fuzz do compilador (os registos, os blocos `try`/`with`/`except` aninhados, as funções aninhadas) com ASAN.
+
+### 17. Ainda por ver (achados na J20, não investigados)
+- `with open(p) as f: d = json.parse(f.read())` deixa `d` como `bool` fora do `with`.
+- Ler ou escrever num ficheiro já fechado dá `RuntimeError` (Python: `ValueError`).
+- Uma função aninhada que captura uma local declarada dentro de um `try`: o handler fecha os upvalues a partir do
+  `close_reg`, que fica abaixo dessa local (J19, não verificado).

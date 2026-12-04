@@ -162,6 +162,13 @@ namespace zen
         ** those names, `eval` and the internal `__name__` helpers in a script. Off by default. */
         void set_sandbox(bool on);
         bool sandbox() const { return sandbox_; }
+        /* Turns silent mistakes into errors without taking any name away (so a host that registers
+        ** `io`, `os` or `open` can still use it): a global never defined (`print(typo)`) is a NameError,
+        ** a missing key in `d[k]` is a KeyError (`d.get(k)` still gives nil), `a, b = [1, 2, 3]` is a
+        ** ValueError, and `1 + 'a'` / `'a' + 1` is a TypeError instead of a concatenation. Applies to
+        ** scripts compiled after the call. set_sandbox(true) turns it on as well. Off by default. */
+        void set_strict(bool on);
+        bool strict() const { return strict_ || sandbox_; }
         void resolve_native_globals(); /* fill nil globals from registered libs */
 
         /* --- Script module import (.py files) --- */
@@ -517,6 +524,7 @@ namespace zen
         bool import_sandbox_ = false;
         bool plugins_enabled_ = true;
         bool sandbox_ = false;
+        bool strict_ = false;
         ObjMap *build_module_map(int saved_globals, int post_compile_globals, const Value *snapshot, const char *file);
         char *read_import_file(const char *path, long *out_size, char *resolved_path, int resolved_max);
         bool import_error_reported_ = false; /* the module was found but failed: its own error was already printed */

@@ -2253,6 +2253,79 @@ namespace zen
     static int nat_Vec2(VM *vm, Value *args, int nargs) { return vec_ctor(vm, args, nargs, 2); }
     static int nat_Vec3(VM *vm, Value *args, int nargs) { return vec_ctor(vm, args, nargs, 3); }
 
+    /* dir(obj): the sorted names of a module, a class or an instance (fields, properties, methods and
+    ** those of the parents). The names of a built-in type's methods (str, list, dict) are not listed. */
+    static void dir_add(GC *gc, ObjArray *out, Value name)
+    {
+        if (!is_string(name))
+            return;
+        for (int i = 0; i < arr_count(out); i++)
+            if (values_equal(out->data[i], name))
+                return;
+        array_push(gc, out, name);
+    }
+
+    static void dir_add_map_keys(GC *gc, ObjArray *out, ObjMap *map)
+    {
+        for (int32_t i = 0; i < map->capacity; i++)
+        {
+            if (map->nodes[i].hash == 0xFFFFFFFFu)
+                continue;
+            dir_add(gc, out, map->nodes[i].key);
+        }
+    }
+
+    static void dir_add_class(GC *gc, ObjArray *out, ObjClass *klass)
+    {
+        for (ObjClass *k = klass; k; k = k->parent)
+        {
+            if (k->methods)
+                dir_add_map_keys(gc, out, k->methods);
+            for (int i = 0; i < k->num_fields; i++)
+                if (k->field_names && k->field_names[i])
+                    dir_add(gc, out, val_obj((Obj *)k->field_names[i]));
+            for (int i = 0; i < k->num_props; i++)
+                if (k->props[i].name)
+                    dir_add(gc, out, val_obj((Obj *)k->props[i].name));
+        }
+    }
+
+    static int nat_dir(VM *vm, Value *args, int nargs)
+    {
+        if (nargs != 1)
+        {
+            vm->runtime_error("TypeError: dir() takes exactly one argument (%d given)", nargs);
+            return -1;
+        }
+        GC *gc = &vm->get_gc();
+        const Value subject = args[0];
+        ObjArray *out = new_array(gc);
+        args[0] = val_obj((Obj *)out); /* rooted before anything else is allocated */
+        if (is_map(subject) && as_map(subject)->is_module)
+            dir_add_map_keys(gc, out, as_map(subject));
+        else if (is_class(subject))
+            dir_add_class(gc, out, as_class(subject));
+        else if (is_instance(subject))
+            dir_add_class(gc, out, as_instance(subject)->klass);
+        else
+        {
+            vm->runtime_error("TypeError: dir() supports modules, classes and instances, not '%s'", zen_type_name(subject));
+            return -1;
+        }
+        for (int i = 1; i < arr_count(out); i++) /* insertion sort: the lists are short */
+        {
+            Value v = out->data[i];
+            int j = i - 1;
+            while (j >= 0 && strcmp(as_string(out->data[j])->chars, as_string(v)->chars) > 0)
+            {
+                out->data[j + 1] = out->data[j];
+                j--;
+            }
+            out->data[j + 1] = v;
+        }
+        return 1;
+    }
+
     static const NativeReg base_functions[] = {
         {"Vec2", nat_Vec2, -1},
         {"Vec3", nat_Vec3, -1},
@@ -2330,6 +2403,7 @@ namespace zen
         {"Uint32Array",  nat_Uint32Array,  1},
         {"Float32Array", nat_Float32Array, 1},
         {"Float64Array", nat_Float64Array, 1},
+        {"dir",          nat_dir,          -1},
     };
 
     /* =========================================================

@@ -768,6 +768,11 @@ namespace zen
             globals_[idx] = val;
     }
 
+    void VM::set_strict(bool on)
+    {
+        strict_ = on;
+    }
+
     void VM::set_sandbox(bool on)
     {
         sandbox_ = on;

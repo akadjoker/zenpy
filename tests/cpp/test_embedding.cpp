@@ -3083,6 +3083,85 @@ static void test_add_module_source()
     rmdir(dir);
 }
 
+/* ---- set_strict: the silent mistakes become errors, no name is taken away ---- */
+static std::string global_text(VM &vm, const char *name)
+{
+    const Value v = vm.get_global(name);
+    return is_string(v) ? std::string(as_string(v)->chars) : std::string("<not a string>");
+}
+
+/* Runs `body` in a try, leaves the exception's text in the global `msg` ("" when nothing was raised). */
+static std::string strict_probe(VM &vm, const char *body)
+{
+    std::string src = "msg = ''\ntry:\n";
+    src += body;
+    src += "\nexcept Exception as e:\n    msg = str(e)\n";
+    run_source(vm, src.c_str(), "<strict>");
+    return global_text(vm, "msg");
+}
+
+static void test_strict_mode()
+{
+    printf("\n--- set_strict: errors instead of silent mistakes ---\n");
+    {
+        VM vm;
+        vm.open_lib_globals(&zen_lib_base);
+        TEST("without set_strict an undefined name is nil");
+        CHECK(strict_probe(vm, "    x1 = nao_existe").empty(), "no error expected");
+        TEST("without set_strict 1 + 'a' concatenates");
+        run_source(vm, "cat = 1 + 'a'");
+        CHECK(global_text(vm, "cat") == "1a", "expected 1a");
+    }
+    {
+        VM vm;
+        vm.open_lib_globals(&zen_lib_base);
+        vm.set_strict(true);
+        TEST("set_strict keeps open() (no name is taken away)");
+        run_source(vm, "has_open = callable(open)");
+        CHECK(vm.get_global("has_open").type == VAL_BOOL && vm.get_global("has_open").as.boolean, "open must stay");
+        TEST("set_strict: an undefined global is a NameError");
+        std::string m = strict_probe(vm, "    x1 = nao_existe");
+        CHECK(m.find("name 'nao_existe' is not defined") != std::string::npos, m.c_str());
+        TEST("set_strict: d[k] of a missing key is a KeyError");
+        m = strict_probe(vm, "    d = {'a': 1}\n    x1 = d['b']");
+        CHECK(m.find("KeyError") != std::string::npos || m.find("'b'") != std::string::npos, m.c_str());
+        TEST("set_strict: d.get(k) still gives nil");
+        m = strict_probe(vm, "    d = {'a': 1}\n    x1 = d.get('b')");
+        CHECK(m.empty(), m.c_str());
+        TEST("set_strict: a, b = [1, 2, 3] is a ValueError");
+        m = strict_probe(vm, "    a, b = [1, 2, 3]");
+        CHECK(m.find("too many values to unpack") != std::string::npos, m.c_str());
+        TEST("set_strict: 1 + 'a' is a TypeError");
+        m = strict_probe(vm, "    x1 = 1 + 'a'");
+        CHECK(m.find("unsupported operand type(s) for +: 'int' and 'str'") != std::string::npos, m.c_str());
+        TEST("set_strict: 'a' + 1 is a TypeError");
+        m = strict_probe(vm, "    k = 1\n    x1 = 'a' + k");
+        CHECK(m.find("can only concatenate str (not \"int\") to str") != std::string::npos, m.c_str());
+        TEST("set_strict: 'a' + 1 with a literal (the ADDI form) is a TypeError");
+        m = strict_probe(vm, "    s = 'a'\n    x1 = s + 1");
+        CHECK(m.find("can only concatenate str") != std::string::npos, m.c_str());
+        TEST("set_strict: a string + a string still works");
+        m = strict_probe(vm, "    x1 = 'a' + 'b'\n    s = 'x'\n    s += 'y'\n    f = f'{1}{s}'");
+        CHECK(m.empty(), m.c_str());
+        TEST("set_strict: the name inside dir() is checked");
+        m = strict_probe(vm, "    x1 = dir(math_nao)");
+        CHECK(m.find("name 'math_nao' is not defined") != std::string::npos, m.c_str());
+    }
+    {
+        VM vm;
+        vm.open_lib_globals(&zen_lib_base);
+        vm.set_sandbox(true);
+        TEST("set_sandbox(true) still turns on the NameError");
+        std::string m = strict_probe(vm, "    x1 = nao_existe");
+        CHECK(m.find("name 'nao_existe' is not defined") != std::string::npos, m.c_str());
+        TEST("set_sandbox(true) still turns on the KeyError");
+        m = strict_probe(vm, "    d = {'a': 1}\n    x1 = d['b']");
+        CHECK(m.find("'b'") != std::string::npos, m.c_str());
+        TEST("set_sandbox(true) still takes open away");
+        CHECK(!run_source(vm, "t = open('x')\n", "<sb>"), "the compiler must refuse open in a sandbox");
+    }
+}
+
 int main()
 {
     printf("=== Zen Embedding Tests (C++ <-> Script) ===\n");
@@ -3119,6 +3198,7 @@ int main()
     test_trace_source_survives_gc();
     test_forget_script_modules();
     test_add_module_source();
+    test_strict_mode();
 
     printf("\n========================================\n");
     printf("Results: %d passed, %d failed\n", g_tests_passed, g_tests_failed);

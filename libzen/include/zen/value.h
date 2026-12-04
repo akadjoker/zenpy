@@ -77,7 +77,7 @@ namespace zen
         v.type = VAL_NIL;
         return v;
     }
-    /* What a compile with set_sandbox(true) puts in a global's slot before anything is assigned to it: a
+    /* What a compile with set_strict(true) (or set_sandbox(true)) puts in a global's slot before anything is assigned to it: a
     ** nil everywhere except OP_CHKDEF. */
     inline Value val_undefined_global()
     {

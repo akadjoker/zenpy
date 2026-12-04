@@ -665,6 +665,23 @@ Exit codes are conventional (not enforced):
 
 ---
 
+## os.path
+
+`os.path` is a part of the module (Python's spelling): `exists(p)` (a file or a directory), `isfile(p)`, `isdir(p)`,
+and the string functions of the `path` module: `join`, `dirname`, `basename`, `splitext`, `ext`, `stem`, `isabs`, `norm`.
+`import os.path`, `import os.path as p` and `from os.path import join` work too. `os.isfile` and `os.isdir` stay.
+
+```python
+import os
+if os.path.exists("art/hero.png"):
+    root, ext = os.path.splitext("art/hero.png")   # ["art/hero", ".png"]
+```
+
+Failures are exceptions Python would raise: `listdir` and `chdir` of a missing path are `FileNotFoundError`,
+`mkdir` and `remove` that cannot do it are `OSError`; both are caught by `except OSError`.
+
+---
+
 **Generated from:** `libzen/src/builtin_os.cpp`  
 **Last Updated:** 2026-05-18  
 **Coverage:** 10 functions (getcwd, chdir, listdir, mkdir, remove, rename, getenv, exit, isdir, isfile)

@@ -614,6 +614,14 @@ print(is_valid_path("file<>.txt"))             # → false
 
 ---
 
+## splitext
+
+`path.splitext(p)` → `[root, ext]`, the extension being the last dot of the file name and what follows
+(`"a/b.tar.gz"` → `["a/b.tar", ".gz"]`; a leading dot, as in `.bashrc`, is part of the name). The same
+functions are `os.path.*` (with `exists`, `isfile` and `isdir`, which need the file system).
+
+---
+
 **Generated from:** `libzen/src/builtin_path.cpp`  
 **Last Updated:** 2026-05-18  
-**Coverage:** 7 functions (join, dirname, basename, ext, stem, isabs, norm)
+**Coverage:** 8 functions (join, dirname, basename, ext, splitext, stem, isabs, norm)

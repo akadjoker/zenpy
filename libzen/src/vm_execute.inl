@@ -3431,11 +3431,12 @@
                 Value v = map_get(as_map(receiver), val_obj((Obj *)name), &found);
                 if (!found)
                 {
-                    const char *owner = as_map(receiver)->is_module ? module_name_of(as_map(receiver)) : "";
-                    if (owner[0])
-                        RT_ERROR("module '%s' has no attribute '%s'", owner, name->chars);
                     if (as_map(receiver)->is_module)
-                        RT_ERROR("module has no attribute '%s'", name->chars);
+                    {
+                        char text[900];
+                        module_missing_attr_text(as_map(receiver), name->chars, text, (int)sizeof(text));
+                        RT_ERROR("%s", text);
+                    }
                     RT_ERROR("'dict' object has no attribute '%s'", name->chars);
                 }
                 R[ZEN_A(i)] = v;

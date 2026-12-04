@@ -474,7 +474,7 @@ namespace zen
 
         va_list args;
         va_start(args, fmt);
-        char msg[512];
+        char msg[1024];
         vsnprintf(msg, sizeof(msg), fmt, args);
         va_end(args);
 
@@ -505,7 +505,7 @@ namespace zen
             }
         }
 
-        char header[600];
+        char header[1100];
         int hlen = snprintf(header, sizeof(header), "[zen runtime error] %s\n", msg);
         emit_error_text(header, hlen);
 

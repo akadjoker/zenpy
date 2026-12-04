@@ -186,6 +186,9 @@ namespace zen
         ObjMap *kw_extras_ = nullptr; /* handed from bind_keyword_args to the OP_KWTAKE that opens the function */
         /* Numbers the hidden variables that hold parameter defaults (see Compiler::param_default). */
         uint32_t next_hidden_serial() { return ++hidden_serial_; }
+        /* "module 'json' has no attribute 'dumpz'; it has: parse, stringify, loads, dumps": the text of
+        ** the AttributeError for a name a module does not have, in `buf`, cut with "..." when long. */
+        void module_missing_attr_text(const ObjMap *module, const char *attr, char *buf, int cap) const;
         const char *module_name_of(const ObjMap *module) const; /* "" when it is not bound to a global */
 
         /* --- Class builder --- */

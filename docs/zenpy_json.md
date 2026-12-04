@@ -1,6 +1,6 @@
 # Zen JSON Library Reference
 
-**Complete reference for JSON parsing and serialization with 2 functions.**
+**Complete reference for JSON parsing and serialization with 4 functions.**
 
 Import with: `import json`
 
@@ -14,6 +14,16 @@ Full JSON parser and serializer with no external dependencies.
 |----------|-------|-------------|
 | `parse` | 1 | Parse JSON string to Zen value. |
 | `stringify` | -1 | Serialize Zen value to JSON string: `stringify(value[, indent])`. |
+| `loads` | 1 | Python's name for `parse`: `json.loads(text)`. |
+| `dumps` | -1 | Python's `json.dumps(value, indent=None)`: `", "` and `": "` between items, `indent=N` for N spaces per level. |
+
+`loads` and `dumps` behave as Python's for what Zen has. Not implemented: `load` and `dump` (files; read
+the file and call `loads`, or `f.write(json.dumps(x))`), `sort_keys`, `separators`, `ensure_ascii`, `default`,
+`cls` and a string `indent`. A keyword it does not take is a `TypeError` that names it, not silently ignored.
+Non-ASCII text is written as it is (UTF-8), not as `\uXXXX`.
+
+A name the module does not have is an `AttributeError` that lists what it has:
+`module 'json' has no attribute 'dumpz'; it has: parse, stringify, loads, dumps` (every module says so).
 
 ---
 
@@ -169,6 +179,21 @@ text = "He said \"hello\"\nI replied \"hi\""
 print(json.stringify(text))
 # "He said \"hello\"\nI replied \"hi\""
 ```
+
+---
+
+## dumps(value, indent=None) → string
+
+```python
+import json
+json.dumps({'a': 1, 'b': [1, 2.0]})        # {"a": 1, "b": [1, 2.0]}
+json.dumps({'a': [1]}, indent=2)           # {\n  "a": [\n    1\n  ]\n}
+json.dumps([1, 2], indent=0)               # one item per line, no indentation
+```
+
+Differences from `stringify`: a space after `,` and `:` on one line; a float keeps its `.0` and prints with
+the shortest digits that read back the same (`0.1`, not `0.10000000000000001`); `indent=None` is one line,
+`indent=0..64` is pretty. A `TypeError` for an `indent` that is not an int or `None`.
 
 ---
 
@@ -445,4 +470,4 @@ print(copy["nested"]["b"])      # → 999 (changed)
 
 **Generated from:** `libzen/src/builtin_json.cpp`  
 **Last Updated:** 2026-05-18  
-**Coverage:** 2 functions (parse, stringify)
+**Coverage:** 4 functions (parse, stringify, loads, dumps)

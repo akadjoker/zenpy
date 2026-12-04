@@ -226,10 +226,9 @@ default:
     {
         if (map->is_module)
         {
-            const char *owner = module_name_of(map);
-            if (owner[0])
-                RT_ERROR("module '%s' has no attribute '%s'", owner, mname);
-            RT_ERROR("module has no attribute '%s'", mname);
+            char text[900];
+            module_missing_attr_text(map, mname, text, (int)sizeof(text));
+            RT_ERROR("%s", text);
         }
         RT_ERROR("'dict' object has no attribute '%s'", mname);
     }

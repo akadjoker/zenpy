@@ -2977,6 +2977,112 @@ static void test_forget_script_modules()
     rmdir(dir);
 }
 
+static std::string g_mem_err;
+static void mem_err_cb(const char *str, int len, void *)
+{
+    g_mem_err.append(str, (size_t)len);
+}
+
+static void test_add_module_source()
+{
+    printf("\n--- Modules kept in memory ---\n");
+    char dir[] = "/tmp/zen_mem_XXXXXX";
+    if (!mkdtemp(dir))
+    {
+        TEST("temporary directory");
+        FAIL("mkdtemp failed");
+        return;
+    }
+    const std::string mainp = std::string(dir) + "/main.py";
+
+    {
+        VM vm;
+        vm.add_module_source("zmem_a", "VAL = 7\ndef twice():\n    return VAL * 2\n");
+        TEST("import finds the module in memory");
+        run_source(vm, "import zmem_a\nv = zmem_a.VAL\nw = zmem_a.twice()\n", mainp.c_str());
+        CHECK(!vm.had_error() && global_int(vm, "v") == 7 && global_int(vm, "w") == 14, "expected 7 and 14");
+    }
+    {
+        VM vm;
+        vm.add_search_path(dir);
+        vm.add_module_source("zmem_b", "VAL = 1\n");
+        TEST("without a file, memory is used");
+        run_source(vm, "import zmem_b\nv = zmem_b.VAL\n", mainp.c_str());
+        CHECK(!vm.had_error() && global_int(vm, "v") == 1, "expected 1");
+    }
+    {
+        const std::string file = std::string(dir) + "/zmem_c.py";
+        write_text(file, "VAL = 2\n");
+        VM vm;
+        vm.add_search_path(dir);
+        vm.add_module_source("zmem_c", "VAL = 1\n");
+        TEST("a file in a folder wins over memory");
+        run_source(vm, "import zmem_c\nv = zmem_c.VAL\n", mainp.c_str());
+        CHECK(!vm.had_error() && global_int(vm, "v") == 2, "expected the file's 2");
+        remove(file.c_str());
+    }
+    {
+        VM vm;
+        vm.set_import_sandbox(true);
+        vm.add_module_source("zmem_d", "VAL = 4\n");
+        TEST("works with the import sandbox");
+        run_source(vm, "import zmem_d\nv = zmem_d.VAL\n", mainp.c_str());
+        CHECK(!vm.had_error() && global_int(vm, "v") == 4, "expected 4");
+    }
+    {
+        VM vm;
+        vm.add_module_source("zmem_e", "VAL = 1\n");
+        const char *src = "import zmem_e\nv = zmem_e.VAL\n";
+        run_source(vm, src, mainp.c_str());
+        vm.add_module_source("zmem_e", "VAL = 9\n");
+        run_source(vm, src, mainp.c_str());
+        TEST("cached until forget_script_modules");
+        CHECK(global_int(vm, "v") == 1, "expected the cached 1");
+        vm.forget_script_modules();
+        run_source(vm, src, mainp.c_str());
+        TEST("after forget, the next import runs the text again");
+        CHECK(!vm.had_error() && global_int(vm, "v") == 9, "expected 9");
+    }
+    {
+        /* compile errors go to the host's error stream (stderr here), as a file module's do */
+        VM vm;
+        vm.add_module_source("zmem_f", "x = 1\ny = (\n");
+        const std::string errfile = std::string(dir) + "/err.txt";
+        fflush(stderr);
+        const int saved = dup(2);
+        FILE *ef = fopen(errfile.c_str(), "w");
+        dup2(fileno(ef), 2);
+        fclose(ef);
+        run_source(vm, "import zmem_f\n", mainp.c_str());
+        fflush(stderr);
+        dup2(saved, 2);
+        close(saved);
+        std::string text;
+        FILE *rf = fopen(errfile.c_str(), "r");
+        char buf[512];
+        size_t got;
+        while (rf && (got = fread(buf, 1, sizeof(buf), rf)) > 0)
+            text.append(buf, got);
+        if (rf)
+            fclose(rf);
+        remove(errfile.c_str());
+        TEST("a compile error says zmem_f.py, line 3");
+        CHECK(text.find("zmem_f.py\", line 3") != std::string::npos, text.c_str());
+    }
+    {
+        VM vm;
+        ZenCallbacks cb = vm.callbacks();
+        cb.print_err = mem_err_cb;
+        vm.set_callbacks(cb);
+        vm.add_module_source("zmem_g", "x = 1\ny = 2\nz = 1 / 0\n");
+        g_mem_err.clear();
+        run_source(vm, "import zmem_g\n", mainp.c_str());
+        TEST("a runtime error says zmem_g.py, line 3");
+        CHECK(g_mem_err.find("zmem_g.py\", line 3") != std::string::npos, g_mem_err.c_str());
+    }
+    rmdir(dir);
+}
+
 int main()
 {
     printf("=== Zen Embedding Tests (C++ <-> Script) ===\n");
@@ -3012,6 +3118,7 @@ int main()
     test_native_properties();
     test_trace_source_survives_gc();
     test_forget_script_modules();
+    test_add_module_source();
 
     printf("\n========================================\n");
     printf("Results: %d passed, %d failed\n", g_tests_passed, g_tests_failed);

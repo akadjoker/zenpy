@@ -335,6 +335,10 @@ namespace zen
 
         /* --- File I/O (for import) --- */
         void add_search_path(const char *dir);
+        /* A module kept in memory: `import name` that finds no .py in the search paths compiles this
+        ** text (so folders win, then memory). Works with set_import_sandbox and forget_script_modules.
+        ** Errors name it "<name>.py". The text is copied; the same name again replaces it. */
+        void add_module_source(const char *name, const char *source);
         char *read_file(const char *path, const char *relative_to, long *out_size,
                         char *resolved_path = nullptr, int resolved_max = 0);
 
@@ -564,6 +568,10 @@ namespace zen
         static const int MAX_SEARCH_PATHS = 16;
         char *search_paths_[MAX_SEARCH_PATHS];
         int num_search_paths_;
+        struct MemModule { char *name; char *source; };
+        MemModule *mem_modules_ = nullptr;
+        int num_mem_modules_ = 0;
+        int mem_modules_capacity_ = 0;
 
         /* Platform I/O callbacks */
         ZenCallbacks callbacks_;

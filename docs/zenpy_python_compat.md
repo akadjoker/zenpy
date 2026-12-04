@@ -38,7 +38,12 @@ raise                                   # inside an except clause: the same exce
   (`File "x.py", line 3, in f`), and the run ends.
 - Errors the host forces (instruction budget, stop request, memory limit) cannot be caught by the
   script, so a `while True: try: ... except: pass` does not hold the host.
-- Not there: `with`, `except*`, exception chaining (`raise ... from` evaluates the cause and drops it),
+- `with a as x, b as y: ...` runs `x = a.__enter__()` and, however the block ends (end, `return`, `break`,
+  `continue`, an exception), `a.__exit__(None, None, None)`; the files `open()` and `io.File` return have both
+  methods (`__exit__` closes the file). Not as in Python: `__exit__` gets three `None` also when an
+  exception is leaving (the exception is not passed) and what it returns does not swallow the exception;
+  the name after `as` must be a plain name (no tuple, attribute or index); `with` is now a reserved word.
+- Not there: `except*`, exception chaining (`raise ... from` evaluates the cause and drops it),
   `return a, b` inside a `try` that has a `finally` (return a list).
 
 ## Functions and calls
@@ -61,6 +66,10 @@ def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after i
 - `*args` now works in `__init__`, and a class's methods inherit the operator methods
   (`__str__`, `__add__`, ...) of the class they extend.
 - Not there: a required keyword-only parameter after one with a default.
+- The first parameter of a method is the receiver, whatever it is called: `def __init__(s): s.x = 1`,
+  `this`, `cls`, `me` all work, and `self` too. A method is always called with the object in front, so a
+  method written without a receiver (`def area(w, h)` in a class, which used to mean `self` plus `w` and `h`)
+  now takes `w` as the object: write `def area(self, w, h)`. The receiver takes no default and no `*`.
 
 ## Assignments and expressions
 
@@ -99,4 +108,4 @@ shows the file, the line, the function, the line of source and a caret under the
 - `d[k]` of a missing key is `None`, not a `KeyError` (`d.get(k)` is the same); `xs.remove(i)` removes an index.
 - A `for` variable is not visible after the loop.
 - `math.sqrt(-1)` is `nan`; `math.random` exists.
-- No `dataclasses`, `match` is Zen's own, no files in `with`.
+- No `dataclasses`, `match` is Zen's own.

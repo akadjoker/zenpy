@@ -1902,6 +1902,7 @@ namespace zen
                 break;
             }
 
+            const bool receiver = first && owner; /* the first parameter of a method is the receiver, whatever its name */
             SigParam p;
             p.name = t.start;
             p.name_len = t.length;
@@ -1972,9 +1973,12 @@ namespace zen
                 }
             }
 
-            if (n < kMaxSigParams)
-                tmp[n] = p;
-            n++;
+            if (!receiver)
+            {
+                if (n < kMaxSigParams)
+                    tmp[n] = p;
+                n++;
+            }
             first = false;
 
             if (t.type != TOK_COMMA)

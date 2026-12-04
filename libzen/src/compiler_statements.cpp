@@ -819,6 +819,24 @@ namespace zen
                     advance();
                     match(TOK_COMMA); /* consume trailing comma if present */
                 }
+                else if (check(TOK_IDENTIFIER))
+                {
+                    /* The first parameter is the receiver whatever it is called (`def __init__(s)`, `cls`,
+                    ** `this`), as in Python: register 0 takes its name, so `s.x = 1` is `self.x = 1`. */
+                    advance();
+                    state_->locals[0].name = previous_;
+                    if (match(TOK_COLON))
+                    {
+                        if (!match(TOK_STRING))
+                        {
+                            consume(TOK_IDENTIFIER, "Expected type name.");
+                            while (match(TOK_DOT)) consume(TOK_IDENTIFIER, "Expected type name.");
+                        }
+                    }
+                    if (check(TOK_EQ))
+                        error("The first parameter of a method is the receiver and takes no default.");
+                    match(TOK_COMMA);
+                }
                 /* Parse remaining params (same logic as fun_declaration) */
                 bool is_vararg = false;
                 static const int kMaxDefaults = 32;

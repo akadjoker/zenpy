@@ -254,6 +254,7 @@ namespace zen
         ** local): add_local() reports it. */
         struct FreeRef
         {
+            const CompilerState *origin; /* the function whose body read the name */
             char name[64]; /* a copy: the token's text may be a buffer that is gone by the time it is compared */
             int name_len;
             int line;
@@ -263,6 +264,11 @@ namespace zen
         FreeRef free_refs[kMaxFreeRefs];
         int free_ref_off[kMaxFreeRefs]; /* where in this function's code each was noted (see Emitter::watch_notes) */
         int free_ref_count = 0;
+        /* Names this function bound itself that no local holds (an import binds a global): not reported. */
+        static const int kMaxOwnNames = 16;
+        char own_name[kMaxOwnNames][48];
+        int own_len[kMaxOwnNames];
+        int own_count = 0;
     };
 
     /* =========================================================
@@ -353,6 +359,7 @@ namespace zen
         void enum_declaration();
         void const_declaration();
         void import_statement();
+        void forget_free_refs(const Token &name);
         void emit_import(int reg, const char *path, int len, int line);
         bool match_as(); /* `as` is a plain identifier everywhere else */
         void using_statement();

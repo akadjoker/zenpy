@@ -38,6 +38,7 @@ namespace zen
                 case TOK_CLASS:
                 case TOK_IF:
                 case TOK_WHILE:
+                case TOK_WITH:
                 case TOK_FOR:
                 case TOK_RETURN:
                 case TOK_IMPORT:
@@ -1552,6 +1553,10 @@ namespace zen
         {
             try_statement();
         }
+        else if (match(TOK_WITH))
+        {
+            with_statement();
+        }
         else if (match(TOK_RAISE))
         {
             raise_statement();
@@ -2928,7 +2933,14 @@ namespace zen
         consume(TOK_FINALLY, "Expected 'finally'.");
         colon_block();
 
-        /* What the finally body does after it: carry out the action that brought control here. */
+        finally_dispatch(ctx, act_reg, val_reg, line);
+        state_->next_reg = saved_reg;
+    }
+
+    /* What the finally body does after it: carry out the action that brought control here. */
+    void Compiler::finally_dispatch(const CompilerState::FinallyCtx &ctx, int act_reg, int val_reg, int line)
+    {
+        const int saved_top = state_->next_reg;
         const int tmp = alloc_reg();
         state_->emitter.emit_asbx(OP_LOADI, tmp, 0, line);
         state_->emitter.emit_abc(OP_EQ, tmp, act_reg, tmp, line);
@@ -2965,7 +2977,7 @@ namespace zen
             state_->emitter.patch_jump(skip);
         }
         state_->emitter.patch_jump(normal);
-        state_->next_reg = saved_reg;
+        state_->next_reg = saved_top;
     }
 
     bool Compiler::builtin_range_call_ahead()
@@ -3761,6 +3773,138 @@ namespace zen
         if (!abort_parse_)
             consume(TOK_DEDENT, "Expected end of block.");
         end_scope();
+    }
+
+    /* =========================================================
+    ** with <expr> [as name] [, <expr> [as name]]: <block>
+    **
+    ** mgr = <expr>; name = mgr.__enter__(); try: <block> finally: mgr.__exit__(None, None, None)
+    **
+    ** Built over the machinery of try/finally, so `return`, `break`, `continue` and an exception in the
+    ** block all run __exit__. __exit__ gets three Nones (the exception is not passed) and what it returns
+    ** does not suppress the exception. The name after `as` must be a plain name.
+    ** ========================================================= */
+
+    /* R[base].name(R[base+1] .. R[base+nargs]) -> R[base] */
+    void Compiler::emit_invoke_named(int base, int nargs, const char *name, int line)
+    {
+        const int len = (int)strlen(name);
+        const int sel = vm_->intern_selector(name, len);
+        const int name_ki = state_->emitter.add_string_constant(name, len);
+        state_->emitter.emit_abc(OP_INVOKE, base, nargs, 1, line);
+        state_->emitter.emit((uint32_t)((sel << 16) | (name_ki & 0xFFFF)), line);
+    }
+
+    void Compiler::with_statement()
+    {
+        with_item(previous_.line);
+    }
+
+    void Compiler::with_item(int line)
+    {
+        /* The name after `as`, read ahead so that it takes its register before the temporaries do. */
+        Token target = current_;
+        bool has_target = false;
+        {
+            const LexerState ls = lexer_.save_state();
+            const Token cur = current_;
+            const Token prev = previous_;
+            int depth = 0;
+            for (Token t = current_;; t = lexer_.next_token())
+            {
+                if (t.type == TOK_EOF || t.type == TOK_ERROR || t.type == TOK_NEWLINE)
+                    break;
+                if (is_open_bracket(t.type))
+                    depth++;
+                else if (is_close_bracket(t.type))
+                    depth--;
+                else if (depth == 0 && (t.type == TOK_COLON || t.type == TOK_COMMA))
+                    break;
+                else if (depth == 0 && t.type == TOK_IDENTIFIER && t.length == 2 && memcmp(t.start, "as", 2) == 0)
+                {
+                    const Token n = lexer_.next_token();
+                    if (n.type == TOK_IDENTIFIER)
+                    {
+                        target = n;
+                        has_target = true;
+                    }
+                    break;
+                }
+            }
+            lexer_.restore_state(ls);
+            current_ = cur;
+            previous_ = prev;
+        }
+
+        if (has_target)
+            declare_function_local(target);
+        const int keep_reg = state_->next_reg;
+
+        const int mgr = alloc_reg();
+        const int e = expression(mgr);
+        if (e != mgr)
+            emit_move(mgr, e);
+        state_->next_reg = mgr + 1;
+
+        const int entered = alloc_reg();
+        emit_move(entered, mgr);
+        emit_invoke_named(entered, 0, "__enter__", line);
+        if (match_as())
+        {
+            if (!has_target)
+                error("'with ... as' takes a plain name (not a tuple, an attribute or an index).");
+            else
+            {
+                advance(); /* the name */
+                store_to_lhs(target, entered);
+            }
+        }
+        state_->next_reg = mgr + 1;
+
+        const int val_reg = alloc_reg();
+        const int act_reg = alloc_reg();
+        state_->emitter.emit_asbx(OP_LOADI, act_reg, 0, line);
+        const int close_reg = state_->next_reg;
+        if (state_->finally_depth >= CompilerState::kMaxFinally)
+        {
+            error("try/finally and with nested too deeply.");
+            return;
+        }
+        CompilerState::FinallyCtx &fctx = state_->finallies[state_->finally_depth++];
+        fctx.act_reg = act_reg;
+        fctx.val_reg = val_reg;
+        fctx.loop_depth = state_->loop_depth;
+        fctx.jump_count = 0;
+        fctx.saw_return = fctx.saw_break = fctx.saw_continue = false;
+
+        state_->emitter.emit_abc(OP_MOVE, val_reg, val_reg, 0, line);
+        const int body_start = state_->emitter.current_offset();
+        if (match(TOK_COMMA))
+            with_item(line);
+        else
+            colon_block();
+        const int protected_end = state_->emitter.current_offset();
+
+        const CompilerState::FinallyCtx ctx = state_->finallies[state_->finally_depth - 1];
+        state_->finally_depth--;
+        const int to_finally = state_->emitter.emit_jump(OP_JMP, 0, line);
+        const int catch_all = state_->emitter.current_offset();
+        state_->emitter.emit_asbx(OP_LOADI, act_reg, 1, line);
+        state_->emitter.patch_jump(to_finally);
+        add_handler(body_start, protected_end, catch_all, val_reg, close_reg);
+        for (int i = 0; i < ctx.jump_count; i++)
+            state_->emitter.patch_jump(ctx.jumps[i]);
+
+        /* the "finally" body: mgr.__exit__(None, None, None) */
+        const int call = alloc_reg();
+        emit_move(call, mgr);
+        for (int k = 0; k < 3; k++)
+            state_->emitter.emit_abc(OP_LOADNIL, alloc_reg(), 0, 0, line);
+        emit_invoke_named(call, 3, "__exit__", line);
+        state_->next_reg = close_reg;
+
+        finally_dispatch(ctx, act_reg, val_reg, line);
+        state_->next_reg = keep_reg;
     }
 
     void Compiler::block()

@@ -1532,7 +1532,7 @@ namespace zen
             /* A for's own variable is the loop's, not a global. */
             int body = at;
             if (head == TOK_IF || head == TOK_ELIF || head == TOK_ELSE || head == TOK_WHILE || head == TOK_FOR ||
-                head == TOK_MATCH)
+                head == TOK_MATCH || head == TOK_WITH)
             {
                 /* What follows the header's colon on the same line is a body. */
                 if (ends_block)

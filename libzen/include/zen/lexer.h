@@ -50,6 +50,7 @@ namespace zen
         TOK_TRY,
         TOK_EXCEPT,
         TOK_FINALLY,
+        TOK_WITH,
         TOK_RAISE,
         TOK_TRUE,
         TOK_FALSE,

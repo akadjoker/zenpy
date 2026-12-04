@@ -168,6 +168,18 @@ namespace zen
         return 0;
     }
 
+    /* `with open(...) as f:` — __enter__ gives the file back, __exit__ closes it */
+    static int base_file_enter(VM *, Value *args, int)
+    {
+        args[0] = args[-1];
+        return 1;
+    }
+
+    static int base_file_exit(VM *vm, Value *args, int)
+    {
+        return base_file_close(vm, args, 0);
+    }
+
     static int nat_open(VM *vm, Value *args, int nargs)
     {
         if (nargs < 1 || !is_string(args[0]))
@@ -2513,6 +2525,8 @@ namespace zen
             .method("readlines", base_file_readlines,  0)
             .method("write",     base_file_write,      1)
             .method("close",     base_file_close,      0)
+            .method("__enter__", base_file_enter,      0)
+            .method("__exit__",  base_file_exit,      -1)
             .end();
 
         vm->def_class("Signal")

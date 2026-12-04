@@ -429,6 +429,8 @@ namespace zen
         fn_state.emitter.begin(name_buf, 0, current_file_);
         const char *saved_fn_name = current_fn_name_;
         current_fn_name_ = name_buf;
+        fn_state.fn_name = name_buf;
+        fn_state.start_line = name.line;
 
         /* Pre-declare the function name as a local in the enclosing scope
         ** BEFORE compiling the body, so recursive calls can resolve as upvalue. */
@@ -794,6 +796,8 @@ namespace zen
                 fn_state.emitter.begin(fn_name, 0, current_file_);
                 const char *saved_fn_name = current_fn_name_;
                 current_fn_name_ = fn_name;
+                fn_state.fn_name = fn_name;
+                fn_state.start_line = method_name.line;
 
                 CompilerState *enclosing = state_;
                 state_ = &fn_state;

@@ -244,6 +244,10 @@ namespace zen
         bool eval_mode;             /* top-level: last expression becomes return value */
         bool had_eval_return;       /* expression_statement emitted a return in eval mode */
         bool is_generator;          /* function contains yield → mark as generator */
+        /* For the error that names the function: its name ("Class.method", "<lambda>",
+        ** null at the top level of a file) and the line where its def starts. */
+        const char *fn_name = nullptr;
+        int start_line = 0;
     };
 
     /* =========================================================

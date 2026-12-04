@@ -238,6 +238,16 @@ namespace zen
                     free_reg(reg);
                     return dest;
                 }
+                /* The first element's temporary sits just under the array and
+                ** nothing frees it any more: a tuple of tuples (or a long list
+                ** of them) would burn two registers per tuple until the function
+                ** ran out.  Hand the array down into that register. */
+                if (r == reg - 1 && r != dest && !is_local_reg(r))
+                {
+                    emit_move(r, reg);
+                    free_reg(reg);
+                    return r;
+                }
                 return reg;
             }
             consume(TOK_RPAREN, "Expected ')' after expression.");
@@ -3232,6 +3242,8 @@ namespace zen
         fn_state.global_count = 0;
 
         fn_state.emitter.begin("<lambda>", 0, current_file_);
+        fn_state.fn_name = "<lambda>";
+        fn_state.start_line = previous_.line;
 
         CompilerState *enclosing = state_;
         state_ = &fn_state;

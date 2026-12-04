@@ -391,7 +391,19 @@ namespace zen
             state_->max_reg = state_->next_reg;
         if (reg >= kMaxRegisters)
         {
-            error("Too many registers needed (expression too complex).");
+            /* It is the function, not the token the parser stopped at, that has
+            ** run out: say which one, where it starts and what to do. */
+            char text[320];
+            if (state_->fn_name)
+                snprintf(text, sizeof(text),
+                         "Too many registers needed in function '%.100s' (defined at line %d): "
+                         "split the function or the literal.",
+                         state_->fn_name, state_->start_line);
+            else
+                snprintf(text, sizeof(text),
+                         "Too many registers needed at the top level of the file: "
+                         "move the code into functions or split the literal.");
+            error(text);
             return 0;
         }
         return reg;

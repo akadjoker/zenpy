@@ -113,8 +113,7 @@ peak 694 MB, 5.8 s). The cap does not work with an ASAN `--zen` (ASan reserves f
   new case in `tests/cpp/test_embedding.cpp`. Numbers and limits in `bugs.md` 21 and 55.
 - Suites with the fixes (144 tests, each inside a 4 GB cgroup): `build/` (Debug ASAN) 144; release 144;
   `build-stress/` 143 (only `81_gc_tuning.py`, finding 56). `test_embedding` 304/304 in release and stress.
-- `build-asan/` and `build-stress-asan/`: running when this was written (`scratchpad/suite.sh <label> <build-dir>` of
-  session 715645222446; rebuild first, then run under `systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0`).
+- `build-asan/` 144 passed; `build-stress-asan/` 144 passed (885 s, no ASan/UBSan report). Nothing left to run.
 - Differential on `tests/diff/25_dicts_sets.py`: the runaway `mutate()` chunk now matches CPython.
 - Fixed now: 15, 18, 19, 20, 21, 24, 40, 55. GRAVE not fixed: 22 (25 to 36, 41 to 48, 52, 53).
 - Not rerun: speed gate (only the six benchmarks of `bugs.md` 21).

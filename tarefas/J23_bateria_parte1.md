@@ -97,7 +97,43 @@ order.
 
 ## Onde ficou
 
-### Handoff 6 (2026-12-05 07:39; written at 66% context). Read this one first.
+### Handoff 7 (2026-12-05 ~07:55; written at 65% context). Read this one first.
+
+**The user's order stays that of Handoff 5**: no new fixes; timing work only when the 1-minute load is below 4. Load was
+14 to 17 in this window, nothing was timed.
+
+**Done (committed and pushed on `j23-bateria`)**
+- Step 3, task section 4 (`40a8f86`): the three items of `bugs.md` 17, written in Round 13 "Os itens da secção 17".
+  The `with` + `json.parse` one was a bug of the pre-J19 zenpy (reproduced on a release of `99838a5`), covered by
+  test 109. No new bug.
+- Step 4 (`295887a`): finding 23 written in full with measured limits (same on `2b68ca5`). New finding **51** (menor):
+  every comparison with a literal, and every `return 1`, leaks one register; ~250 `if a == 5:` in one file or function
+  do not compile. Findings 18 to 51: 34, of which 26 GRAVE and 8 menor. Tell the user about 51: menor by the rule,
+  but it hits ordinary code.
+- "Em falta" (`45e1af9`): now a table with hot-path cost; pack usage is 0 in 658 zen scripts of
+  `kinetix2d-games/packs` (696 `.py`, 38 CPython tools left out), counted with `ast`. Only `UnboundLocalError` would
+  cost on the hot path.
+- Plain Python scripts of `tests/` (partly, only in this note): `tools/diff_cpython.py --whole tests/*.py` with the
+  default release zen: 124 files, 65 same, 2 diff (`bench_full`, `bench_math`: only timings differ), 57 py-error.
+  Chunk mode on the 44 py-error files that parse as Python (run from a copy of `tests/` in the scratchpad) hit the
+  580 s timeout inside `80_vec_values.py`; up to there it printed 0 DIFF and 0 ZEN-* lines.
+
+**To do, in this order**
+1. Finish the plain-Python step: chunk mode on the py-error files after `80_vec_values.py` (run it in background or
+   in batches; leave out `*_net`, `*_http`, `signal`, `bench`). The first CPython failures of the others looked like
+   zen-only behaviour asserted by the tests; one to classify: `tests/25_struct.py` `struct.calcsize('BHI')` is 7 in zen
+   and 8 in CPython (no native alignment; silent; `docs/zenpy_struct.md` ~106 describes a sum, so probably By design:
+   confirm and write it in `docs/zenpy_python_compat.md`). Also check that `type()` returning a string, `dir()`,
+   `__div__` and `str + int` outside strict are documented. Then write the numbers in `bugs.md` Round 13.
+2. Step 5: `build-stress-asan/` (Handoff 5, item 4), rebuild `build-asan/` and `build-stress/`, and `test_embedding`
+   under stress. `/media/projectos` has 6.6 GB free.
+3. Speed gate for 15, 18, 19, 24, 40 and the bug 21 cost (Handoff 4, "To do" 1 and 2), only with load below 4.
+4. Final `cmake --build build && ./run_tests.sh`, the `speed_report.sh` item of "Falhas encontradas", fill
+   "Falhas encontradas" / "Onde ficou" with the numbers asked for, push.
+
+**Read first**: this section; Handoff 5 item 4 and Handoff 2 (build commands); `bugs.md` Round 13 from line 998.
+
+### Handoff 6 (2026-12-05 07:39; written at 66% context).
 
 **The user's order stays that of Handoff 5** (below): no new fixes; timing work only when the 1-minute load is below 4.
 Load was 15 to 19 in this window, so nothing was timed.

@@ -61,3 +61,53 @@ At the end, fill in "Falhas encontradas" and "Onde ficou", with numbers.
 ## Falhas encontradas
 
 ## Onde ficou
+
+### Handoff 1 (2026-12-05 ~12:00, written at 66% context). Read this first.
+
+**Done**
+- J28 closed on the user's answer ("accept both, use the recommended fix, merge J28, then start J24"): `3b9274b`
+  (`t += (literal,)` emits plain `OP_ADD`, `add_aug_opcode` in `compiler_expressions.cpp`, test
+  `tests/119_tuple_literal_iadd.py`), merged into `main` with `--no-ff` as `c62ea0f` and pushed. Before the merge, each
+  under a memory cap: release 147/147, ASAN+UBSan (`bin/zen`) 147/147, `test_embedding` under stress GC 308/308,
+  tests 117-119 under stress GC equal to release, 119 equal via `.zbc`, `tests/diff` corpus same 1219 / diff 113 /
+  zen-compile 49 / zen-runtime 67 / cascade 23 / py-error 1. Speed gate not rerun (compile-time change only).
+- `build_release`, `build` and `build-stress` are built from that code. `build-asan`, `build-stress-asan` were not
+  rebuilt.
+- J24: branch `j24-bateria` created from `origin/main` (`c62ea0f`). Read: this task, `bugs.md` Rounds 12 and 13, the
+  J23 rules and run recipes. **No J24 section is started; nothing of J24 was run or written.**
+
+**To do, in this order**
+1. Section 3 first, so the 30+ minutes of fuzzing run in the background. New build folder (`build-fuzz/`, covered by
+   `.gitignore`), `-DZEN_BUILD_FUZZ=ON -DCMAKE_CXX_COMPILER=clang++`, a new `-DZEN_BIN_DIR` inside it (`bin/fuzz_zen`
+   is old, from September). Read `tests/fuzz/CMakeLists.txt` and `fuzz_compile_run.cpp` first: the harness **runs**
+   the script with `zen_lib_base` and no sandbox, so a mutated seed can `open()` and write real files. Run it inside
+   `bwrap` (installed) with everything read only except a corpus/crash folder in the scratchpad, no network, and a
+   memory cap (`-rss_limit_mb` plus the cgroup).
+2. Section 1 (native objects and the GC): tests numbered from `tests/120_`. `ZEN_MODULE_IMAGE` is OFF in every build
+   folder (it needs `ZEN_PLATFORM_DIR`).
+3. Section 2: `tools/check_corpus.sh`. Do **not** use `python3 -m py_compile` on the packs: it writes `__pycache__`
+   inside `kinetix2d-games/`. Use `compile()` from `python3 -I`. Run pack scripts through `tools/diff_cpython.py` only
+   on copies in the scratchpad, inside `bwrap` (they may write files). J23 counted 696 files in `packs/`, 38 of them
+   CPython tools.
+4. Section 4 last: benchmarks only with load below 4 and never during a build or the fuzzer. `bench/run_vs.sh`,
+   `bench/lua/`, `bench/vs_python_lua.md`. Release binary: `build_release/bin/zen` (`bin/zen` is Debug with ASAN).
+5. Findings: "Round 14 — the battery, part 2" in `bugs.md`, numbered from 59. Nothing is fixed in this task. Fill in
+   "Falhas encontradas" and "Onde ficou", push, do not merge.
+
+**How to run things**
+- Everything that runs scripts goes under a memory cap (an OOM once killed the user's editor):
+  `systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 <command>`. `tools/diff_cpython.py` caps each child at
+  1 GB; that cap does not work with an ASAN `--zen`.
+- Suite against another build (never `./run_tests.sh --stress-gc`, it removes `build/`):
+  `B=$PWD/build-X/bin; ZEN=$B/zen EMBED=$B/test_embedding DEBUGHOOK=$B/test_debug_hook INFO=$B/test_script_info
+  GCNATIVE=$B/test_gc_native BINDTEST=$B/test_bind NODEENG=$B/test_node_engine HOSTOUT=$B/test_host_output
+  ./run_tests.sh --verbose`
+- Commits in Portuguese without accents, no attribution lines, `git add` by file name.
+
+**Read first**: this section; `tests/fuzz/fuzz_compile_run.cpp`; `bugs.md` from line ~943 (Rounds 12 and 13, findings
+55 to 57 for the ASAN arena blindness); in `tarefas/J23_bateria_parte1.md` "Handoff 2" (run recipes).
+
+**Still open outside J24** (not asked, not touched): the animator needs `vm.release_function(function);` right after
+`vm.run(function);` in `ScriptVm::Impl::load` (`/media/projectos/projects/cpp/iGUI-projects/animator/src/script/ScriptVm.cpp`;
+bytecode is 2.16, an older VM does not load it); `bugs.md` 57 (the `switch` dispatch used by MSVC does not compile).
+Leave the old `git stash` (J19) alone.

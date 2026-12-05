@@ -293,6 +293,7 @@ namespace zen
         Compiler(const Compiler &) = delete;
         Compiler &operator=(const Compiler &) = delete;
 
+        /* The function stays alive as long as the VM (VM::keep_function). */
         ObjFunc *compile(GC *gc, VM *vm, const char *source, const char *filename);
         /* Each file's top-level variables its own. A name assigned at module
         ** level (in an if, a loop or not) or declared global in one of its
@@ -311,6 +312,13 @@ namespace zen
             module_namespace_ = on;
             private_globals_ = on;
         }
+    private:
+        friend class VM;
+        /* compile() without keeping the result: for eval and import, which root
+        ** it themselves before anything can collect. */
+        ObjFunc *compile_unkept(GC *gc, VM *vm, const char *source, const char *filename);
+
+    public:
         ObjFunc *compile_eval(GC *gc, VM *vm, const char *source, const char *filename, bool silent = false);
         bool had_error() const { return had_error_; }
 

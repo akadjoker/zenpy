@@ -22,6 +22,14 @@ namespace zen
 
     ObjFunc *Compiler::compile(GC *gc, VM *vm, const char *source, const char *filename)
     {
+        ObjFunc *fn = compile_unkept(gc, vm, source, filename);
+        if (fn)
+            vm->keep_function(fn);
+        return fn;
+    }
+
+    ObjFunc *Compiler::compile_unkept(GC *gc, VM *vm, const char *source, const char *filename)
+    {
         expr_depth_ = 0;
         gc_ = gc;
         vm_ = vm;

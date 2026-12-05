@@ -441,6 +441,11 @@ namespace zen
         void unref(int h);
         int ref_count() const; /* live references (for tests / leak checks) */
 
+        /* A compiled function handed to the host: a GC root until the VM dies,
+        ** so the host may run it later, and more than once. Compiler::compile
+        ** and load_bytecode_buffer call this; eval and import do not. */
+        void keep_function(ObjFunc *func);
+
         /* --- Error reporting (for native functions) ---
         ** The message may start "ValueError: " (or any builtin exception name) to pick the
         ** exception class a `try` sees; otherwise the class is read from the text. */

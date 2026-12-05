@@ -99,6 +99,7 @@ namespace zen
         ct::Vector<Value> slots;
         ct::Vector<int> free_list;
         int live = 0;
+        ct::Vector<ObjFunc *> kept_funcs; /* VM::keep_function */
 
         static bool is_free(const Value &v)
         {
@@ -1630,6 +1631,11 @@ namespace zen
             *factor_out = gc_.grow_factor;
     }
 
+    void VM::keep_function(ObjFunc *func)
+    {
+        host_refs_->kept_funcs.push_back(func);
+    }
+
     int VM::ref(Value v)
     {
         HostRefs &r = *host_refs_;
@@ -1673,6 +1679,8 @@ namespace zen
         ** gc_mark_value ignores. */
         for (size_t i = 0; i < host_refs_->slots.size(); i++)
             gc_mark_value(gc, host_refs_->slots[i]);
+        for (size_t i = 0; i < host_refs_->kept_funcs.size(); i++)
+            gc_mark_obj(gc, (Obj *)host_refs_->kept_funcs[i]);
 
         if (kw_extras_)
             gc_mark_obj(gc, (Obj *)kw_extras_);
@@ -3335,7 +3343,7 @@ namespace zen
         /* Compile the module source */
         Compiler compiler;
         compiler.set_module_namespace(true);
-        ObjFunc *mod_func = compiler.compile(&gc_, this, source, resolved);
+        ObjFunc *mod_func = compiler.compile_unkept(&gc_, this, source, resolved);
         free(source);
 
         if (!mod_func)

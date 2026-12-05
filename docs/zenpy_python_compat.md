@@ -119,6 +119,9 @@ shows the file, the line, the function, the line of source and a caret under the
 - A generator expression passed to a call is built as a list.
 - `os.path.join`, `basename` and `dirname` are those of the `path` module (`zenpy_path.md`): empty parts and
   trailing slashes are removed, and a name with no directory has `"."` as its `dirname`.
+- A `for` over a dict that gains keys goes through the keys it had at the start and then raises `RuntimeError`
+  (Python raises on the next step). A set raises only when its table has to grow; until then the walk may visit the
+  new items, and it ends. `clear()` keeps the table's memory.
 - **A nested function binds the names of the function around it when the `def` is compiled.** A variable the outer
   function already has is shared, so a later `x = 2` is seen when the inner function runs (and `nonlocal` works). A name
   the outer function only assigns *after* the `def` is not there yet: Python would read it from the outer function when

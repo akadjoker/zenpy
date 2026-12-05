@@ -1615,6 +1615,7 @@ ObjFunc *load_bytecode_buffer(VM *vm, const uint8_t *data, size_t size, char *er
         return nullptr;
     }
 
+    vm->keep_function(fn);
     return fn;
 }
 

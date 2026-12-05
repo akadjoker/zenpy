@@ -1029,15 +1029,19 @@ Também dentro de funções (`if`, `try`, `with`, ciclos). Agora é da função,
 não suportam dão `TypeError: unsupported operand type(s) for |: 'dict' and 'dict'`. A junção de dicts não foi
 acrescentada (é uma função nova; ver "Em falta"). Teste `tests/114_bit_operands.py`.
 
-### 21. Acrescentar chaves a um dict enquanto se itera nunca acabava (GRAVE) — por corrigir, precisa de um desenho mais barato
-CPython: `RuntimeError: dictionary changed size during iteration`. zen: o ciclo não acaba **e a memória cresce sem
+### 21. Acrescentar chaves a um dict enquanto se itera nunca acabava (GRAVE) — CORRIGIDO
+CPython: `RuntimeError: dictionary changed size during iteration`. zen: o ciclo não acabava **e a memória crescia sem
 limite**: em 2026-12-05 09:16 o bloco `mutate()` de `tests/diff/25_dicts_sets.py`, corrido pelo diferencial, chegou a
-11,7 GB (registo do kernel), o OOM killer matou-o e o VS Code caiu com ele. `tools/diff_cpython.py` passou a limitar
-cada processo a 1 GB. A correcção `7cf9e26`
-(uma comparação do tamanho por passo em `iter_step_table`) foi **revertida** (`65599e7`): custa no
-`tests/manual/microbench/foreach_dict.py`, `ea59cd5` -> `7cf9e26`, melhor de 15: 0,1426 -> 0,1655 s (+16,0%, mediana
-+18,1%, carga 3,15 a 3,86); melhor de 31: 0,1406 -> 0,1667 s (+18,6%, mediana +16,1%, carga 3,87 a 4,20).
-O teste `tests/115_dict_grows_while_iterating.py` saiu com a reversão (está em `7cf9e26`).
+11,7 GB, o OOM killer matou-o e o VS Code caiu com ele. `tools/diff_cpython.py` passou a limitar cada processo a 1 GB.
+A primeira correcção (`7cf9e26`, uma comparação do tamanho por passo) custava 16 a 19% no `foreach_dict` e foi
+revertida (`65599e7`).
+Agora o ciclo guarda onde a tabela acabava quando começou e nunca passa daí (`iter_steps.h`); só no fim vê se ela
+cresceu e dá `RuntimeError`. No `foreach_dict` fica **8,8% mais rápido** do que antes (melhor de 21, 0,1579 -> 0,1440 s,
+carga 1,9); `foreach`, `forrange`, `for_loop_local`, `fib` e `method_call` entre -0,1% e +1,9%.
+Diferenças do CPython: o erro vem depois de percorrer as entradas que havia no início (não no passo seguinte); sair do
+ciclo antes disso não dá erro; num **set** só há erro quando a tabela tem de crescer (até lá os elementos novos podem
+ser visitados, e o ciclo acaba sozinho). `d.clear()` e `s.clear()` passaram a guardar a memória da tabela.
+Teste `tests/115_dict_grows_while_iterating.py`.
 
 ### 22. `e` de `except ... as e` lido depois do bloco vale `None` (menor) — por corrigir
 ```python
@@ -1331,7 +1335,7 @@ No `speed_gate.sh` isso conta como muito mais rápido do que a base e passa; no 
 não são comparadas. Acontece quando o `build_release` foi configurado com outro `ZEN_BIN_DIR` (aconteceu nesta
 tarefa). Depois de correr o gate, confirmar que `build_release/bin/zen` existe e é o de agora.
 
-### 55. A função que `Compiler::compile` devolve não está presa ao GC: o host pode ficar com um ponteiro libertado (GRAVE) — por corrigir
+### 55. A função que `Compiler::compile` devolve não estava presa ao GC: o host podia ficar com um ponteiro libertado (GRAVE) — CORRIGIDO
 ```cpp
 VM vm; vm.open_lib_globals(&zen_lib_base);
 Compiler c1, c2;
@@ -1352,6 +1356,12 @@ O `zen` da linha de comandos não é apanhado (compila e corre logo), nem o `eva
 nunca passam por `free`, e a arena não os marca com `ASAN_POISON_MEMORY_REGION`. Com stress GC + ASAN o
 `test_embedding` passa (300 de 300). Um uso depois de libertado de um objecto pequeno passa em todas as corridas com
 ASAN desta tarefa.
+
+**Correcção:** o `compile` e o `load_bytecode_buffer` guardam a função como raiz do GC até a VM morrer
+(`VM::keep_function`), por isso o host pode corrê-la mais tarde e mais do que uma vez. O `eval` e o `import` usam o
+`Compiler::compile_unkept` e não guardam nada. O preço: um host que recompile muitas vezes na mesma VM (recarregar um
+script) acumula o corpo de cada versão. O `compile_eval` público continua a devolver a função solta. Teste em
+`tests/cpp/test_embedding.cpp`, "a compiled function survives collections". A cegueira do ASAN na arena continua.
 
 ### 56. `tests/81_gc_tuning.py` falha às vezes num build com stress GC (menor, testes) — por corrigir
 O teste descobre o stress GC pelo tempo (`FULL = probe() < 0.05`). No `build-stress/` (Debug sem ASAN) o `probe` dá

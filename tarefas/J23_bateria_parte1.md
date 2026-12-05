@@ -106,7 +106,20 @@ peak 694 MB, 5.8 s). The cap does not work with an ASAN `--zen` (ASan reserves f
 
 ## Onde ficou
 
-### Final state (2026-12-05). Read this one first.
+### Bugs 21 and 55 fixed (2026-12-05, asked by the user after the task). Read this one first.
+
+- Code: `iter_steps.h` (bounded walk), `map_clear`/`set_clear` keep the arrays, `VM::keep_function`,
+  `Compiler::compile_unkept` for eval and import, `load_bytecode_buffer` keeps its function. Tests: `tests/115_*`,
+  new case in `tests/cpp/test_embedding.cpp`. Numbers and limits in `bugs.md` 21 and 55.
+- Suites with the fixes (144 tests, each inside a 4 GB cgroup): `build/` (Debug ASAN) 144; release 144;
+  `build-stress/` 143 (only `81_gc_tuning.py`, finding 56). `test_embedding` 304/304 in release and stress.
+- `build-asan/` and `build-stress-asan/`: running when this was written (`scratchpad/suite.sh <label> <build-dir>` of
+  session 715645222446; rebuild first, then run under `systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0`).
+- Differential on `tests/diff/25_dicts_sets.py`: the runaway `mutate()` chunk now matches CPython.
+- Fixed now: 15, 18, 19, 20, 21, 24, 40, 55. GRAVE not fixed: 22 (25 to 36, 41 to 48, 52, 53).
+- Not rerun: speed gate (only the six benchmarks of `bugs.md` 21).
+
+### Final state (2026-12-05).
 
 The task is complete on branch `j23-bateria` (pushed, not merged). Nothing is left to run.
 

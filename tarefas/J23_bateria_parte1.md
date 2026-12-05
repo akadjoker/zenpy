@@ -85,4 +85,66 @@ order.
 
 ## Falhas encontradas
 
+(in progress, see "Onde ficou")
+
+- Bug 15 confirmed before the fix, on `bin/zen` (Debug, ASAN+UBSan): `tests/110_file_gc_dtor.py` and
+  `tests/111_io_file_gc_dtor.py` both ended in SIGSEGV, in `base_file_dtor` (`builtin_base.cpp`) and `file_dtor`
+  (`builtin_io.cpp`), called from `free_obj` <- `gc_sweep` <- `gc_collect`. Fixed; both pass in Debug and Release.
+- To check and, if confirmed, add to Round 13 (menor, tooling): `tools/speed_report.sh` runs
+  `build_release/bin/zen` with the output thrown away. When that binary does not exist (it did not here:
+  `build_release` was configured with `ZEN_BIN_DIR=bin/`) the benchmarks would time a missing command and
+  `speed_gate.sh` could pass without measuring anything. Seen only by reading the script, not run that way.
+
 ## Onde ficou
+
+### Handoff to a new window (2026-12-05, about 06:35; written because the context was at 65%)
+
+**Done**
+- Branch `j23-bateria` created from `main` (`2b68ca5`).
+- Commit `5d5ddae`: fix for bug 15. New field `GC::owner` (set in `VM::VM`, never cleared), used for the three
+  destructor calls in `memory.cpp` (`destroy_instance` ~1670, native struct ~2108, class instance ~2138).
+  `gc->vm` stays null during a collection, so nothing can start another one. Checked in the code: the sweep only
+  calls `zen_free`, `free` and the destructors; the builtin destructors do not allocate in the VM. `if (vm)` added
+  to `file_dtor` and `base_file_dtor`; the other builtin destructors (image, random, popen, pipe) do not use the VM.
+  Tests `tests/110_file_gc_dtor.py`, `tests/111_io_file_gc_dtor.py`, and 3 cases in `tests/cpp/test_gc_native.cpp`.
+  `.gitignore` has `build-stress/`, `build-asan/`, `build-stress-asan/` (the folders do not exist yet).
+- `./run_tests.sh` after the fix, `bin/zen` from `build/` (Debug, ASAN+UBSan): 139 run, 139 passed, 0 failed.
+- `build_release` was reconfigured with `-DZEN_BIN_DIR=$PWD/build_release/bin`, which is where
+  `speed_report.sh` and `diff_cpython.py` look for the binary. `bin/` now holds only the Debug build.
+- `speed_gate.sh` against `port-ct-7ca94f1.md` BEFORE the fix: ran, exit 1, but **not usable**: load average 14-17
+  on 12 cores (an `animator` process of J22, from another session, at 300-370% CPU, plus builds). Delta % vs
+  baseline: algo_0 -21, algo_1 -13, algo_2 -4, algo_3 +28, algo_4 -21, algo_5 -18, binary_trees -13,
+  call_base -37, call_f0 -23, call_f3 +50, call_fbig -14, call_m_dyn +10, call_m_typed -12, call_m_void +36,
+  fib -3, for_loop -52, for_loop_local -44, foreach -25, forrange +9, forrange_empty +79, method_call +21,
+  selffield +17, typedparam +21. The pre-fix release binary was copied to
+  `/tmp/claude-1000/s/369491656445/scratchpad/zen_before` (if gone, rebuild from `2b68ca5`).
+
+**Still to do, in this order**
+1. `build-stress/`: Debug, `ZEN_SANITIZE=OFF`, `-DCMAKE_CXX_FLAGS=-DZEN_DEBUG_STRESS_GC` (and C flags),
+   `-DZEN_BIN_DIR=$PWD/build-stress/bin`; `nice -n 19 cmake --build build-stress -j4`. Do NOT use
+   `./run_tests.sh --stress-gc`: it does `rm -rf build/`. Run `./run_tests.sh --verbose` with `ZEN`, `EMBED`,
+   `DEBUGHOOK`, `INFO`, `GCNATIVE`, `BINDTEST`, `NODEENG`, `HOSTOUT` all pointing into `build-stress/bin/`
+   (any one left out falls back to `bin/`). Note the 30 s style timeouts do not exist in the script; stress is slow.
+2. `build-asan/` (Debug, `ZEN_SANITIZE=ON`) and `build-stress-asan/` (both), same way.
+3. `tools/diff_cpython.py` as it is (note the totals), then the new `tests/diff/20_*.py` onwards, one or more per
+   area of section 3; then the plain-Python scripts of `tests/`. Classify: bug / by design
+   (`docs/zenpy_python_compat.md`) / missing (list at the end of Round 13, with pack usage and hot-path cost;
+   packs are in `kinetix2d-games/packs/*`, to be located).
+4. Reproduce the three items of section 17.
+5. Write "Round 13 — the battery, part 1 (2026-12-05)" in `bugs.md`, findings numbered from 18.
+6. Speed gate before and after, back to back, with a quiet machine (`uptime` load well below 4). "Before":
+   `git checkout 2b68ca5 -- libzen`, run `tools/speed_gate.sh tests/manual/baseline/port-ct-7ca94f1.md`, then
+   `git checkout HEAD -- libzen` (only with a clean `libzen`) and run it again. It rebuilds `build_release` and
+   `build` at full parallelism, and leaves `tests/manual/baseline/gate-*.md`: do not commit those. An interleaved
+   A/B of `zen_before` against `build_release/bin/zen` on the slower benchmarks helps against noise.
+7. Rebuild `build/`, final `./run_tests.sh`, fill the two sections here with the numbers asked for, push.
+
+**Read first**
+- this file; `bugs.md` lines 855-996 (rounds 11 and 12; Round 13 goes after line 996)
+- `tools/diff_cpython.py` (whole), `run_tests.sh` lines 28-110, `tools/speed_report.sh`, `tools/speed_gate.sh`
+- `CMakeLists.txt` lines 18-35 (`ZEN_BIN_DIR`, `ZEN_SANITIZE`)
+
+**Careful with**
+- `git stash list` has a stash from J19 that is not from this task: leave it.
+- `/media/projectos` is 96% full (about 3.6 GB free before the extra build folders).
+- `git add` by file name only; commit messages in Portuguese without accents, no attribution lines; push, no merge.

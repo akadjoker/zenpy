@@ -58,6 +58,11 @@ the rest. Test 130 (base, new and CPython agree). vs item 4 binary (best of 7): 
 within +-1%; micros long find/count/split -65%, dense first byte -27% (a first version with `memchr` at every position
 was +49% there). rfind / rsplit / rpartition still use a `memcmp` per position (not in any bench). Bugs 113.
 
+### Checkpoint after item 5 (`709ad1b`)
+bench/run_vs.sh: strings 0.396 s (0.87x CPython, 0.56x Lua); new dated section in bench/vs_python_lua.md. Speed gate vs
+j30-base passes. Stress GC (separate build dir with ZEN_BIN_DIR, clang) 196/196, test_embedding 311/0. report.md
+written (Portuguese). Not yet run: --switch-dispatch.
+
 ### Next, in order
 - Item 4, `+` chains: guard opcode in front of the unchanged ADDs (design below, under "3."), only with a string
   literal among the first operands and third and later operands literals or plain locals. `OP_BUILDSTR` and

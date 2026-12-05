@@ -148,10 +148,109 @@ static void test_dtor_vm()
     g_dtor_vm = nullptr;
 }
 
+/* J24: native types whose instances own memory, left to the GC by scripts that keep
+** them in lists, dicts, closures and class attributes and drop them in any order.
+** Every constructor must be matched by one destructor, and the objects still
+** referenced must keep their data. */
+struct Owned { int *data; };
+struct OwnedPt { int x, y; };
+static int g_owned_ctor = 0, g_owned_dtor = 0, g_pt_ctor = 0, g_pt_dtor = 0;
+
+static void *owned_ctor(VM *, int argc, Value *args)
+{
+    Owned *o = new Owned;
+    o->data = new int[16];
+    o->data[0] = (argc > 0 && is_int(args[0])) ? (int)args[0].as.integer : 0;
+    g_owned_ctor++;
+    return o;
+}
+static void owned_dtor(VM *, void *p)
+{
+    Owned *o = (Owned *)p;
+    delete[] o->data;
+    delete o;
+    g_owned_dtor++;
+}
+static int owned_value(VM *, Value *args, int)
+{
+    Owned *o = zen_instance_data<Owned>(args[-1]);
+    args[0] = val_int(o ? o->data[0] : -1);
+    return 1;
+}
+static void owned_pt_ctor(VM *, void *buf, int argc, Value *args)
+{
+    ((OwnedPt *)buf)->x = (argc > 0 && is_int(args[0])) ? (int)args[0].as.integer : 0;
+    g_pt_ctor++;
+}
+static void owned_pt_dtor(VM *, void *) { g_pt_dtor++; }
+
+static void test_native_types_left_to_gc()
+{
+    g_owned_ctor = g_owned_dtor = g_pt_ctor = g_pt_dtor = 0;
+    {
+        VM vm;
+        vm.open_lib_globals(&zen_lib_base);
+        vm.def_class("Owned").ctor(owned_ctor).dtor(owned_dtor).method("value", owned_value, 0).end();
+        vm.register_native_struct("OwnedPt", sizeof(OwnedPt), owned_pt_ctor, owned_pt_dtor)
+            .i32("x", offsetof(OwnedPt, x))
+            .i32("y", offsetof(OwnedPt, y))
+            .end();
+
+        TEST("native instances survive while referenced");
+        bool ok = run_source(vm,
+            "class Sub(Owned):\n"
+            "    def twice(self):\n"
+            "        return self.value() * 2\n"
+            "class Box:\n"
+            "    last = None\n"
+            "def reader(i):\n"
+            "    o = Owned(i)\n"
+            "    def get():\n"
+            "        return o.value()\n"
+            "    return get\n"
+            "def churn():\n"
+            "    keep = []\n"
+            "    table = {}\n"
+            "    for i in range(1500):\n"
+            "        get = reader(i)\n"
+            "        s = Sub(i)\n"
+            "        p = OwnedPt(i)\n"
+            "        Box.last = Owned(i)\n"
+            "        if i % 50 == 0:\n"
+            "            keep.append([i, get, s, p])\n"
+            "            table[i] = Owned(i)\n"
+            "        if i % 500 == 499:\n"
+            "            del table[i - 499]\n"
+            "            keep.pop(len(keep) // 2)\n"
+            "        junk = [0] * 50\n"
+            "    for k in keep:\n"
+            "        i, get, s, p = k\n"
+            "        assert get() == i and s.twice() == 2 * i and p.x == i\n"
+            "    for i in table:\n"
+            "        assert table[i].value() == i\n"
+            "    assert Box.last.value() == 1499\n"
+            "churn()\n"
+            "Box.last = None\n"
+            "collect()\n"
+            "collect()\n");
+        CHECK(ok, "script failed: an object still in use was freed");
+
+        TEST("dropped native instances are destroyed by the GC");
+        vm.collect();
+        vm.collect();
+        CHECK(g_owned_ctor == 4530 && g_owned_ctor - g_owned_dtor <= 4 &&
+                  g_pt_ctor == 1500 && g_pt_ctor - g_pt_dtor <= 2,
+              "objects left alive after the references were dropped");
+    }
+    TEST("every constructor matched by one destructor");
+    CHECK(g_owned_dtor == g_owned_ctor && g_pt_dtor == g_pt_ctor, "constructor and destructor counts differ");
+}
+
 int main()
 {
     printf("=== GC-safe natives ===\n");
     test_dtor_vm();
+    test_native_types_left_to_gc();
 
     {
         VM vm;

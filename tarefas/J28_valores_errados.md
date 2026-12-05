@@ -150,5 +150,9 @@ and its handler in `libzen/src/vm_execute.inl` ~575.
   saida). `bugs.md` 58, `docs/zenpy_python_compat.md` e `CHANGELOG.md` actualizados.
 - Corrido com tecto de memoria: release 147/147; ASAN+UBSan 147/147; `test_embedding` com stress GC 308/308; testes 117,
   118 e 119 com stress GC iguais ao release; 119 igual via `.zbc`; corpus `tests/diff` same 1219, diff 113.
-- O speed gate nao voltou a correr: a correccao so muda o opcode escolhido ao compilar.
+- Speed gate sobre o codigo junto (`c62ea0f`), corrido depois do merge a pedido do utilizador, contra um relatorio novo
+  de `78e5215` (`git archive` para fora do repo, configurado com clang como o `build_release`; com o gcc por omissao a
+  comparacao nao vale), os dois com tecto de 4 GB, carga 1,9 no inicio de cada e cerca de 3 no fim: exit 0, entre -2,7%
+  e +6,7% (`call_fbig` 0,119 -> 0,127, `binary_trees` +4,3%, os outros ate +4,0%). Depois do gate: release 147/147,
+  ASAN+UBSan 147/147, `test_embedding` com stress GC 308/308.
 

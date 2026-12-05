@@ -1385,7 +1385,7 @@ dentro do `#ifdef ZEN_COMPUTED_GOTO` e o ramo do `switch` também a usa. Já é 
 `libzen`). Numa cópia com o bloco da macro movido para antes do `#ifdef`, o `vm_dispatch.cpp` compila e os testes 38,
 117 e 118 dão a mesma saída.
 
-### 58. `t += u` num tuplo muda o tuplo no lugar (consequência do 27, menor) — literal corrigido, resto por design
+### 58. `t += u` num tuplo muda o tuplo no lugar (consequência do 27, menor) — literal corrigido; o resto fica como conhecido
 Os tuplos são listas, por isso o `+=` do 27 também vale para eles; antes (`78e5215`) e no CPython `t` passava a ser um
 tuplo novo.
 ```python
@@ -1509,3 +1509,368 @@ das construções nas ferramentas estão na tabela de cima, "scripts dos jogos q
 | `yield from`, `gen.send`, `in` sobre um gerador, `StopIteration.value` | pequeno ou nenhum, a medir: mexem na retoma dos geradores |
 | algumas formas de expressão geradora (entre parênteses, `next(genexp)`, `max(genexp, default=)`) | nenhum: compilador |
 | `json.dump`/`load`, `json.dumps(sort_keys, ensure_ascii, separators)`, `os.makedirs`/`rmdir`/`environ`, `os.path.abspath`/`normpath`/`getsize`/`split`, `File.readline`, iterar um `File` | nenhum: biblioteca |
+
+## Round 14 — the battery, part 2 (2026-12-05)
+
+Tarefa `tarefas/J24_bateria_parte2.md`. Nada foi corrigido. Reproduzido no `zen` release do ramo `j24-bateria`
+(código de `3ce15ae`), salvo onde diz outra coisa.
+
+### Objectos nativos libertados pelo GC (secção 1)
+
+Testes novos: `tests/120_native_files_gc.py` (ficheiros fechados, `with` em todas as saídas, ficheiros abertos em
+listas, dicts, fechos e atributos de classe), `tests/121_native_state_gc.py` (`struct`, `random.Random`, `json`,
+`os.listdir`, `Signal`), `test_native_types_left_to_gc` em `tests/cpp/test_gc_native.cpp` (classe e struct nativas do
+host: um destrutor por construtor) e `tests/modules/image_gc.py` (`image`, num build com `-DZEN_MODULE_IMAGE=ON`, fora
+do `run_tests.sh`). Passam no release, no `bin/zen` (ASAN+UBSan), no `build-stress/` e num build à parte com stress GC,
+ASAN e a arena trocada por `malloc` (para o ASAN ver os objectos pequenos, ver o achado 55). Nenhum uso depois de
+libertado nem fuga apareceu. Os achados 76 e 78 saíram desta secção.
+
+### 59. `struct.unpack_from` e `pack_into` com um offset perto de 2^31 dão SIGSEGV (GRAVE)
+```python
+import struct
+buf = struct.pack("ii", 1, 2)
+struct.unpack_from("i", buf, 2147483645)   # zen: SIGSEGV   CPython: struct.error
+struct.pack_into("i", buf, 2147483645, 7)  # zen: SIGSEGV (escreve fora)
+```
+`builtin_struct.cpp` ~377 e ~426: `int base_offset = args[2].as.integer` e `base_offset + total > buf->count` dá a volta.
+
+### 60. `struct` corta ou dá a volta a valores fora do intervalo, sem erro (GRAVE)
+```python
+import struct
+print(struct.unpack("Q", struct.pack("Q", 1099511627776)))        # zen: [0]       CPython: (1099511627776,)
+print(struct.unpack("B", struct.pack("B", 256)))                  # zen: [0]       CPython: struct.error
+print(struct.unpack_from("i", struct.pack("ii", 1, 2), 4294967300))  # zen: [2]    CPython: struct.error
+print(struct.calcsize("0i"), struct.calcsize("b0ib"))             # zen: 4 6       CPython: 0 5
+print(struct.calcsize("4294967297i"))                             # zen: 4         CPython: 17179869188
+```
+O mesmo com `("b", 200)` -> -56, `("h", 70000)` -> 4464, `("H", -1)` -> 65535, `("i", 2**40)` -> 0, `("I", -5)` ->
+4294967291. O `Q` é um erro à parte: `pack_one` (~203) faz `(uint64_t)(unsigned)val.as.integer`. Os outros códigos não
+verificam o intervalo; `parse_format` (~69) trata a contagem 0 como 1 e corta-a para `int`.
+
+### 61. `Signal` com o campo dos ouvintes ausente ou trocado dá SIGSEGV (GRAVE)
+```python
+class A(Signal):
+    def __init__(self):
+        pass                   # não chama o __init__ do Signal
+A().count()                    # SIGSEGV
+s = Signal(); s._listeners = 5
+s.count()                      # SIGSEGV
+```
+Também `s._listeners = "abc"`, `s.connect(f)`, `s.emit()`. `signal_get_listeners` (`builtin_base.cpp` ~2442) faz
+`as_array(inst->fields[0])` sem ver o tipo.
+
+### 62. `json.loads` de um texto muito aninhado dá SIGSEGV (GRAVE)
+`json.loads("[" * 200000 + "]" * 200000)` (e o mesmo com objectos). CPython: `RecursionError`. `jp_parse_value` /
+`jp_parse_array` / o dos objectos (`builtin_json.cpp` ~732-860) não têm limite de profundidade (o `dumps` tem 64).
+
+### 63. `json.loads` corta números com mais de 63 caracteres (GRAVE)
+```python
+import json
+print(json.loads("1" + "0" * 70))            # zen: 1e+62    CPython: 10**70
+print(json.loads("0." + "0" * 65 + "1e66"))  # zen: 0.0      CPython: 1.0
+print(json.loads("1" + "0" * 80 + ".5"))     # zen: 1e+62    CPython: 1e+80
+```
+`jp_parse_number` (`builtin_json.cpp` ~687): `if (nlen >= 63) nlen = 63;`.
+
+### 64. `json.dumps` escreve as chaves float de outra forma (GRAVE; junta-se ao 47)
+`json.dumps({2.0: 2, 0.1: 3})` -> zen `{"2": 2, "0.10000000000000001": 3}`; CPython `{"2.0": 2, "0.1": 3}`. Quem ler
+o JSON procura `"2.0"` e `"0.1"` e não encontra. `json_stringify_map` (`builtin_json.cpp` ~185-240), `"%.17g"`.
+
+### 65. Funções nativas e métodos dos tipos de base ignoram os argumentos por nome, sem erro (GRAVE)
+```python
+f = open("x.txt", mode="w")       # zen: abre em leitura
+print(f.write("novo"))            # zen: 0 e nada é escrito          CPython: 4
+print(int("11", base=2), round(3.14159, ndigits=2), sum([1, 2], start=10), "[" + str(object="x") + "]")
+                                  # zen: 11 3 3 []                   CPython: 3 3.14 13 [x]
+print("a,b,c".split(sep=","), "a b c".split(maxsplit=1), "a\nb".splitlines(keepends=True), pow(2, 10, mod=7))
+                                  # zen: ['a,b,c'] ['a', 'b', 'c'] ['a', 'b'] 1024
+                                  # CPython: ['a', 'b', 'c'] ['a', 'b c'] ['a\n', 'b'] 2
+```
+Um nome que não existe também é aceite (`abs(-1, foo=1)`, `math.floor`, `random.randint`, `open`, `zip(strict=)`,
+`d.get(k, default=3)` -> `None`; CPython: `TypeError`). O compilador manda os nomes num mapa (`compiler_expressions.cpp`
+~1618) e só `dict`, `print`, `image`, `json.dumps`, `math`, `subprocess` e `random` lêem `vm->kwargs()`; os outros
+nativos (`call_native`, `vm_dispatch.cpp` ~79) nem dão por eles. A Round 13 ("Em falta") diz que `split(sep, maxsplit)`
+dá um erro claro: por nome não dá. Uso nos scripts dos packs (fora das ferramentas): 0.
+
+### 66. Escrever num ficheiro aberto em leitura dá `0` e segue; ler num aberto em escrita dá `''` (GRAVE)
+`open("x.txt").write("zzz")` -> zen `0`; `open("y.txt", "w").read()` -> `''`. CPython: `io.UnsupportedOperation`.
+`base_file_write` / `base_file_read` (`builtin_base.cpp` ~145 e ~76) e os do `io.File` (`builtin_io.cpp` ~88) não
+guardam o modo e devolvem o que o `io.write` / `io.read` do host der.
+
+### 67. Um byte NUL num caminho corta o caminho (GRAVE)
+`open("a\0b", "w")` e `os.mkdir("a\0b")` criam `a`; `os.path.exists("a\0zzz")` é `True`. CPython: `ValueError:
+embedded null byte` (e `exists` dá `False`). Os nativos passam `as_cstring(...)` ao sistema sem comparar com o
+comprimento (`base_file_ctor`, `builtin_base.cpp` ~49; `builtin_os.cpp`).
+
+### 68. Escrever num campo de uma struct nativa não verifica o tipo (GRAVE, structs registadas pelo host)
+Com `register_native_struct("Pt", ...)` e campos `i32 x`, `f32 f`, `boolean b`, `u32 u`, `f64 d`, `byte c`:
+`p.x = 2.7` -> `-1717986918`; `p.x = 2.0` -> `0`; `p.x = "abc"` ou `None` -> lixo (`p.f`, `p.d` igual); `p.b = 5` guarda
+um `bool` inválido (UBSan); `p.c = 300` -> `44`; `p.u = -1` -> `4294967295`; um campo ponteiro aceita qualquer valor.
+`vm_execute.inl` ~3560-3590: `*(int32_t *)base = (int32_t)val.as.integer` sem olhar para `val.type`. Visto com um host
+de teste à parte contra a biblioteca; o `zen` da linha de comandos não regista structs destas.
+
+### 69. Mais de 32 valores por omissão num `def` escrevem fora da pilha do compilador (GRAVE)
+```python
+def f(p0=0, p1=1, ..., p139=139):    # 140 parametros com valor por omissao
+    return p0 + p139
+print(f())
+```
+zen release: SIGSEGV (140); com 40 dá o valor certo por sorte. `bin/zen` (ASAN) acusa `stack-buffer-overflow` com 33.
+`compiler_statements.cpp` ~599 (`kMaxDefaults = 32`) e ~655: `default_is_strk[di]` e `default_vals[di]` sem verificar
+`di`; o caminho dos métodos (~989-1129) é igual.
+
+### 70. Um erro de sintaxe a seguir a funções com valores por omissão rebenta o compilador (GRAVE)
+```python
+def f1(p, a="x", b="y", c="z"):
+    pass
+def f2(a=1, b, c):
+    pass
+```
+zen release (`--check` também): escreve `Non-default parameter cannot follow a default parameter` e dá SIGSEGV
+(código 139). Depois do erro, o ciclo que preenche `fn->defaults` (`compiler_statements.cpp` ~725-734) lê entradas de
+`default_is_strk` / `default_vals` que nunca foram escritas, e usa-as como índice nas constantes. O resultado depende
+do lixo na pilha: com um `def` sozinho pode não rebentar. Num animator, um script de um modelo com este erro mata o
+programa em vez de dar a mensagem.
+
+### 71. Duas instruções na mesma linha sem separador são aceites (GRAVE)
+```python
+x = 1 2                      # zen: x = 1
+print("a") print("b")        # zen: a, b
+x = 5; x = x - 1 x = 100     # zen: 100
+def f():
+    retrun x                 # zen: duas instruções (retrun; x), sem erro
+    return 1 2               # zen: aceite
+assert 1 == 1 2 == 3         # zen: passa
+y = total total              # zen: aceite
+y = 2. 0
+y = 5x = 1
+```
+Todas são `SyntaxError` no CPython. No fim de `Compiler::declaration` (`compiler_statements.cpp` ~137-147) e nas
+outras instruções o fim de linha é `match(TOK_NEWLINE)`, opcional: nada exige `NEWLINE`, `;`, `DEDENT` ou o fim.
+
+### 72. Um byte NUL no ficheiro fonte acaba o programa ali, sem erro (GRAVE)
+`printf 'print("a")\n\0print("b")\nraise ValueError("c")\n' > n.py; zen n.py` -> escreve `a` e sai com 0. CPython:
+`SyntaxError: source code cannot contain null bytes`. `Lexer::is_at_end` (`lexer.cpp` ~376) é `*current_ == '\0'`;
+o `read_file` da linha de comandos (`cli/main.cpp` ~27) dá o tamanho, que não chega ao lexer.
+
+### 73. Os operadores de bits aceitam floats (GRAVE; o 25 é o mesmo para o que não é número)
+`print(2.5 | 1, 2.5 & 3, 7.9 ^ 1, 1.5 << 2, 9.9 >> 1, ~2.5)` -> zen `3 2 6 4 4 -3`; `print(1e300 | 0)` ->
+`-9223372036854775808`. CPython: `TypeError`. `bitwise_slow` (`vm_dispatch.cpp` ~668) e `to_integer`
+(`value.h` ~227: `(int64_t)v.as.number`, comportamento indefinido fora do intervalo; o fuzz apanha-o com UBSan).
+
+### 74. `int()` de um float enorme, `nan` ou `inf` dá `-9223372036854775808` (GRAVE)
+`int(1e300)`, `int(float("nan"))`, `int(float("inf"))`. CPython: o inteiro grande, `ValueError`, `OverflowError`.
+`nat_int` (`builtin_base.cpp` ~252).
+
+### 75. Um float onde se pede um inteiro é aceite (GRAVE)
+`range(2.9)` -> `[0, 1]`; `chr(65.7)` -> `A`; `round(2.5, 1.5)` -> `2.5`; `[1, 2, 3].pop(1.5)` -> `3`. CPython:
+`TypeError` em todos. Os nativos usam `to_integer` sobre o argumento. (Índices de fatia: é o 33.)
+
+### 76. Ficheiros deixados por fechar esgotam os descritores antes de o GC correr (menor)
+```python
+with open("x.txt", "w") as f:
+    f.write("1")
+for i in range(5000):
+    t = open("x.txt").read()
+```
+Com `ulimit -n 1024`: zen `FileNotFoundError: File: cannot open 'x.txt' (mode 'r')`; CPython acaba. O GC só arranca
+por bytes da heap (`memory.cpp` ~23), e um `File` quase não pesa. A mensagem também engana (o ficheiro existe). É
+menor pela regra (há erro), mas um script de ferramenta que leia muitos ficheiros assim pára a meio. Local provável:
+`base_file_ctor` (`builtin_base.cpp` ~54): quando o `open` falha por falta de descritores, colectar e tentar de novo.
+
+### 77. `random.randint(0, 9223372036854775807)` dá "empty range" (menor)
+zen: `ValueError: empty range in randrange(0, -9223372036854775808)`; o mesmo com `randrange` sobre o int64 todo.
+`b + 1 - a` dá a volta (`builtin_random.cpp` ~590).
+
+### 78. `super().__init__()` de uma classe base nativa não existe (menor)
+```python
+from random import Random
+class R(Random):
+    def __init__(self):
+        super().__init__(3)     # zen: parent class 'Random' has no method '__init__'
+R()
+```
+O mesmo com `File`. O construtor nativo corre antes do `__init__` do script, com os mesmos argumentos.
+`vm_execute.inl` ~4788.
+
+### 79. `json`: diferenças no texto e no que aceita (menor)
+`json.dumps([100.0])` -> `[1e+02]` (CPython `[100.0]`); `json.loads("1e-400")` é erro (CPython `0.0`);
+`NaN` e `Infinity` não são aceites; `dumps` pára a 64 níveis. Um erro de um nativo que ninguém apanha escreve uma
+segunda linha, `native function 'loads' returned error`. (`json` dar `RuntimeError` é o 49.)
+`builtin_json.cpp` ~300 (`%.*g`), ~711, ~81.
+
+### 80. `struct`: formatos que o CPython aceita (menor)
+`struct.calcsize("i i")` e formatos com mais de 128 itens (`"b" * 130`) dão `invalid format string`; `unpack` aceita
+um buffer maior do que o formato (CPython: `struct.error`). `builtin_struct.cpp` ~65-110.
+
+### 81. Ficheiros e `os`: outras diferenças (menor)
+`with f:` sobre um ficheiro já fechado entra no bloco (CPython `ValueError`); `open(".")` abre e o `read()` diz
+`File.read: too large` (CPython `IsADirectoryError` no `open`); `os.listdir()` sem argumento é
+`expected string path`.
+
+### 82. `print` de uma classe ou de um módulo (menor)
+`print(ValueError)` e `print(K)` -> `<object>` (CPython `<class 'ValueError'>`, `<class '__main__.K'>`);
+`print(math)` escreve o dict do módulo inteiro. `py_append_value` (`builtin_base.cpp` ~1722). (O `repr` das strings,
+que voltou a aparecer no diferencial dos packs em `gui_font.py`, é o 35.)
+
+### Os scripts dos packs e dos exemplos como bateria (secção 2)
+`tools/check_corpus.py --list` (corre `zen --check`; o que falha é compilado em memória com o `compile()` do CPython,
+sem escrever `__pycache__`), sobre `kinetix2d-games/packs` e `iGUI-projects/animator/examples/scripts`:
+
+| ficheiros | compilam | falham e o CPython compila | nenhum compila | rebentam | esgotam o tempo |
+|---|---|---|---|---|---|
+| 712 (698 + 14) | 696 | 16 | 0 | 0 | 0 |
+
+### 83. 16 ferramentas dos packs não compilam (menor)
+São todas ferramentas escritas para o CPython (numpy, PIL), nenhuma é um script de jogo nem do animator:
+`packs/{_base/topdown-hero, lumen-drift, neo-gravity-2, neo-gravity-2/neo-gravity, toad-toss-2, toad-toss,
+topdown-hero}/check.py` e `packs/sand-vulture/arte/{base, casas, div_explosao, mundo, s2, s4, tiles, veic, vox}.py`.
+As construções são as da tabela da Round 13: índices e fatias com vírgula, posicionais depois de `*a` (`casas.py`),
+atribuição a uma fatia (`s2.py`), `print(flush=True)` (`s4.py`). Todas dão um erro de compilação claro.
+
+### O diferencial sobre os scripts dos packs só em Python puro
+674 dos 712 só importam módulos que o CPython também tem. Corridos em cópias, dentro de `bwrap`, com
+`tools/diff_cpython.py --whole`: 674 iguais, mas **nenhum escreve nada** (513 são `build(a, p)` que precisam do
+`anim` do animator), por isso o sinal é fraco. Segunda passagem com um invólucro que importa o módulo, escreve as
+constantes e chama as funções sem argumentos obrigatórios: 420 módulos, 2343 nomes, 151 chamadas; 415 módulos iguais,
+7 linhas diferentes em 5 ficheiros, nenhuma um bug novo:
+- `gui_font.py` (2 cópias): o `repr` não escapa `\` nem plicas (35).
+- `iron-verdict/vantek.py`, `j_idle`, `j_fly`, `j_shoot`: o CPython dá `KeyError: 'cx'` e o zen devolve valores (uma
+  chave em falta é `None` fora do strict: By design). Em strict, como no animator, essa leitura deve dar `KeyError`
+  (não corrido: a linha de comandos não tem modo strict).
+- `topdown-hero` `preview.py` / `pvlight.py`: `json["parse"](...)` sobre um módulo; o CPython dá `TypeError` e o zen
+  aceita (os módulos são dicts: By design, escrito agora em `zenpy_python_compat.md`).
+
+**Não verificado:** os scripts que precisam do `anim` não correram (isso é do animator, `TEST_SCRIPT_RUN`).
+
+### O fuzz do compilador (secção 3)
+libFuzzer com ASAN e UBSan, `-max_len=4096 -timeout=5`, em `bwrap` (tudo só de leitura menos a pasta do corpus, sem
+rede) e com tecto de memória. Sementes: 261 ficheiros tirados de `tests/`, `tests/diff/`, módulos, erros e o corpus
+antigo (cortados a 3-4 KB), mais 5 escritos à mão com `try`/`with`/funções aninhadas, geradores, muitos registos e
+classes. Dicionário de Python em `tests/fuzz/python.dict` (322 entradas). Build à parte (`build-fuzz/`) com o `libzen`
+instrumentado (ver 85).
+
+| corrida | o que é | tempo | processos | execuções | artefactos de crash | artefactos de tempo esgotado |
+|---|---|---|---|---|---|---|
+| A | o harness como está no repositório | 2427 s | 3 | 2,35 milhões | 46 | 37 |
+| B | cópia com a arena trocada por `malloc` (o ASAN vê os objectos pequenos, ver 55) | 2410 s | 2 | 1,35 milhões | 8 | 19 |
+| C | cópia da B com os 69, 70 e o `to_integer` tapados, para o fuzz passar para lá deles | 1518 s | 3 | 1,21 milhões | 2 (os dois são o 84) | 28 |
+
+Ao todo cerca de 61 minutos de relógio e 4,9 milhões de execuções.
+
+**Os 54 crashes das corridas A e B, e os 2 da C, estão todos explicados.** A maior parte não repetia sozinha (liam lixo da pilha).
+Num build com `-ftrivial-auto-var-init=pattern` (a pilha começa sempre com o mesmo padrão) repetem os 54:
+
+| onde o UBSan/ASAN pára | artefactos | achado |
+|---|---|---|
+| `compiler_statements.cpp` 731 (`default_is_strk` nunca escrito, `def`) | 46 | 70 |
+| `compiler_statements.cpp` 1126 (o mesmo, método) | 2 | 70 |
+| `compiler_statements.cpp` 1043 (índice 49 em `bool[32]`, método) | 1 | 69 |
+| `value.h` 227 (`to_integer` de um float fora do int64) | 4 | 73, 74 |
+| `object.h` 731 (valor nunca escrito, a partir de `OP_ASSERT`) | 1 | 84 |
+
+Os tempos esgotados são ciclos que as mutações tornaram infinitos (`--check` compila todos os de A, B e C vistos até às
+13:00 em menos de 5 s; com o `gdb`, 62 dos 72 estavam no `execute_plain` e os outros 10 em concatenação de strings,
+`str()`, comparação, chamadas de operadores, escrita de `print` ou alocação, dentro de ciclos). **Nenhum encravamento
+do compilador.** Nos registos e nos blocos `try`/`with`/`except` e funções aninhadas não apareceu nenhum crash novo.
+
+Reproduções em `tests/fuzz/crashes/`: `069_more_than_32_defaults.py` e `070_error_after_defaults.py` (escritas à mão;
+a 070 depende do lixo na pilha: rebenta no `zen` release, no harness pode passar), `070_error_after_defaults_min.py`
+(`def=,`, 5 bytes, do `-minimize_crash`; rebenta no build com o padrão na pilha), `073_bitwise_on_huge_float.py`
+(`d&1e38`) e `084_assignment_inside_assert.py` (41 bytes). Os crashes que não repetem no harness não se podem
+minimizar nele.
+
+### 84. `=` é aceite onde se pede um valor: `if x = 5:` atribui, e `assert a.n = 5` lê um registo nunca escrito (GRAVE)
+```python
+x = 0
+if x = 5: print("entrou", x)     # zen: entrou 5          CPython: SyntaxError
+while x = 0: pass                # zen: atribui e sai
+y = (x = 7)                      # zen: y = 7
+if x > 0 and x = 0: pass         # zen: aceite, x = 0
+class C: pass
+a = C(); a.n = 1
+if a.n = 5: print("sim")
+else: print("nao", a.n)          # zen: nao 5  (atribui e o teste lê lixo)
+print(a.n = 9, a.n)              # zen: None 9
+assert a.n = 5                   # zen release: AssertionError; bin/zen (ASAN): SIGSEGV em is_truthy_full
+```
+Um `=` em vez de `==` num script muda a variável sem erro. Com um atributo ou um índice à esquerda, o valor da
+"expressão" é um registo que ninguém escreveu (lixo do que lá estava: o fuzz apanhou-o como leitura de memória não
+inicializada, `object.h` ~731, a partir de `OP_ASSERT`). `prefix_rule` (`compiler_expressions.cpp` ~188) passa
+`can_assign = true` ao `variable` qualquer que seja a precedência; o mesmo no ponto e no índice. Devia ser só quando
+se está a ler uma instrução (`expression()` entra com `PREC_ASSIGNMENT + 1`). Caso minimizado:
+`tests/fuzz/crashes/084_assignment_inside_assert.py`.
+
+### 85. O harness de fuzz mede pouco e esconde erros (menor, ferramentas)
+- `tests/fuzz/CMakeLists.txt` não compila o `libzen` com `-fsanitize=fuzzer-no-link`: com a configuração por omissão o
+  libFuzzer só vê a cobertura do próprio harness (o `vm.cpp` leva só `-fsanitize=address,undefined`). O fuzz anda às
+  cegas.
+- O UBSan não pára (`-fno-sanitize-recover` em falta): um comportamento indefinido só escreve uma linha.
+- O harness **corre** o script com o `open()` verdadeiro: sem uma caixa (`bwrap`), um script mutado escreve no disco.
+- Um erro que dependa do lixo na pilha não repete; compilar com `-ftrivial-auto-var-init=pattern` torna-o certo.
+
+Como foi corrido aqui: `-DZEN_BUILD_FUZZ=ON -DCMAKE_BUILD_TYPE=Debug -DZEN_SANITIZE=OFF`, `CMAKE_C_FLAGS` e
+`CMAKE_CXX_FLAGS` com `-O1 -g -fsanitize=fuzzer-no-link,address,undefined`, clang 18, e
+`UBSAN_OPTIONS=halt_on_error=1`.
+
+### O desempenho contra o CPython e o Lua (secção 4)
+`bench/run_vs.sh`, tabela e tamanhos em `bench/vs_python_lua.md`. O `zen` release é 2 a 4 vezes mais rápido do que o
+CPython em tudo menos nas strings; contra o Lua 5.4.8 ganha em `objects` (0,53) e `tables` (0,47) e é mais lento nos
+sete casos abaixo. Os valores de controlo são iguais nos três. Os locais prováveis vêm do `--dis-only` e de medições de
+construções soltas; **não houve perfil** (o `perf` não está autorizado nesta máquina).
+
+### 86. `loops`: 1,22 vezes o Lua (menor)
+```python
+acc = (acc + i * 7 + (i // 3) % 11) % 1000003
+if i % 2 == 0: ...
+```
+zen 0,82 s, Lua 0,67 s. Cada constante é primeiro carregada num registo (`LOADI` / `LOADK` antes de `MUL`, `IDIV`,
+`MOD` e da comparação: 6 instruções a mais por volta); o Lua tem `MULK`, `MODK`, `IDIVK`, `EQI`. O zen só tem a forma
+com constante no `+` e no `-` (`ADDI`, `SUBI`) e nas comparações com salto. `compiler_expressions.cpp` (`binary`).
+
+### 87. `calls` 1,09 e `closures` 1,10 vezes o Lua (menor)
+zen 0,45 e 0,38 s; Lua 0,41 e 0,34 s. O bytecode do `fib` já é curto (`LTIJMPIFNOT`, `SUBI`, `CALLGLOBAL`, `ADD`), por
+isso o que sobra é o custo de cada chamada: a montagem do frame no `OP_CALL` / `OP_CALLGLOBAL` (`vm_execute.inl`, com o
+`clear_new_regs`). Nos fechos, `n += step` são quatro instruções (`GETUPVAL`, `GETUPVAL`, `ADD_AUG`, `SETUPVAL`) e o
+programa chega a 21,7 MB contra 2,3 MB do Lua.
+
+### 88. `pack_tiles` (mosaicos do dungeon): 1,45 vezes o Lua (menor)
+zen 0,58 s, Lua 0,40 s. Muitas chamadas a funções nativas dentro de outras: `int(math.floor(x))` custa 1,5 vezes o
+`math.floor` do Lua (são duas chamadas), `max(0, min(a, b))` 1,2 vezes, `math.sqrt` 1,25 vezes. `int(math.floor(x))`
+compila em `GETGLOBAL int`, `MOVE`, `GETGLOBAL math`, `MOVE`, `INVOKE floor`, `CALL`, `MOVE`: a chamada de fora não usa
+o `CALLGLOBAL`. `call_native` (`vm_dispatch.cpp` ~79) e `call_expr` (`compiler_expressions.cpp`).
+
+### 89. `pack_field` (campo de luz do vfx): 1,36 vezes o Lua (menor)
+zen 0,66 s, Lua 0,47 s. Ciclos encaixados com contas em float, `math.sqrt`, `max` / `min` / `int` (ver 88), uma função
+`clamp` e um método `vmax` por pixel (custo por chamada, ver 87).
+
+### 90. `strings`: 1,48 vezes o Lua e 2,3 vezes o CPython (menor)
+zen 1,02 s e 37 MB; Lua 0,68 s e 10 MB; CPython 0,44 s. A maior parte da diferença está em construir muitas strings
+curtas:
+```python
+parts.append("item" + str(i % 1000) + ";")      # 800 mil: zen 0,34 s e 109 MB; Lua 0,21 s e 19 MB
+```
+`new_string_concat` (`memory.cpp` ~258) reserva pelo menos 64 bytes para cada resultado (`new_cap`), calcula o hash e
+não partilha as strings curtas iguais (o Lua partilha-as); o `str()` (`nat_str`, `builtin_base.cpp`) monta o texto num
+`ct::String` e depois procura-o na tabela de internamento. Também o `split` (156 ms contra 104 do Lua e 25 do CPython).
+
+### 91. `alloc`: 1,32 vezes o Lua e o dobro da memória (menor)
+zen 1,16 s e 85 MB; Lua 0,88 s e 43 MB; CPython 1,52 s e 29 MB. 300 mil `{"id": i, "name": "n" + str(i),
+"pos": [i, i + 1]}`: 337 ms contra 220 (a criação do dict, `OP_NEWMAP` e as escritas, e a concatenação do 90). As
+árvores de listas que morrem logo: 770 ms contra 650 (colector, `memory.cpp`). Na memória, o CPython gasta um terço.
+
+### 92. `benchmark_vs_python.py` não mede o que diz (menor, ferramentas)
+Tem sete testes fixos (não aceita os scripts dos packs); os tempos são de décimas de milissegundo; o `array_strings`
+falha no CPython (`.push`); usa `./bin/zen`, que na raiz deste repositório é o build Debug com ASAN; e escreve em
+`/tmp/zenpy_bench.py`. Para comparar, usar o `bench/run_vs.sh`.
+
+### Em falta, não proposto (parte 2)
+
+| o que falta | uso nos scripts dos packs | custo no caminho quente se for feito |
+|---|---|---|
+| os argumentos por nome dos nativos (65): ou um erro claro, ou aceitá-los | 0 | nenhum para um erro: só quando a chamada traz nomes |
+| `super().__init__` de uma base nativa (78) | 0 | nenhum: só o ramo que hoje dá erro |
+| `NaN`/`Infinity` no `json`, mais de 64 níveis no `dumps` | não contável | nenhum: biblioteca |
+| espaços no formato do `struct` | não contado | nenhum: biblioteca |
+| `os.listdir()` sem argumento | não contado | nenhum: biblioteca |
+| as construções das 16 ferramentas (83) | 16 ferramentas | as da tabela da Round 13 |

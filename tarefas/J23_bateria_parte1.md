@@ -97,6 +97,40 @@ order.
 
 ## Onde ficou
 
+### Handoff 3 (2026-12-05; written because the context was at 68%). Read this one first.
+
+The user's words: if we conclude that `try` is a problem we remove it; do not focus much on speed, focus on bugs.
+**Conclusion so far: `try` is not the problem** (bugs.md 18 happens with a plain `for` + `if`). Do not remove it.
+Because of that message the compiler bugs 18 and 19 were fixed here, beyond the "only bug 15" rule.
+
+**Done**
+- `dff7524`: bugs 18 and 19 fixed. `Compiler::reserve_loop_locals` / `enter_loop_regs` / `leave_loop_regs` /
+  `add_function_local` (`libzen/src/compiler.cpp`, `compiler_statements.cpp`); `close_captured_locals` now takes the
+  lowest captured register, since locals are no longer in register order. Test `tests/112_loop_locals_and_block_defs.py`
+  (fails before, passes after).
+- `./run_tests.sh` on `bin/zen` rebuilt from `build/` (Debug, ASAN+UBSan): 140 run, 140 passed. Note: `run_tests.sh`
+  did not rebuild a stale `bin/zen`; run `cmake --build build` first.
+- `zen --check` on the 1458 `.py` files of `/media/projectos/projects/cpp/kinetix2d-games`: 1409 OK before and
+  after, same list. Compile only: the scripts were not run. A first version of the fix (always placing the new local
+  above the loop's temporaries) broke `packs/topdown-hero/scripts/brute.py` with "Too many registers".
+- `bugs.md` Round 13 started: findings 18 to 24.
+
+**Still to do, in this order**
+1. Fix the remaining GRAVE ones: 24 (closure + `try`), 20 (`dict |`), 21 (dict grows during iteration). Related and
+   not checked: a loop variable captured by a closure and popped by `end_scope` emits `OP_CLOSE` at its register,
+   which would also close captured function locals above it; check with a minimal script. Also the compile error
+   "'z' is read by the nested function before this function defines it" inside loops (documented, but bug 9 family).
+2. Reproduce alone, classify and add to Round 13 the "Seen in the differential" list of Handoff 2 (silent wrong
+   values first: set `<= >=`, `strip(chars)`, `__repr__`, `%(a)s`, `os.path.join/basename/dirname`, `json.dumps`
+   non ASCII). By design -> `docs/zenpy_python_compat.md`; missing -> short list at the end of Round 13.
+3. Rerun `tools/diff_cpython.py` (the corpus 20-31 numbers of Handoff 2 are from before `dff7524`).
+4. Left from Handoff 2: `build-stress-asan/` and the `test_embedding` stress failure; plain Python scripts of
+   `tests/` through the differential; the other two items of section 17; the `speed_report.sh` item.
+5. Speed gate: low priority by the user's message. Only run it with a quiet machine (load was 12 to 20 today).
+
+**Read first**: this section; `bugs.md` Round 13; `libzen/src/compiler_statements.cpp` `reserve_loop_locals`,
+`try_statement`; Handoff 2 below for the build commands and the strict-mode runner.
+
 ### Handoff 2 to a new window (2026-12-05; written because the context was at 65%)
 
 **Done**

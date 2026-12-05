@@ -994,3 +994,59 @@ O primeiro ponto da bateria:
 - Ler ou escrever num ficheiro já fechado dá `RuntimeError` (Python: `ValueError`).
 - Uma função aninhada que captura uma local declarada dentro de um `try`: o handler fecha os upvalues a partir do
   `close_reg`, que fica abaixo dessa local (J19, não verificado).
+
+## Round 13 — a bateria, parte 1 (2026-12-05)
+
+### O `try` não é o problema
+Pergunta do utilizador: se o `try` for o problema, tira-se. Não é: o achado mais grave (18) dá-se com um `for` e um
+`if`, sem `try`. Dos achados confirmados até aqui só o 24 é mesmo do `try`.
+
+### 18. Uma local declarada a meio de um ciclo era escrita por cima na volta seguinte (GRAVE) — CORRIGIDO (`dff7524`)
+```python
+def f():
+    for i in range(3):
+        a = abs(-i - 100)
+        if i == 0:
+            x = 5
+    return x
+print(f())   # zen: 102   CPython: 5
+```
+A local recebia um registo que o código anterior do ciclo usava como temporário. Dava-se também com
+`a, b = 1, 2`, `z: int = 9`, e em `try`/`except`/`finally` dentro de um ciclo. Agora o ciclo exterior reserva os
+registos dos nomes que o corpo atribui (`Compiler::reserve_loop_locals`).
+
+### 19. `def` ou `const` dentro de um bloco perdia-se depois do bloco (GRAVE) — CORRIGIDO (`dff7524`)
+```python
+if True:
+    def top():
+        return 1
+print(top())   # zen: 'NoneType' object is not callable   CPython: 1
+```
+Também dentro de funções (`if`, `try`, `with`, ciclos). Agora é da função, ou do módulo.
+
+### 20. `dict | dict` e `|=` dão `0`, sem erro (GRAVE) — por corrigir
+`print({"a": 1} | {"b": 2})` -> zen `0`. Ver `tests/diff/25_dicts_sets.py`.
+
+### 21. Acrescentar chaves a um dict enquanto se itera nunca acaba (GRAVE) — por corrigir
+CPython: `RuntimeError: dictionary changed size during iteration`.
+
+### 22. `e` de `except ... as e` lido depois do bloco vale `None` (menor) — por corrigir
+
+### 23. O bug 12 só está corrigido em parte (menor) — por corrigir
+Uma cadeia de 1000 `+ a` dá "Too many registers needed". Ver `tests/diff/30_long_expressions.py`: `or` com 300
+termos, soma de 150 locais, `if`/`elif` com 300 ramos, mais de ~200 locais ou ~100 argumentos.
+
+### 24. Fecho sobre uma local declarada num `try` fica com o valor antigo depois de uma excepção (GRAVE) — por corrigir
+```python
+def f():
+    try:
+        x = 1
+        def g():
+            return x
+        raise ValueError("a")
+    except ValueError:
+        x = 2
+    return g()
+print(f())   # zen: 1   CPython: 2
+```
+O handler fecha os upvalues a partir de `close_reg` (`try_statement`), que fica abaixo da local (secção 17).

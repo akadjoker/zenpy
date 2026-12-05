@@ -8,8 +8,9 @@ context. **No source file has been changed yet.** Only analysis and the speed ba
 2. This log. The file:line notes below are from `4d14cfc`.
 
 ## Speed baseline (before any change)
-- Report: `tests/manual/baseline/gate-j29-base.md` (on disk, not committed). Check that it ends with the
-  "Script compile time" section; if not, rerun `tools/speed_report.sh gate-j29-base` on `4d14cfc`.
+- Report: `tests/manual/baseline/gate-j29-base.md` (on disk, not committed). Complete. Seconds: fib 0.112,
+  for_loop 0.070, method_call 0.093, binary_trees 0.198; run_tests.sh release 14.1; `--check` x100: 22_stress 0.413,
+  23_edge 0.456, spatial 0.411.
 - Run under `systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0`, with a `ninja` wrapper first in PATH
   (`exec nice -n 19 /usr/bin/ninja -j4 "$@"`). Load 1.3 at start.
 - Base release binary: `tmp/zen-j29-base` (gitignored).

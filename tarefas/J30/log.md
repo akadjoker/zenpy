@@ -1,5 +1,31 @@
 # J30 log
 
+## Passagem (2026-12-05, quarta janela): ler isto primeiro
+Pedido do utilizador nesta janela: corrigir primeiro os bugs abertos desta tarefa (109, depois 105, 106, 108, 110,
+111, 113), cada um com um teste comparado com o CPython ("a bug found is fixed, not listed"); depois a secção 1.
+A janela parou cedo por um hook de contexto (o valor que mostrou, 1207750%, é impossível).
+
+**Cuidado com a máquina:** o utilizador queixou-se de o PC estar a morrer (load 17, swap cheia). Na altura era um
+`zenc run` de outra sessão (13 GB) e um `cmake -j12` do `zen_assistant`. Antes de compilar ou testar: `uptime` e
+`free -h`; só com load < 4; um comando pesado de cada vez, `-j4`, sempre com o limite de memória.
+
+Feito: 109, 114 (erros de `str.format`/`sort` saltavam o `try/except`) e 115 (dunders nativos por nome).
+Release 197/197 com `build_release`. `tests/131_repr_dunder.py` dá a saída do CPython. **Por correr: ASAN** no
+estado novo (`build` -> `bin/zen`, `ZEN_SANITIZE=ON`), `--bytecode` e o speed gate.
+Sítios: `builtin_base.cpp` `py_append_instance` (um erro já levantado não pode voltar a chamar script),
+`vm_dispatch.cpp` `print_value_py`/`print_object`, `vm.cpp` `ClassBuilder::method`, `invoke_array.inl` ARR_SORT,
+`invoke_string.inl` STR_FORMAT.
+
+Falta, por ordem:
+1. ASAN e `--bytecode` do estado actual.
+2. Por confirmar, vistos no `ARR_SORT` (`invoke_array.inl` ~237-280), sem teste ainda: as chaves em `keyed` não
+   parecem ser raízes do GC enquanto o `key` das seguintes corre (testar em stress GC/ASAN com um `key` que devolve
+   uma string nova); `sort(reverse=True)` inverte o array no fim, o que troca a ordem de elementos iguais (o CPython
+   mantém-na). Se confirmados: registar (116+) e corrigir.
+3. Bugs 105, 106, 108, 110, 111, 113 (`bugs.md`, Round 16). Para o 110: `nat_format_spec` em `builtin_base.cpp` e
+   `zen_format_value` em `format_spec.cpp`; `find_instance_method` + `call_method` servem para `__format__`.
+4. Secção 1 (desenho mais abaixo), depois o resto de "Next, in order" da terceira janela.
+
 ## Third window (2026-12-05): strings, one change at a time
 User's order now: (1) no interning of run-time strings + setattr; (2) concat exact size, lazy hash; rerun
 alias_probe.py; (3) str(int)/f-string ints without printf; (4) f-strings into one allocation, `+` chains only where

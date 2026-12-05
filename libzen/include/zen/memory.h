@@ -96,6 +96,7 @@ namespace zen
     ObjString *new_string(GC *gc, const char *chars, int length);
     ObjString *new_string_uninit(GC *gc, int length);
     ObjString *create_string(GC *gc, const char *chars, int length);
+    ObjString *char_string(GC *gc, uint8_t c); /* the cached one-character string */
     ObjString *new_string_concat(GC *gc, ObjString *a, ObjString *b);
     ObjString *string_append_inplace(GC *gc, ObjString *a, ObjString *b);
     

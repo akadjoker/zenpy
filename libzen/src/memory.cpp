@@ -464,14 +464,14 @@ namespace zen
         return arr;
     }
 
-    static ObjString *char_string(GC *gc, uint8_t c)
+    ObjString *char_string(GC *gc, uint8_t c)
     {
         ObjString *s = gc->char_strings[c];
         if (!s)
         {
             const char ch = (char)c;
-            s = alloc_string_raw(gc, &ch, 1, hash_string(&ch, 1));
-            s->obj.flags = OBJ_FLAG_SHARED;
+            s = intern_string(gc, &ch, 1, hash_string(&ch, 1));
+            s->obj.flags |= OBJ_FLAG_SHARED;
             gc->char_strings[c] = s;
         }
         return s;

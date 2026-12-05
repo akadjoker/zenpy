@@ -3053,7 +3053,7 @@
                 }
                 
                 /* Create a single-character string */
-                ObjString *char_str = new_string(&gc_, chars + idx, 1);
+                ObjString *char_str = char_string(&gc_, (uint8_t)chars[idx]);
                 R[a] = val_obj((Obj *)char_str);
                 R[b + 1] = val_int(idx + 1);
             }
@@ -3838,7 +3838,7 @@
                 {
                     RT_ERROR("string index out of range");
                 }
-                R[ZEN_A(i)] = val_obj((Obj *)new_string(&gc_, &s->chars[idx], 1));
+                R[ZEN_A(i)] = val_obj((Obj *)char_string(&gc_, (uint8_t)s->chars[idx]));
             }
             else if (is_range(container))
             {
@@ -3900,7 +3900,7 @@
                 {
                     RT_ERROR("string index out of range");
                 }
-                R[ZEN_A(i)] = val_obj((Obj *)new_string(&gc_, &s->chars[idx], 1));
+                R[ZEN_A(i)] = val_obj((Obj *)char_string(&gc_, (uint8_t)s->chars[idx]));
             }
             else if (is_map(container))
             {

@@ -15,7 +15,7 @@ namespace zen
     {
         if (pos >= safe_string_len(s))
             return false;
-        out = val_obj((Obj *)new_string(gc, safe_string_chars(s) + pos, 1));
+        out = val_obj((Obj *)char_string(gc, (uint8_t)safe_string_chars(s)[pos]));
         ++pos;
         return true;
     }

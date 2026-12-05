@@ -16,6 +16,7 @@ EXPECTED = [
     "a b c d",
     "2 5",
     "['a', 'b', 'c']",
+    "True True",
     "True True True True",
     "True True qr",
     "xz x",
@@ -107,6 +108,7 @@ def values():
     for c in "abc":
         s.add(c)
     check(sorted(s))
+    check("pq"[1] is "q", "x,y".split(",")[1] is "y")
     check(str(100) == "100", repr(5) == "5", "abc"[1] == "b", "%d" % 3 == "3")
     check(str(7) in d, "q" in "pq", "pq"[1] + "r")
     w = "xy"[0]

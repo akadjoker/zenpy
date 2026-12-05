@@ -97,7 +97,41 @@ order.
 
 ## Onde ficou
 
-### Handoff 5 (2026-12-05 07:31; written at 65% context). Read this one first.
+### Handoff 6 (2026-12-05 07:39; written at 66% context). Read this one first.
+
+**The user's order stays that of Handoff 5** (below): no new fixes; timing work only when the 1-minute load is below 4.
+Load was 15 to 19 in this window, so nothing was timed.
+
+**Done**
+- Step 1 (`6fca53e`, previous window).
+- Step 2, finished (`826b67c`): findings 40 to 50 written in `bugs.md` Round 13, 22 written in full, deliberate
+  deviations added to `docs/zenpy_python_compat.md`, missing features added to "Em falta". Findings 18 to 50 so far:
+  33, of which 26 GRAVE and 7 menor; GRAVE fixed: 18, 19, 20, 24, and 21 (cost still to measure).
+- Worth telling the user first: 40 (keyword argument error inside a `try` ends the script with exit 1 and no message)
+  looks like a very small fix (`return;` -> `ERROR_EXIT();` in `vm_execute.inl`). Not made, because of the rule.
+
+**To do, in this order**
+1. Step 3: section 4 of the task (the items of `bugs.md` 17; the third one is bug 24, fixed; the second, closed file
+   `RuntimeError`, is documented in `zenpy_python_compat.md`; the first, `with` + `json.parse` leaving `d` a `bool`, is
+   not reproduced yet).
+2. Step 4: findings 23 and 25 in full (25 already has script and place; 23: `tests/diff/30_long_expressions.py`: 200
+   terms of bug 12, `or` of 300, sum of 150 locals, `if`/`elif` of 300, over 200 locals, over 100 call arguments).
+3. "Em falta" (last bullet of `bugs.md`): count the use in the pack scripts
+   (`/media/projectos/projects/cpp/kinetix2d-games/packs`) and the hot-path cost, as section 3 of the task asks.
+4. Plain Python scripts of `tests/` through `tools/diff_cpython.py` (task section 3).
+5. Step 5: `build-stress-asan/` (see Handoff 5, item 4), and `test_embedding` under stress.
+6. Speed gate and bug 21 cost (Handoff 4, "To do" 1 and 2), when load is below 4.
+7. Final `cmake --build build && ./run_tests.sh`, the `speed_report.sh` item, fill "Falhas encontradas" /
+   "Onde ficou" with the numbers asked for, push.
+
+**Tools** (scratchpad, may be gone): `/tmp/claude-1000/s/612045755072/scratchpad/r/run.py` (snippets separated by
+`#---name`, run in python3, zen and strict zen; the `tests/diff/mods` copies sit beside it);
+`/tmp/claude-1000/s/284090326346/scratchpad/strict/zen_strict` and `.../diff_full.py`.
+
+**Read first**: this section; `bugs.md` Round 13 (from line 998) and section 17 (line 992); Handoff 5; Handoff 2 for
+the build commands.
+
+### Handoff 5 (2026-12-05 07:31; written at 65% context).
 
 **The user's order for this window** (replaces the order of Handoff 4): the machine stays busy for a while (another
 agent is recording a video), so the speed gate and the bug 21 cost go last; do only work that does not depend on

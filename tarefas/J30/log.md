@@ -1,5 +1,12 @@
 # J30 log
 
+## Setima janela (2026-12-05, "avanca proxima task")
+- Cadeias de `+`: feitas, medidas e **nao ficaram** (strings -8%, objects +3%, loops +1.5%, pack_field +1.2% com menos
+  instrucoes). Patch em `tarefas/J30/chain.patch`, numeros no relatorio, teste 137 ficou.
+- O dispatch do interpretador muda de desempenho +-4% com qualquer alteracao ao `vm_execute.inl`; um corpo de handler
+  novo fora de linha (`ZEN_NOINLINE`) evita pelo menos o aumento de instrucoes (calls +1.2% -> -0.4%).
+- A seguir: seccao 2 (GC), depois 1c, 3, 4, gates finais.
+
 ## Sexta janela (2026-12-05): seccao 1 feita; ler isto primeiro
 - `0849a37`: sort sem key ordena no sitio (o 116 tinha custado 47% de ciclos em `tables`).
 - `ac579b7`: seccao 1 (MULI..RSUBK, duas palavras, bytecode 18) e bug 120. `loops` 17/16 -> 11/10 dispatches.

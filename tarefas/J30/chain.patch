@@ -1,0 +1,321 @@
+diff --git a/libzen/include/zen/bytecode.h b/libzen/include/zen/bytecode.h
+index c85ff62..d7126e6 100644
+--- a/libzen/include/zen/bytecode.h
++++ b/libzen/include/zen/bytecode.h
+@@ -16,7 +16,7 @@ namespace zen
+     ** minor 4: ObjFunc gained generic_arity (reified generics, f<T>(...)) —
+     **          written at the end of write_func(); read_func() defaults it
+     **          to 0 for minor < 4. See read_func()/write_func(). */
+-    static constexpr uint16_t ZEN_BYTECODE_VERSION_MINOR = 18; /* 18: arithmetic with a constant operand, OP_MULI .. OP_RSUBK; 17: OP_BUILDSTR and OP_FSTRJMP (in the slots of the never emitted OP_CONCAT and OP_TOSTRING); 16: operator slot table grew 18->20 (__floordiv__, __pow__), OP_ADD_AUG; 15: OP_ITER (an older VM would run it as an unknown opcode); 14: OP_INVOKE_N (an older VM would run it as an unknown opcode); 13: OP_UNPACK, OP_UNPACK_STAR (an older VM would run them as unknown opcodes); 12: handler tables, OP_RAISE; 11: parameter names and **kw, OP_KWTAKE; 7: EQJMPIFNOT / NEJMPIFNOT, RETURNNIL; 8: record and enum globals; 9: BC_VEC2 / BC_VEC3 constants */
++    static constexpr uint16_t ZEN_BYTECODE_VERSION_MINOR = 19; /* 19: OP_CHAINSTR (in the slot of the never emitted OP_STRADD); 18: arithmetic with a constant operand, OP_MULI .. OP_RSUBK; 17: OP_BUILDSTR and OP_FSTRJMP (in the slots of the never emitted OP_CONCAT and OP_TOSTRING); 16: operator slot table grew 18->20 (__floordiv__, __pow__), OP_ADD_AUG; 15: OP_ITER (an older VM would run it as an unknown opcode); 14: OP_INVOKE_N (an older VM would run it as an unknown opcode); 13: OP_UNPACK, OP_UNPACK_STAR (an older VM would run them as unknown opcodes); 12: handler tables, OP_RAISE; 11: parameter names and **kw, OP_KWTAKE; 7: EQJMPIFNOT / NEJMPIFNOT, RETURNNIL; 8: record and enum globals; 9: BC_VEC2 / BC_VEC3 constants */
+ 
+     struct BytecodeStats
+     {
+diff --git a/libzen/include/zen/compiler.h b/libzen/include/zen/compiler.h
+index 860ea10..7062d61 100644
+--- a/libzen/include/zen/compiler.h
++++ b/libzen/include/zen/compiler.h
+@@ -284,6 +284,9 @@ namespace zen
+         FreeRef free_refs[kMaxFreeRefs];
+         int free_ref_off[kMaxFreeRefs]; /* where in this function's code each was noted (see Emitter::watch_notes) */
+         int free_ref_count = 0;
++        /* Set while the next token is the `+` that continues a chain with a str literal operand: where
++        ** its ADD is, or its OP_CHAINSTR once there is one. */
++        int chain_at = -1;
+         /* Names this function bound itself that no local holds (an import binds a global): not reported. */
+         static const int kMaxOwnNames = 16;
+         char own_name[kMaxOwnNames][48];
+@@ -715,6 +718,10 @@ namespace zen
+         /* The constant-operand form of `op` for the constant `k`, if it has one. */
+         bool constant_form(OpCode op, Value k, bool k_left, OpCode *form, int *operand);
+         void emit_constant_arith(OpCode form, int operand, OpCode op, int dst, int x, int s, bool k_left, int line);
++        bool string_load(int start, int reg) const;
++        /* `dst = <chain> + right`, right compiled from right_start: puts the guard in front of the
++        ** chain's ADDs, ready for the ADD about to be emitted. */
++        bool extend_string_chain(int dst, int left, int right, int right_start);
+         /* `dst = x op rhs`, rhs compiled from rhs_start. */
+         void emit_arith(OpCode op, int dst, int x, int rhs, int rhs_start, int line);
+         /* Branch-on-condition for if/while: fuses a trailing LT/LE into the
+diff --git a/libzen/include/zen/opcodes.h b/libzen/include/zen/opcodes.h
+index 8378f47..07ee758 100644
+--- a/libzen/include/zen/opcodes.h
++++ b/libzen/include/zen/opcodes.h
+@@ -126,7 +126,8 @@ namespace zen
+ 
+         /* --- Misc --- */
+         OP_BUILDSTR, /* R[A] = text of R[B .. B+C-1], each a str or an int (f-strings) */
+-        OP_STRADD,   /* R[A] = R[A] + R[B]  (in-place append)  */
++        OP_CHAINSTR, /* guard in front of A adjacent OP_ADDs, each adding to the one before: if every operand is a str,
++                     ** joins them into the last ADD's result with one allocation and skips the ADDs; else runs them */
+         OP_FSTRJMP,  /* runs the next word (a jump past the conversion call) if R[A] is an int, or a str and B == 0; else skips it */
+         OP_TOSTRING_OBJ, /* R[A] = R[B].__str__()                */
+         OP_LEN,      /* R[A] = #R[B]; C=1: tolerant (comprehension bound: nil/no length -> 0 instead of erroring) */
+diff --git a/libzen/src/compiler.cpp b/libzen/src/compiler.cpp
+index a3437da..c2b2fd6 100644
+--- a/libzen/src/compiler.cpp
++++ b/libzen/src/compiler.cpp
+@@ -561,6 +561,63 @@ namespace zen
+         return is_int(*out) || is_float(*out);
+     }
+ 
++    bool Compiler::string_load(int start, int reg) const
++    {
++        const Emitter &e = state_->emitter;
++        if (start < 0 || start >= e.current_offset() || is_local_reg(reg))
++            return false;
++        const Instruction ins = e.instruction_at(start);
++        return ZEN_OP(ins) == OP_LOADK && (int)ZEN_A(ins) == reg && is_string(e.constant_at(ZEN_BX(ins)));
++    }
++
++    bool Compiler::extend_string_chain(int dst, int left, int right, int right_start)
++    {
++        Emitter &e = state_->emitter;
++        const int at = state_->chain_at;
++        if (at < 0 || at >= right_start || e.last_label() > at)
++            return false;
++        const bool guarded = ZEN_OP(e.instruction_at(at)) == OP_CHAINSTR;
++        const int first = guarded ? at + 1 : at;
++        const int adds = guarded ? (int)ZEN_A(e.instruction_at(at)) : 1;
++        if (adds + 1 >= kBuildStrMax || first + adds != right_start)
++            return false;
++        /* right is a local read in place, or one literal load: nothing that can run code */
++        const bool load = e.current_offset() == right_start + 1 && string_load(right_start, right);
++        if (!load && !(e.current_offset() == right_start && is_local_reg(right)))
++            return false;
++        Instruction words[kBuildStrMax];
++        int lines[kBuildStrMax];
++        for (int k = 0; k < adds; k++)
++        {
++            const Instruction add = e.instruction_at(first + k);
++            if (ZEN_OP(add) != OP_ADD || (int)ZEN_A(add) == right ||
++                (load && ((int)ZEN_B(add) == right || (int)ZEN_C(add) == right)))
++                return false;
++            if (k > 0 && ZEN_B(add) != ZEN_A(words[k - 1]))
++                return false;
++            /* the guard writes only the last result: a skipped one must not be read afterwards */
++            if ((int)ZEN_A(add) != dst && is_local_reg(ZEN_A(add)))
++                return false;
++            words[k] = add;
++            lines[k] = e.line_at(first + k);
++        }
++        if ((int)ZEN_A(words[adds - 1]) != left)
++            return false;
++        /* `s = s + ...` on a local appends in place: joining would copy s every time */
++        if (ZEN_A(words[0]) == ZEN_B(words[0]) && is_local_reg(ZEN_B(words[0])))
++            return false;
++        const Instruction literal = load ? e.instruction_at(right_start) : 0;
++        const int literal_line = load ? e.line_at(right_start) : 0;
++        e.shrink_to(at);
++        if (load)
++            e.emit_abx(OP_LOADK, ZEN_A(literal), ZEN_BX(literal), literal_line);
++        state_->chain_at = e.current_offset();
++        e.emit_abc(OP_CHAINSTR, adds + 1, 0, 0, lines[0]);
++        for (int k = 0; k < adds; k++)
++            e.emit_abc(OP_ADD, ZEN_A(words[k]), ZEN_B(words[k]), ZEN_C(words[k]), lines[k]);
++        return true;
++    }
++
+     bool Compiler::constant_form(OpCode op, Value k, bool k_left, OpCode *form, int *operand)
+     {
+         const bool imm = is_int(k) && k.as.integer >= -128 && k.as.integer <= 127;
+diff --git a/libzen/src/compiler_expressions.cpp b/libzen/src/compiler_expressions.cpp
+index d07b2bb..ffc50e1 100644
+--- a/libzen/src/compiler_expressions.cpp
++++ b/libzen/src/compiler_expressions.cpp
+@@ -908,6 +908,10 @@ namespace zen
+                 e.shrink_to(at);
+         }
+ 
++        const bool left_str = op.type == TOK_PLUS && state_->emitter.last_label() < state_->emitter.current_offset() &&
++                              state_->emitter.last_op_start() == state_->emitter.current_offset() - 1 &&
++                              string_load(state_->emitter.current_offset() - 1, left);
++
+         int right_start = state_->emitter.current_offset();
+         int right = parse_precedence(prec + adjust, -1);
+ 
+@@ -1013,7 +1017,17 @@ namespace zen
+                 return reg;
+             }
+         }
++        bool chained = false, starts_chain = false;
++        if (opcode == OP_ADD)
++        {
++            starts_chain = left_str || (state_->emitter.current_offset() == right_start + 1 && string_load(right_start, right));
++            chained = extend_string_chain(reg, left, right, right_start);
++        }
+         state_->emitter.emit_abc(opcode, reg, left, right, op.line);
++        if (!chained)
++            state_->chain_at = starts_chain ? state_->emitter.current_offset() - 1 : -1;
++        if (!check(TOK_PLUS))
++            state_->chain_at = -1;
+ 
+         /* `self.field * local` is the innermost operation in the usual game
+         ** update (`self.x + self.vx * dt`).  With a local right operand its
+diff --git a/libzen/src/debug.cpp b/libzen/src/debug.cpp
+index 512329f..f01dd03 100644
+--- a/libzen/src/debug.cpp
++++ b/libzen/src/debug.cpp
+@@ -85,7 +85,7 @@ namespace zen
+         "GETMETHOD",
+         "CLASSFIELD",
+         "BUILDSTR",
+-        "STRADD",
++        "CHAINSTR",
+         "FSTRJMP",
+         "TOSTRING_OBJ",
+         "LEN",
+@@ -891,8 +891,8 @@ namespace zen
+         case OP_BUILDSTR:
+             printf("R[%d] = str of R[%d] .. R[%d]", a, b, b + c - 1);
+             break;
+-        case OP_STRADD:
+-            printf("R[%d] += R[%d]  \t; str append", a, b);
++        case OP_CHAINSTR:
++            printf("if the operands of the next %d ADDs are all str: join, skip them", a);
+             break;
+         case OP_FSTRJMP:
+             printf("if R[%d] is int%s: next word", a, b ? "" : " or str");
+diff --git a/libzen/src/vm_dispatch.cpp b/libzen/src/vm_dispatch.cpp
+index 4cbfc8f..19ead2b 100644
+--- a/libzen/src/vm_dispatch.cpp
++++ b/libzen/src/vm_dispatch.cpp
+@@ -1553,6 +1553,34 @@ namespace zen
+         return fn;
+     }
+ 
++    /* OP_CHAINSTR at `ip`: what its `adds` ADDs would leave in the end, or nullptr to run them because
++    ** an operand is not a str. */
++    static ZEN_NOINLINE ObjString *join_chain(GC *gc, const Value *R, const uint32_t *ip, int adds)
++    {
++        if (adds < 2 || adds >= kBuildStrMax)
++            return nullptr;
++        const ObjString *pieces[kBuildStrMax];
++        int64_t total = 0;
++        for (int k = 0; k <= adds; k++)
++        {
++            const Value v = R[k == 0 ? ZEN_B(ip[1]) : ZEN_C(ip[k])];
++            if (!is_string(v))
++                return nullptr;
++            pieces[k] = as_string(v);
++            total += pieces[k]->length;
++        }
++        if (total > 0x7FFFFFFF)
++            return nullptr;
++        ObjString *result = new_string_uninit(gc, (int)total);
++        char *out = result->chars;
++        for (int k = 0; k <= adds; k++)
++        {
++            memcpy(out, pieces[k]->chars, (size_t)pieces[k]->length);
++            out += pieces[k]->length;
++        }
++        return result;
++    }
++
+ #define ZEN_METERED 0
+ #define ZEN_EXECUTE_NAME execute_plain
+ #include "vm_execute.inl"
+diff --git a/libzen/src/vm_execute.inl b/libzen/src/vm_execute.inl
+index 9fe9e70..eb1647f 100644
+--- a/libzen/src/vm_execute.inl
++++ b/libzen/src/vm_execute.inl
+@@ -325,7 +325,7 @@
+             &&lbl_OP_GETMETHOD,
+             &&lbl_OP_CLASSFIELD,
+             &&lbl_OP_BUILDSTR,
+-            &&lbl_OP_STRADD,
++            &&lbl_OP_CHAINSTR,
+             &&lbl_OP_FSTRJMP,
+             &&lbl_OP_TOSTRING_OBJ,
+             &&lbl_OP_LEN,
+@@ -5331,84 +5331,15 @@
+             NEXT();
+         }
+ 
+-        CASE(OP_STRADD)
++        CASE(OP_CHAINSTR)
+         {
+-            uint32_t i = *ip;
+-            uint8_t a = ZEN_A(i);
+-            Value va = R[a], vb = R[ZEN_B(i)];
+-            if (is_string(va) && is_string(vb))
+-            {
+-                /* OP_STRADD is dead code (never emitted), but use safe path */
+-                ObjString *result = new_string_concat(&gc_, as_string(va), as_string(vb));
+-                R[a] = val_obj((Obj *)result);
+-            }
+-            else if (is_string(va) || is_string(vb))
+-            {
+-                /* At least one is string — coerce the other and concat */
+-                char buf[64], buf2[64];
+-                const char *sa;
+-                int la;
+-                const char *sb;
+-                int lb;
+-                if (is_string(va))
+-                {
+-                    sa = safe_string_chars(va);
+-                    la = safe_string_len(va);
+-                }
+-                else if (is_int(va))
+-                {
+-                    la = int_to_cstr(va.as.integer, buf);
+-                    sa = buf;
+-                }
+-                else if (is_float(va))
+-                {
+-                    la = snprintf(buf, sizeof(buf), "%g", va.as.number);
+-                    sa = buf;
+-                }
+-                else
+-                {
+-                    sa = "nil";
+-                    la = 3;
+-                }
+-
+-                if (is_string(vb))
+-                {
+-                    sb = safe_string_chars(vb);
+-                    lb = safe_string_len(vb);
+-                }
+-                else if (is_int(vb))
+-                {
+-                    lb = int_to_cstr(vb.as.integer, buf2);
+-                    sb = buf2;
+-                }
+-                else if (is_float(vb))
+-                {
+-                    lb = snprintf(buf2, sizeof(buf2), "%g", vb.as.number);
+-                    sb = buf2;
+-                }
+-                else
+-                {
+-                    sb = "nil";
+-                    lb = 3;
+-                }
+-
+-                ObjString *result = new_string_uninit(&gc_, la + lb);
+-                memcpy(result->chars, sa, la);
+-                memcpy(result->chars + la, sb, lb);
+-                result->obj.hash = hash_string(result->chars, la + lb);
+-                R[a] = val_obj((Obj *)result);
+-            }
+-            else
++            const int adds = ZEN_A(*ip);
++            ObjString *result = join_chain(&gc_, R, ip, adds);
++            if (result)
+             {
+-                /* Both numeric — regular addition */
+-                if (is_int(va) && is_int(vb))
+-                    R[a] = val_int(va.as.integer + vb.as.integer);
+-                else
+-                {
+-                    double da = is_int(va) ? (double)va.as.integer : va.as.number;
+-                    double db = is_int(vb) ? (double)vb.as.integer : vb.as.number;
+-                    R[a] = val_float(da + db);
+-                }
++                R[ZEN_A(ip[adds])] = val_obj((Obj *)result);
++                ip += adds;
++                ZEN_GC_SAFEPOINT();
+             }
+             NEXT();
+         }

@@ -99,6 +99,25 @@ Não feito: comparações com constantes fora de int8 (`x > 1000` continua `LOAD
 `objects` as tem no ciclo quente, e a estimativa (não medida) é de uns 2%, abaixo dos 3% da regra. `POWK` e os
 operadores de bits com constante: nenhum programa os pede.
 
+## Cadeias de `+` com texto: medido e **não ficou**
+
+Uma guarda (`OP_CHAINSTR`, na vaga do nunca emitido `OP_STRADD`) à frente dos `ADD` de `"item" + str(n) + ";"`: com
+tudo `str` junta numa alocação e salta os `ADD`; caso contrário corre-os. Release e ASAN 203/203, stress de GC nos
+testes 137, 127 e 42, teste 137 igual ao CPython (61 blocos). Contra `0cd53d7`, duas corridas, ciclos melhor de 15:
+
+| programa | instruções | ciclos / tempo |
+|---|---:|---:|
+| strings | −5,1% | **−9,1% / −8,2%** |
+| objects | −1,5% | +3,2% / +3,2% |
+| loops | −0,3% | +1,5% / +1,6% |
+| pack_field | −0,4% | +1,2% / +1,0% |
+| calls | −0,4% | +0,4% |
+
+Falha a regra (perde mais de 1% em três programas, todos com menos instruções: disposição do código) e `strings` já
+cumpria o objectivo, por isso não entrou. O trabalho está em `tarefas/J30/chain.patch` (`git apply`), para quem
+preferir o ganho. O teste `tests/137_string_chains.py` ficou: passa sem a guarda e apanha o erro que a primeira versão
+dela tinha (prolongava a cadeia da instrução anterior e deixava uma local por escrever).
+
 ## `list.sort` (`0849a37`)
 
 A correcção do 116 tinha deixado `tables` 47% mais caro em ciclos. Números e strings sem `key` passaram a ordenar no
@@ -161,8 +180,7 @@ não o WebAssembly.
 
 ## A seguir
 
-1. Cadeias de `+` com texto (`"item" + str(n) + ";"`) numa alocação (desenho em `log.md`).
-2. Voltar a medir o 1c.
-3. Secção 2, GC. Ver o pico de `alloc`: 84 MB em `709ad1b`, entre 95 e 100 MB nos binários seguintes, a variar de
+1. Secção 2, GC. Ver o pico de `alloc`: 84 MB em `709ad1b`, entre 95 e 100 MB nos binários seguintes, a variar de
    binário para binário com alterações que não alocam por objecto (suspeita: a fase do GC; não confirmado).
-4. Secções 3 e 4, gates finais, tabela final.
+2. Voltar a medir o 1c (depois do GC).
+3. Secções 3 e 4, gates finais, tabela final.

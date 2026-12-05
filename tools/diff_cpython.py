@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Differential test: run scripts under CPython and Zen, compare stdout.
+Modules the corpus imports live in tests/diff/mods.
 
     tools/diff_cpython.py [--zen PATH] [--whole] [-v] [files or dirs...]
 
@@ -12,9 +13,15 @@ following prefixes, so one unsupported construct does not hide the rest.
 """
 import argparse, os, subprocess, sys, tempfile
 
+# modules the corpus imports: tests/diff/mods (a subfolder, so they are not corpus files)
+MODS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "diff", "mods")
+ENV = dict(os.environ, PYTHONPATH=MODS, PYTHONDONTWRITEBYTECODE="1", PYTHONHASHSEED="0")
+
 def run(cmd, path):
+    if cmd[0] != sys.executable:
+        cmd = cmd + ["-I", MODS]
     try:
-        p = subprocess.run(cmd + [path], capture_output=True, text=True, errors="replace", timeout=60)
+        p = subprocess.run(cmd + [path], capture_output=True, text=True, errors="replace", timeout=60, env=ENV)
         return p.returncode, p.stdout, (p.stderr or "").strip()
     except subprocess.TimeoutExpired:
         return -1, "", "timeout"

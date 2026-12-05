@@ -1,0 +1,51 @@
+# ints and division (//, % with negatives), 64 bit edges
+def dm(a, b): return [a // b, a % b, a / b]
+print(dm(7, 2), dm(-7, 2), dm(7, -2), dm(-7, -2))
+print(dm(6, 3), dm(-6, 3), dm(0, 5), dm(5, 7), dm(-5, 7))
+print(dm(7.5, 2), dm(-7.5, 2), dm(7, 2.5), dm(7.5, -2))
+print(-7 // 2, -7 % 3, 7 % -3, -7 % -3, 7 // -3)
+print(-7.0 // 2, -7.0 % 3, 7 % -3.0, 5.5 % -1.5)
+a = -7; b = 3
+a //= b; print(a)
+a %= b; print(a)
+c = 10; c /= 4; print(c)
+c = 10; c **= 2; print(c)
+c = -13; c >>= 1; print(c)
+c = 5; c <<= 3; print(c)
+print(-13 >> 1, -13 << 2, ~5, -5 & 3, -5 | 3, -5 ^ 3)
+print(2 ** 10, 2 ** -1, (-2) ** 2, -2 ** 2, 2 ** 0.5 > 1.41, 4 ** 0.5, 10 ** 15)
+print((-8) ** 3, 7 ** 2 % 5, pow(3, 4), pow(3, 4, 5), pow(-3, 3, 5))
+q, r = divmod(-17, 5); print(q, r)
+print(abs(-7), abs(7.5), -(-3), +4)
+print(10 ** 18, -10 ** 18, 2 ** 62, 4611686018427387903 * 2 + 1)
+print(9223372036854775807, -9223372036854775807 - 1)
+print(1000000 * 1000000, 123456789 * 987654321)
+print(100000000000 // 7, 100000000000 % 7, -100000000000 % 7)
+print(int(1e18), int("9223372036854775807"), float(10 ** 18))
+print(7 / 7, 8 / 2, 1 // 1.0, 3 * 1.0, 2 * 3)
+print(1_000_000, 0xff, 0o17, 0b101, 1e3)
+print(True + True, True * 10, False - 1, int(True), sum([True, True, False]))
+print(5 == 5.0, 5 is 5, 10 ** 17 + 1 == 10 ** 17, (10 ** 17 + 1) - 10 ** 17)
+print(0.1 + 0.2 == 0.3, 1e308 * 10, -1e308 * 10, float("inf") > 10 ** 18)
+n = float("nan"); print(n == n, n != n)
+print(float("inf"), -float("inf"), float("nan"))
+print(max(1, 2.5, -1), min(-1, 2), sum([1, 2.5]), sum([], 10))
+print(int(-0.5), round(-0.5), round(1.5), round(0.5), round(-1.5))
+import math
+print(math.floor(-3.5), math.ceil(-3.5), math.trunc(-3.5), math.fmod(-7, 3))
+print(math.gcd(12, -18), math.isqrt(10 ** 12 + 5), math.factorial(15))
+print(math.sqrt(2), math.hypot(3, 4), math.copysign(1, -0.0))
+h = 1
+for i in range(1, 20): h = h * i % 1000000007
+print(h)
+x = 123456789
+for i in range(30): x = (x * 1103515245 + 12345) % 2147483648
+print(x)
+y = 1469598103934665603
+y = (y ^ 97) % (2 ** 31)
+print(y)
+print(7 // 0.5, -7 // 0.5, 1 % 0.3 < 0.11)
+print(hash(5) == 5, str(10 ** 15), len(str(10 ** 18)))
+print(2 ** 31, 2 ** 32 + 1, -(2 ** 31) - 1, 1 << 40, (1 << 62) >> 60)
+print(bin(-5), hex(-255), format(-255, "x"))
+print(100 // -1, (-9223372036854775807 - 1) // 1)

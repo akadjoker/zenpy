@@ -1036,6 +1036,19 @@ se não for mensurável em `tests/manual/microbench/foreach_dict.py`; se for, `g
 Teste `tests/115_dict_grows_while_iterating.py`.
 
 ### 22. `e` de `except ... as e` lido depois do bloco vale `None` (menor) — por corrigir
+```python
+e = "global"
+def s():
+    try:
+        raise ValueError("v")
+    except ValueError as e:
+        pass
+    return e
+print(s())        # zen: global   CPython: UnboundLocalError
+```
+Sem a global dá `None` (em strict `NameError`); com uma local `e = "antes"` acima do `try` dá `antes`. O nome do
+`except` sai do âmbito no fim do bloco e a leitura seguinte vai ao nome de fora. Só difere onde o CPython dá erro.
+O mesmo acontece a ler uma local antes de a atribuir quando há uma global com o mesmo nome (strict: dá a global).
 
 ### 23. O bug 12 só está corrigido em parte (menor) — por corrigir
 Uma cadeia de 1000 `+ a` dá "Too many registers needed". Ver `tests/diff/30_long_expressions.py`: `or` com 300
@@ -1170,6 +1183,72 @@ print("%s" % V())         # CPython: (v)
 ### 39. `f"{True:5}"` formata a palavra e não o número (menor)
 zen `True ` ; CPython `    1`. `f"{True:d}"` está certo.
 
+### 40. Um erro de argumentos numa chamada dentro de um `try` acaba o script em silêncio (GRAVE)
+```python
+import dmod_a                         # tests/diff/mods
+print("s")
+try:
+    dmod_a.line(1, q=1)
+except TypeError as e:
+    print("T", e)
+print("end")
+```
+zen: `s` e sai com código 1, **sem nenhuma mensagem**; não passa pelo `except`. CPython: `s`, `T line() got an
+unexpected keyword argument 'q'`, `end`. O mesmo com argumento em falta ou repetido, num método (`o.area(w=1)`), num
+construtor por variável (`K(q=1)`), numa função por variável, em `f(**d)`, e ao escrever numa propriedade nativa só
+de leitura (`p.stdout.closed = 1`). Fora de um `try` a mensagem aparece. `vm_execute.inl`: `return;` em vez de
+`ERROR_EXIT();` depois de `bind_keyword_args` (~1972, ~4246, ~4792) e de `instance_set_attr` (~3599). Há o mesmo
+`return;` depois de `call_make_struct` (~2284) e de `property_get` (~3394): visto só no código, não reproduzido.
+
+### 41. `lambda i=i:` dentro de uma compreensão não guarda o valor (GRAVE)
+```python
+def mk():
+    return [lambda x, i=i: x + i for i in range(3)]
+print([f(10) for f in mk()])     # zen: [12, 12, 12]   CPython: [10, 11, 12]
+```
+Também `[lambda k=i * 2: k for i in range(3)]` -> `[4, 4, 4]`, e no topo do módulo. Num ciclo `for` normal está
+certo (`zenpy_python_compat.md` diz que cada `lambda` guarda o seu `i`).
+
+### 42. `del d["no"]` de uma chave que não existe não dá erro, mesmo em strict (GRAVE)
+CPython: `KeyError: 'no'`.
+
+### 43. `lista.index(x)` de um valor que não está dá `-1` (GRAVE)
+`xs = ["a", "b", "c"]; print(xs[xs.index("zz")])` -> zen `c`; CPython `ValueError`. Em `str.index` há erro.
+
+### 44. `-` sobre uma string, lista, dict ou função dá um número (GRAVE)
+`print(-"a", -[1], -None, -{}, -True)` -> zen `-0.0 -0.0 -0.0 -0.0 -1.0` (os dois modos); CPython: `TypeError`, e
+`-True` é `-1`. `OP_NEG` (`vm_execute.inl` ~1156).
+
+### 45. Comparar tipos que não se comparam dá `True`, mesmo em strict (GRAVE)
+`print([1] < 2, "a" < 1, None < 1)` -> zen `True True True`; CPython: `TypeError`.
+
+### 46. `float(None)`, `chr(-1)` e `0 ** -1` dão um valor sem erro (GRAVE)
+zen: `0.0`, um carácter inválido e `inf` (`0.0 ** -2` também). CPython: `TypeError`, `ValueError`,
+`ZeroDivisionError`. (`int(None)` e `chr(0x110000)` dão erro.)
+
+### 47. `json.dumps` com chaves `True`, `False`, `None` ou um tuplo escreve `"?"` (GRAVE)
+`print(json.dumps({False: 1}), json.dumps({None: 1}))` -> zen `{"?": 1} {"?": 1}`; CPython `{"false": 1}
+{"null": 1}` (um tuplo dá `TypeError`). `builtin_json.cpp` ~984.
+
+### 48. `hasattr` e `getattr` num módulo dizem que o atributo não existe (GRAVE)
+```python
+import dmod_a
+print(hasattr(dmod_a, "SCALE"), getattr(dmod_a, "SCALE", "d"), dmod_a.SCALE)  # zen: False d 2   CPython: True 2 2
+```
+Também em `math` e `os`. Sem valor por omissão, `getattr` dá `object has no attribute 'SCALE'`, e `setattr` num
+módulo dá `setattr() needs an instance of a class`.
+
+### 49. Classe de excepção diferente da do CPython (menor)
+`assert False` sem mensagem é `RuntimeError` e `except AssertionError` **não** o apanha (com mensagem apanha); número
+errado de argumentos numa função é `RuntimeError` (num método é `TypeError`), com texto próprio; `set.remove` é
+`ValueError` (CPython `KeyError`); `json.loads` e `json.dumps` de um objecto são `RuntimeError` (CPython `ValueError`
+e `TypeError`).
+
+### 50. Mensagens diferentes das do CPython (menor)
+Atributos (`instance of 'E' has no field 'foo'`, `'E' has no method 'bar'`, `class 'E' has no attribute 'nothing'`),
+`divmod(): division by zero`, `for` sobre um int (`'for' requires an iterable ...`), atribuição a um índice fora
+(`list index out of range`, falta `assignment`).
+
 ### Os scripts dos jogos que não compilam (`zen --check`, depois dos bugs 20 e 21)
 1460 ficheiros `.py` em `kinetix2d-games`: 1409 compilam, 51 não. São os 49 de antes mais 2 que apareceram entretanto
 em `vendas/_ferramentas` (escritos por outra sessão). O binário de antes das correcções (`2b68ca5`) falha nos mesmos 51
@@ -1218,4 +1297,14 @@ com as mesmas mensagens: as correcções não partiram nada na compilação. Os 
   (só no ramo que hoje dá erro).
 - `dict | dict` e `|=` (e `__or__`, `__and__`, `__xor__` em classes): erro claro desde o bug 20. Uso nos scripts dos
   packs: não contado. Custo no caminho quente: nenhum para ints (ficam no ramo rápido).
-
+- Do diferencial (todos dão um erro claro; uso nos scripts dos packs e custo no caminho quente **por contar**):
+  atribuição a uma fatia, `del a[1:3]`, fatias de `range` e de classes do utilizador, `d[1, 3]`, `[*a]`, `{**a}`,
+  `h(*a, 2, **b)`, `print(*a, sep=)`, `for`/`while ... else`, campos de classe que são expressões,
+  `class C(mod.Base)`, `module.__name__`, `isinstance(x, object)`, `__class__`, `id`, `hash`, `slice`, `bytes`,
+  `frozenset`, `UnboundLocalError`, `d.update(k=v)`, `set.update`/`pop`, `union(str)`, `dict.fromkeys`/`popitem`,
+  `d.get` e `str.upper` como valores, `casefold`, `expandtabs`, `removeprefix`, `split(sep, maxsplit)`,
+  `startswith(tuplo)`, `join` de uma string ou dict, `int("1_000")`, `__format__`, `+` unário, escape octal `"\101"`,
+  `yield from`, `gen.send`, `in` sobre um gerador, `StopIteration.value`, `filter(None, ...)`, algumas formas de
+  expressão geradora (entre parênteses, `max(genexp, default=)`), `json.dump`/`load`,
+  `json.dumps(sort_keys, ensure_ascii, separators)`, `os.makedirs`/`rmdir`/`environ`,
+  `os.path.abspath`/`normpath`/`getsize`/`split`, `File.readline`, iterar um `File`.

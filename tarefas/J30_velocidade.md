@@ -109,7 +109,7 @@ attribute on a module, argument passing to a native) and fix what pays.
 
 ## Falhas encontradas
 
-Em `bugs.md`, Round 16: 104 a 118, 120 e 121 corrigidas; 119 por corrigir (metodo de builtin como valor).
+Em `bugs.md`, Round 16: 104 a 118 e 120 a 122 corrigidas; 119 por corrigir (metodo de builtin como valor).
 
 ## Onde ficou
 
@@ -127,3 +127,7 @@ change), before section 1. Profile and code reading done, still no source change
 2026-12-05, sixth window: section 1 done (`ac579b7`; `loops` 17/16 -> 11/10 instructions per iteration, zen/lua 0.98),
 sort cost of bug 116 removed (`0849a37`). `objects` +5.7% cycles against the previous binary (interpreter layout, in
 the report). Sections 2, 3, 4, the `+` chains and the final gates to do.
+
+2026-12-05, eighth window: section 2 (GC) done: newborn repaint removed (`cf6dc79`, `strings` -7%) and arena prefetch
+(`22d386e`, `alloc` -5%); bug 122; threshold left at 8 MB / 2.0; the `alloc` peak is GC phase. Sections 3, 4 and the
+final gates to do.

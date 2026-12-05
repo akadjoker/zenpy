@@ -1,0 +1,144 @@
+diff --git a/libzen/include/zen/memory.h b/libzen/include/zen/memory.h
+index 9ab4516..f5ec8ef 100644
+--- a/libzen/include/zen/memory.h
++++ b/libzen/include/zen/memory.h
+@@ -92,6 +92,7 @@ namespace zen
+     ObjString *new_string_uninit(GC *gc, int length);
+     ObjString *create_string(GC *gc, const char *chars, int length);
+     ObjString *char_string(GC *gc, uint8_t c); /* the cached one-character string */
++    ObjString *value_string(GC *gc, const char *chars, int length); /* a string made at run time: not interned */
+     ObjString *new_string_concat(GC *gc, ObjString *a, ObjString *b);
+     ObjString *string_append_inplace(GC *gc, ObjString *a, ObjString *b);
+     
+diff --git a/libzen/src/builtin_base.cpp b/libzen/src/builtin_base.cpp
+index edce9fd..487d2f3 100644
+--- a/libzen/src/builtin_base.cpp
++++ b/libzen/src/builtin_base.cpp
+@@ -243,12 +243,12 @@ namespace zen
+         if (is_int(v))
+         {
+             char buf[24];
+-            args[0] = val_obj((Obj *)vm->make_string(buf, int_to_cstr(v.as.integer, buf)));
++            args[0] = val_obj((Obj *)value_string(&vm->get_gc(), buf, int_to_cstr(v.as.integer, buf)));
+             return 1;
+         }
+         ct::String out;
+         py_append_value(vm, out, v, false); /* str(x) == what print(x) shows */
+-        args[0] = val_obj((Obj *)vm->make_string(out.c_str(), (int)out.size()));
++        args[0] = val_obj((Obj *)value_string(&vm->get_gc(), out.c_str(), (int)out.size()));
+         return 1;
+     }
+ 
+@@ -422,7 +422,7 @@ namespace zen
+             return -1;
+         }
+         buf[len] = '\0';
+-        args[0] = val_obj((Obj *)vm->make_string(buf, len));
++        args[0] = val_obj((Obj *)value_string(&vm->get_gc(), buf, len));
+         return 1;
+     }
+ 
+@@ -602,7 +602,7 @@ namespace zen
+         if (len > 0 && buf[len - 1] == '\r')
+             len--;
+ 
+-        args[0] = val_obj((Obj *)vm->make_string(buf, len));
++        args[0] = val_obj((Obj *)value_string(&vm->get_gc(), buf, len));
+         return 1;
+     }
+ 
+@@ -1168,7 +1168,7 @@ namespace zen
+             }
+         }
+ 
+-        args[0] = val_obj((Obj *)vm->make_string(out, len));
++        args[0] = val_obj((Obj *)value_string(&vm->get_gc(), out, len));
+         free(out);
+         return 1;
+     }
+@@ -1878,7 +1878,7 @@ namespace zen
+     {
+         ct::String out;
+         py_append_value(vm, out, nargs > 0 ? args[0] : val_nil(), true);
+-        args[0] = val_obj((Obj *)vm->make_string(out.c_str(), (int)out.size()));
++        args[0] = val_obj((Obj *)value_string(&vm->get_gc(), out.c_str(), (int)out.size()));
+         return 1;
+     }
+ 
+@@ -2130,7 +2130,7 @@ namespace zen
+         if (v < 0) out += '-';
+         out += prefix;
+         while (n) out += digits[--n];
+-        args[0] = val_obj((Obj *)vm->make_string(out.c_str(), (int)out.size()));
++        args[0] = val_obj((Obj *)value_string(&vm->get_gc(), out.c_str(), (int)out.size()));
+         return 1;
+     }
+     static int nat_hex(VM *vm, Value *args, int nargs) { return nat_basefmt(vm, args, nargs, "0x", 16); }
+diff --git a/libzen/src/format_spec.cpp b/libzen/src/format_spec.cpp
+index 9164382..f8e31f8 100644
+--- a/libzen/src/format_spec.cpp
++++ b/libzen/src/format_spec.cpp
+@@ -461,7 +461,7 @@ namespace zen
+         if (spec_len == 0)
+         {
+             zen_append_value(vm, out, v, false);
+-            return val_obj((Obj *)vm->make_string(out.c_str(), (int)out.size()));
++            return val_obj((Obj *)value_string(&vm->get_gc(), out.c_str(), (int)out.size()));
+         }
+         Spec sp;
+         if (!parse_spec(vm, v, spec, spec_len, sp))
+@@ -498,7 +498,7 @@ namespace zen
+                 vm->runtime_error("ValueError: Unknown format code '%c' for object of type '%s'", sp.type ? sp.type : '?', type_name_of(v));
+             return val_nil();
+         }
+-        return val_obj((Obj *)vm->make_string(out.c_str(), (int)out.size()));
++        return val_obj((Obj *)value_string(&vm->get_gc(), out.c_str(), (int)out.size()));
+     }
+ 
+     namespace
+@@ -769,7 +769,7 @@ namespace zen
+         ct::String out;
+         if (!format_template(fa, tmpl->chars, tmpl->length, out, 0))
+             return val_nil();
+-        return val_obj((Obj *)vm->make_string(out.c_str(), (int)out.size()));
++        return val_obj((Obj *)value_string(&vm->get_gc(), out.c_str(), (int)out.size()));
+     }
+ 
+ } /* namespace zen */
+diff --git a/libzen/src/memory.cpp b/libzen/src/memory.cpp
+index 615447f..6515ccc 100644
+--- a/libzen/src/memory.cpp
++++ b/libzen/src/memory.cpp
+@@ -456,6 +456,13 @@ namespace zen
+         return s;
+     }
+ 
++    ObjString *value_string(GC *gc, const char *chars, int length)
++    {
++        if (length == 1)
++            return char_string(gc, (uint8_t)chars[0]);
++        return length == 0 ? new_string(gc, chars, 0) : create_string(gc, chars, length);
++    }
++
+     static ObjString *split_piece(GC *gc, const char *p, int len)
+     {
+         return len == 1 ? char_string(gc, (uint8_t)*p) : create_string(gc, p, len);
+diff --git a/libzen/src/vm_dispatch.cpp b/libzen/src/vm_dispatch.cpp
+index 58eb9f7..5ca306f 100644
+--- a/libzen/src/vm_dispatch.cpp
++++ b/libzen/src/vm_dispatch.cpp
+@@ -1244,12 +1244,12 @@ namespace zen
+             len = bound_method_label(v, big, sizeof big);
+             if (len >= (int)sizeof big)
+                 len = (int)sizeof big - 1;
+-            return val_obj((Obj *)new_string(gc, big, len));
++            return val_obj((Obj *)value_string(gc, big, len));
+         }
+         else
+             len = snprintf(buf, sizeof(buf), "<object>");
+ 
+-        return val_obj((Obj *)new_string(gc, buf, len));
++        return val_obj((Obj *)value_string(gc, buf, len));
+     }
+ 
+ #ifdef ZEN_OPCODE_PROFILE

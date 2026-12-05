@@ -118,6 +118,73 @@ cumpria o objectivo, por isso não entrou. O trabalho está em `tarefas/J30/chai
 preferir o ganho. O teste `tests/137_string_chains.py` ficou: passa sem a guarda e apanha o erro que a primeira versão
 dela tinha (prolongava a cadeia da instrução anterior e deixava uma local por escrever).
 
+## Secção 2: o GC
+
+### Perfil
+
+Contagens por uma sonda temporária no estado `0cd53d7` (a sonda incha o sweep; os tempos são indicativos):
+
+| | `alloc` (1,12 s) | `strings` (0,37 s) |
+|---|---:|---:|
+| coletas | 40 | 17 |
+| repintar os recém-nascidos | 44 ms | 19 ms |
+| marcar | 231 ms | 18 ms |
+| refazer a tabela de internamento | 4 ms | 0,4 ms |
+| sweep | 214 ms | 39 ms |
+| libertados | 3,93 M listas (~629 MB, 98 mil por coleta), 279 mil dicionários, 559 mil strings (17 MB) | 3,08 M strings (112 MB, 181 mil por coleta) |
+| sobreviventes por coleta | 134 mil listas | 127 mil strings |
+
+`perf` no `alloc`: `gc_collect` 34%, interpretador 30%, `arena_alloc` 14%, `malloc`/`free` ~7% (os vetores dos
+dicionários). No `strings`: interpretador 34%, `gc_collect` 15%, `create_string` 7%, `memmove` 6%, `memcmp` 5% e
+`memchr` 4% (procura de subcadeias). O `arena_alloc`, a marcação e o sweep gastam o tempo à espera da memória: a
+instrução quente é a primeira leitura de um bloco ou de um objecto espalhado pelo heap.
+
+### Cada alteração, contra o binário anterior
+
+| alteração | ficou? | ganho | perdas |
+|---|---|---|---|
+| objectos novos nascem com a cor da coleta seguinte, sem repintar (`cf6dc79`) | sim | `strings` −7,3%, `closures` −5,0%, `alloc` −3,2% | nenhuma acima de 0,7% |
+| `arena_alloc` pede à cache o bloco livre seguinte (`22d386e`) | sim | `alloc` −5,3% | nenhuma acima de 0,8% |
+| prefetch na marcação (elementos das listas) | não | nenhum | `alloc` +1,7%, `strings` +2,4% |
+| vetores de `dict` e `set` na arena (`dict_arena.patch`) | **não** | `alloc` −5,4% | `pack_field` +4,3%, `pack_tiles` +2,9%, com as mesmas instruções |
+| 1c outra vez: strings de execução sem internar (`value_string.patch`) | **não** | `alloc` −1,2% | `strings` +3,8%, `objects` +1,8% |
+| limiar mínimo de 4 MB (`gc_min4.patch`) | **não** | `closures` −5,5% de tempo, 22 -> 12 MB | `alloc` +1,8 a +2,1% |
+
+Ciclos, melhor de 11 ou 15, execuções intercaladas. Os patches aplicam-se com `git apply` ao estado `22d386e`.
+
+- Nos dicionários na arena, parte da perda é disposição do código: o interpretador muda 16 bytes de sítio. Com o
+  interpretador alinhado a 64 bytes nos dois lados, `alloc` −5,1% e `pack_field` +2,1%. O alinhamento sozinho não
+  serve: contra o `HEAD`, `strings` +4,6%, `pack_field` +3,6%, `pack_tiles` +2,8%.
+- A primeira versão do prefetch na arena fazia `tables` perder 4,4%: pedia o endereço nulo no fim da lista livre.
+
+### Limiar e factor de crescimento
+
+Medidos com `gc_tune` no início do programa (melhor de 5, tempo e pico):
+
+| mínimo:factor | `alloc` | `strings` | `closures` |
+|---|---|---|---|
+| 8 MB : 2,0 (actual) | 1,085 s, 95 MB | 0,353 s, 29 MB | 0,352 s, 22 MB |
+| 16 MB : 2,0 | 1,085 s, 95 MB | 0,354 s, 30 MB | 0,362 s, 37 MB |
+| 32 MB : 2,0 | 1,093 s, 95 MB | 0,336 s, 47 MB | 0,377 s, 63 MB |
+| 8 MB : 1,5 | 1,347 s, 79 MB | 0,373 s, 23 MB | 0,351 s, 22 MB |
+| 8 MB : 3,0 | 0,973 s, 163 MB | 0,335 s, 38 MB | 0,357 s, 22 MB |
+
+Fica 8 MB : 2,0. O factor 3 dá −10% no `alloc` por mais 70% de memória: é uma troca para quem junta decidir, e um
+script já a pode pedir. Baixar o mínimo com `gc_tune` não mexe no limiar já marcado, por isso o de 4 MB foi medido à
+parte, com a constante mudada.
+
+### Pico de memória do `alloc`
+
+Não é uma regressão: é a fase do GC. O pico depende do ponto da árvore em que cada coleta calha. Deslocar o primeiro
+limiar entre 0 e 2000 KB faz o pico variar de 80 a 115 MB no binário `709ad1b` e de 77 a 118 MB no actual. Os 84 MB de
+`709ad1b` e os 95-100 MB seguintes são dois pontos dessa faixa. Uma comparação de memória no `alloc` não vale por um
+só valor.
+
+### O que resta
+
+O custo do GC no `alloc` é percorrer ~230 mil objectos vivos e libertar ~120 mil por coleta, com falhas de cache em
+ambos. Baixá-lo a sério pede um GC geracional (marcar só os novos), que a tarefa deixa de fora: este ponto pára aqui.
+
 ## `list.sort` (`0849a37`)
 
 A correcção do 116 tinha deixado `tables` 47% mais caro em ciclos. Números e strings sem `key` passaram a ordenar no
@@ -174,13 +241,12 @@ não o WebAssembly.
 ## Falhas encontradas depois das strings (em `bugs.md`)
 
 - Corrigidas: 105, 106, 108, 109, 110, 111, 113, 114, 115, 116 (chaves do `sort` sem raiz no GC), 117 (`reverse`
-  trocava iguais), 118, 120 (resto float zero sem o sinal do divisor), 121 (a forma com `switch` não compilava).
+  trocava iguais), 118, 120 (resto float zero sem o sinal do divisor), 121 (a forma com `switch` não compilava), 122
+  (os campos de uma instância persistente nova podiam ser libertados).
 - Por corrigir: 119 (um método de builtin como valor, `f = xs.append`, dá um erro claro). Também não compila
   `del obj.x` (há `delattr`), e `split("")` no zen continua a dar os caracteres.
 
 ## A seguir
 
-1. Secção 2, GC. Ver o pico de `alloc`: 84 MB em `709ad1b`, entre 95 e 100 MB nos binários seguintes, a variar de
-   binário para binário com alterações que não alocam por objecto (suspeita: a fase do GC; não confirmado).
-2. Voltar a medir o 1c (depois do GC).
-3. Secções 3 e 4, gates finais, tabela final.
+1. Secções 3 (formatação de `str`/float) e 4 (builtins e módulos no `pack_field`/`pack_tiles`).
+2. Gates finais e tabela final.

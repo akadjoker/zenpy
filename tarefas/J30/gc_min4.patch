@@ -1,0 +1,57 @@
+diff --git a/docs/zenpy_base.md b/docs/zenpy_base.md
+index 759f81d..de9b304 100644
+--- a/docs/zenpy_base.md
++++ b/docs/zenpy_base.md
+@@ -112,7 +112,7 @@ Control garbage collection and inspect memory usage.
+ | `gc_resume` | 0 | Resume automatic GC. |
+ | `mem_used` | 0 | Get current memory usage in bytes. |
+ | `mem_info` | 0 | Get `(object_count, bytes_allocated, next_gc_threshold)`. |
+-| `gc_tune` | 2 | `gc_tune(min_bytes, factor)`: set the smallest heap that triggers a collection (default 8 MB, min 64 KB) and the growth factor (default 2.0, min 1.0). Out-of-range values are clamped. |
++| `gc_tune` | 2 | `gc_tune(min_bytes, factor)`: set the smallest heap that triggers a collection (default 4 MB, min 64 KB) and the growth factor (default 2.0, min 1.0). Out-of-range values are clamped. |
+ | `gc_stats` | 0 | Map `{bytes, next_gc, objects, collections, min_threshold, grow_factor}`. |
+ | `clock` | 0 | Get a monotonic time value in seconds. |
+ 
+diff --git a/libzen/include/zen/common.h b/libzen/include/zen/common.h
+index 233ae0e..9c06843 100644
+--- a/libzen/include/zen/common.h
++++ b/libzen/include/zen/common.h
+@@ -55,7 +55,7 @@ namespace zen
+     ** The first collection runs at the minimum threshold; after a cycle the
+     ** next one is scheduled at max(live_bytes * grow_factor, min_threshold).
+     ** kGCFloorThreshold is the lowest minimum the setter accepts. */
+-    constexpr size_t kGCDefaultMinThreshold = 8 * 1024 * 1024; /* 8 MB */
++    constexpr size_t kGCDefaultMinThreshold = 4 * 1024 * 1024; /* 4 MB */
+     constexpr float kGCDefaultGrowFactor = 2.0f;               /* Lua pause 200% */
+     constexpr size_t kGCFloorThreshold = 64 * 1024;            /* 64 KB */
+ 
+diff --git a/tests/81_gc_tuning.py b/tests/81_gc_tuning.py
+index d1f4947..2c99e12 100644
+--- a/tests/81_gc_tuning.py
++++ b/tests/81_gc_tuning.py
+@@ -86,8 +86,8 @@ assert s["min_threshold"] == 64 * 1024
+ assert s["grow_factor"] == 1.0
+ 
+ # restore the defaults for whatever runs after us
+-gc_tune(8 * 1024 * 1024, 2.0)
++gc_tune(4 * 1024 * 1024, 2.0)
+ s = gc_stats()
+-assert s["min_threshold"] == 8 * 1024 * 1024
++assert s["min_threshold"] == 4 * 1024 * 1024
+ assert s["grow_factor"] == 2.0
+ print("gc_tuning ok")
+diff --git a/tests/cpp/test_embedding.cpp b/tests/cpp/test_embedding.cpp
+index 4e76bea..cc89c61 100644
+--- a/tests/cpp/test_embedding.cpp
++++ b/tests/cpp/test_embedding.cpp
+@@ -2476,9 +2476,9 @@ static void test_gc_tuning()
+     size_t mn = 0;
+     float fac = 0.0f;
+ 
+-    TEST("defaults are 8 MB / 2.0 and the first cycle waits for 8 MB");
++    TEST("defaults are 4 MB / 2.0 and the first cycle waits for 4 MB");
+     vm.gc_tuning(&mn, &fac);
+-    CHECK(mn == kGCDefaultMinThreshold && mn == 8u * 1024 * 1024 && fac == 2.0f &&
++    CHECK(mn == kGCDefaultMinThreshold && mn == 4u * 1024 * 1024 && fac == 2.0f &&
+           gc.next_gc == mn,
+           "unexpected defaults");
+ 

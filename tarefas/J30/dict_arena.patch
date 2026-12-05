@@ -1,0 +1,75 @@
+diff --git a/libzen/src/memory.cpp b/libzen/src/memory.cpp
+index 615447f..581ca0f 100644
+--- a/libzen/src/memory.cpp
++++ b/libzen/src/memory.cpp
+@@ -1071,7 +1071,7 @@ namespace zen
+         int32_t new_bc = old_bc == 0 ? 16 : old_bc * 2;
+         size_t old_bytes = sizeof(int32_t) * old_bc;
+         size_t new_bytes = sizeof(int32_t) * new_bc;
+-        map->buckets = (int32_t *)realloc(map->buckets, new_bytes);
++        map->buckets = (int32_t *)arena_realloc(&gc->arena, map->buckets, old_bytes, new_bytes);
+         gc->bytes_allocated += new_bytes - old_bytes;
+         map->bucket_count = new_bc;
+         map_rebuild_buckets(map);
+@@ -1083,7 +1083,7 @@ namespace zen
+         int32_t new_cap = old_cap == 0 ? 16 : old_cap * 2;
+         size_t old_bytes = sizeof(MapNode) * old_cap;
+         size_t new_bytes = sizeof(MapNode) * new_cap;
+-        map->nodes = (MapNode *)realloc(map->nodes, new_bytes);
++        map->nodes = (MapNode *)arena_realloc(&gc->arena, map->nodes, old_bytes, new_bytes);
+         gc->bytes_allocated += new_bytes - old_bytes;
+         for (int32_t i = old_cap; i < new_cap; i++)
+         {
+@@ -1332,7 +1332,7 @@ namespace zen
+         int32_t new_bc = old_bc == 0 ? 16 : old_bc * 2;
+         size_t old_bytes = sizeof(int32_t) * old_bc;
+         size_t new_bytes = sizeof(int32_t) * new_bc;
+-        set->buckets = (int32_t *)realloc(set->buckets, new_bytes);
++        set->buckets = (int32_t *)arena_realloc(&gc->arena, set->buckets, old_bytes, new_bytes);
+         gc->bytes_allocated += new_bytes - old_bytes;
+         set->bucket_count = new_bc;
+         set_rebuild_buckets(set);
+@@ -1344,7 +1344,7 @@ namespace zen
+         int32_t new_cap = old_cap == 0 ? 16 : old_cap * 2;
+         size_t old_bytes = sizeof(SetNode) * old_cap;
+         size_t new_bytes = sizeof(SetNode) * new_cap;
+-        set->nodes = (SetNode *)realloc(set->nodes, new_bytes);
++        set->nodes = (SetNode *)arena_realloc(&gc->arena, set->nodes, old_bytes, new_bytes);
+         gc->bytes_allocated += new_bytes - old_bytes;
+ 
+         for (int32_t i = old_cap; i < new_cap; i++)
+@@ -2067,30 +2067,18 @@ namespace zen
+         {
+             ObjMap *map = (ObjMap *)obj;
+             if (map->buckets)
+-            {
+-                gc->bytes_allocated -= sizeof(int32_t) * map->bucket_count;
+-                free(map->buckets);
+-            }
++                zen_free(gc, map->buckets, sizeof(int32_t) * map->bucket_count);
+             if (map->nodes)
+-            {
+-                gc->bytes_allocated -= sizeof(MapNode) * map->capacity;
+-                free(map->nodes);
+-            }
++                zen_free(gc, map->nodes, sizeof(MapNode) * map->capacity);
+             break;
+         }
+         case OBJ_SET:
+         {
+             ObjSet *set = (ObjSet *)obj;
+             if (set->buckets)
+-            {
+-                gc->bytes_allocated -= sizeof(int32_t) * set->bucket_count;
+-                free(set->buckets);
+-            }
++                zen_free(gc, set->buckets, sizeof(int32_t) * set->bucket_count);
+             if (set->nodes)
+-            {
+-                gc->bytes_allocated -= sizeof(SetNode) * set->capacity;
+-                free(set->nodes);
+-            }
++                zen_free(gc, set->nodes, sizeof(SetNode) * set->capacity);
+             break;
+         }
+         case OBJ_BUFFER:

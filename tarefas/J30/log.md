@@ -1,5 +1,15 @@
 # J30 log
 
+## Oitava janela (2026-12-05): seccao 2 (GC) feita; ler isto primeiro
+- Ficaram `cf6dc79` (cor de nascimento; bug 122) e `22d386e` (prefetch do bloco livre na arena, alloc -5%).
+- Nao ficaram, patches nesta pasta (aplicam em `22d386e`): `dict_arena.patch`, `value_string.patch` (1c),
+  `gc_min4.patch`. Prefetch na marcacao e alinhamento a 64 bytes do interpretador: sem ganho, sem patch.
+- Pico de memoria do alloc = fase do GC (77-118 MB com o primeiro limiar deslocado ate 2000 KB). Fechado.
+- Numeros e perfil no `report.md`, seccao 2. `gc_tune` a baixar nao mexe no limiar pendente: para medir um minimo
+  menor, mudar `kGCDefaultMinThreshold`.
+- A seguir: seccoes 3 e 4, gates finais (stress-gc completo no estado final, test_embedding em stress, strings e
+  tables na forma switch), tabela final.
+
 ## Setima janela (2026-12-05, "avanca proxima task")
 - Cadeias de `+`: feitas, medidas e **nao ficaram** (strings -8%, objects +3%, loops +1.5%, pack_field +1.2% com menos
   instrucoes). Patch em `tarefas/J30/chain.patch`, numeros no relatorio, teste 137 ficou.

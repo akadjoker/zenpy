@@ -1062,6 +1062,114 @@ Dava-se o mesmo com `with`. Agora o `try` e o `with` reservam os registos dos no
 `print(~"a", "a" << 1, [1] >> 0)` -> zen `-1 0 0`; CPython: `TypeError`. `OP_BNOT`, `OP_SHL`, `OP_SHR`
 (`vm_execute.inl`): `to_integer` dá 0.
 
+### Achados do diferencial (26 a 39), reproduzidos sozinhos no `zen` release de `7cf9e26`; nenhum corrigido
+"strict" é o `zen` com `set_strict(true)`, como o animator o corre. Os locais no código são prováveis, vistos só por `grep`.
+
+### 26. `<=`, `>=`, `<`, `>` entre sets dão o valor errado (GRAVE)
+```python
+a = {1, 2, 3}; b = {1, 2}
+print(a <= b, a >= b, b <= a, b < a, a > b, a < a, a <= a)
+print({1} < {1, 2})
+```
+zen: `True True True False False False True` e `False`. CPython: `False True True True True False True` e `True`.
+`OP_LT`/`OP_LE` (`vm_execute.inl` ~1659).
+
+### 27. `xs += [x]` faz uma lista nova: quem partilha a lista não vê (GRAVE)
+```python
+def add(xs):
+    xs += [9]
+x = [1]; add(x); print(x)
+```
+zen: `[1]`. CPython: `[1, 9]`. O mesmo com `b = a; a += [4]` e com um atributo (`alias = c.items; c.items += [1]`).
+
+### 28. Atribuição em cadeia com um tuplo (GRAVE)
+```python
+a, b = c = 1, 2
+print(a, b, c)            # zen: 1 2 1        CPython: 1 2 (1, 2)
+```
+`u, v = v, u = 1, 2` e `c = a, b = 3, 4` dão `ValueError: too many values to unpack` (o segundo, em strict,
+`NameError: name 'a' is not defined`). `x = y = 5` está certo.
+
+### 29. `strip`, `lstrip` e `rstrip` ignoram o argumento (GRAVE)
+`print("xxaxx".strip("x"), "--a".strip("-"))` -> zen `xxaxx --a`; CPython `a a`. `str_strip` (métodos de string).
+
+### 30. `__repr__` de uma classe não é usado (GRAVE)
+```python
+class R:
+    def __repr__(self): return "R()"
+print(R(), str(R()), f"{R()}", [R()])
+```
+zen: `<R instance> <R object> <R object> [<R instance>]`. CPython: `R() R() R() [R()]`. Com `__str__` e `__repr__`,
+`repr(x)` e `f"{x!r}"` dão o `__str__`, e `[x]` dá `[<P instance>]`. `py_append_value` (`builtin_base.cpp` ~1707).
+
+### 31. `__bool__` e `__len__` não contam para a verdade de um objecto (GRAVE)
+```python
+class V:
+    def __bool__(self): return False
+print(bool(V()))          # zen: True     CPython: False
+```
+`if V():` entra. O mesmo com uma classe só com `__len__` que devolve 0. Corrigir mexe no teste de verdade das
+instâncias: o custo tem de ser medido.
+
+### 32. `__hash__` e `__eq__` não contam nas chaves de um dict (GRAVE)
+```python
+class V:
+    def __init__(self, x): self.x = x
+    def __eq__(self, o): return self.x == o.x
+    def __hash__(self): return self.x
+d = {V(1): "a"}
+print(d.get(V(1)))        # zen: None     CPython: a
+```
+Corrigir mexe na procura em dicts com chaves que são instâncias: o custo tem de ser medido.
+
+### 33. Um índice de fatia que não é um inteiro é ignorado (GRAVE)
+```python
+a = [0, 1, 2, 3]
+print(a[True:3], a[False:True], a["x":3], a[1.5:3])
+```
+zen: `[0, 1, 2] [0, 1, 2, 3] [0, 1, 2] [0, 1, 2]`. CPython: `[1, 2] [0]` para os dois primeiros e `TypeError` para
+os outros. (`a[True]` dá um erro claro.)
+
+### 34. `%` com argumentos a mais, `%%` e `%(nome)s` (GRAVE)
+```python
+print("%s" % (1, 2))                       # zen: 1            CPython: TypeError (not all arguments converted)
+print("%%" % ())                           # zen: %%           CPython: %
+print("%(a)s-%(b)d" % {"a": "x", "b": 2})  # zen: %(a)s-%(b)d  CPython: x-2
+```
+`zen_percent_format` (`builtin_base.cpp` ~2213). (`"%s" % [1, 2]` dar `1` vem de os tuplos serem listas.)
+
+### 35. `repr` de uma string não escapa nada (GRAVE)
+`print(repr("it's"), repr("a\nb"), repr("back\\s"))` -> zen: `'it's'`, depois uma mudança de linha verdadeira
+dentro das plicas, e `'back\s'`. CPython: `"it's" 'a\nb' 'back\\s'`. O mesmo dentro de listas e dicts.
+`py_append_value` (`builtin_base.cpp` ~1722).
+
+### 36. O `KeyError` que a VM levanta leva as plicas no texto e em `args` (GRAVE, só em strict)
+```python
+try:
+    {}["falta"]
+except KeyError as e:
+    print(str(e))         # zen: ''falta''    CPython: 'falta'
+try:
+    {}[5]
+except KeyError as e:
+    print(e.args)         # zen: ['5'] (string)   CPython: (5,)
+```
+`raise KeyError("x")` escrito no script está certo.
+
+### 37. `"%s" % obj` com uma instância dá `float modulo by zero` (menor)
+```python
+class V:
+    def __str__(self): return "(v)"
+print("%s" % V())         # CPython: (v)
+```
+`f"{V()}"` e `str(V())` dão `(v)` (confirmado numa classe que também tinha `__mul__`).
+
+### 38. Um set vazio escreve-se `{}` (menor)
+`print(set())` -> zen `{}`; CPython `set()`.
+
+### 39. `f"{True:5}"` formata a palavra e não o número (menor)
+zen `True ` ; CPython `    1`. `f"{True:d}"` está certo.
+
 ### Os scripts dos jogos que não compilam (`zen --check`, depois dos bugs 20 e 21)
 1460 ficheiros `.py` em `kinetix2d-games`: 1409 compilam, 51 não. São os 49 de antes mais 2 que apareceram entretanto
 em `vendas/_ferramentas` (escritos por outra sessão). O binário de antes das correcções (`2b68ca5`) falha nos mesmos 51
@@ -1104,6 +1212,10 @@ com as mesmas mensagens: as correcções não partiram nada na compilação. Os 
   Custo no caminho quente: um tipo novo; nenhum no caminho quente.
 
 ### Em falta, não proposto
+- `x in range(n)` e `not in range(n)`: erro `argument of type 'object' is not iterable` (a mensagem não diz `range`).
+  Uso nos scripts dos packs: não contado. Custo no caminho quente: nenhum (o ramo lento do `in`).
+- `__call__` numa classe: `'V' object is not callable`. Uso: não contado. Custo: nenhum nas chamadas de funções
+  (só no ramo que hoje dá erro).
 - `dict | dict` e `|=` (e `__or__`, `__and__`, `__xor__` em classes): erro claro desde o bug 20. Uso nos scripts dos
   packs: não contado. Custo no caminho quente: nenhum para ints (ficam no ramo rápido).
 

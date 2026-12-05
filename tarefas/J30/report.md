@@ -126,8 +126,24 @@ sítio e com `key` os pares ficam juntos. `tables`, entre as medições nos comm
 - `tools/diff_cpython.py` no teste 136: 234 iguais, 0 diferenças.
 - `tools/speed_gate.sh tests/manual/baseline/j30-base.md`: passa (pior: `algo_4` +5,4%). Corridas anteriores com o
   load a subir marcaram dezenas de falsos positivos.
-- Por correr no fim da tarefa: `run_tests.sh --stress-gc` completo, `--switch-dispatch` (e medi-lo; os opcodes novos
-  ainda não correram nessa forma), `test_embedding` em stress de GC.
+- Forma com `switch` (`-DZEN_DISPATCH_MODE=1`, release, no estado `18281a0`): **não compilava** (121, desde antes da
+  J30; corrigido). Depois: 202/202 com `--bytecode`, testes de C++ incluídos.
+- Por correr no fim da tarefa: `run_tests.sh --stress-gc` completo, `test_embedding` em stress de GC.
+
+### `switch` contra computed goto (melhor de 5, load 2,2)
+
+| programa | computed goto s | switch s | diferença |
+|---|---:|---:|---:|
+| alloc | 1,181 | 1,263 | +6,9% |
+| calls | 0,459 | 0,548 | +19,4% |
+| closures | 0,367 | 0,386 | +5,2% |
+| loops | 0,671 | 0,707 | +5,4% |
+| objects | 0,322 | 0,405 | +25,8% |
+| pack_field | 0,627 | 0,824 | +31,4% |
+| pack_tiles | 0,552 | 0,805 | +45,8% |
+
+`strings` e `tables` ficaram por medir nesta forma (o load voltou a subir). É a forma com `switch` em código nativo,
+não o WebAssembly.
 
 ## Comportamento que mudou (a saber por quem junta)
 
@@ -139,7 +155,7 @@ sítio e com `key` os pares ficam juntos. `tables`, entre as medições nos comm
 ## Falhas encontradas depois das strings (em `bugs.md`)
 
 - Corrigidas: 105, 106, 108, 109, 110, 111, 113, 114, 115, 116 (chaves do `sort` sem raiz no GC), 117 (`reverse`
-  trocava iguais), 118, 120 (resto float zero sem o sinal do divisor).
+  trocava iguais), 118, 120 (resto float zero sem o sinal do divisor), 121 (a forma com `switch` não compilava).
 - Por corrigir: 119 (um método de builtin como valor, `f = xs.append`, dá um erro claro). Também não compila
   `del obj.x` (há `delattr`), e `split("")` no zen continua a dar os caracteres.
 

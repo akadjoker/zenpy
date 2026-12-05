@@ -8,7 +8,10 @@
   (o `9fd4e3f` ja os tinha). Medir com `perf stat -e ex_ret_brn_ind_misp:u` antes de julgar `objects` (CPU AMD, sem LBR).
 - Ao esperar por um `speed_gate` num script, nao usar `pgrep -f speed_gate.sh`: apanha o proprio shell e nunca acaba.
 - Comparar com um binario antigo: `git archive <commit> | tar -x -C <dir>`, cmake com clang, alvo `zen`.
-- A seguir: cadeias de `+`, 1c, seccao 2 (GC; pico de `alloc`), 3, 4, gates finais (stress-gc, switch-dispatch,
+- `18281a0`: a forma com switch nao compilava (121); corrigida, 202/202. Medida em 7 dos 9 programas (falta
+  `strings` e `tables`). Para a compilar: export com `-DCMAKE_CXX_FLAGS=-DZEN_DISPATCH_MODE=1` numa pasta a parte
+  (`run_tests.sh --switch-dispatch` apaga a pasta de build).
+- A seguir: cadeias de `+`, 1c, seccao 2 (GC; pico de `alloc`), 3, 4, gates finais (stress-gc,
   test_embedding em stress).
 
 ## Quinta janela (2026-12-05): bugs fechados, a seguir a seccao 1

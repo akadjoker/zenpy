@@ -1,5 +1,73 @@
 # J30 log
 
+## Order changed (2026-12-05, user, second window): strings first, then section 1
+Goal added: **zen <= Lua on `strings` too** (base 1.52x Lua, 2.44x CPython); "48% behind Lua is not acceptable on any
+program". The user's instructions, confirm each with `perf` before changing:
+1. `new_string` interns every string it makes. Run-time strings (concat, slices, `str()`, f-strings,
+   split/join/replace results) should not be interned; only literals, identifiers, attribute names. Find every pointer
+   comparison of strings and keep it correct, interning at that use site if needed.
+2. `new_string_concat` reserves `(length+1)*2`, min 64, and hashes eagerly. Exact size (growth only in
+   `string_append_inplace` for `+=`), hash lazy (0 = not computed, as dict keys already do).
+3. `"a" + b + ";"` builds intermediates: compile a chain of `+` on strings, and f-strings, into one n-ary concat that
+   allocates once.
+4. `str(int)` and f-string ints go through printf: direct int to text; floats keep the exact current repr.
+5. Find what the `memcmp` is. Equality: length, then hash if both computed, then `memcmp`.
+Measure peak memory (VmHWM) next to time for every change.
+
+## Second window: profile and reading done, no source changed
+Base binary: `build_release/bin/zen` (14:16, newer than every source of `1a680b2`), copied to the session scratchpad.
+A combined `systemd-run ... cmake --build` + `cp` command was **denied by the auto mode classifier**; nothing was
+rebuilt. If a plain build is denied too, ask the user.
+
+`perf record -e cycles:u -F 2000 --call-graph=dwarf` on `bench/py/strings.py` (check value 22025455), user cycles:
+`gc_collect` 34.7% (mark, sweep and `gc_rebuild_intern_table` inlined), `execute_plain` 16.0, `arena_alloc` 10.8
+(10.2 of it from `new_string_concat`; probably cache misses on 64+ byte blocks, not confirmed), `memcmp` 5.7 + `bcmp`
+1.1, `intern_string` 4.3, `__printf_buffer` 3.6 + `strchrnul` 2.1 + `_itoa_word` 1.0, `new_string_concat` 2.7,
+`create_string` 2.3, `memmove` 1.6, `free_obj` 1.9, `new_string` 1.1.
+
+- **1. Confirmed, but narrower:** `invoke_string.inl`, slices (`vm_execute.inl:4164`) and split already use
+  `create_string` (not interned, eager hash). Run-time producers that do intern: `nat_str` (`builtin_base.cpp:230-247`,
+  `ct::String` + `snprintf` + `make_string`), `s[i]` (`vm_execute.inl:3056,3841,3903`, `iter_steps.h:18`),
+  `default_to_string` (`vm_dispatch.cpp:1133,1138`), `format_spec.cpp:442,459,479,714,747`, `vm_execute.inl:887`.
+  Plan: leave `new_string`/`make_string` interned (host API; `vm.cpp:2294,2306` use `make_string` for struct and field
+  names), move the run-time producers to a non-interning constructor; one-char strings from `char_string`
+  (`memory.cpp:467`, already `OBJ_FLAG_SHARED`).
+- Pointer comparisons of strings: `compiler.cpp:2657`; `vm_execute.inl:3337,3351,3375,3464,3498,3546,3561,3589,3677,
+  3699`; `vm_dispatch.cpp:1258,1291,1311`; `vm.cpp:2188`; `object.h` `class_find_property`. Names there come from K
+  (interned literals) or through `interned_name` (`vm_dispatch.cpp` ~1240), which already handles a non-interned name
+  for lookups. **To check:** `instance_set_attr` returns 0 when the name is in no table, so `setattr(o, run_time_str,
+  v)` with a new field must intern there (probably broken today with a concatenated name; test on the base).
+  `keys_equal`/`objects_equal` compare content. `is` (`vm_execute.inl` ~1866) compares pointers: after the change
+  `str(1) is str(1)` becomes False; check no test depends on it.
+- **In-place `+=` hazard** (more non-interned strings reach it, `vm_execute.inl` ~580-660: not interned, not
+  `OBJ_FLAG_SHARED`, no alias in the frame): `tarefas/J30/alias_probe.py` (aliases through call, generator, list,
+  tuple, set, dict, closure, global, kwargs, fields, defaults) gives CPython's output on the base, release and ASAN,
+  except `*args` printing as a list. Rerun it after the change, plus with `str(n)` instead of concat as the source.
+- **2. Confirmed in code:** `memory.cpp:258-292`. `obj_size` uses `capacity` (0 = tight, `length+1`), so exact concat
+  sets 0. Other eager hashes: `vm_execute.inl:818,904,1490,5354`, `create_string`. Every reader of a string's
+  `obj.hash`: `memory.cpp` `find_interned`, `intern_table_grow`, `gc_rebuild_intern_table`, `gc_sweep_all` (interned
+  only, always hashed) and ~902 (already lazy, map keys).
+- **3.** `f"{i}:{x}"` compiles to `GETGLOBAL str; CALL` + `ADD`s (check whether a user global `str` breaks f-strings;
+  not tested). `"item" + str(i % 1000) + ";"` is `CALL; ADD; LOADK; ADD`. Design: f-strings can always become one
+  n-ary concat (no user code runs between the pieces). A `+` chain: a guard opcode in front of the unchanged `ADD`s
+  (all operands strings: concat once and skip them; else fall into them, same errors and dunders, like section 1's
+  two-word form). Evaluating the third and later operands before the first `ADD` is only unobservable for literals (or
+  plain locals), and only fuse when a string literal is among the first operands so numeric chains pay nothing.
+  `OP_CONCAT`, `OP_STRADD`, `OP_TOSTRING` exist (`opcodes.h:126-129`): check whether anything emits them.
+- **4. Confirmed:** `snprintf` under `py_append_value` <- `nat_str`, ~8% of user cycles with `strchrnul`/`itoa`.
+  `int_to_cstr` already exists.
+- **5. Found:** the `memcmp`/`bcmp` is mostly substring search, not interning or equality: `find_sep`
+  (`memory.h:~165`) ~3.3% and `split_spans` ~2.3%, a `memcmp` call at every position. Intern probes ~0.8%,
+  `objects_equal` ~0.6%. Fix: `memchr` for the first byte (one-char separator above all). Then equality: length, hash
+  if both computed, `memcmp`.
+
+## Next, in order
+1. Item 1 (non-interned run-time strings, `setattr` fix), A/B time and peak MB against the base on `strings` and the
+   whole table; then items 2, 5, 4, 3, each alone. Keep rule, tests and gates as in the task file.
+2. Then section 1 (design below), then sections 2, 3, 4 and the report.
+Probe/profile helpers were in the scratchpad (lost in a new window): re-record with the `perf` line above.
+
+
 ## Done
 - Branch `j30-velocidade` from `origin/main` (`1a680b2`). `build_release` built from it. **No code changed yet.**
 - Baseline speed gate report: `tests/manual/baseline/j30-base.md` (local, not committed). Numbers below.
@@ -62,7 +130,7 @@ dijkstra 0.119, quadtree 0.039, octree 0.058, hanoi 0.037, floodfill 0.008.
 - Checked, no change expected: `emitter.cpp:113` (jump list), loop-invariant hoist (`compiler_statements.cpp` ~2222-2275),
   `capture_receiver_origin`, multi-assign call detection, `FIELD_MULADD` and `GETFIELD_MUL` fusion.
 
-## Next, in order
+## Section 1 next steps
 1. Implement section 1; `--dis-only bench/py/loops.py`; A/B against the base binary (interleaved, best of 5, load < 4).
 2. Test file for the new opcodes (int, float, big int, bool, non-number error, class with dunders, both orders, `+=`,
    string/list with `*`, `%` formatting), check with `tools/diff_cpython.py`; `tests/run_tests.sh` is `./run_tests.sh`

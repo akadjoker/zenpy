@@ -1533,40 +1533,31 @@
         CASE(OP_BAND)
         {
             uint32_t i = *ip;
-            if (__builtin_expect(is_set(R[ZEN_B(i)]) && is_set(R[ZEN_C(i)]), 0))
-            {
-                gc_pause(&gc_);
-                R[ZEN_A(i)] = val_obj((Obj *)set_binop(&gc_, as_set(R[ZEN_B(i)]), as_set(R[ZEN_C(i)]), 1));
-                gc_resume(&gc_);
-                NEXT();
-            }
-            R[ZEN_A(i)] = val_int(to_integer(R[ZEN_B(i)]) & to_integer(R[ZEN_C(i)]));
+            Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
+            if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))
+                R[ZEN_A(i)] = val_int(vb.as.integer & vc.as.integer);
+            else if (!bitwise_slow(&gc_, vb, vc, 1, &R[ZEN_A(i)]))
+                RT_ERROR("TypeError: unsupported operand type(s) for &: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
             NEXT();
         }
         CASE(OP_BOR)
         {
             uint32_t i = *ip;
-            if (__builtin_expect(is_set(R[ZEN_B(i)]) && is_set(R[ZEN_C(i)]), 0))
-            {
-                gc_pause(&gc_);
-                R[ZEN_A(i)] = val_obj((Obj *)set_binop(&gc_, as_set(R[ZEN_B(i)]), as_set(R[ZEN_C(i)]), 0));
-                gc_resume(&gc_);
-                NEXT();
-            }
-            R[ZEN_A(i)] = val_int(to_integer(R[ZEN_B(i)]) | to_integer(R[ZEN_C(i)]));
+            Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
+            if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))
+                R[ZEN_A(i)] = val_int(vb.as.integer | vc.as.integer);
+            else if (!bitwise_slow(&gc_, vb, vc, 0, &R[ZEN_A(i)]))
+                RT_ERROR("TypeError: unsupported operand type(s) for |: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
             NEXT();
         }
         CASE(OP_BXOR)
         {
             uint32_t i = *ip;
-            if (__builtin_expect(is_set(R[ZEN_B(i)]) && is_set(R[ZEN_C(i)]), 0))
-            {
-                gc_pause(&gc_);
-                R[ZEN_A(i)] = val_obj((Obj *)set_binop(&gc_, as_set(R[ZEN_B(i)]), as_set(R[ZEN_C(i)]), 3));
-                gc_resume(&gc_);
-                NEXT();
-            }
-            R[ZEN_A(i)] = val_int(to_integer(R[ZEN_B(i)]) ^ to_integer(R[ZEN_C(i)]));
+            Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
+            if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))
+                R[ZEN_A(i)] = val_int(vb.as.integer ^ vc.as.integer);
+            else if (!bitwise_slow(&gc_, vb, vc, 3, &R[ZEN_A(i)]))
+                RT_ERROR("TypeError: unsupported operand type(s) for ^: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
             NEXT();
         }
         CASE(OP_BNOT)

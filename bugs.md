@@ -1385,7 +1385,7 @@ dentro do `#ifdef ZEN_COMPUTED_GOTO` e o ramo do `switch` também a usa. Já é 
 `libzen`). Numa cópia com o bloco da macro movido para antes do `#ifdef`, o `vm_dispatch.cpp` compila e os testes 38,
 117 e 118 dão a mesma saída.
 
-### 58. `t += u` num tuplo muda o tuplo no lugar (consequência do 27, menor) — literal corrigido, resto por design
+### 58. `t += u` num tuplo muda o tuplo no lugar (consequência do 27, menor) — literal corrigido; o resto fica como conhecido
 Os tuplos são listas, por isso o `+=` do 27 também vale para eles; antes (`78e5215`) e no CPython `t` passava a ser um
 tuplo novo.
 ```python

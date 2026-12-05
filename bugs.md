@@ -1936,3 +1936,23 @@ antigo.
 `t = 1, 2` -> erro de compilação (antes `Expected expression.`, desde a J29 `A tuple needs parentheses here`); CPython
 `(1, 2)`. Quando o primeiro valor é um nome (`t = x, y`) compila e dá `ValueError: too many values to unpack
 (expected 1)` ao correr.
+
+## Round 16 — encontrados na J30 (2026-12-05)
+
+### 104. `setattr` com um nome feito em execução falha num campo novo (GRAVE; CORRIGIDO na J30)
+```python
+o = C()
+setattr(o, "f" + str(1), 5)   # zen: setattr() needs an instance of a class     CPython: ok
+```
+Só falhava quando o nome não aparecia escrito em lado nenhum da fonte: os nomes de campo são comparados por ponteiro
+e a string concatenada não era internada. O `setattr` interna agora o nome. Teste: `tests/125_runtime_string_names.py`.
+
+### 105. Um campo criado numa instância aparece em todas as instâncias da classe (menor; por corrigir)
+```python
+a = C(); a.z = 5              # ou setattr(a, "z", 5)
+b = C()
+print(hasattr(b, "z"), getattr(b, "z", "x"))   # zen: True None     CPython: False x
+```
+
+### 106. `delattr` não existe (menor; por corrigir)
+`delattr(a, "x")` -> `'NoneType' object is not callable`.

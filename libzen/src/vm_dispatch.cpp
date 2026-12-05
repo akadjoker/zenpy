@@ -1300,9 +1300,8 @@ namespace zen
     {
         if (!is_instance(receiver))
             return 0;
-        name = interned_name(&gc_, name);
-        if (!name)
-            return 0;
+        if (!name->obj.interned) /* field names are compared by pointer */
+            name = intern_string(&gc_, name->chars, name->length);
         ObjInstance *inst = as_instance(receiver);
         ObjClass *klass = inst->klass;
         int32_t class_idx = -1;

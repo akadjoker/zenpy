@@ -1,9 +1,7 @@
 # J23 (zenpy): bateria de testes, parte 1: o crash do GC, o stress GC, o ASAN e o diferencial contra o CPython
 
 Ramo `j23-bateria` a partir do `main`. Um agente (Sonnet). O Claude revê e faz o merge.
-A pasta é `animator/third_party/zenpy` (o submódulo do animator); não mexer no animator nem nos outros submódulos.
-Ao mesmo tempo corre a J22 do animator (outro agente, sem git e sem compilar): não tocar em `animator/build/` nem em
-`animator/tarefas/J22*`.
+A pasta é o clone `/media/projectos/projects/cpp/zenpy`, não o submódulo do animator.
 
 ## Porquê
 Ronda 12 do `bugs.md` (ler as secções 15, 16, 16b e 17 antes de começar). Ficou decidido manter o zenpy e

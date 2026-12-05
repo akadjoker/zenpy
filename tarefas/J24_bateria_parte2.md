@@ -1,6 +1,6 @@
 # J24 (zenpy): bateria de testes, parte 2: objectos nativos, os scripts dos packs, fuzz e desempenho
 
-Começa depois de a J23 estar revista e junta no `main`. Ramo `j24-bateria` a partir do `origin/main` nessa altura. Um
+Começa depois de a J23 estar revista e junta no `main`. Ramo `j24-bateria` a partir do `origin/main` nessa altura. Na pasta `/media/projectos/projects/cpp/zenpy`. Um
 agente (Sonnet). O Claude revê e faz o merge. Ler a ronda 12 e a ronda 13 do `bugs.md` primeiro. As pastas de build à
 parte da J23 (`build-stress/`, `build-asan/`) servem para esta tarefa.
 
@@ -14,7 +14,7 @@ Ver também o `tests/test_embedding`: um host que regista tipos nativos e os dei
 
 ## 2. Os scripts dos packs e dos exemplos como bateria
 - `bin/zen --check` (só compilar) nos `.py` de `/media/projectos/projects/cpp/kinetix2d-games/packs/**` (hoje 696
-  ficheiros) e de `animator/examples/scripts/`. Só ler: nunca escrever nada dentro de `kinetix2d-games/`.
+  ficheiros) e de `/media/projectos/projects/cpp/iGUI-projects/animator/examples/scripts/`. Só ler: nunca escrever nada dentro de `kinetix2d-games/`.
 - Um script `tools/check_corpus.sh` (ou `.py`) que faz isto e diz quantos compilam. Cada um que não compila e devia
   compilar (o CPython compila-o com `python3 -m py_compile`) é um achado.
 - Os scripts que só usam Python normal (sem `anim`, sem módulos do host) correm também no `tools/diff_cpython.py`.

@@ -1253,10 +1253,10 @@ namespace zen
                         return reg;
                     }
                 }
-                OpCode arith = OP_ADD;
+                OpCode arith = OP_ADD_AUG;
                 switch (op.type)
                 {
-                case TOK_PLUS_EQ:    arith = OP_ADD;  break;
+                case TOK_PLUS_EQ:    arith = OP_ADD_AUG;  break;
                 case TOK_MINUS_EQ:   arith = OP_SUB;  break;
                 case TOK_STAR_EQ:    arith = OP_MUL;  break;
                 case TOK_SLASH_EQ:   arith = OP_DIV;  break;
@@ -1307,7 +1307,7 @@ namespace zen
                 Token op = current_;
                 advance();
                 int rhs = expression(-1);
-                OpCode arith = OP_ADD;
+                OpCode arith = OP_ADD_AUG;
                 switch (op.type)
                 {
                 case TOK_MINUS_EQ:   arith = OP_SUB;  break;
@@ -1485,10 +1485,10 @@ namespace zen
                     return r;
                 }
             }
-            OpCode arith = OP_ADD;
+            OpCode arith = OP_ADD_AUG;
             switch (op.type)
             {
-            case TOK_PLUS_EQ:    arith = OP_ADD;  break;
+            case TOK_PLUS_EQ:    arith = OP_ADD_AUG;  break;
             case TOK_MINUS_EQ:   arith = OP_SUB;  break;
             case TOK_STAR_EQ:    arith = OP_MUL;  break;
             case TOK_SLASH_EQ:   arith = OP_DIV;  break;

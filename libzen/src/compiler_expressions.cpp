@@ -2166,7 +2166,7 @@ namespace zen
                     OpCode arith;
                     switch (op.type)
                     {
-                    case TOK_PLUS_EQ:   arith = OP_ADD;  break;
+                    case TOK_PLUS_EQ:   arith = OP_ADD_AUG;  break;
                     case TOK_MINUS_EQ:  arith = OP_SUB;  break;
                     case TOK_STAR_EQ:   arith = OP_MUL;  break;
                     case TOK_SLASH_EQ:  arith = OP_DIV;  break;
@@ -2181,7 +2181,7 @@ namespace zen
                     note_field_class(fidx, false);
                     /* `self.hp -= 1`: the same ADDI/SUBI folding locals get. */
                     bool folded = false;
-                    if ((arith == OP_ADD || arith == OP_SUB) &&
+                    if ((arith == OP_ADD_AUG || arith == OP_SUB) &&
                         state_->emitter.current_offset() == rhs_start + 1)
                     {
                         Instruction li = state_->emitter.instruction_at(rhs_start);
@@ -2190,7 +2190,7 @@ namespace zen
                         {
                             state_->emitter.shrink_to(rhs_start);
                             free_reg(rhs);
-                            state_->emitter.emit_abc(arith == OP_ADD ? OP_ADDI : OP_SUBI,
+                            state_->emitter.emit_abc(arith == OP_ADD_AUG ? OP_ADDI : OP_SUBI,
                                                      tmp, tmp, (uint8_t)(int8_t)imm, op.line);
                             folded = true;
                         }
@@ -2273,7 +2273,7 @@ namespace zen
             OpCode arith;
             switch (op.type)
             {
-            case TOK_PLUS_EQ:   arith = OP_ADD;  break;
+            case TOK_PLUS_EQ:   arith = OP_ADD_AUG;  break;
             case TOK_MINUS_EQ:  arith = OP_SUB;  break;
             case TOK_STAR_EQ:   arith = OP_MUL;  break;
             case TOK_SLASH_EQ:  arith = OP_DIV;  break;
@@ -2294,7 +2294,7 @@ namespace zen
             int rhs_start = state_->emitter.current_offset();
             int rhs = expression(-1);
             bool folded = false;
-            if ((arith == OP_ADD || arith == OP_SUB) &&
+            if ((arith == OP_ADD_AUG || arith == OP_SUB) &&
                 state_->emitter.current_offset() == rhs_start + 1)
             {
                 Instruction li = state_->emitter.instruction_at(rhs_start);
@@ -2303,7 +2303,7 @@ namespace zen
                 {
                     state_->emitter.shrink_to(rhs_start);
                     free_reg(rhs);
-                    state_->emitter.emit_abc(arith == OP_ADD ? OP_ADDI : OP_SUBI,
+                    state_->emitter.emit_abc(arith == OP_ADD_AUG ? OP_ADDI : OP_SUBI,
                                              tmp, tmp, (uint8_t)(int8_t)imm, op.line);
                     folded = true;
                 }
@@ -2653,11 +2653,11 @@ namespace zen
             /* Read current value */
             state_->emitter.emit_abc(OP_GETINDEX, reg, obj, index, previous_.line);
             int rhs = expression(-1);
-            OpCode arith = OP_ADD;
+            OpCode arith = OP_ADD_AUG;
             switch (op.type)
             {
             case TOK_PLUS_EQ:
-                arith = OP_ADD;
+                arith = OP_ADD_AUG;
                 break;
             case TOK_MINUS_EQ:
                 arith = OP_SUB;

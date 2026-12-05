@@ -366,12 +366,13 @@
             &&lbl_OP_UNPACK_STAR,
             &&lbl_OP_INVOKE_N,
             &&lbl_OP_ITER,
+            &&lbl_OP_ADD, /* OP_ADD_AUG */
         };
 
         /* Same rule as s_opnames in debug.cpp, and worse when it breaks: a
         ** missing entry here shifts every later label, so DISPATCH() jumps
         ** into the wrong handler and the VM misbehaves with a clean build. */
-        static_assert(sizeof(dispatch_table) / sizeof(dispatch_table[0]) == (size_t)OP_ITER + 1,
+        static_assert(sizeof(dispatch_table) / sizeof(dispatch_table[0]) == (size_t)OP_ADD_AUG + 1,
                       "dispatch_table is out of sync with the OpCode enum");
 
 /* The metered loop takes one tick per instruction; op_meter runs when the chunk is used up. */
@@ -564,6 +565,9 @@
         }
 
         /* --- Aritmética --- */
+#ifndef ZEN_COMPUTED_GOTO
+        case OP_ADD_AUG:
+#endif
         CASE(OP_ADD)
         {
             uint32_t i = *ip;
@@ -653,6 +657,13 @@
                 } else {
                     R[ZEN_A(i)] = val_obj((Obj *)new_string_concat(&gc_, sb, as_string(vc)));
                 }
+            }
+            else if (is_array(vb) && ZEN_OP(i) == OP_ADD_AUG && (is_array(vc) || is_string(vc)))
+            {
+                /* xs += ys: the list itself grows, every alias sees it */
+                list_extend(&gc_, as_array(vb), vc);
+                R[ZEN_A(i)] = vb;
+                ZEN_GC_SAFEPOINT();
             }
             else if (is_array(vb) && is_array(vc))
             {
@@ -4029,7 +4040,12 @@
             }
             else if (is_map(container))
             {
-                map_delete(as_map(container), key);
+                if (__builtin_expect(!map_delete(as_map(container), key), 0))
+                {
+                    SAVE_IP();
+                    raise_key_error(key);
+                    ERROR_EXIT();
+                }
             }
             else
             {

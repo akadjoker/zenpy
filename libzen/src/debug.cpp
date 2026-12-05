@@ -145,6 +145,7 @@ namespace zen
         "UNPACK_STAR",
         "INVOKE_N",
         "ITER",
+        "ADD_AUG",
     };
 
     /* Indexed by OpCode: opcode_name() reads it as s_opnames[(int)op], so an
@@ -152,7 +153,7 @@ namespace zen
     ** and the disassembler silently prints the wrong one — which is exactly
     ** what the comment above describes happening. This makes it a build
     ** error instead. */
-    static_assert(sizeof(s_opnames) / sizeof(s_opnames[0]) == (size_t)OP_ITER + 1,
+    static_assert(sizeof(s_opnames) / sizeof(s_opnames[0]) == (size_t)OP_ADD_AUG + 1,
                   "s_opnames is out of sync with the OpCode enum");
 
 
@@ -396,6 +397,7 @@ namespace zen
 
         /* === Arithmetic === */
         case OP_ADD:  printf("R[%d] = R[%d] + R[%d]", a, b, c); break;
+        case OP_ADD_AUG: printf("R[%d] = R[%d] += R[%d]", a, b, c); break;
         case OP_SUB:  printf("R[%d] = R[%d] - R[%d]", a, b, c); break;
         case OP_MUL:  printf("R[%d] = R[%d] * R[%d]", a, b, c); break;
         case OP_DIV:  printf("R[%d] = R[%d] / R[%d]", a, b, c); break;

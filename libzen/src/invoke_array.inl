@@ -283,12 +283,20 @@ case ARR_SORT:
 case ARR_INDEX_OF:
 case ARR_INDEX:
 {
-    /* arr.index_of(val) → index or -1 */
+    /* arr.index_of(val) → index or -1; arr.index(val) → ValueError when missing */
     if (arg_count != 1)
     {
         RT_ERROR("index_of() expects 1 argument");
     }
-    R[base] = val_int(array_find(arr, args[0]));
+    const auto found = array_find(arr, args[0]);
+    if (__builtin_expect(found < 0 && vm_method == ARR_INDEX, 0))
+    {
+        SAVE_IP();
+        ct::String text;
+        zen_append_value(this, text, args[0], true);
+        RT_ERROR("ValueError: %s is not in list", text.c_str());
+    }
+    R[base] = val_int(found);
     break;
 }
 case ARR_DUMP:
@@ -312,29 +320,9 @@ case ARR_COUNT:
 case ARR_EXTEND:
 {
     if (arg_count != 1) RT_ERROR("extend() expects 1 argument");
-    if (is_array(args[0]))
-    {
-        ObjArray *src = as_array(args[0]);
-        int32_t n = arr_count(src);
-        if (n > 0)
-        {
-            gc_pause(&gc_);
-            ObjArray *copy = new_array(&gc_); /* src may be arr itself */
-            array_push_n(&gc_, copy, src->data, n);
-            array_push_n(&gc_, arr, copy->data, n);
-            gc_resume(&gc_);
-        }
-    }
-    else if (is_string(args[0]))
-    {
-        ObjString *s = as_string(args[0]);
-        gc_pause(&gc_);
-        for (int k = 0; k < s->length; k++)
-            array_push(&gc_, arr, val_obj((Obj *)create_string(&gc_, s->chars + k, 1)));
-        gc_resume(&gc_);
-    }
-    else
+    if (!is_array(args[0]) && !is_string(args[0]))
         RT_ERROR("extend() expects a list or a string");
+    list_extend(&gc_, arr, args[0]);
     R[base] = val_nil();
     break;
 }

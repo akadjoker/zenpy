@@ -103,19 +103,24 @@ case STR_SPLIT:
 }
 case STR_TRIM:
 case STR_STRIP:
+case STR_LSTRIP:
+case STR_RSTRIP:
 {
     /* str.strip() → whitespace; str.strip(chars) → any of those characters */
+    const bool left = vm_method != STR_RSTRIP, right = vm_method != STR_LSTRIP;
     const char *set = " \t\n\r\v\f";
-    int set_len = 6;
+    int set_len = left && right ? 6 : 4;
     if (arg_count >= 1 && is_string(args[0]))
     {
         set = as_string(args[0])->chars;
         set_len = as_string(args[0])->length;
     }
+    else if (arg_count >= 1 && !is_nil(args[0]))
+        RT_ERROR("TypeError: %s arg must be None or str", !right ? "lstrip" : !left ? "rstrip" : "strip");
     int start = 0, end = str->length;
-    while (start < end && memchr(set, str->chars[start], (size_t)set_len))
+    while (left && start < end && memchr(set, str->chars[start], (size_t)set_len))
         start++;
-    while (end > start && memchr(set, str->chars[end - 1], (size_t)set_len))
+    while (right && end > start && memchr(set, str->chars[end - 1], (size_t)set_len))
         end--;
     R[base] = val_obj((Obj *)create_string(&gc_, str->chars + start, end - start));
     break;
@@ -422,26 +427,6 @@ case STR_JOIN:
     }
     R[base] = val_obj((Obj *)create_string(&gc_, buf, total));
     free(buf);
-    break;
-}
-case STR_LSTRIP:
-{
-    /* str.lstrip() → strip leading whitespace */
-    int start = 0;
-    while (start < str->length && (str->chars[start] == ' ' || str->chars[start] == '\t' ||
-                                   str->chars[start] == '\n' || str->chars[start] == '\r'))
-        start++;
-    R[base] = val_obj((Obj *)create_string(&gc_, str->chars + start, str->length - start));
-    break;
-}
-case STR_RSTRIP:
-{
-    /* str.rstrip() → strip trailing whitespace */
-    int end = str->length;
-    while (end > 0 && (str->chars[end - 1] == ' ' || str->chars[end - 1] == '\t' ||
-                       str->chars[end - 1] == '\n' || str->chars[end - 1] == '\r'))
-        end--;
-    R[base] = val_obj((Obj *)create_string(&gc_, str->chars, end));
     break;
 }
 case STR_TITLE:

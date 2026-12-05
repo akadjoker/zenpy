@@ -315,7 +315,11 @@ namespace zen
 
         /* R[A] = iter(R[B]): VM::iter_of. An opcode and not a native because a
         ** native takes a global slot, and the slots of a .zbc file are numbered. */
-        OP_ITER, /* LAST opcode — s_opnames (debug.cpp) and dispatch_table
+        OP_ITER,
+
+        /* R[A] = R[B] += R[C]. OP_ADD's handler: only a list on the left tells
+        ** them apart, it is extended in place. */
+        OP_ADD_AUG, /* LAST opcode — s_opnames (debug.cpp) and dispatch_table
                    ** (vm_dispatch.cpp) are sized against this one and
                    ** static_assert on it. Add new opcodes BELOW this line
                    ** and move the mark, and add their entry to both tables. */

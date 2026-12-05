@@ -50,5 +50,34 @@ Note: the runner is `./run_tests.sh` at the root (there is no `tests/run_tests.s
 Two direct runs early in section 2 lacked the cgroup ceiling (a `%`-format probe with the `78e5215` binary, and the
 first try of test 117, which the harness denied). Everything after ran under `systemd-run ... MemoryMax`.
 
-## Next
-- Section 3.
+## Section 3 (findings 27, 29, 42, 43)
+- 27: new opcode `OP_ADD_AUG`, emitted for `+=` (locals, globals, upvalues, fields, subscripts). Its dispatch entry is
+  `OP_ADD`'s label; only the list branch reads the opcode. `list_extend` is shared with `list.extend` (a list or a
+  string on the right; anything else keeps the `+` error). Bytecode stays 2.16.
+- 29: `strip` already used its argument on `78e5215`; `lstrip`/`rstrip` did not. One case for the four names now; a
+  non-string, non-None argument is a `TypeError`.
+- 42: `VM::raise_key_error(key)`: the key is the exception's argument, so `str(e)` is `'no'` (not the doubled quotes of
+  finding 36).
+- 43: `index` raises `ValueError: 'zz' is not in list`; `index_of` (zen name) still returns -1.
+- Instructions per pass (gdb): int `+=` / `+` 35->35, float 59->59, string `+=` 52->55.
+- Test `tests/118_list_iadd_strip_del_index.py`: `diff_cpython.py` same 78, diff 0; `--whole` same; same output via
+  `.zbc` and in a switch-dispatch build; passes with ASAN+UBSan (`bin/zen`) and stress GC (`build-stress`, 15 s).
+  Release suite 146/146.
+
+### Scripts that use `.index(` or `del` (checked before changing 42 and 43)
+- animator `scriptlib/`, `examples/`: no `.index(`, no `del`. `examples/image_tiles.py`, `examples/scripts/orc.py` use
+  `+= [` on lists they have just built: no alias, nothing to change.
+- animator `luta_gen/engine.py:75,202` (CPython generator, not zenpy): keys and sound names that exist.
+- packs: no `del`. `.index(`: `gui/scripts/pad.py:508` (kinds that `gp_kind` takes from the same list),
+  `gui/scripts/bars.py:75`, `gui/scripts/controls.py:80,82` (names the file appends above, unconditionally),
+  `toad-toss-2/scripts/demo.py:57` (states `whole`/`cracked`/`broken` only), `topdown-hero/scripts/zz_held.py:19`,
+  `zz_look_attack.py:21` (views from the same three names), `gui/look/bak_scripts_polish/*` (old copies, same shape).
+  **None relies on -1**; nothing to change. `+= [` in packs: `example_jelly.py` (two copies) and `toad-toss-2/tiles.py`
+  work on lists local to the function.
+- zenpy `tests/`: every `del` and `.index` hits a key or value that exists, except `tests/diff/23_exceptions.py`
+  (`k5`, `v4`), which wants the exception.
+- Not checked: a `+=` between two list variables in the packs cannot be found by grep.
+
+## Section 3 gate
+`speed_gate.sh gate-j28-base`, load 2.0 at start, 5.7 right after (its own builds and runs): exit 0, all between
+-12.8% and +5.6% (`octree`).

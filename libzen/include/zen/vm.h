@@ -477,6 +477,8 @@ namespace zen
         Value make_exception(ExcKind kind, const char *message);
         /* `raise value`: an instance, or a class that is instantiated. Starts the unwinding. */
         void raise_value(Value value, bool reraise);
+        /* KeyError with the key itself as its argument, so str(e) is repr(key). */
+        void raise_key_error(Value key);
 
     private:
 /*

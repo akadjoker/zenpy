@@ -108,7 +108,7 @@ order.
   calls `zen_alloc` while the `ObjFunc` returned by `compile` is not rooted, so under stress GC it is freed
   (a test bug, or a host API trap). Confirm with the stack ASAN gives in `build-stress-asan/`.
   Slowest under stress: `92_in_instance_gc.py` 198 s, `80_vec_values.py` 30 s.
-- `build-asan/` (Debug, `ZEN_SANITIZE=ON`) built; its suite was running when this was written (result below, if added).
+- `build-asan/` (Debug, `ZEN_SANITIZE=ON`) built; suite run: **139 run, 139 passed, 0 failed**, exit 0.
 - `build_release/bin/zen` up to date. `tools/diff_cpython.py` as it was (corpus 01-19): same 590, diff 44,
   zen-compile 14, zen-runtime 16, cascade 8, py-error 0. Files 11-19 have no differences.
 - Commit `a8ececb`: corpus `tests/diff/20_*.py` to `31_*.py`, modules in `tests/diff/mods/`; `diff_cpython.py` now
@@ -171,7 +171,7 @@ Also in `30_long_expressions.py` (check each alone): 200 terms of bugs.md 12, `o
 - Compile errors that are documented: nested function reading a name assigned after the `def`; mutual recursion.
 
 **Still to do, in this order**
-1. Finish ASAN: result of `build-asan` suite; then `build-stress-asan/` (Debug, `ZEN_SANITIZE=ON`, both stress
+1. Finish ASAN: build `build-stress-asan/` (Debug, `ZEN_SANITIZE=ON`, both stress
    flags, `-DZEN_BIN_DIR=$PWD/build-stress-asan/bin`, `nice -n 19 ... -j4`) and its suite. Confirm `test_embedding`.
 2. Plain-Python scripts of `tests/` through `diff_cpython.py` (`--whole` or chunk).
 3. Reproduce the three items of section 17.

@@ -331,6 +331,8 @@ namespace zen
             SLOT_GE, /* reflected partner of LE */
             SLOT_STR,
             SLOT_LEN,
+            SLOT_IDIV,
+            SLOT_POW,
             SLOT_OPERATOR_COUNT = kOperatorSlotCount
         };
 
@@ -441,10 +443,14 @@ namespace zen
         void unref(int h);
         int ref_count() const; /* live references (for tests / leak checks) */
 
-        /* A compiled function handed to the host: a GC root until the VM dies,
-        ** so the host may run it later, and more than once. Compiler::compile
-        ** and load_bytecode_buffer call this; eval and import do not. */
+        /* A compiled function handed to the host: a GC root until the VM dies
+        ** or release_function, so the host may run it later, and more than once.
+        ** Compiler::compile and load_bytecode_buffer call this; eval and import do not. */
         void keep_function(ObjFunc *func);
+        /* Drops one keep. Release once the host will not pass the pointer to run
+        ** again; what the script defined stays alive. Not kept: does nothing. */
+        void release_function(ObjFunc *func);
+        int kept_function_count() const; /* for tests / leak checks */
 
         /* --- Error reporting (for native functions) ---
         ** The message may start "ValueError: " (or any builtin exception name) to pick the
@@ -471,6 +477,8 @@ namespace zen
         Value make_exception(ExcKind kind, const char *message);
         /* `raise value`: an instance, or a class that is instantiated. Starts the unwinding. */
         void raise_value(Value value, bool reraise);
+        /* KeyError with the key itself as its argument, so str(e) is repr(key). */
+        void raise_key_error(Value key);
 
     private:
 /*

@@ -1636,6 +1636,26 @@ namespace zen
         host_refs_->kept_funcs.push_back(func);
     }
 
+    void VM::release_function(ObjFunc *func)
+    {
+        ct::Vector<ObjFunc *> &kept = host_refs_->kept_funcs;
+        for (size_t i = kept.size(); i-- > 0;)
+        {
+            if (kept[i] != func)
+                continue;
+            kept[i] = kept[kept.size() - 1];
+            kept.pop_back();
+            if (debug_func_ == func)
+                debug_func_ = nullptr; /* its address can be reused */
+            return;
+        }
+    }
+
+    int VM::kept_function_count() const
+    {
+        return (int)host_refs_->kept_funcs.size();
+    }
+
     int VM::ref(Value v)
     {
         HostRefs &r = *host_refs_;

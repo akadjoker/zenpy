@@ -310,6 +310,20 @@ namespace zen
         return val_obj((Obj *)inst);
     }
 
+    void VM::raise_key_error(Value key)
+    {
+        gc_pause(&gc_);
+        Value exc = make_exception(EXC_KEY, "");
+        if (is_instance(exc) && as_instance(exc)->num_fields > kFieldArgs)
+        {
+            as_array(as_instance(exc)->fields[kFieldArgs])->data[0] = key;
+            raise_value(exc, false);
+        }
+        else
+            runtime_error("KeyError: key not found");
+        gc_resume(&gc_);
+    }
+
     void VM::emit_error_text(const char *text, int len)
     {
         if (callbacks_.print_err)

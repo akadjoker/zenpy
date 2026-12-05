@@ -1543,6 +1543,60 @@ static void test_compiled_function_stays_alive()
     CHECK(!vm.had_error() && vm.get_gc().bytes_allocated < before + 64 * 1024, "eval functions pile up");
 }
 
+static void test_release_function()
+{
+    printf("\n[Test] a host that recompiles releases the old versions\n");
+    VM vm;
+    vm.open_lib_globals(&zen_lib_base);
+    const char *source = "def helper(a):\n    return [a, str(a)]\n"
+                         "total = 0\nfor i in range(3):\n    total += helper(i)[0]\n";
+    auto cycle = [&vm, source]() -> bool {
+        Compiler compiler;
+        ObjFunc *fn = compiler.compile(&vm.get_gc(), &vm, source, "<reload>");
+        if (!fn)
+            return false;
+        vm.run(fn);
+        vm.release_function(fn);
+        return !vm.had_error();
+    };
+    bool ok = true;
+    for (int i = 0; i < 10; i++)
+        ok = cycle() && ok;
+    gc_collect(&vm);
+    const int kept_before = vm.kept_function_count();
+    const size_t bytes_before = vm.get_gc().bytes_allocated;
+    for (int i = 0; i < 10000; i++)
+        ok = cycle() && ok;
+    gc_collect(&vm);
+    TEST("10000 compile/run/release: the kept list stays flat");
+    CHECK(ok && kept_before == 0 && vm.kept_function_count() == 0, "kept functions pile up");
+    TEST("and so does the heap");
+    CHECK(vm.get_gc().bytes_allocated < bytes_before + 16 * 1024, "old versions pile up");
+
+    TEST("what the released script defined can still be called");
+    Value arg = val_int(7);
+    Value out = vm.call_global("helper", &arg, 1);
+    CHECK(!vm.had_error() && is_array(out), "helper is gone");
+
+    Compiler compiler;
+    ObjFunc *fn = compiler.compile(&vm.get_gc(), &vm, "total = 41\n", "<twice>");
+    TEST("releasing drops one keep, and one that is not kept does nothing");
+    if (!fn)
+    {
+        FAIL("compile failed");
+        return;
+    }
+    vm.keep_function(fn);
+    vm.release_function(fn);
+    gc_collect(&vm);
+    vm.run(fn);
+    const bool alive = !vm.had_error() && vm.kept_function_count() == 1;
+    vm.release_function(fn);
+    vm.release_function(fn);
+    vm.release_function(nullptr);
+    CHECK(alive && vm.kept_function_count() == 0, "wrong keep count");
+}
+
 static void register_roundtrip_libs(VM &vm)
 {
     vm.open_lib_globals(&zen_lib_base);
@@ -3276,6 +3330,7 @@ int main()
     test_failing_native_ctor();
     test_bytecode_roundtrip_fresh_vm();
     test_compiled_function_stays_alive();
+    test_release_function();
     test_bytecode_many_selectors();
     test_index_beyond_32_bits();
     test_native_keyword_arguments();

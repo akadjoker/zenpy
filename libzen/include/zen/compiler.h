@@ -293,7 +293,8 @@ namespace zen
         Compiler(const Compiler &) = delete;
         Compiler &operator=(const Compiler &) = delete;
 
-        /* The function stays alive as long as the VM (VM::keep_function). */
+        /* The host owns one keep of the returned function: it lives until the VM
+        ** dies or the host calls VM::release_function, after it is done running it. */
         ObjFunc *compile(GC *gc, VM *vm, const char *source, const char *filename);
         /* Each file's top-level variables its own. A name assigned at module
         ** level (in an if, a loop or not) or declared global in one of its
@@ -854,6 +855,12 @@ namespace zen
         ** sub-expression such as the `x.y` in `f(x.y, z)` is left alone. */
         int inject_reg_;
         const char *inject_end_;
+        /* Where the last tuple literal's code started and ended, and in which
+        ** function: add_aug_opcode() asks if the right side of a `+=` was one. */
+        const CompilerState *tuple_lit_state_;
+        int tuple_lit_start_;
+        int tuple_lit_end_;
+        OpCode add_aug_opcode(int rhs_start) const;
         /* The shape of the most recent simple comparison, left by
         ** comparison() for emit_cond_jump(): valid only while nothing else
         ** has been emitted since (end_offset == current offset). Lets

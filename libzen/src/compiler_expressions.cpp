@@ -215,6 +215,7 @@ namespace zen
                 state_->emitter.emit_abc(OP_NEWARRAY, reg, 0, 0, token.line);
                 return reg;
             }
+            const int lit_start = state_->emitter.current_offset();
             int r = expression(dest);
             /* Tuple: (expr, ...) — comma after first expr → build array */
             if (check(TOK_COMMA))
@@ -232,23 +233,27 @@ namespace zen
                     free_reg(elem);
                 }
                 consume(TOK_RPAREN, "Expected ')' after tuple.");
+                int result = reg;
                 if (dest >= 0 && dest != reg)
                 {
                     emit_move(dest, reg);
                     free_reg(reg);
-                    return dest;
+                    result = dest;
                 }
                 /* The first element's temporary sits just under the array and
                 ** nothing frees it any more: a tuple of tuples (or a long list
                 ** of them) would burn two registers per tuple until the function
                 ** ran out.  Hand the array down into that register. */
-                if (r == reg - 1 && r != dest && !is_local_reg(r))
+                else if (r == reg - 1 && r != dest && !is_local_reg(r))
                 {
                     emit_move(r, reg);
                     free_reg(reg);
-                    return r;
+                    result = r;
                 }
-                return reg;
+                tuple_lit_state_ = state_;
+                tuple_lit_start_ = lit_start;
+                tuple_lit_end_ = state_->emitter.current_offset();
+                return result;
             }
             consume(TOK_RPAREN, "Expected ')' after expression.");
             return r;
@@ -267,6 +272,16 @@ namespace zen
             error("Expected expression.");
             return dest >= 0 ? dest : alloc_reg();
         }
+    }
+
+    /* Tuples are lists, so the VM cannot tell `t += (x,)` on a tuple from
+    ** `xs += ys` on a list, and extending in place would change every other name
+    ** of the tuple. A tuple literal on the right emits plain OP_ADD (a new one). */
+    OpCode Compiler::add_aug_opcode(int rhs_start) const
+    {
+        const bool tuple = tuple_lit_state_ == state_ && tuple_lit_start_ == rhs_start &&
+                           tuple_lit_end_ == state_->emitter.current_offset();
+        return tuple ? OP_ADD : OP_ADD_AUG;
     }
 
     /* =========================================================
@@ -2166,7 +2181,7 @@ namespace zen
                     OpCode arith;
                     switch (op.type)
                     {
-                    case TOK_PLUS_EQ:   arith = OP_ADD;  break;
+                    case TOK_PLUS_EQ:   arith = OP_ADD_AUG;  break;
                     case TOK_MINUS_EQ:  arith = OP_SUB;  break;
                     case TOK_STAR_EQ:   arith = OP_MUL;  break;
                     case TOK_SLASH_EQ:  arith = OP_DIV;  break;
@@ -2177,11 +2192,12 @@ namespace zen
                     int tmp = alloc_reg();
                     state_->emitter.emit_abc(OP_GETFIELD_IDX, tmp, obj, fidx, field.line);
                     int rhs_start = state_->emitter.current_offset();
+                    tuple_lit_end_ = -1;
                     int rhs = expression(-1);
                     note_field_class(fidx, false);
                     /* `self.hp -= 1`: the same ADDI/SUBI folding locals get. */
                     bool folded = false;
-                    if ((arith == OP_ADD || arith == OP_SUB) &&
+                    if ((arith == OP_ADD_AUG || arith == OP_SUB) &&
                         state_->emitter.current_offset() == rhs_start + 1)
                     {
                         Instruction li = state_->emitter.instruction_at(rhs_start);
@@ -2190,13 +2206,15 @@ namespace zen
                         {
                             state_->emitter.shrink_to(rhs_start);
                             free_reg(rhs);
-                            state_->emitter.emit_abc(arith == OP_ADD ? OP_ADDI : OP_SUBI,
+                            state_->emitter.emit_abc(arith == OP_ADD_AUG ? OP_ADDI : OP_SUBI,
                                                      tmp, tmp, (uint8_t)(int8_t)imm, op.line);
                             folded = true;
                         }
                     }
                     if (!folded)
                     {
+                        if (arith == OP_ADD_AUG)
+                            arith = add_aug_opcode(rhs_start);
                         state_->emitter.emit_abc(arith, tmp, tmp, rhs, op.line);
                         free_reg(rhs);
                     }
@@ -2273,7 +2291,7 @@ namespace zen
             OpCode arith;
             switch (op.type)
             {
-            case TOK_PLUS_EQ:   arith = OP_ADD;  break;
+            case TOK_PLUS_EQ:   arith = OP_ADD_AUG;  break;
             case TOK_MINUS_EQ:  arith = OP_SUB;  break;
             case TOK_STAR_EQ:   arith = OP_MUL;  break;
             case TOK_SLASH_EQ:  arith = OP_DIV;  break;
@@ -2292,9 +2310,10 @@ namespace zen
             else
                 state_->emitter.emit_abc(OP_GETFIELD, tmp, obj, read_name, field.line);
             int rhs_start = state_->emitter.current_offset();
+            tuple_lit_end_ = -1;
             int rhs = expression(-1);
             bool folded = false;
-            if ((arith == OP_ADD || arith == OP_SUB) &&
+            if ((arith == OP_ADD_AUG || arith == OP_SUB) &&
                 state_->emitter.current_offset() == rhs_start + 1)
             {
                 Instruction li = state_->emitter.instruction_at(rhs_start);
@@ -2303,13 +2322,15 @@ namespace zen
                 {
                     state_->emitter.shrink_to(rhs_start);
                     free_reg(rhs);
-                    state_->emitter.emit_abc(arith == OP_ADD ? OP_ADDI : OP_SUBI,
+                    state_->emitter.emit_abc(arith == OP_ADD_AUG ? OP_ADDI : OP_SUBI,
                                              tmp, tmp, (uint8_t)(int8_t)imm, op.line);
                     folded = true;
                 }
             }
             if (!folded)
             {
+                if (arith == OP_ADD_AUG)
+                    arith = add_aug_opcode(rhs_start);
                 state_->emitter.emit_abc(arith, tmp, tmp, rhs, op.line);
                 free_reg(rhs);
             }
@@ -2652,12 +2673,14 @@ namespace zen
             advance();
             /* Read current value */
             state_->emitter.emit_abc(OP_GETINDEX, reg, obj, index, previous_.line);
+            int rhs_start = state_->emitter.current_offset();
+            tuple_lit_end_ = -1;
             int rhs = expression(-1);
-            OpCode arith = OP_ADD;
+            OpCode arith = OP_ADD_AUG;
             switch (op.type)
             {
             case TOK_PLUS_EQ:
-                arith = OP_ADD;
+                arith = add_aug_opcode(rhs_start);
                 break;
             case TOK_MINUS_EQ:
                 arith = OP_SUB;

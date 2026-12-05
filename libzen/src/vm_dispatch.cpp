@@ -1041,6 +1041,54 @@ namespace zen
         return false;
     }
 
+    /* to_number() for the numeric paths of the arithmetic opcodes, which
+    ** is_numeric_type lets None into: it must not count as 0. */
+    static inline bool arith_number(Value v, double *out)
+    {
+        if (v.type == VAL_INT)
+            *out = (double)v.as.integer;
+        else if (v.type == VAL_FLOAT)
+            *out = v.as.number;
+        else if (v.type == VAL_BOOL)
+            *out = v.as.boolean ? 1.0 : 0.0;
+        else
+            return false;
+        return true;
+    }
+
+    /* Out of line: built in OP_NEG, the message costs its int path instructions. */
+    static ZEN_NOINLINE void negate_type_error(VM *vm, Value v)
+    {
+        vm->runtime_error("TypeError: bad operand type for unary -: '%s'", zen_type_name_of(v));
+    }
+
+    /* list.extend(src) and `dst += src`; src is a list or a string. */
+    static ZEN_NOINLINE void list_extend(GC *gc, ObjArray *dst, Value src)
+    {
+        gc_pause(gc);
+        if (is_string(src))
+        {
+            ObjString *s = as_string(src);
+            for (int k = 0; k < s->length; k++)
+                array_push(gc, dst, val_obj((Obj *)create_string(gc, s->chars + k, 1)));
+        }
+        else
+        {
+            ObjArray *from = as_array(src);
+            const int32_t n = arr_count(from);
+            if (n > 0)
+            {
+                if (from == dst) /* the push can move the data it is reading */
+                {
+                    from = new_array(gc);
+                    array_push_n(gc, from, dst->data, n);
+                }
+                array_push_n(gc, dst, from->data, n);
+            }
+        }
+        gc_resume(gc);
+    }
+
     static bool try_unary_operator(VM *vm, Value operand, int slot, Value *out)
     {
         if (!instance_has_method_slot(operand, slot))

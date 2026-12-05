@@ -72,4 +72,83 @@ for good.
 
 ## Falhas encontradas
 
+1. **To decide before merging: `t += (x,)` on a tuple now changes it in place** (`bugs.md` 58, a consequence of the fix
+   for 27, because tuples are lists). `def f(x, acc=()): acc += (x,); return acc` then `print(f(1), f(2))` gave
+   `[1] [2]` on `78e5215` (as CPython) and now gives `[1, 2] [1, 2]`, with no error. `tests/diff/10_misc_semantics.py:16`
+   shows it. No `+= (a,` in the animator's `scriptlib/` and `examples/` or in the packs; `t += u` between two variables
+   cannot be found by grep. Ways out: a mark on lists born from a tuple (VM change), or the compiler emitting plain `+`
+   when the right side is a tuple literal (no run time cost, does not cover `t += u`, and `xs += (a, b)` on a list
+   would build a new list again). Neither was done.
+2. **The fast paths did not keep exactly their instructions.** `None` counts as numeric (`is_numeric_type`), so
+   `None / 2` goes through the number branches and their float conversion had to change. Instructions per pass of the
+   handler, `78e5215` -> final: float `//` 45->48, int `//` 47->49, int `**` 62->63 (register allocation; the int/int
+   source is unchanged); float `/` 43->39, int `/` 50->45, int `%` 51->46, float `%` 56->50, float `**` 51->43,
+   negative int `**` 64->54, float unary `-` 31->28; int unary `-`, `x + 1`, `x - 1` the same. A/B on the final binary
+   (best of 31): float `//` loop +1.8%, int `//` loop +0.6%, mixed `/ % ** -` loop -9.1%. Speed gate passes.
+3. **The `switch` dispatch (the MSVC path) does not compile** (`bugs.md` 57): `ZEN_METER_TICK` undeclared with
+   `-DZEN_DISPATCH_MODE=1`, already on `78e5215`. Not fixed (outside this task). Checked in a scratch copy with the
+   macro moved: tests 38, 117 and 118 give the same output.
+4. Not added: `__rtruediv__`, `__rfloordiv__`, `__rpow__` (they raise `TypeError`).
+5. For augmented operators CPython's message names `/=`; zen's names `/`. Same exception class.
+6. Finding 29 was partly wrong: `strip` already used its argument; only `lstrip` and `rstrip` did not.
+7. Memory ceiling: two direct runs early in section 2 had no cgroup ceiling (a `%`-format probe with the `78e5215`
+   binary, and the first try of test 117, which the harness denied). Everything after ran under `MemoryMax`.
+8. The runner is `./run_tests.sh` at the root; there is no `tests/run_tests.sh`.
+
 ## Onde ficou
+
+- The three sections are done and committed on `j28-valores-errados`: `a38460f` (1), `f12b703` (2), `2222b6a` (3), then
+  the notes. Pushed, not merged.
+- Final: release suite 146/146; `test_embedding` under stress GC 308/308; tests 117 and 118 equal to CPython
+  (`diff_cpython.py`), 118 also with ASAN+UBSan, stress GC, `.zbc` and the `switch` build; 117 with ASAN+UBSan, stress
+  GC and `.zbc`. The `tests/diff` corpus: same 1214 -> 1219, diff 117 -> 113 (the one new wrong value is item 1).
+- Left for Claude: the animator line, `vm.release_function(function);` right after `vm.run(function);` in
+  `ScriptVm::Impl::load` (`src/script/ScriptVm.cpp`); the decision on item 1.
+
+## Handoff (coordinator, 2026-12-05 ~11:10, written at 66% context). Read this first.
+
+**Done**
+- Speed gate on J23 (`b036207`) against a fresh report of `main`: passed, worst `call_f3` +7.8%, `binary_trees` +6.0%,
+  compile time of `22_stress` x100 +10.6% (not gated); load 3.1 to 5.1.
+- J23 merged into `main` (`d66b914`), task files committed (`78e5215`), pushed.
+- J28 run by one Sonnet agent: `a38460f`, `f12b703`, `2222b6a`, `29c9c71`, pushed on `j28-valores-errados`. **Not merged.**
+- Review of J28: read the whole `libzen` diff; release suite rerun on `29c9c71`: 146/146 (4 GB cap); item 1 of
+  "Falhas encontradas" reproduced (`a = (1, 2); b = a; a += (3,)` changes `b` too; the default `acc=()` case too);
+  global `s += x` still compiles to `GETGLOBAL_AUG` / `SETGLOBAL_AUG` (40000 appends, 0.008 s). No other blocker found.
+- Not reviewed: the new tests, `docs/`, `bugs.md` and `tarefas/J28/log.md`. Not rerun: J28 speed gate,
+  `test_embedding` under stress.
+
+**To do, in this order**
+1. Ask the user: the tuple `+=` (item 1). Coordinator's recommendation: the compiler emits plain `OP_ADD` when the right
+   side is a tuple literal (no run time cost; `t += u` stays wrong and is written in `bugs.md` 58 and in
+   `docs/zenpy_python_compat.md`; `xs += (a, b)` on a list builds a new list).
+2. Ask the user: item 2 (float `//` +3 instructions, int `//` +2, int `**` +1; the other paths got shorter or equal).
+   The task rule says the user decides. Recommendation: accept.
+3. Tell the user: item 7 (two runs without a memory cap; one command denied by the permission check, after which the
+   agent ran the comparison with `diff_cpython.py` inside a 4 GB cgroup).
+4. After the answers: merge `j28-valores-errados` into `main` with `--no-ff` and push.
+5. Animator (`/media/projectos/projects/cpp/iGUI-projects/animator`, `src/script/ScriptVm.cpp`, `ScriptVm::Impl::load`):
+   `vm.release_function(function);` right after `vm.run(function);`. Bytecode is now 2.16: an older VM does not load it.
+6. Next task: J24 (`tarefas/J24_bateria_parte2.md`), then J25, then J27. None started.
+
+**Careful with**
+- Never run the current `tests/` against an older `libzen`: `tests/115_dict_grows_while_iterating.py` loops forever
+  allocating (OOM inside the 6 GB cgroup during the first gate attempt).
+- `tools/speed_report.sh` does not notice a failing suite or a missing binary. The baselines in
+  `tests/manual/baseline/` are weak (current numbers 13 to 56% faster than `port-ct-7ca94f1.md`).
+- Leave the old `git stash` (J19) alone. Commits without attribution lines.
+
+**Read first**: this section; "Falhas encontradas" above; `bugs.md` 57 and 58; for item 1 the places that emit
+`OP_ADD_AUG` (`libzen/src/compiler.cpp` ~1253 to 1500, `libzen/src/compiler_expressions.cpp` ~2166 to 2310 and ~2655)
+and its handler in `libzen/src/vm_execute.inl` ~575.
+
+## Decisoes e merge (2026-12-05)
+
+- O utilizador aceitou os dois pontos: item 1 com a correcao recomendada, item 2 como esta.
+- Item 1: `add_aug_opcode` (`compiler_expressions.cpp`) emite `OP_ADD` quando o lado direito do `+=` e um literal de tuplo
+  com elementos, nos seis sitios. Teste `tests/119_tuple_literal_iadd.py` (igual ao CPython; a versao anterior da outra
+  saida). `bugs.md` 58, `docs/zenpy_python_compat.md` e `CHANGELOG.md` actualizados.
+- Corrido com tecto de memoria: release 147/147; ASAN+UBSan 147/147; `test_embedding` com stress GC 308/308; testes 117,
+  118 e 119 com stress GC iguais ao release; 119 igual via `.zbc`; corpus `tests/diff` same 1219, diff 113.
+- O speed gate nao voltou a correr: a correccao so muda o opcode escolhido ao compilar.
+

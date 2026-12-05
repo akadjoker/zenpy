@@ -3176,10 +3176,7 @@
             {
                 /* for k in d: the keys, in table order */
                 int64_t pos = R[b + 1].as.integer;
-                const int step = iter_step_table(as_map(iterable), pos, R[a]);
-                if (__builtin_expect(step < 0, 0))
-                    RT_ERROR("RuntimeError: dictionary changed size during iteration");
-                if (step > 0)
+                if (iter_step_table(as_map(iterable), pos, R[a]))
                 {
                     R[b + 1] = val_int(pos);
                     ip += offset;
@@ -3189,10 +3186,7 @@
             else if (is_set(iterable))
             {
                 int64_t pos = R[b + 1].as.integer;
-                const int step = iter_step_table(as_set(iterable), pos, R[a]);
-                if (__builtin_expect(step < 0, 0))
-                    RT_ERROR("RuntimeError: set changed size during iteration");
-                if (step > 0)
+                if (iter_step_table(as_set(iterable), pos, R[a]))
                 {
                     R[b + 1] = val_int(pos);
                     ip += offset;

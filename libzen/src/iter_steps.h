@@ -20,24 +20,18 @@ namespace zen
         return true;
     }
 
-    /* the keys of a dict (ObjMap) or the items of a set (ObjSet), in table order. `pos` is 0 before
-    ** the first step, then holds the count of that moment above the next node to look at. 1: `out`
-    ** set; 0: the end; -1: the table has grown since the first step. A new entry goes after the ones
-    ** being walked, so a loop that adds one per step would never end. */
+    /* the keys of a dict (ObjMap) or the items of a set (ObjSet), in table order */
     template <class Table>
-    static inline int iter_step_table(const Table *t, int64_t &pos, Value &out)
+    static inline bool iter_step_table(const Table *t, int64_t &pos, Value &out)
     {
-        const int64_t at_start = pos ? pos >> 32 : t->count;
-        if (__builtin_expect(t->count > at_start, 0))
-            return -1;
         int32_t i = (int32_t)pos;
         while (i < t->capacity && t->nodes[i].hash == 0xFFFFFFFFu)
             i++;
         if (i >= t->capacity)
-            return 0;
+            return false;
         out = t->nodes[i].key;
-        pos = (at_start << 32) | (uint32_t)(i + 1);
-        return 1;
+        pos = i + 1;
+        return true;
     }
 
     static inline bool iter_step_range(const ObjRange *r, int64_t &pos, Value &out)

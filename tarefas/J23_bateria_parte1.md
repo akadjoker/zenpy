@@ -1,66 +1,73 @@
-# J23 (zenpy): bateria de testes, parte 1: o crash do GC, o stress GC, o ASAN e o diferencial contra o CPython
+# J23 (zenpy): test battery, part 1: the GC crash, stress GC, ASAN and the CPython differential
 
-Ramo `j23-bateria` a partir do `main`. Um agente (Sonnet). O Claude revê e faz o merge.
-A pasta é o clone `/media/projectos/projects/cpp/zenpy`, não o submódulo do animator.
+Branch `j23-bateria` from `main`. One agent (Sonnet). Claude reviews and merges.
+Work in the original project folder `/media/projectos/projects/cpp/zenpy`, not in the animator's submodule.
 
-## Porquê
-Ronda 12 do `bugs.md` (ler as secções 15, 16, 16b e 17 antes de começar). Ficou decidido manter o zenpy e
-pô-lo a funcionar. O animator faz-lhe muito mais força do que os jogos, e os testes não cobrem esses caminhos. Esta
-parte serve para **achar** bugs e deixá-los escritos. Só se corrige o 15, que é um crash já conhecido.
+## Why
+Round 12 of `bugs.md` (read sections 15, 16, 16b and 17 before starting). The decision is to keep zenpy and make it
+work. The animator pushes zenpy much harder than the games do, and the tests do not cover those paths. This part is
+about **finding** bugs and writing them down. Only bug 15, a known crash, gets fixed here.
 
-## 1. Corrigir o 15 (o GC passa `nullptr` aos destrutores nativos)
-- Os destrutores recebem a VM verdadeira na limpeza do `gc_collect` (`libzen/src/memory.cpp`, ~1669, ~2107, ~2137,
-  ~2287). A limpeza só liberta e não aloca, por isso não começa outra colecta. Confirmar isto no código antes de
-  mudar.
-- Por defesa, pôr `if (!vm)` nos destrutores que usam a VM (`file_dtor` em `builtin_io.cpp`, `base_file_dtor` em
-  `builtin_base.cpp`, e procurar os outros: `grep` por `_dtor`).
-- Teste novo em `tests/` com o caso do `bugs.md` (ficheiros abertos sem `close` e alocações que disparam colectas).
-  Tem de rebentar antes da correcção e passar depois. Correr esse teste uma vez antes de mudar o código, para o
-  confirmar.
+## 1. Fix bug 15 (the GC passes `nullptr` to native destructors)
+- The destructors get the real VM during the sweep in `gc_collect` (`libzen/src/memory.cpp`, ~1669, ~2107, ~2137,
+  ~2287). The sweep only frees and never allocates, so it cannot start another collection. Confirm this in the code
+  before changing it.
+- As a safeguard, add `if (!vm)` to the destructors that use the VM (`file_dtor` in `builtin_io.cpp`, `base_file_dtor`
+  in `builtin_base.cpp`; `grep` for `_dtor` to find the others).
+- New test in `tests/` with the case from `bugs.md` (files opened without `close` plus allocations that trigger
+  collections). It must crash before the fix and pass after it. Run it once before changing the code, to confirm the
+  crash.
 
-## 2. Todo o `run_tests.sh` sob stress GC e com ASAN
-- `./run_tests.sh --stress-gc` (uma colecta a cada alocação). Usar uma pasta de build à parte (por exemplo
-  `build-stress/`) se o script reconstruir por cima do `build/`, e pô-la no `.gitignore`.
-- Um build Debug com `ZEN_SANITIZE=ON` (ASan e UBSan) numa pasta à parte (`build-asan/`), e o `run_tests.sh` com
-  `ZEN=` a apontar para ele. Depois o mesmo com stress GC e ASAN juntos.
-- Cada teste que falha, rebenta ou dá um aviso do ASan/UBSan é um achado (ver «Como escrever os achados»).
-- Compilar com `nice -n 19 -j4`.
+## 2. The whole `run_tests.sh` under stress GC and with ASAN
+- `./run_tests.sh --stress-gc` (a collection on every allocation). If the script rebuilds over `build/`, use a
+  separate build folder (for example `build-stress/`) and add it to `.gitignore`.
+- A Debug build with `ZEN_SANITIZE=ON` (ASan and UBSan) in its own folder (`build-asan/`), and `run_tests.sh` with
+  `ZEN=` pointing at it. Then the same with stress GC and ASAN together.
+- Every test that fails, crashes or raises an ASan/UBSan report is a finding (see "How to write the findings").
+- Build with `nice -n 19 -j4`.
 
-## 3. O diferencial contra o CPython
-O `tools/diff_cpython.py` já existe (o corpus por omissão é `tests/diff/*.py`, comparado por pedaços).
-- Correr como está e anotar o que dá.
-- Escrever scripts novos em `tests/diff/` para as áreas onde os bugs têm aparecido. Pelo menos um ficheiro por área,
-  cada um com muitos casos pequenos, todos com `print` do resultado:
-  argumentos por nome e por omissão (com classes de nomes de métodos repetidos, bug 8); closures e funções aninhadas
-  (bug 9, e a captura de locais de dentro de `try`, 17); `try`/`except`/`else`/`finally`/`with` aninhados, com locais
-  novas dentro dos blocos (J19); excepções (os tipos, `raise ... from`, mensagens de `NameError`, `KeyError`,
-  `ValueError`, bug 13); módulos (atribuir atributos, bug 10; `import ... as`); dicts e sets; fatias com passo e
-  negativas; strings e f-strings (aninhadas, formatos `:>8.2f`, `!r`); ints grandes e divisões (`//`, `%` com
-  negativos); geradores, `next`, `list(gen)`, tuplos; expressões muito compridas (bug 12); `json`, `os.path` (11, 14).
-- Correr também os scripts de `tests/` que só usam Python normal (`--whole` ou por pedaços, o que der menos ruído).
-- Cada diferença é um bug ou um desvio de propósito. Os desvios de propósito vão para
-  `docs/zenpy_python_compat.md` (por exemplo, se as strings forem bytes de propósito). Os bugs vão para a ronda 13.
-  Não pôr o mesmo bug duas vezes: juntar as diferenças que têm a mesma causa.
+## 3. The CPython differential
+`tools/diff_cpython.py` already exists (default corpus `tests/diff/*.py`, compared chunk by chunk).
+- Run it as it is and note the result.
+- Write new scripts in `tests/diff/` for the areas where bugs have been showing up. Write at least one file per area,
+  each with many small cases, and `print` every result:
+  - keyword and default arguments, including classes with methods that share a name (bug 8);
+  - closures and nested functions (bug 9, and capturing locals declared inside `try`, 17);
+  - nested `try`/`except`/`else`/`finally`/`with`, with new locals declared inside the blocks (J19);
+  - exceptions: the types, `raise ... from`, and the messages of `NameError`, `KeyError` and `ValueError` (bug 13);
+  - modules: assigning attributes (bug 10) and `import ... as`;
+  - dicts and sets;
+  - slices with steps and negative indices;
+  - strings and f-strings (nested, formats like `:>8.2f`, `!r`);
+  - big ints and division (`//`, and `%` with negatives);
+  - generators, `next`, `list(gen)`, tuples;
+  - very long expressions (bug 12);
+  - `json` and `os.path` (11, 14).
+- Also run the scripts in `tests/` that use plain Python only. Use `--whole` or chunk mode, whichever gives less noise.
+- Every difference is either a bug or a deliberate deviation. Deliberate deviations go into
+  `docs/zenpy_python_compat.md` (for example, if strings are bytes on purpose). Bugs go into Round 13. Do not list the
+  same bug twice: group differences that have the same cause.
 
-## 4. Os pontos do 17
-Reproduzir cada um com um script mínimo e escrever o resultado. Se for bug, vai para a ronda 13. Se não for, diz-se
-porquê.
+## 4. The items in 17
+Reproduce each one with a minimal script and write down the result. If it is a bug, it goes into Round 13. If it is
+not, say why.
 
-## Como escrever os achados
-`bugs.md`, uma secção nova **«Round 13 — a bateria, parte 1 (2026-12-05)»**, numerada a seguir ao 17. Cada achado
-tem: o script mínimo que o mostra, o que o zen dá, o que o CPython dá, e onde parece estar no código (ficheiro e
-função, se der para ver sem grande investigação). Marcar cada um como **GRAVE** (crash, valor errado sem erro) ou
-**menor** (mensagem, nome em falta).
-**Nesta tarefa não se corrige nada além do 15.** As correcções vêm em tarefas seguintes, depois de o Claude e o
-utilizador escolherem a ordem.
+## How to write the findings
+Add a new section to `bugs.md`, **"Round 13 — the battery, part 1 (2026-12-05)"**, and number the findings after 17.
+Each finding has the minimal script that shows it, what zen prints, what CPython prints, and where it seems to be in
+the code (file and function, if it can be seen without a long investigation). Mark each one **GRAVE** (crash, or a
+wrong value with no error) or **menor** (a message, a missing name).
+**Nothing is fixed in this task except bug 15.** The fixes come in later tasks, after Claude and the user choose the
+order.
 
-## Regras
-- Nunca contornar uma falha em silêncio. O que falha vai para «Falhas encontradas» ou para a ronda 13.
-- Compilar só o que muda. Correr o `run_tests.sh` normal uma vez no fim (com a correcção do 15).
-- `git add` só por nome. Commits em português sem acentos. Push do ramo, sem merge.
-- Os testes novos ficam no git (`tests/`, `tests/diff/`). As pastas de build à parte vão para o `.gitignore`.
-- No fim deste ficheiro: «Falhas encontradas» e «Onde ficou». Incluir números: testes, quantos falham em cada modo,
-  quantos casos diferenciais e quantas diferenças, e quantos achados GRAVE e menores.
+## Rules
+- Never work around a failure silently. Anything that fails goes into "Falhas encontradas" or into Round 13.
+- Build only what changed. Run the normal `run_tests.sh` once at the end, with the fix for 15 in.
+- `git add` by file name only. Commit messages in Portuguese without accents. Push the branch, do not merge.
+- The new tests go into git (`tests/`, `tests/diff/`). The separate build folders go into `.gitignore`.
+- At the end of this file, fill in "Falhas encontradas" (failures found) and "Onde ficou" (where it stands), with
+  numbers: tests run, failures in each mode, differential cases and differences, and how many findings are GRAVE and
+  how many are menor.
 
 ## Falhas encontradas
 

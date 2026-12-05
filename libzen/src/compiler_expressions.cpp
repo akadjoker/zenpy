@@ -656,7 +656,9 @@ namespace zen
                 Token saved_prev = previous_;
                 Token saved_curr = current_;
 
-                lexer_.init(expr_buf, current_file_);
+                /* A name declared inside the expression (:=, a comprehension) points into this text until
+                ** the compile ends: it goes to the GC heap, which the compiler holds paused. */
+                lexer_.init(intern_string(gc_, expr_buf, expr_len + 1)->chars, current_file_);
                 advance(); /* prime current_ */
 
                 int expr_reg = expression(-1);

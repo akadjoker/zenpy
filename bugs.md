@@ -1956,3 +1956,24 @@ print(hasattr(b, "z"), getattr(b, "z", "x"))   # zen: True None     CPython: Fal
 
 ### 106. `delattr` não existe (menor; por corrigir)
 `delattr(a, "x")` -> `'NoneType' object is not callable`.
+
+### 107. Um `str` ou `repr` do utilizador muda todas as f-strings (GRAVE; corrigido pelo ponto 4 da J30)
+`def str(x): return "SHADOW"` e `print(f"a{5}b")` -> zen: `aSHADOWb`; CPython: `a5b`.
+
+### 108. Um espaço depois da chaveta numa f-string não compila (menor; por corrigir)
+`f"{ x }"` ou `f"{ {1: 2} }"` -> `Expected expression.` CPython aceita.
+
+### 109. `repr` de uma instância ignora o `__repr__` (GRAVE; por corrigir)
+Com `__str__` e `__repr__` próprios, `repr(p)` e `f"{p!r}"` dão o texto do `__str__`, e `print([p])` dá `<P instance>`.
+Um `__str__` que não devolve str dá `<P object>` em vez de `TypeError`.
+
+### 110. `__format__` do utilizador: não é chamado sem spec e um spec próprio é recusado (menor; por corrigir)
+`f"{obj}"` usa o `__str__` (CPython chama `__format__('')`); `f"{obj:abc}"` -> `ValueError: Invalid format
+specifier`.
+
+### 111. `list.append` devolve um valor (menor; por corrigir)
+`print(xs.append(2))` -> zen: o tamanho; CPython: `None`.
+
+### 112. Um nome declarado dentro de uma f-string apontava para a pilha do compilador (GRAVE; CORRIGIDO na J30)
+`f"{[x for x in xs]}"` ou `f"{(y := 1)}"`: os nomes ficavam a apontar para o buffer da expressão (ASAN:
+stack-use-after-return em `store_locvars`). Teste: `tests/129_fstring_declares_names.py`.

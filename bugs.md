@@ -1051,8 +1051,31 @@ Sem a global dá `None` (em strict `NameError`); com uma local `e = "antes"` aci
 O mesmo acontece a ler uma local antes de a atribuir quando há uma global com o mesmo nome (strict: dá a global).
 
 ### 23. O bug 12 só está corrigido em parte (menor) — por corrigir
-Uma cadeia de 1000 `+ a` dá "Too many registers needed". Ver `tests/diff/30_long_expressions.py`: `or` com 300
-termos, soma de 150 locais, `if`/`elif` com 300 ramos, mais de ~200 locais ou ~100 argumentos.
+```python
+def f(a):
+    return (a * 0 - 1) + (a * 1 - 1) + ... + (a * 41 - 1)     # com `- b * (c + i)`, 42 termos já não compilam
+```
+zen: `Too many registers needed in function 'f' (defined at line 1): split the function or the literal.` CPython: o
+valor. Todos os limites abaixo dão um erro de **compilação**, nunca um valor errado. Medidos no release de `9cbe4f1`
+(o binário de antes das correcções, `2b68ca5`, tem exactamente os mesmos):
+
+| caso | passa | falha | mensagem |
+|---|---|---|---|
+| termos `(a * i - b * (c + i))` somados | 41 | 42 | Too many registers |
+| `a + a + ... + a` | 250 | 251 | Too many registers |
+| `or` ou `and` de comparações | 247 | 248 | Too many registers |
+| soma de locais (numa função) | 125 | 126 | Too many registers |
+| `str(a) + str(a) + ...` | 125 | 126 | Too many registers |
+| dict literal `{"k0": k * 0, ...}` | 123 | 124 | Too many registers |
+| lista literal `[k + 0, k + 1, ...]` | 373 | 374 | **Too many arguments** (a mensagem engana) |
+| `if a == 0: return 0` / `elif ...` | 123 | 124 | Too many registers (ver 51) |
+| locais numa função | 200 | 201 | Too many local variables |
+| argumentos numa chamada, ou parâmetros | 63 | 64 | Too many arguments |
+| `(a + (a + (a + ...)))` | 99 | 100 | Expression nested too deeply |
+
+Literais só com constantes não têm este limite (5000 numa lista, 2000 num dict). Globais no topo: 5000 passam.
+Nas cadeias de operadores cada termo fica com pelo menos um registo; a alocação é a de `parse_precedence` e dos
+operadores binários (`compiler_expressions.cpp`), não investigada.
 
 ### 24. Fecho sobre uma local declarada num `try` fica com o valor antigo depois de uma excepção (GRAVE) — CORRIGIDO
 ```python
@@ -1250,6 +1273,23 @@ e `TypeError`).
 Atributos (`instance of 'E' has no field 'foo'`, `'E' has no method 'bar'`, `class 'E' has no attribute 'nothing'`),
 `divmod(): division by zero`, `for` sobre um int (`'for' requires an iterable ...`), atribuição a um índice fora
 (`list index out of range`, falta `assignment`).
+
+### 51. Cada comparação com um literal, e cada `return 1`, gasta um registo que não volta (menor) — por corrigir
+```python
+a = 5; n = 0
+if a == 5:
+    n = n + 1
+# ... o mesmo `if` 250 vezes, um a seguir ao outro, no topo do ficheiro
+```
+zen: `Too many registers needed at the top level of the file: move the code into functions or split the literal.`
+CPython: `250` (ou as que forem). Dentro de uma função falha por volta do mesmo número. É menor pela regra (o erro é
+claro), mas apanha código normal, sem nenhuma expressão comprida.
+Registos de uma função (`zen --dis-only`) com a mesma linha repetida 20 vezes: `x = a == b` e `x = a + 1` não
+crescem; `x = a == 1`, `a != 1`, `a < 1`, `a == None`, `a == "s"`, `a == True`, e os mesmos como condição de `if`,
+crescem 20; `(a + b) == 1` cresce 40; `if a: return 1` cresce 20. `x = x + a == 1` repetido falha à linha 125.
+Já era assim em `2b68ca5`. Local provável: `comparison` guarda o registo do literal por baixo do resultado
+(`last_cmp_`, `compiler_expressions.cpp` ~1029) e `cond_false_jump` -> `emit_cond_jump` (`compiler.cpp`) só liberta o
+do resultado; o `free_reg` só liberta o do topo. O `return` do literal não foi seguido no código.
 
 ### Os itens da secção 17
 1. **`with open(p) as f: d = json.parse(f.read())` deixava `d` como `bool`: era um bug, já corrigido pela J19

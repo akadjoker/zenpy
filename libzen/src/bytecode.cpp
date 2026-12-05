@@ -1382,7 +1382,8 @@ namespace
 
         if (minor >= 3)
         {
-            for (int32_t i = 0; i < kOperatorSlotCount; i++)
+            const int32_t written = minor >= 16 ? kOperatorSlotCount : kOperatorSlotCountV3;
+            for (int32_t i = 0; i < written; i++)
             {
                 if (!read_value(vm, r, minor, &klass->operator_slots[i], err, err_len))
                     return nullptr;
@@ -1402,14 +1403,14 @@ namespace
         }
         else
         {
-            for (int32_t i = 0; i < kOperatorSlotCount; i++)
+            for (const OperatorName &op : kOperatorNames)
             {
-                int selector_slot = vm->find_selector(kOperatorNames[i].name, kOperatorNames[i].len);
+                int selector_slot = vm->find_selector(op.name, op.len);
                 if (selector_slot >= 0 &&
                     selector_slot < klass->vtable_size &&
-                    is_nil(klass->operator_slots[i]))
+                    is_nil(klass->operator_slots[op.slot]))
                 {
-                    klass->operator_slots[i] = klass->vtable[selector_slot];
+                    klass->operator_slots[op.slot] = klass->vtable[selector_slot];
                 }
             }
         }

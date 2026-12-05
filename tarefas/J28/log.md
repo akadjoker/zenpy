@@ -22,5 +22,33 @@ Note: the runner is `./run_tests.sh` at the root (there is no `tests/run_tests.s
 
       vm.release_function(function);
 
+## Section 1 gate
+`speed_gate.sh gate-j28-base`, load 2.6 at start, 3.9 at end: exit 0, all between -13% and +1.8%. Commit `a38460f`.
+
+## Section 2 (findings 52, 53, 44; 37 came with it)
+- `/ // % **`, unary minus, `x + 1`, `x - 1` on a wrong type raise `TypeError`. `__truediv__` (= `__div__` slot),
+  `__floordiv__`, `__pow__` (new slots 18 and 19; bytecode minor 16, files 3-15 still read their 18 slots; checked by
+  loading a `.zbc` of `78e5215`). `__mod__` was already there. `"%s" % instance` now formats (finding 37).
+- Not added: `__rtruediv__`, `__rfloordiv__`, `__rpow__` (not in the task; they raise TypeError). `OP_DIV_OBJ` /
+  `OP_MOD_OBJ` left as they were: the compiler never emits them.
+- Test `tests/117_operator_type_errors.py`: `diff_cpython.py` same 49, diff 0; `--whole` same; same output via `.zbc`.
+  Release suite 145/145.
+- **The numeric branches could not stay untouched.** `is_numeric_type` includes `None`, so `None / 2` never reaches a
+  slow path: it was `to_number(None)` = 0.0 inside the number branch. The int/int branches of `IDIV` and `MOD` and the
+  int branches of `POW`, `NEG`, `ADDI`, `SUBI` have an empty source diff. In the float conversions of `DIV`, `IDIV`,
+  `MOD`, `POW`, `NEG` the fallback "anything else is 0.0" became the error (`arith_number`, `vm_dispatch.cpp`).
+- Instructions executed by one pass of the handler (gdb `stepi`, release, `78e5215` -> now): div float 43->39,
+  div int 50->45, idiv int 47->48, idiv float 45->48, mod int 51->46, mod float 56->50, pow int 62->63,
+  pow float 51->43, pow int negative 64->54, neg int 24->24, neg float 31->28, addi 20->20 / 31->31,
+  subi 18->18 / 26->26. The +1 / +3 are register allocation (reload of the dispatch table, one hoisted movzbl, a jmp).
+- A/B (`taskset -c 2`, best of 31, load 2.0-2.2): loop of float `//` +3.4%, loop of int `//` +0.4%, mixed
+  `/ % ** -` loop -3.7%. Other shapes of the same fix gave +7.8% to +11% on the float `//` loop; this is the one kept.
+- Gate: first run exit 1, only `hanoi` +18.4% with load 8 during the run; A/B of `hanoi` alone (best of 31) -0.6%.
+  Rerun (load 3.6 at start, 4.8 at end): exit 0, all between -12.8% and +5.0%, `hanoi` 0.0%.
+
+## Note on memory ceiling
+Two direct runs early in section 2 lacked the cgroup ceiling (a `%`-format probe with the `78e5215` binary, and the
+first try of test 117, which the harness denied). Everything after ran under `systemd-run ... MemoryMax`.
+
 ## Next
-- Speed gate after section 1, then sections 2 and 3.
+- Section 3.

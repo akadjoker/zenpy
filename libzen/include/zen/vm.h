@@ -331,6 +331,8 @@ namespace zen
             SLOT_GE, /* reflected partner of LE */
             SLOT_STR,
             SLOT_LEN,
+            SLOT_IDIV,
+            SLOT_POW,
             SLOT_OPERATOR_COUNT = kOperatorSlotCount
         };
 

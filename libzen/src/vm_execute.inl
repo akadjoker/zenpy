@@ -211,6 +211,17 @@
                      zen_type_name_of(vb), zen_type_name_of(vc));             \
     } while (0)
 
+#define BAD_OPERANDS(OPSTR)                                                    \
+    RT_ERROR("TypeError: unsupported operand type(s) for %s: '%s' and '%s'", OPSTR, \
+             zen_type_name_of(vb), zen_type_name_of(vc))
+#define BAD_NEG_OPERAND()                       \
+    do                                          \
+    {                                           \
+        SAVE_IP();                              \
+        negate_type_error(this, R[ZEN_B(i)]);   \
+        ERROR_EXIT();                           \
+    } while (0)
+
 /* Ordering is not defined for vectors; the comparison opcodes' last
 ** branch coerces with to_number, so refuse a vector before it gets there. */
 #define VEC_CMP_GUARD(OPSTR)                                                  \
@@ -956,31 +967,25 @@
                 double divisor = to_number(vc);
                 if (divisor == 0.0)
                 {
+                    if (is_nil(vb) || is_nil(vc))
+                        BAD_OPERANDS("/");
                     RT_ERROR((is_float(vb) || is_float(vc)) ? "float division by zero" : "division by zero");
                 }
-                R[ZEN_A(i)] = val_float(to_number(vb) / divisor);
+                double dividend;
+                if (__builtin_expect(!arith_number(vb, &dividend), 0))
+                    BAD_OPERANDS("/");
+                R[ZEN_A(i)] = val_float(dividend / divisor);
             }
             else if (is_instance(vb) || is_instance(vc))
             {
                 Value result;
                 SAVE_IP();
-                if (try_binary_operator(this, vb, vc, SLOT_DIV, SLOT_RDIV, &result))
-                {
-                    if (had_error_)
-                        ERROR_EXIT();
-                    LOAD_STATE();
-                    R[ZEN_A(i)] = result;
-                }
-                else
-                {
-                    LOAD_STATE();
-                    double divisor = to_number(vc);
-                    if (divisor == 0.0)
-                    {
-                        RT_ERROR((is_float(vb) || is_float(vc)) ? "float division by zero" : "division by zero");
-                    }
-                    R[ZEN_A(i)] = val_float(to_number(vb) / divisor);
-                }
+                if (!try_binary_operator(this, vb, vc, SLOT_DIV, SLOT_RDIV, &result))
+                    BAD_OPERANDS("/");
+                if (had_error_)
+                    ERROR_EXIT();
+                LOAD_STATE();
+                R[ZEN_A(i)] = result;
             }
             else if (is_vec(vb) || is_vec(vc))
             {
@@ -988,12 +993,7 @@
             }
             else
             {
-                double divisor = to_number(vc);
-                if (divisor == 0.0)
-                {
-                    RT_ERROR((is_float(vb) || is_float(vc)) ? "float division by zero" : "division by zero");
-                }
-                R[ZEN_A(i)] = val_float(to_number(vb) / divisor);
+                BAD_OPERANDS("/");
             }
             NEXT();
         }
@@ -1023,25 +1023,29 @@
                 }
                 else
                 {
-                    double a = to_number(vb), b = to_number(vc);
+                    double b = to_number(vc);
                     if (b == 0.0)
                     {
+                        if (is_nil(vb) || is_nil(vc))
+                            BAD_OPERANDS("//");
                         RT_ERROR("float floor division by zero");
                     }
+                    double a;
+                    if (__builtin_expect(!arith_number(vb, &a), 0))
+                        BAD_OPERANDS("//");
                     R[ZEN_A(i)] = val_float(floor(a / b));
                 }
             }
             else
             {
-                if (is_vec(vb) || is_vec(vc))
-                    RT_ERROR("unsupported operand type(s) for //: '%s' and '%s'",
-                             zen_type_name_of(vb), zen_type_name_of(vc));
-                double a = to_number(vb), b = to_number(vc);
-                if (b == 0.0)
-                {
-                    RT_ERROR("float floor division by zero");
-                }
-                R[ZEN_A(i)] = val_float(floor(a / b));
+                Value result;
+                SAVE_IP();
+                if (!try_binary_operator(this, vb, vc, SLOT_IDIV, -1, &result))
+                    BAD_OPERANDS("//");
+                if (had_error_)
+                    ERROR_EXIT();
+                LOAD_STATE();
+                R[ZEN_A(i)] = result;
             }
             NEXT();
         }
@@ -1066,9 +1070,15 @@
                 }
                 else
                 {
-                    double a = to_number(vb), b = to_number(vc);
+                    double a, b = to_number(vc);
+                    if (__builtin_expect(!arith_number(vb, &a), 0))
+                        BAD_OPERANDS("%");
                     if (b == 0.0)
+                    {
+                        if (is_nil(vc))
+                            BAD_OPERANDS("%");
                         RT_ERROR("float modulo by zero");
+                    }
                     else
                     {
                         double r = fmod(a, b);
@@ -1077,46 +1087,22 @@
                         R[ZEN_A(i)] = val_float(r);
                     }
                 }
-            }
-            else if (is_instance(vb) || is_instance(vc))
-            {
-                Value result;
-                SAVE_IP();
-                if (try_binary_operator(this, vb, vc, SLOT_MOD, SLOT_RMOD, &result))
-                {
-                    if (had_error_)
-                        ERROR_EXIT();
-                    LOAD_STATE();
-                    R[ZEN_A(i)] = result;
-                }
-                else
-                {
-                    LOAD_STATE();
-                    double a = to_number(vb), b = to_number(vc);
-                    if (b == 0.0)
-                        RT_ERROR("float modulo by zero");
-                    else
-                    {
-                        double r = fmod(a, b);
-                        if (r != 0.0 && ((r < 0.0) != (b < 0.0)))
-                            r += b; /* Python: the result takes the divisor's sign */
-                        R[ZEN_A(i)] = val_float(r);
-                    }
-                }
-            }
-            else if (is_string(vb))
-            {
-                /* "fmt" % value and "fmt" % (a, b): printf-style formatting */
-                SAVE_IP();
-                Value r = zen_percent_format(this, vb, vc);
-                if (had_error_)
-                    ERROR_EXIT();
-                LOAD_STATE();
-                R[ZEN_A(i)] = r;
             }
             else
             {
-                RT_ERROR("unsupported operand type(s) for %%: '%s' and '%s'", zen_type_name_of(vb), zen_type_name_of(vc));
+                Value result;
+                SAVE_IP();
+                if (!try_binary_operator(this, vb, vc, SLOT_MOD, SLOT_RMOD, &result))
+                {
+                    if (!is_string(vb))
+                        BAD_OPERANDS("%");
+                    /* "fmt" % value and "fmt" % (a, b): printf-style formatting */
+                    result = zen_percent_format(this, vb, vc);
+                }
+                if (had_error_)
+                    ERROR_EXIT();
+                LOAD_STATE();
+                R[ZEN_A(i)] = result;
             }
             NEXT();
         }
@@ -1147,10 +1133,22 @@
                     NEXT();
                 }
             }
-            if (__builtin_expect(is_vec(vb) || is_vec(vc), 0))
-                RT_ERROR("unsupported operand type(s) for **: '%s' and '%s'",
-                         zen_type_name_of(vb), zen_type_name_of(vc));
-            R[ZEN_A(i)] = val_float(pow(to_number(vb), to_number(vc)));
+            if (__builtin_expect(!is_numeric_type(vb) || !is_numeric_type(vc), 0))
+            {
+                Value result;
+                SAVE_IP();
+                if (!try_binary_operator(this, vb, vc, SLOT_POW, -1, &result))
+                    BAD_OPERANDS("** or pow()");
+                if (had_error_)
+                    ERROR_EXIT();
+                LOAD_STATE();
+                R[ZEN_A(i)] = result;
+                NEXT();
+            }
+            double base_value, exp_value;
+            if (__builtin_expect(!arith_number(vb, &base_value) || !arith_number(vc, &exp_value), 0))
+                BAD_OPERANDS("** or pow()");
+            R[ZEN_A(i)] = val_float(pow(base_value, exp_value));
             NEXT();
         }
         CASE(OP_NEG)
@@ -1161,8 +1159,12 @@
             {
                 if (v.type == VAL_INT)
                     R[ZEN_A(i)] = val_int((int64_t)(-(uint64_t)v.as.integer));
+                else if (__builtin_expect(v.type == VAL_FLOAT, 1))
+                    R[ZEN_A(i)] = val_float(-v.as.number);
+                else if (v.type == VAL_BOOL)
+                    R[ZEN_A(i)] = val_int(v.as.boolean ? -1 : 0);
                 else
-                    R[ZEN_A(i)] = val_float(-to_number(v));
+                    BAD_NEG_OPERAND();
             }
             else if (is_vec(v))
             {
@@ -1173,22 +1175,16 @@
             {
                 Value result;
                 SAVE_IP();
-                if (try_unary_operator(this, v, SLOT_NEG, &result))
-                {
-                    if (had_error_)
-                        ERROR_EXIT();
-                    LOAD_STATE();
-                    R[ZEN_A(i)] = result;
-                }
-                else
-                {
-                    LOAD_STATE();
-                    R[ZEN_A(i)] = val_float(-to_number(v));
-                }
+                if (!try_unary_operator(this, v, SLOT_NEG, &result))
+                    BAD_NEG_OPERAND();
+                if (had_error_)
+                    ERROR_EXIT();
+                LOAD_STATE();
+                R[ZEN_A(i)] = result;
             }
             else
             {
-                R[ZEN_A(i)] = val_float(-to_number(v));
+                BAD_NEG_OPERAND();
             }
             NEXT();
         }
@@ -1425,7 +1421,7 @@
             ** two numeric paths below ARE NUM_BINOP(+) specialised for an
             ** int right operand; the object path mirrors OP_ADD's remaining
             ** branches (instance operator overload with stringify fallback,
-            ** string + number concatenation, everything else numeric). */
+            ** string + number concatenation, everything else an error). */
             uint32_t i = *ip;
             Value vb = R[ZEN_B(i)];
             int8_t imm = (int8_t)ZEN_C(i);
@@ -1485,7 +1481,7 @@
             }
             else
             {
-                R[ZEN_A(i)] = val_float(to_number(vb) + imm);
+                RT_ERROR("unsupported operand type(s) for +: '%s' and 'int'", zen_type_name_of(vb));
             }
             NEXT();
         }
@@ -1493,8 +1489,7 @@
         {
             /* R[A] = R[B] - imm — same contract as OP_ADDI: must equal
             ** OP_SUB with vc = val_int(imm), including the instance
-            ** operator-overload path (which, like OP_SUB, falls back to
-            ** plain numeric subtraction when no __sub__/__rsub__ applies). */
+            ** operator-overload path and the error without __sub__/__rsub__. */
             uint32_t i = *ip;
             Value vb = R[ZEN_B(i)];
             int8_t imm = (int8_t)ZEN_C(i);
@@ -1510,21 +1505,15 @@
             {
                 Value result;
                 SAVE_IP();
-                if (try_binary_operator(this, vb, val_int((int64_t)imm), SLOT_SUB, SLOT_RSUB, &result))
-                {
-                    if (had_error_) ERROR_EXIT();
-                    LOAD_STATE();
-                    R[ZEN_A(i)] = result;
-                }
-                else
-                {
-                    LOAD_STATE();
-                    R[ZEN_A(i)] = val_float(to_number(vb) - imm);
-                }
+                if (!try_binary_operator(this, vb, val_int((int64_t)imm), SLOT_SUB, SLOT_RSUB, &result))
+                    RT_ERROR("unsupported operand type(s) for -: '%s' and 'int'", zen_type_name_of(vb));
+                if (had_error_) ERROR_EXIT();
+                LOAD_STATE();
+                R[ZEN_A(i)] = result;
             }
             else
             {
-                R[ZEN_A(i)] = val_float(to_number(vb) - imm);
+                RT_ERROR("unsupported operand type(s) for -: '%s' and 'int'", zen_type_name_of(vb));
             }
             NEXT();
         }
@@ -6242,6 +6231,8 @@
 #undef LOAD_STATE
 #undef SAVE_IP
 #undef NUM_BINOP
+#undef BAD_OPERANDS
+#undef BAD_NEG_OPERAND
     }
 
 #undef ERROR_EXIT

@@ -89,9 +89,9 @@ Suites on `65599e7` (libzen unchanged since):
 - `bin/zen` from `build/` (Debug, ASAN+UBSan): 143 run, 143 passed. Release: 143/143. `build-asan/`: 143/143.
 - `build-stress/` (stress GC): 143 run, 141 passed, 2 failed: `test_embedding` (finding 55, GRAVE) and
   `81_gc_tuning.py` (finding 56, flaky test).
-- `build-stress-asan/` (stress GC + ASAN): **not finished**. The editor was killed (see below) inside
-  `92_in_instance_gc.py`; the 105 lines before it were OK, no FAIL and no ASan report. `test_embedding` run alone in
-  that build: 300/300 (ASAN cannot see arena blocks, finding 55).
+- `build-stress-asan/` (stress GC + ASAN): 143 run, **143 passed**, no ASan/UBSan report (863 s, peak 681 MB inside a
+  4 GB cgroup, `oom_kill 0`). `test_embedding` and `81_gc_tuning.py` pass here: ASAN cannot see arena blocks (finding
+  55), and the slower probe makes `81` skip its comparison (finding 56). A first run died with the editor (see below).
 
 Machine failure caused by this task (09:16:24): the strict differential ran the `mutate()` chunk of
 `tests/diff/25_dicts_sets.py` (bug 21, reverted) with no memory limit; `zen_strict` reached 11.7 GB, the kernel OOM
@@ -106,7 +106,24 @@ peak 694 MB, 5.8 s). The cap does not work with an ASAN `--zen` (ASan reserves f
 
 ## Onde ficou
 
-### Handoff 10 (2026-12-05 ~09:25; written at 65% context). Read this one first.
+### Final state (2026-12-05). Read this one first.
+
+The task is complete on branch `j23-bateria` (pushed, not merged). Nothing is left to run.
+
+- **Tests** (`run_tests.sh`, 143 in each mode): `bin/zen` Debug ASAN+UBSan 143 passed; release 143; `build-asan/` 143;
+  `build-stress/` 141 (2 failed: findings 55 and 56); `build-stress-asan/` 143.
+- **CPython differential**, whole corpus (31 files), `libzen` of `65599e7`:
+  default same 1213, diff 117, zen-compile 49, zen-runtime 69, cascade 23, py-error 1;
+  strict same 1218, diff 108, zen-compile 49, zen-runtime 73, cascade 23, py-error 1 (rerun with the memory cap, 57 s,
+  peak 685 MB). Corpus 01-19 as the task found it: 590 / 44 / 14 / 16 / 8 / 0. The py-error is a corpus line.
+- **Findings** 18 to 56 in `bugs.md` Round 13: 39, of which **29 GRAVE and 10 menor**. Fixed: 15, 18, 19, 20, 24, 40.
+  GRAVE not fixed (24): 21, 25 to 36, 41 to 48, 52, 53, 55.
+- **Speed gate** and bug 21 cost: Handoff 9. The gate passes, but its baseline is weak; script compile time got a
+  little slower, mostly with `dff7524` (bugs 18/19).
+- **Memory:** run anything that may loop while allocating under a ceiling. The differential caps itself at 1 GB per
+  child; for suites use `systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 <command>`.
+
+### Handoff 10 (2026-12-05 ~09:25; written at 65% context). Its two runs are done, see "Final state".
 
 The user's order is still that of Handoff 9. **After the OOM crash the user complained, strongly: do not run anything
 that can eat the machine's memory.** Ask before relaunching the two runs below.
@@ -136,7 +153,7 @@ that can eat the machine's memory.** Ask before relaunching the two runs below.
 3. Write both results in "Falhas encontradas", commit, push, no merge.
 
 **Read first**: this section and "Falhas encontradas"; `bugs.md` findings 21 and 54 to 56.
-### Handoff 9 (2026-12-05 ~08:58; written at 66% context). Read this one first.
+### Handoff 9 (2026-12-05 ~08:58; written at 66% context).
 
 **The user's order for this window** (pasted prompt): (1) speed gate and bug 21 cost with load below 4, load next to
 every number; revert `7cf9e26` if measurable; (2) say which other fix shows a slowdown and by how much; (3) battery

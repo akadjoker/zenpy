@@ -893,8 +893,34 @@ namespace zen
     {
         int prec = get_precedence(op.type);
         int adjust = is_right_associative(op.type) ? 0 : 1;
+        /* `k + x`, `k - x`, `k * x`: take back the load of k before x is compiled. */
+        Value left_k;
+        OpCode left_form = OP_HALT; /* none */
+        int left_operand = 0;
+        const OpCode left_op = op.type == TOK_PLUS ? OP_ADD : op.type == TOK_MINUS ? OP_SUB
+                             : op.type == TOK_STAR ? OP_MUL : OP_HALT;
+        if (left_op != OP_HALT)
+        {
+            Emitter &e = state_->emitter;
+            const int at = e.current_offset() - 1;
+            if (at >= 0 && e.last_op_start() == at && e.last_label() < e.current_offset() &&
+                number_load(at, left, &left_k) && constant_form(left_op, left_k, true, &left_form, &left_operand))
+                e.shrink_to(at);
+        }
+
         int right_start = state_->emitter.current_offset();
         int right = parse_precedence(prec + adjust, -1);
+
+        if (left_form != OP_HALT)
+        {
+            const int reg = (dest >= 0) ? dest : alloc_reg();
+            emit_constant_arith(left_form, left_operand, left_op, reg, right, left, true, op.line);
+            if (right != reg)
+                free_reg(right);
+            if (left != reg)
+                free_reg(left);
+            return reg;
+        }
 
         /* Peephole: `x + <small int literal>` / `x - <small int literal>`
         ** (the `i + 1` of every loop counter). When the right operand
@@ -972,6 +998,21 @@ namespace zen
             break;
         }
 
+        {
+            Value k;
+            OpCode form;
+            int operand;
+            if (left != right && number_load(right_start, right, &k) && constant_form(opcode, k, false, &form, &operand))
+            {
+                state_->emitter.shrink_to(right_start);
+                emit_constant_arith(form, operand, opcode, reg, left, right, false, op.line);
+                if (right != reg)
+                    free_reg(right);
+                if (left != reg)
+                    free_reg(left);
+                return reg;
+            }
+        }
         state_->emitter.emit_abc(opcode, reg, left, right, op.line);
 
         /* `self.field * local` is the innermost operation in the usual game
@@ -2267,7 +2308,7 @@ namespace zen
                     {
                         if (arith == OP_ADD_AUG)
                             arith = add_aug_opcode(rhs_start);
-                        state_->emitter.emit_abc(arith, tmp, tmp, rhs, op.line);
+                        emit_arith(arith, tmp, tmp, rhs, rhs_start, op.line);
                         free_reg(rhs);
                     }
                     state_->emitter.emit_abc(OP_SETFIELD_IDX, obj, fidx, tmp, op.line);
@@ -2385,7 +2426,7 @@ namespace zen
             {
                 if (arith == OP_ADD_AUG)
                     arith = add_aug_opcode(rhs_start);
-                state_->emitter.emit_abc(arith, tmp, tmp, rhs, op.line);
+                emit_arith(arith, tmp, tmp, rhs, rhs_start, op.line);
                 free_reg(rhs);
             }
             const int write_name = name_operand(name_ki, op.line);
@@ -2774,7 +2815,7 @@ namespace zen
             default:
                 break;
             }
-            state_->emitter.emit_abc(arith, reg, reg, rhs, previous_.line);
+            emit_arith(arith, reg, reg, rhs, rhs_start, previous_.line);
             free_reg(rhs);
             state_->emitter.emit_abc(OP_SETINDEX, obj, index, reg, previous_.line);
             free_reg(index);

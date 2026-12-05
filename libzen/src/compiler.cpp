@@ -542,6 +542,74 @@ namespace zen
             state_->next_reg = state_->max_reg;
     }
 
+    static bool is_constant_arith(OpCode op) { return op >= OP_MULI && op <= OP_RSUBK; }
+
+    bool Compiler::number_load(int start, int reg, Value *out) const
+    {
+        const Emitter &e = state_->emitter;
+        if (e.current_offset() != start + 1 || is_local_reg(reg))
+            return false;
+        const Instruction ins = e.instruction_at(start);
+        if ((int)ZEN_A(ins) != reg)
+            return false;
+        if (ZEN_OP(ins) == OP_LOADI)
+            *out = val_int(ZEN_SBX(ins));
+        else if (ZEN_OP(ins) == OP_LOADK)
+            *out = e.constant_at(ZEN_BX(ins));
+        else
+            return false;
+        return is_int(*out) || is_float(*out);
+    }
+
+    bool Compiler::constant_form(OpCode op, Value k, bool k_left, OpCode *form, int *operand)
+    {
+        const bool imm = is_int(k) && k.as.integer >= -128 && k.as.integer <= 127;
+        const bool divisor_ok = is_int(k) ? k.as.integer != 0 && k.as.integer != -1 : k.as.number != 0.0;
+        OpCode literal = OP_HALT, constant; /* OP_HALT: no form */
+        switch (op)
+        {
+        case OP_ADD: case OP_ADD_AUG: constant = OP_ADDK; break;
+        case OP_SUB: constant = k_left ? OP_RSUBK : OP_SUBK; break;
+        case OP_MUL: constant = OP_MULK; literal = OP_MULI; break;
+        case OP_MOD: constant = OP_MODK; literal = OP_MODI; if (k_left || !divisor_ok) return false; break;
+        case OP_IDIV: constant = OP_IDIVK; literal = OP_IDIVI; if (k_left || !divisor_ok) return false; break;
+        case OP_DIV: constant = OP_DIVK; if (k_left || to_number(k) == 0.0) return false; break;
+        default: return false;
+        }
+        if (imm && literal != OP_HALT)
+        {
+            *form = literal;
+            *operand = (uint8_t)(int8_t)k.as.integer;
+            return true;
+        }
+        const int index = state_->emitter.add_constant(k);
+        if (index >= kFarConstantSlot)
+            return false;
+        *form = constant;
+        *operand = index;
+        return true;
+    }
+
+    void Compiler::emit_constant_arith(OpCode form, int operand, OpCode op, int dst, int x, int s, bool k_left, int line)
+    {
+        state_->emitter.emit_abc(form, dst, x, operand, line);
+        state_->emitter.emit((uint32_t)ZEN_ENCODE(op, dst, k_left ? s : x, k_left ? x : s), line);
+    }
+
+    void Compiler::emit_arith(OpCode op, int dst, int x, int rhs, int rhs_start, int line)
+    {
+        Value k;
+        OpCode form;
+        int operand;
+        if (x != rhs && number_load(rhs_start, rhs, &k) && constant_form(op, k, false, &form, &operand))
+        {
+            state_->emitter.shrink_to(rhs_start);
+            emit_constant_arith(form, operand, op, dst, x, rhs, false, line);
+        }
+        else
+            state_->emitter.emit_abc(op, dst, x, rhs, line);
+    }
+
     bool Compiler::retarget_last_producer(int rhs_start, int jumps_before, int src, int dst)
     {
         if (src == dst)
@@ -550,7 +618,9 @@ namespace zen
         int off = e.current_offset() - 1;
         if (off < rhs_start)
             return false; /* the RHS emitted nothing (a bare local) */
-        if (e.last_op_start() != off)
+        const bool pair = off > rhs_start && e.last_op_start() == off - 1 &&
+                          is_constant_arith((OpCode)ZEN_OP(e.instruction_at(off - 1)));
+        if (e.last_op_start() != off && !pair)
             return false; /* last instruction is multi-word: its tail is data */
         if (e.jump_count() != jumps_before)
             return false; /* control flow inside the RHS */
@@ -574,6 +644,8 @@ namespace zen
             return false;
         }
         e.patch_a_at(off, dst);
+        if (pair)
+            e.patch_a_at(off - 1, dst);
         last_cmp_.valid = false; /* its boolean no longer lives in `src` */
         if (typed_subscript_reg_ == src)
             typed_subscript_reg_ = -1;
@@ -1314,7 +1386,7 @@ namespace zen
                 case TOK_DSTAR_EQ:   arith = OP_POW;  break;   case TOK_AMP_EQ:   arith = OP_BAND;   break;   case TOK_PIPE_EQ:   arith = OP_BOR;   break;   case TOK_CARET_EQ:   arith = OP_BXOR;   break;   case TOK_LSHIFT_EQ:   arith = OP_SHL;   break;   case TOK_RSHIFT_EQ:   arith = OP_SHR;   break;
                 default: break;
                 }
-                state_->emitter.emit_abc(arith, reg, reg, rhs, previous_.line);
+                emit_arith(arith, reg, reg, rhs, rhs_start, previous_.line);
                 free_reg(rhs);
                 return reg;
             }
@@ -1549,7 +1621,7 @@ namespace zen
             case TOK_DSTAR_EQ:   arith = OP_POW;  break;   case TOK_AMP_EQ:   arith = OP_BAND;   break;   case TOK_PIPE_EQ:   arith = OP_BOR;   break;   case TOK_CARET_EQ:   arith = OP_BXOR;   break;   case TOK_LSHIFT_EQ:   arith = OP_SHL;   break;   case TOK_RSHIFT_EQ:   arith = OP_SHR;   break;
             default: break;
             }
-            state_->emitter.emit_abc(arith, r, r, rhs, previous_.line);
+            emit_arith(arith, r, r, rhs, rhs_start, previous_.line);
             free_reg(rhs);
             state_->emitter.emit_abx(OP_SETGLOBAL_AUG, r, gidx, previous_.line);
             return r;

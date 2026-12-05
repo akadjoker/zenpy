@@ -321,10 +321,27 @@ namespace zen
 
         /* R[A] = R[B] += R[C]. OP_ADD's handler: only a list on the left tells
         ** them apart, it is extended in place. */
-        OP_ADD_AUG, /* LAST opcode — s_opnames (debug.cpp) and dispatch_table
-                   ** (vm_dispatch.cpp) are sized against this one and
-                   ** static_assert on it. Add new opcodes BELOW this line
-                   ** and move the mark, and add their entry to both tables. */
+        OP_ADD_AUG,
+
+        /* Arithmetic with a constant operand (2-word). word1: A = result, B = the other operand,
+        ** C = an int8 literal (the I forms) or a constant index (K). word2 is the ordinary
+        ** instruction, reading the constant from a temporary register. Numbers are computed by
+        ** word1, which skips word2; for anything else word1 puts the constant in that register
+        ** and word2 runs, with its errors, dunders and string rules. MODI/IDIVI literals and
+        ** MODK/IDIVK/DIVK constants are never 0 (nor -1 for MOD and IDIV ints). */
+        OP_MULI,
+        OP_MODI,
+        OP_IDIVI,
+        OP_ADDK,
+        OP_SUBK,
+        OP_MULK,
+        OP_MODK,
+        OP_IDIVK,
+        OP_DIVK,
+        OP_RSUBK, /* R[A] = K[C] - R[B] */
+        OP_LAST = OP_RSUBK, /* s_opnames (debug.cpp) and dispatch_table (vm_execute.inl) are sized
+                            ** against this one and static_assert on it. Add new opcodes above,
+                            ** and their entry to both tables. */
     };
 
 /* Encode/Decode — ABC format */

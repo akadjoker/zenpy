@@ -2161,7 +2161,8 @@ namespace zen
             double x = to_number(a), y = to_number(b);
             if (y == 0.0) { vm->runtime_error("divmod(): division by zero"); return -1; }
             double q = floor(x / y), r = fmod(x, y);
-            if (r != 0.0 && ((r < 0.0) != (y < 0.0))) r += y;
+            if (r == 0.0) r = copysign(0.0, y);
+            else if ((r < 0.0) != (y < 0.0)) r += y;
             pair.push_back(val_float(q)); pair.push_back(val_float(r));
         }
         args[0] = py_array_from(vm, pair);

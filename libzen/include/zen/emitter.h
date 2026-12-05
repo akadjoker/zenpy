@@ -123,6 +123,7 @@ namespace zen
         int last_line() const { return last_line_; }
         Instruction instruction_at(int offset) const { return func_->code[offset]; }
         int line_at(int offset) const { return func_->lines[offset]; }
+        Value constant_at(int index) const { return func_->constants[index]; }
         /* Offset of the first word of the most recently emitted instruction
         ** (multi-word instructions add their data words through emit()
         ** itself, which leaves this on the head word). So the last emitted

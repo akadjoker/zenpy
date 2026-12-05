@@ -1037,6 +1037,8 @@ namespace
         case OP_INVOKE_VT:
         case OP_INVOKE_R:
         case OP_INVOKE_VT_R:
+        case OP_MULI: case OP_MODI: case OP_IDIVI: case OP_ADDK: case OP_SUBK:
+        case OP_MULK: case OP_MODK: case OP_IDIVK: case OP_DIVK: case OP_RSUBK:
             return 2;
         case OP_SUPER_INVOKE:
         case OP_INVOKE_GENERIC:

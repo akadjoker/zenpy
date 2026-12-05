@@ -710,6 +710,13 @@ namespace zen
         ** past it with the value elsewhere) and is a pure producer that
         ** reads its operands before writing A. Returns true if done. */
         bool retarget_last_producer(int rhs_start, int jumps_before, int src, int dst);
+        /* The code from `start` is one load of a number into the temporary `reg`. */
+        bool number_load(int start, int reg, Value *out) const;
+        /* The constant-operand form of `op` for the constant `k`, if it has one. */
+        bool constant_form(OpCode op, Value k, bool k_left, OpCode *form, int *operand);
+        void emit_constant_arith(OpCode form, int operand, OpCode op, int dst, int x, int s, bool k_left, int line);
+        /* `dst = x op rhs`, rhs compiled from rhs_start. */
+        void emit_arith(OpCode op, int dst, int x, int rhs, int rhs_start, int line);
         /* Branch-on-condition for if/while: fuses a trailing LT/LE into the
         ** two-word compare-and-jump. Returns the offset to patch; `fused`
         ** says which patch routine to use. */

@@ -146,6 +146,7 @@ namespace zen
         "INVOKE_N",
         "ITER",
         "ADD_AUG",
+        "MULI", "MODI", "IDIVI", "ADDK", "SUBK", "MULK", "MODK", "IDIVK", "DIVK", "RSUBK",
     };
 
     /* Indexed by OpCode: opcode_name() reads it as s_opnames[(int)op], so an
@@ -153,7 +154,7 @@ namespace zen
     ** and the disassembler silently prints the wrong one — which is exactly
     ** what the comment above describes happening. This makes it a build
     ** error instead. */
-    static_assert(sizeof(s_opnames) / sizeof(s_opnames[0]) == (size_t)OP_ADD_AUG + 1,
+    static_assert(sizeof(s_opnames) / sizeof(s_opnames[0]) == (size_t)OP_LAST + 1,
                   "s_opnames is out of sync with the OpCode enum");
 
 
@@ -419,6 +420,27 @@ namespace zen
 
         /* === Immediate arithmetic === */
         case OP_ADDI: printf("R[%d] = R[%d] + %d", a, b, (int8_t)c); break;
+        case OP_MULI: case OP_MODI: case OP_IDIVI: case OP_ADDK: case OP_SUBK:
+        case OP_MULK: case OP_MODK: case OP_IDIVK: case OP_DIVK: case OP_RSUBK:
+        {
+            const uint32_t word2 = func->code[offset + 1];
+            const bool imm = ZEN_OP(instr) == OP_MULI || ZEN_OP(instr) == OP_MODI || ZEN_OP(instr) == OP_IDIVI;
+            const char *sym = ZEN_OP(instr) == OP_ADDK ? "+" : ZEN_OP(instr) == OP_SUBK || ZEN_OP(instr) == OP_RSUBK ? "-"
+                            : ZEN_OP(instr) == OP_MODI || ZEN_OP(instr) == OP_MODK ? "%"
+                            : ZEN_OP(instr) == OP_IDIVI || ZEN_OP(instr) == OP_IDIVK ? "//"
+                            : ZEN_OP(instr) == OP_DIVK ? "/" : "*";
+            char k[24];
+            snprintf(k, sizeof k, imm ? "%d" : "K[%d]", imm ? (int8_t)c : c);
+            if (ZEN_OP(instr) == OP_RSUBK)
+                printf("R[%d] = %s %s R[%d]", a, k, sym, b);
+            else
+                printf("R[%d] = R[%d] %s %s", a, b, sym, k);
+            printf("\n");
+            printf("   |  %04d  %-16s", offset + 1, "(generic)");
+            printf("%s R[%d] R[%d] R[%d]", s_opnames[ZEN_OP(word2)], ZEN_A(word2), ZEN_B(word2), ZEN_C(word2));
+            printf("\n");
+            return offset + 2;
+        }
         case OP_SUBI: printf("R[%d] = R[%d] - %d", a, b, (int8_t)c); break;
 
         /* === Bitwise === */
@@ -474,6 +496,7 @@ namespace zen
             printf("\n");
             printf("   |  %04d  %-16s", offset + 1, "(jump-offset)");
             printf("sBx=%d  \t; -> %04d", jsbx, offset + 2 + jsbx);
+            printf("\n");
             return offset + 2;
         }
 
@@ -490,6 +513,7 @@ namespace zen
             printf("\n");
             printf("   |  %04d  %-16s", offset + 1, "(ngeneric)");
             printf("%d", ngeneric);
+            printf("\n");
             return offset + 2;
         }
         case OP_CALLGLOBAL:
@@ -507,6 +531,7 @@ namespace zen
             printf("   |  %04d  %-16s", offset + 1, "(gidx)");
             printf("G[%d]", gidx);
             if (gn) printf("  \t; '%s'", gn);
+            printf("\n");
             return offset + 2;
         }
         case OP_RETURNNIL:
@@ -573,6 +598,7 @@ namespace zen
             printf("\n");
             printf("   |  %04d  %-16s", offset + 1, "(jump-offset)");
             printf("%d", joff);
+            printf("\n");
             return offset + 2;
         }
         case OP_FOR_ITER:
@@ -583,6 +609,7 @@ namespace zen
             printf("\n");
             printf("   |  %04d  %-16s", offset + 1, "(jump-offset)");
             printf("%d", joff);
+            printf("\n");
             return offset + 2;
         }
         case OP_ITER_ELEM:
@@ -643,6 +670,7 @@ namespace zen
             printf("\n");
             printf("   |  %04d  %-16s", offset + 1, "(GETFIELD)");
             printf("R[%d] = R[%d].%s", ZEN_A(word2), ZEN_B(word2), fname ? fname : "?");
+            printf("\n");
             return offset + 2;
         }
         case OP_SETFIELD_IDXC:
@@ -653,6 +681,7 @@ namespace zen
             printf("\n");
             printf("   |  %04d  %-16s", offset + 1, "(SETFIELD)");
             printf("R[%d].%s = R[%d]", ZEN_A(word2), fname ? fname : "?", ZEN_C(word2));
+            printf("\n");
             return offset + 2;
         }
         case OP_SETFIELD_IDX:
@@ -691,6 +720,7 @@ namespace zen
             printf("   |  %04d  %-16s", offset + 1, "(invoke-data)");
             printf("sel=%d name_ki=%d", sel_slot, name_ki);
             if (mname) printf("  \t; \"%s\"", mname);
+            printf("\n");
             return offset + 2;
         }
         case OP_INVOKE_VT:
@@ -711,6 +741,7 @@ namespace zen
             printf("\n");
             printf("   |  %04d  %-16s", offset + 1, "(invoke-data)");
             printf("sel=%d name_ki=%d", sel_slot, name_ki);
+            printf("\n");
             return offset + 2;
         }
         case OP_SUPER_INVOKE:
@@ -733,6 +764,7 @@ namespace zen
             printf("   |  %04d  %-16s", offset + 2, "(parent-gidx)");
             printf("G[%d]", pgidx);
             if (pname) printf("  \t; '%s'", pname);
+            printf("\n");
             return offset + 3;
         }
 
@@ -754,6 +786,7 @@ namespace zen
             printf("\n");
             printf("   |  %04d  %-16s", offset + 2, "(ngeneric)");
             printf("%d", ngeneric);
+            printf("\n");
             return offset + 3;
         }
 
@@ -850,6 +883,7 @@ namespace zen
             printf("   |  %04d  %-16s", offset + 1, "(fallback-bytecode)");
             printf("GETFIELD_MUL / MUL / ADD / SETFIELD_IDX");
             (void)add;
+            printf("\n");
             return offset + 5;
         }
 
@@ -886,6 +920,7 @@ namespace zen
             printf("\n");
             printf("   |  %04d  %-16s", offset + 1, "(jump-offset)");
             printf("sBx=%d  \t; -> %04d", jsbx, offset + 2 + jsbx);
+            printf("\n");
             return offset + 2;
         }
         case OP_LTJMPIFNOT:
@@ -896,6 +931,7 @@ namespace zen
             printf("\n");
             printf("   |  %04d  %-16s", offset + 1, "(jump-offset)");
             printf("sBx=%d  \t; -> %04d", jsbx, offset + 2 + jsbx);
+            printf("\n");
             return offset + 2;
         }
         case OP_LEJMPIFNOT:
@@ -906,6 +942,7 @@ namespace zen
             printf("\n");
             printf("   |  %04d  %-16s", offset + 1, "(jump-offset)");
             printf("sBx=%d  \t; -> %04d", jsbx, offset + 2 + jsbx);
+            printf("\n");
             return offset + 2;
         }
 
@@ -926,6 +963,7 @@ namespace zen
             printf("\n");
             printf("   |  %04d  %-16s", offset + 1, "(MUL)");
             printf("R[%d] = R[%d] * R[%d]", a2, b2, c2);
+            printf("\n");
             return offset + 2;
         }
         case OP_GETFIELD_SUB:
@@ -936,6 +974,7 @@ namespace zen
             printf("\n");
             printf("   |  %04d  %-16s", offset + 1, "(SUB)");
             printf("R[%d] = R[%d] - R[%d]", a2, b2, c2);
+            printf("\n");
             return offset + 2;
         }
 

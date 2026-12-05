@@ -2026,3 +2026,7 @@ fixava os resultados antigos de `None < 2` e `"a" < 2` e passou a esperar o `Typ
 ### 119. Um método de um tipo nativo não se pode ler como valor (menor; por corrigir)
 `f = xs.append` -> `'list' object has no attribute 'append'`. Falta a funcionalidade (método ligado de um builtin); o erro
 é claro. Também ficam por fazer `del obj.x` (usar `delattr`) e o `split("")`, que no zen dá os caracteres.
+
+### 120. Um resto de vírgula flutuante igual a zero não levava o sinal do divisor (menor; CORRIGIDO na J30)
+`-2.5 % 2.5` -> `-0.0` (CPython `0.0`), `0.0 % -7` -> `0.0` (CPython `-0.0`); também no `divmod`.
+Teste: `tests/136_constant_operands.py`.

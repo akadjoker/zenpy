@@ -214,6 +214,14 @@
 #define BAD_OPERANDS(OPSTR)                                                    \
     RT_ERROR("TypeError: unsupported operand type(s) for %s: '%s' and '%s'", OPSTR, \
              zen_type_name_of(vb), zen_type_name_of(vc))
+/* word1 of a constant-operand pair saw a non-number: the constant goes to the register word2
+** reads (the operand of word2 that is not word1's B), and word2 runs. */
+#define ZEN_CONST_DEOPT(constant)                                              \
+    {                                                                          \
+        const uint32_t w2_ = ip[1];                                            \
+        R[ZEN_B(w2_) == ZEN_B(i) ? ZEN_C(w2_) : ZEN_B(w2_)] = (constant);      \
+        NEXT();                                                                \
+    }
 #define BAD_NEG_OPERAND()                       \
     do                                          \
     {                                           \
@@ -360,12 +368,13 @@
             &&lbl_OP_INVOKE_N,
             &&lbl_OP_ITER,
             &&lbl_OP_ADD, /* OP_ADD_AUG */
+            &&lbl_OP_MULI, &&lbl_OP_MODI, &&lbl_OP_IDIVI, &&lbl_OP_ADDK, &&lbl_OP_SUBK, &&lbl_OP_MULK, &&lbl_OP_MODK, &&lbl_OP_IDIVK, &&lbl_OP_DIVK, &&lbl_OP_RSUBK,
         };
 
         /* Same rule as s_opnames in debug.cpp, and worse when it breaks: a
         ** missing entry here shifts every later label, so DISPATCH() jumps
         ** into the wrong handler and the VM misbehaves with a clean build. */
-        static_assert(sizeof(dispatch_table) / sizeof(dispatch_table[0]) == (size_t)OP_ADD_AUG + 1,
+        static_assert(sizeof(dispatch_table) / sizeof(dispatch_table[0]) == (size_t)OP_LAST + 1,
                       "dispatch_table is out of sync with the OpCode enum");
 
 /* The metered loop takes one tick per instruction; op_meter runs when the chunk is used up. */
@@ -1086,8 +1095,10 @@
                     else
                     {
                         double r = fmod(a, b);
-                        if (r != 0.0 && ((r < 0.0) != (b < 0.0)))
-                            r += b; /* Python: the result takes the divisor's sign */
+                        if (r == 0.0)
+                            r = copysign(0.0, b); /* Python: the result takes the divisor's sign */
+                        else if ((r < 0.0) != (b < 0.0))
+                            r += b;
                         R[ZEN_A(i)] = val_float(r);
                     }
                 }
@@ -1521,6 +1532,103 @@
             }
             NEXT();
         }
+
+        /* --- Arithmetic with a constant operand: see opcodes.h --- */
+#define ZEN_WRAP(x, op, y) ((int64_t)((uint64_t)(x)op(uint64_t)(y)))
+        CASE(OP_MULI)
+        {
+            uint32_t i = *ip;
+            const Value vb = R[ZEN_B(i)];
+            const int64_t k = (int8_t)ZEN_C(i);
+            if (__builtin_expect(vb.type == VAL_INT, 1))
+                R[ZEN_A(i)] = val_int(ZEN_WRAP(vb.as.integer, *, k));
+            else if (vb.type == VAL_FLOAT)
+                R[ZEN_A(i)] = val_float(vb.as.number * (double)k);
+            else
+                ZEN_CONST_DEOPT(val_int(k));
+            ++ip;
+            NEXT();
+        }
+        CASE(OP_MODI)
+        {
+            uint32_t i = *ip;
+            const Value vb = R[ZEN_B(i)];
+            const int64_t k = (int8_t)ZEN_C(i);
+            if (__builtin_expect(vb.type != VAL_INT, 0))
+                ZEN_CONST_DEOPT(val_int(k));
+            const int64_t r = vb.as.integer % k;
+            R[ZEN_A(i)] = val_int(r != 0 && (r ^ k) < 0 ? r + k : r);
+            ++ip;
+            NEXT();
+        }
+        CASE(OP_IDIVI)
+        {
+            uint32_t i = *ip;
+            const Value vb = R[ZEN_B(i)];
+            const int64_t k = (int8_t)ZEN_C(i);
+            if (__builtin_expect(vb.type != VAL_INT, 0))
+                ZEN_CONST_DEOPT(val_int(k));
+            const int64_t q = vb.as.integer / k, r = vb.as.integer % k;
+            R[ZEN_A(i)] = val_int(r != 0 && (r ^ k) < 0 ? q - 1 : q);
+            ++ip;
+            NEXT();
+        }
+/* int with int stays int; an int or float with a float or int is a float */
+#define ZEN_CONST_ARITH(OPNAME, op, LEFT)                                                     \
+        CASE(OPNAME)                                                                          \
+        {                                                                                     \
+            uint32_t i = *ip;                                                                 \
+            const Value vb = R[ZEN_B(i)], k = K[ZEN_C(i)];                                    \
+            if (__builtin_expect(vb.type == VAL_INT && k.type == VAL_INT, 1))                 \
+                R[ZEN_A(i)] = val_int((LEFT) ? ZEN_WRAP(k.as.integer, op, vb.as.integer)      \
+                                             : ZEN_WRAP(vb.as.integer, op, k.as.integer));    \
+            else if (vb.type == VAL_FLOAT || (vb.type == VAL_INT && k.type == VAL_FLOAT))     \
+                R[ZEN_A(i)] = val_float((LEFT) ? to_number(k) op to_number(vb)                \
+                                               : to_number(vb) op to_number(k));              \
+            else                                                                              \
+                ZEN_CONST_DEOPT(k);                                                           \
+            ++ip;                                                                             \
+            NEXT();                                                                           \
+        }
+        ZEN_CONST_ARITH(OP_ADDK, +, false)
+        ZEN_CONST_ARITH(OP_SUBK, -, false)
+        ZEN_CONST_ARITH(OP_MULK, *, false)
+        ZEN_CONST_ARITH(OP_RSUBK, -, true)
+#undef ZEN_CONST_ARITH
+        CASE(OP_MODK)
+        {
+            uint32_t i = *ip;
+            const Value vb = R[ZEN_B(i)], k = K[ZEN_C(i)];
+            if (__builtin_expect(vb.type != VAL_INT || k.type != VAL_INT, 0))
+                ZEN_CONST_DEOPT(k);
+            const int64_t r = vb.as.integer % k.as.integer;
+            R[ZEN_A(i)] = val_int(r != 0 && (r ^ k.as.integer) < 0 ? r + k.as.integer : r);
+            ++ip;
+            NEXT();
+        }
+        CASE(OP_IDIVK)
+        {
+            uint32_t i = *ip;
+            const Value vb = R[ZEN_B(i)], k = K[ZEN_C(i)];
+            if (__builtin_expect(vb.type != VAL_INT || k.type != VAL_INT, 0))
+                ZEN_CONST_DEOPT(k);
+            const int64_t q = vb.as.integer / k.as.integer, r = vb.as.integer % k.as.integer;
+            R[ZEN_A(i)] = val_int(r != 0 && (r ^ k.as.integer) < 0 ? q - 1 : q);
+            ++ip;
+            NEXT();
+        }
+        CASE(OP_DIVK)
+        {
+            uint32_t i = *ip;
+            const Value vb = R[ZEN_B(i)], k = K[ZEN_C(i)];
+            if (__builtin_expect(vb.type != VAL_INT && vb.type != VAL_FLOAT, 0))
+                ZEN_CONST_DEOPT(k);
+            R[ZEN_A(i)] = val_float(to_number(vb) / to_number(k));
+            ++ip;
+            NEXT();
+        }
+#undef ZEN_WRAP
+#undef ZEN_CONST_DEOPT
 
         /* --- Bitwise --- */
         CASE(OP_BAND)

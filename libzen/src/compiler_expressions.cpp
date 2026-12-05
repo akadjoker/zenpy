@@ -3275,18 +3275,7 @@ namespace zen
 
         /* Parameters, with defaults as a def has them */
         static const int kMaxLambdaDefaults = 16;
-        Value default_vals[kMaxLambdaDefaults];
-        bool default_is_strk[kMaxLambdaDefaults];
-        DynamicDefault dyn_defaults[kMaxDynamicDefaults];
-        int dyn_default_count = 0;
-        int default_count = 0;
-        int arity = 0;
-        bool is_vararg = false;
-        bool has_kwargs = false;
-        int kw_reg = -1;
-        static const int kMaxLambdaParams = 64;
-        ObjString *param_names[kMaxLambdaParams];
-        int param_name_count = 0;
+        ParamList params;
         if (!check(TOK_COLON))
         {
             do
@@ -3294,45 +3283,48 @@ namespace zen
                 if (match(TOK_DSTAR))
                 {
                     consume(TOK_IDENTIFIER, "Expected parameter name after '**'.");
-                    kw_reg = add_local(previous_);
-                    has_kwargs = true;
+                    params.kw_reg = add_local(previous_);
+                    params.has_kwargs = true;
                     break;
                 }
                 if (match(TOK_STAR))
                 {
+                    if (params.is_vararg)
+                        error("* argument may appear only once.");
                     consume(TOK_IDENTIFIER, "Expected parameter name after '*'.");
                     add_local(previous_);
-                    arity++;
-                    is_vararg = true;
+                    params.arity++;
+                    params.is_vararg = true;
                     continue;
                 }
-                if (is_vararg)
+                if (params.is_vararg)
                     error("Only **kw may follow *args.");
                 consume(TOK_IDENTIFIER, "Expected parameter name.");
                 const int param_reg = add_local(previous_);
-                if (param_name_count < kMaxLambdaParams)
-                    param_names[param_name_count++] = intern_string(gc_, previous_.start, previous_.length);
-                arity++;
+                if (params.name_count < kMaxLocals)
+                    params.names[params.name_count++] = intern_string(gc_, previous_.start, previous_.length);
+                params.arity++;
                 if (match(TOK_EQ))
                 {
-                    if (default_count < kMaxLambdaDefaults)
+                    if (params.default_count < kMaxLambdaDefaults)
                     {
-                        default_is_strk[default_count] = false;
-                        param_default(default_vals[default_count], default_is_strk[default_count], param_reg,
-                                      dyn_defaults, dyn_default_count);
-                        default_count++;
+                        const int di = params.default_count;
+                        params.default_is_strk[di] = false;
+                        param_default(params.default_vals[di], params.default_is_strk[di], param_reg,
+                                      params.dyn, params.dyn_count);
+                        params.default_count++;
                     }
                     else
                         error("Too many lambda defaults.");
                 }
-                else if (default_count > 0)
+                else if (params.default_count > 0)
                     error("Non-default parameter cannot follow a default parameter.");
             } while (match(TOK_COMMA));
         }
         consume(TOK_COLON, "Expected ':' after lambda parameters.");
-        if (has_kwargs)
-            state_->emitter.emit_abc(OP_KWTAKE, kw_reg, 0, 0, previous_.line);
-        emit_default_prologue(dyn_defaults, dyn_default_count, previous_.line);
+        if (params.has_kwargs)
+            state_->emitter.emit_abc(OP_KWTAKE, params.kw_reg, 0, 0, previous_.line);
+        emit_default_prologue(params.dyn, params.dyn_count, previous_.line);
 
         /* Body: one expression into a temporary above the parameters —
         ** compiled with dest 0 it clobbered parameter 0 (`lambda x: f(g(x))`
@@ -3343,22 +3335,7 @@ namespace zen
         check_operands();
 
         ObjFunc *fn = state_->emitter.end(state_->max_reg);
-        fn->arity = is_vararg ? -arity : arity;
-        fn->has_kwargs = has_kwargs;
-        if (param_name_count > 0)
-        {
-            fn->param_names = (ObjString **)zen_alloc(gc_, sizeof(ObjString *) * (size_t)param_name_count);
-            for (int pi = 0; pi < param_name_count; pi++)
-                fn->param_names[pi] = param_names[pi];
-            fn->param_name_count = param_name_count;
-        }
-        fn->default_count = default_count;
-        if (default_count > 0)
-        {
-            fn->defaults = (Value *)zen_alloc(gc_, default_count * sizeof(Value));
-            for (int di = 0; di < default_count; di++)
-                fn->defaults[di] = default_is_strk[di] ? fn->constants[default_vals[di].as.integer] : default_vals[di];
-        }
+        store_parameters(fn, params);
 
         /* Copy upvalue descriptors */
         int nuv = state_->upvalue_count;

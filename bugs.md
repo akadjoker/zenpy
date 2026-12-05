@@ -1874,3 +1874,34 @@ falha no CPython (`.push`); usa `./bin/zen`, que na raiz deste repositório é o
 | espaços no formato do `struct` | não contado | nenhum: biblioteca |
 | `os.listdir()` sem argumento | não contado | nenhum: biblioteca |
 | as construções das 16 ferramentas (83) | 16 ferramentas | as da tabela da Round 13 |
+
+## Round 15 — encontrados na J29 (2026-12-05)
+
+Reproduzidos no binário de `4d14cfc` (`tmp/zen-j29-base`).
+
+### 93. Um segundo `*nome` nos parâmetros é aceite e conta um valor por omissão que nunca foi escrito (GRAVE; CORRIGIDO na J29)
+```python
+def f(a="x", *x, *y):
+    return a
+print(f())                   # zen: x          CPython: SyntaxError: * argument may appear only once
+```
+O mesmo com `def f(*, *x)` e `lambda *x, *y: 0`. O `continue` a seguir ao `*` saltava a verificação, e o
+`default_count` ficava com uma entrada de `default_vals` por escrever. Agora: `* argument may appear only once.`
+
+### 94. Os nomes dos parâmetros eram cortados aos 128 (64 numa lambda) (menor; CORRIGIDO na J29)
+Uma função com 140 parâmetros chamada por nome dava `TypeError: f() was compiled without parameter names, keyword
+arguments cannot be matched`. CPython aceita. Os nomes cabem agora todos (o limite é o dos locais, 200).
+
+### 95. Um nome de parâmetro repetido é aceite (GRAVE; por corrigir)
+`def f(a, a): return a` e `f(1, 2)` -> zen `2`; CPython `SyntaxError: duplicate argument 'a' in function definition`.
+
+### 96. Um `*` sozinho sem parâmetros a seguir é aceite (menor; por corrigir)
+`def f(a, *): pass` -> aceite; CPython `SyntaxError: named arguments must follow bare *`.
+
+### 97. Numa função com `*args`, uma chamada com um argumento por nome ignora os valores por omissão (GRAVE; por corrigir)
+```python
+def f(a=1, *x, **kw):
+    return a
+print(f(k=2))                # zen: TypeError: f() missing 1 required positional argument: 'a'    CPython: 1
+```
+É do VM, não do compilador: `VM::bind_keyword_args` (`vm.cpp` ~3008) usa `required = P` quando a aridade é negativa.

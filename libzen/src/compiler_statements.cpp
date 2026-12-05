@@ -486,6 +486,101 @@ namespace zen
         is_string_constant = true;
     }
 
+    void Compiler::parameter_list(ParamList &p)
+    {
+        if (check(TOK_RPAREN))
+            return;
+        int default_start_idx = -1;
+        bool seen_star = false;
+        do
+        {
+            if (match(TOK_SLASH))
+                continue; /* positional-only marker: the parameters stay as they are */
+            if (match(TOK_DSTAR))
+            {
+                consume(TOK_IDENTIFIER, "Expected parameter name after '**'.");
+                p.kw_reg = add_local(previous_);
+                p.has_kwargs = true;
+                if (match(TOK_COLON))
+                {
+                    consume(TOK_IDENTIFIER, "Expected type name.");
+                    while (match(TOK_DOT)) consume(TOK_IDENTIFIER, "Expected type name.");
+                }
+                break; /* **kw must be last */
+            }
+            if (match(TOK_STAR))
+            {
+                if (seen_star)
+                    error("* argument may appear only once.");
+                seen_star = true;
+                if (check(TOK_COMMA) || check(TOK_RPAREN))
+                    continue; /* bare *: what follows is keyword-only, and stays a plain parameter */
+                consume(TOK_IDENTIFIER, "Expected parameter name after '*'.");
+                add_local(previous_);
+                /* Ignore type hint on *args */
+                if (match(TOK_COLON))
+                {
+                    consume(TOK_IDENTIFIER, "Expected type name.");
+                    while (match(TOK_DOT)) consume(TOK_IDENTIFIER, "Expected type name.");
+                }
+                p.arity++;
+                p.is_vararg = true;
+                continue; /* only **kw may follow *args */
+            }
+            if (p.is_vararg)
+                error("Only **kw may follow *args.");
+            consume(TOK_IDENTIFIER, "Expected parameter name.");
+            int param_reg = add_local(previous_);
+            if (p.name_count < kMaxLocals)
+                p.names[p.name_count++] = intern_string(gc_, previous_.start, previous_.length);
+            param_type_hint(param_reg);
+            if (match(TOK_EQ))
+            {
+                if (default_start_idx < 0) default_start_idx = p.arity;
+                const int di = p.arity - default_start_idx;
+                Value value = val_nil();
+                bool is_string_constant = false;
+                param_default(value, is_string_constant, param_reg, p.dyn, p.dyn_count);
+                /* The loop goes on after "Too many local variables.", so di is not bounded by it. */
+                if (di < kMaxLocals)
+                {
+                    p.default_vals[di] = value;
+                    p.default_is_strk[di] = is_string_constant;
+                }
+            }
+            else if (default_start_idx >= 0)
+            {
+                error("Non-default parameter cannot follow a default parameter.");
+            }
+            p.arity++;
+        } while (match(TOK_COMMA));
+        if (default_start_idx >= 0)
+            p.default_count = (p.is_vararg ? p.arity - 1 : p.arity) - default_start_idx;
+    }
+
+    void Compiler::store_parameters(ObjFunc *fn, const ParamList &p)
+    {
+        /* Negative arity = variadic: -(required_params + 1)
+           e.g. def f(*args) -> arity=-1 (0 required)
+                def f(a, *args) -> arity=-2 (1 required) */
+        fn->arity = p.is_vararg ? -p.arity : p.arity;
+        fn->has_kwargs = p.has_kwargs;
+        if (p.name_count > 0)
+        {
+            fn->param_names = (ObjString **)zen_alloc(gc_, sizeof(ObjString *) * (size_t)p.name_count);
+            for (int i = 0; i < p.name_count; i++)
+                fn->param_names[i] = p.names[i];
+            fn->param_name_count = p.name_count;
+        }
+        /* After an error the list can count more defaults than it holds, and the function is thrown away. */
+        if (had_error_ || p.default_count <= 0)
+            return;
+        fn->default_count = p.default_count;
+        fn->defaults = (Value *)zen_alloc(gc_, p.default_count * sizeof(Value));
+        for (int i = 0; i < p.default_count; i++)
+            fn->defaults[i] = p.default_is_strk[i] ? fn->constants[p.default_vals[i].as.integer] : p.default_vals[i];
+    }
+
     void Compiler::emit_default_prologue(const DynamicDefault *dyn, int dyn_count, int line)
     {
         for (int i = 0; i < dyn_count; i++)
@@ -593,80 +688,9 @@ namespace zen
         ** sugar where they were indistinguishable. */
         for (int gi = 0; gi < generic_count; gi++)
             add_local(generic_params[gi]);
-        int arity = 0;
-        bool is_vararg = false;
-        static const int kMaxDefaults = 32;
-        Value default_vals[kMaxDefaults];
-        /* True for a default that is a string-constant-pool index rather
-        ** than a literal Value.  A tagged high bit on the int used to mark
-        ** this, but a small negative default (e.g. -3 is 0xFFFFFFFD) sets
-        ** that same bit legitimately, colliding with the sentinel. */
-        bool default_is_strk[kMaxDefaults];
-        int default_start_idx = -1; /* param index of first default */
-        DynamicDefault dyn_defaults[kMaxDynamicDefaults];
-        int dyn_default_count = 0;
-        static const int kMaxParamNames = 128;
-        ObjString *param_names[kMaxParamNames];
-        int param_name_count = 0;
-        bool has_kwargs = false;
-        int kw_reg = -1;
-        if (!check(TOK_RPAREN))
-        {
-            do
-            {
-                if (match(TOK_SLASH))
-                    continue; /* positional-only marker: the parameters stay as they are */
-                if (match(TOK_DSTAR))
-                {
-                    consume(TOK_IDENTIFIER, "Expected parameter name after '**'.");
-                    kw_reg = add_local(previous_);
-                    has_kwargs = true;
-                    if (match(TOK_COLON))
-                    {
-                        consume(TOK_IDENTIFIER, "Expected type name.");
-                        while (match(TOK_DOT)) consume(TOK_IDENTIFIER, "Expected type name.");
-                    }
-                    break; /* **kw must be last */
-                }
-                if (match(TOK_STAR))
-                {
-                    if (check(TOK_COMMA) || check(TOK_RPAREN))
-                        continue; /* bare *: what follows is keyword-only, and stays a plain parameter */
-                    consume(TOK_IDENTIFIER, "Expected parameter name after '*'.");
-                    add_local(previous_);
-                    /* Ignore type hint on *args */
-                    if (match(TOK_COLON))
-                    {
-                        consume(TOK_IDENTIFIER, "Expected type name.");
-                        while (match(TOK_DOT)) consume(TOK_IDENTIFIER, "Expected type name.");
-                    }
-                    arity++;
-                    is_vararg = true;
-                    continue; /* only **kw may follow *args */
-                }
-                if (is_vararg)
-                    error("Only **kw may follow *args.");
-                consume(TOK_IDENTIFIER, "Expected parameter name.");
-                int param_reg = add_local(previous_);
-                if (param_name_count < kMaxParamNames)
-                    param_names[param_name_count++] = intern_string(gc_, previous_.start, previous_.length);
-                param_type_hint(param_reg);
-                if (match(TOK_EQ))
-                {
-                    if (default_start_idx < 0) default_start_idx = arity;
-                    int di = arity - default_start_idx;
-                    default_is_strk[di] = false;
-                    param_default(default_vals[di], default_is_strk[di], param_reg, dyn_defaults, dyn_default_count);
-                }
-                else if (default_start_idx >= 0)
-                {
-                    error("Non-default parameter cannot follow a default parameter.");
-                }
-                arity++;
-            } while (match(TOK_COMMA));
-        }
+        ParamList params;
+        parameter_list(params);
         consume(TOK_RPAREN, "Expected ')' after parameters.");
-        int default_count = (default_start_idx >= 0) ? ((is_vararg ? arity - 1 : arity) - default_start_idx) : 0;
 
         /* Ignore return type annotation: -> Type */
         if (match(TOK_ARROW))
@@ -693,9 +717,9 @@ namespace zen
         }
 
         declare_walrus_locals();
-        if (has_kwargs)
-            state_->emitter.emit_abc(OP_KWTAKE, kw_reg, 0, 0, previous_.line);
-        emit_default_prologue(dyn_defaults, dyn_default_count, previous_.line);
+        if (params.has_kwargs)
+            state_->emitter.emit_abc(OP_KWTAKE, params.kw_reg, 0, 0, previous_.line);
+        emit_default_prologue(params.dyn, params.dyn_count, previous_.line);
 
         /* Body: colon + indented block */
         colon_block();
@@ -707,33 +731,8 @@ namespace zen
 
         ObjFunc *fn = state_->emitter.end(state_->max_reg);
         fn->is_generator = state_->is_generator;
-        /* Negative arity = variadic: -(required_params + 1)
-           e.g. def f(*args) -> arity=-1 (0 required)
-                def f(a, *args) -> arity=-2 (1 required) */
-        fn->arity = is_vararg ? -(arity) : arity;
         fn->generic_arity = generic_count;
-        fn->has_kwargs = has_kwargs;
-        if (param_name_count > 0)
-        {
-            fn->param_names = (ObjString **)zen_alloc(gc_, sizeof(ObjString *) * (size_t)param_name_count);
-            for (int pi = 0; pi < param_name_count; pi++)
-                fn->param_names[pi] = param_names[pi];
-            fn->param_name_count = param_name_count;
-        }
-
-        /* Store default values */
-        fn->default_count = default_count;
-        if (default_count > 0)
-        {
-            fn->defaults = (Value *)zen_alloc(gc_, default_count * sizeof(Value));
-            for (int di = 0; di < default_count; di++)
-            {
-                if (default_is_strk[di])
-                    fn->defaults[di] = fn->constants[default_vals[di].as.integer];
-                else
-                    fn->defaults[di] = default_vals[di];
-            }
-        }
+        store_parameters(fn, params);
 
         /* Copy upvalue descriptors */
         int nuv = state_->upvalue_count;
@@ -983,75 +982,9 @@ namespace zen
                         error("The first parameter of a method is the receiver and takes no default.");
                     match(TOK_COMMA);
                 }
-                /* Parse remaining params (same logic as fun_declaration) */
-                bool is_vararg = false;
-                static const int kMaxDefaults = 32;
-                Value default_vals[kMaxDefaults];
-                bool default_is_strk[kMaxDefaults];
-                int default_start_idx = -1;
-                DynamicDefault dyn_defaults[kMaxDynamicDefaults];
-                int dyn_default_count = 0;
-                static const int kMaxParamNames = 128;
-                ObjString *param_names[kMaxParamNames];
-                int param_name_count = 0;
-                bool has_kwargs = false;
-                int kw_reg = -1;
-                if (!check(TOK_RPAREN))
-                {
-                    do
-                    {
-                        if (match(TOK_SLASH))
-                            continue;
-                        if (match(TOK_DSTAR))
-                        {
-                            consume(TOK_IDENTIFIER, "Expected parameter name after '**'.");
-                            kw_reg = add_local(previous_);
-                            has_kwargs = true;
-                            if (match(TOK_COLON))
-                            {
-                                consume(TOK_IDENTIFIER, "Expected type name.");
-                                while (match(TOK_DOT)) consume(TOK_IDENTIFIER, "Expected type name.");
-                            }
-                            break;
-                        }
-                        if (match(TOK_STAR))
-                        {
-                            if (check(TOK_COMMA) || check(TOK_RPAREN))
-                                continue;
-                            consume(TOK_IDENTIFIER, "Expected parameter name after '*'.");
-                            add_local(previous_);
-                            if (match(TOK_COLON))
-                            {
-                                consume(TOK_IDENTIFIER, "Expected type name.");
-                                while (match(TOK_DOT)) consume(TOK_IDENTIFIER, "Expected type name.");
-                            }
-                            arity++;
-                            is_vararg = true;
-                            continue;
-                        }
-                        if (is_vararg)
-                            error("Only **kw may follow *args.");
-                        consume(TOK_IDENTIFIER, "Expected parameter name.");
-                        int param_reg = add_local(previous_);
-                        if (param_name_count < kMaxParamNames)
-                            param_names[param_name_count++] = intern_string(gc_, previous_.start, previous_.length);
-                        param_type_hint(param_reg);
-                        if (match(TOK_EQ))
-                        {
-                            if (default_start_idx < 0) default_start_idx = arity;
-                            int di = arity - default_start_idx;
-                            default_is_strk[di] = false;
-                            param_default(default_vals[di], default_is_strk[di], param_reg, dyn_defaults, dyn_default_count);
-                        }
-                        else if (default_start_idx >= 0)
-                        {
-                            error("Non-default parameter cannot follow a default parameter.");
-                        }
-                        arity++;
-                    } while (match(TOK_COMMA));
-                }
+                ParamList params;
+                parameter_list(params);
                 consume(TOK_RPAREN, "Expected ')' after parameters.");
-                int default_count = (default_start_idx >= 0) ? ((is_vararg ? arity - 1 : arity) - default_start_idx) : 0;
 
                 /* Return type annotation: accepted and skipped, exactly as
                 ** on a free def. (`-> Self` is read by the signature
@@ -1082,9 +1015,9 @@ namespace zen
                 }
 
                 declare_walrus_locals();
-                if (has_kwargs)
-                    state_->emitter.emit_abc(OP_KWTAKE, kw_reg, 0, 0, previous_.line);
-                emit_default_prologue(dyn_defaults, dyn_default_count, previous_.line);
+                if (params.has_kwargs)
+                    state_->emitter.emit_abc(OP_KWTAKE, params.kw_reg, 0, 0, previous_.line);
+                emit_default_prologue(params.dyn, params.dyn_count, previous_.line);
 
                 /* Body */
                 colon_block();
@@ -1105,30 +1038,8 @@ namespace zen
 
                 ObjFunc *fn = state_->emitter.end(state_->max_reg);
                 fn->is_generator = state_->is_generator;
-                fn->arity = is_vararg ? -(arity) : arity;
                 fn->generic_arity = generic_count;
-                fn->has_kwargs = has_kwargs;
-                if (param_name_count > 0)
-                {
-                    fn->param_names = (ObjString **)zen_alloc(gc_, sizeof(ObjString *) * (size_t)param_name_count);
-                    for (int pi = 0; pi < param_name_count; pi++)
-                        fn->param_names[pi] = param_names[pi];
-                    fn->param_name_count = param_name_count;
-                }
-
-                /* Store default values */
-                fn->default_count = default_count;
-                if (default_count > 0)
-                {
-                    fn->defaults = (Value *)zen_alloc(gc_, default_count * sizeof(Value));
-                    for (int di = 0; di < default_count; di++)
-                    {
-                        if (default_is_strk[di])
-                            fn->defaults[di] = fn->constants[default_vals[di].as.integer];
-                        else
-                            fn->defaults[di] = default_vals[di];
-                    }
-                }
+                store_parameters(fn, params);
 
                 int nuv = state_->upvalue_count;
                 fn->upvalue_count = nuv;

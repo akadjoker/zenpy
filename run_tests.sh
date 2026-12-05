@@ -167,6 +167,36 @@ for test_file in "$ROOT"/tests/errors/*.py; do
     fi
 done
 
+# --- Compiler regressions: exact exit status, and the message (or the output) ---
+# A crash after the message, or a sanitizer report (which also exits 1), must fail.
+while IFS='|' read -r name want_status want; do
+    [[ -n "$name" ]] || continue
+    if [[ -n "$FILTER" && "$name" != *"$FILTER"* ]]; then
+        continue
+    fi
+    printf "  %-40s" "${name#tests/fuzz/}"
+    output=$("${ZEN_CMD[@]}" "$ROOT/$name" 2>&1) && ret=0 || ret=$?
+    if [[ $ret -eq $want_status && "$output" == *"$want"* &&
+          "$output" != *Sanitizer* && "$output" != *": runtime error: "* ]]; then
+        echo -e "${GREEN}OK${NC}"
+        passed=$((passed + 1))
+    else
+        echo -e "${RED}FAIL${NC} (exit $ret, expected $want_status and '$want')"
+        failed=$((failed + 1))
+        failures+=("$name")
+        if [[ "$VERBOSE" == "1" ]]; then
+            echo "$output" | head -20 | sed 's/^/    /'
+        fi
+    fi
+done <<'EOF'
+tests/fuzz/crashes/069_method_defaults_from_fuzz.py|1|Expected parameter name.
+tests/fuzz/crashes/069_more_than_32_defaults.py|0|0
+tests/fuzz/crashes/069_too_many_locals_in_defaults.py|1|Too many local variables.
+tests/fuzz/crashes/070_error_after_defaults.py|1|Non-default parameter cannot follow a default parameter.
+tests/fuzz/crashes/070_error_after_defaults_min.py|1|Expected function name.
+tests/fuzz/crashes/070_method_error_after_defaults_from_fuzz.py|1|Expected method name.
+EOF
+
 echo ""
 
 # --- Run C++ embedding tests ---

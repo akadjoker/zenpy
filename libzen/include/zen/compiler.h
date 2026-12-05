@@ -373,6 +373,23 @@ namespace zen
                            DynamicDefault *dyn, int &dyn_count);
         void emit_default_prologue(const DynamicDefault *dyn, int dyn_count, int line);
         int default_marker_constant();
+        struct ParamList
+        {
+            int arity = 0;
+            bool is_vararg = false;
+            bool has_kwargs = false;
+            int kw_reg = -1;
+            ObjString *names[kMaxLocals];
+            int name_count = 0;
+            Value default_vals[kMaxLocals];
+            /* default_vals[i] is a string-constant index, not the value itself */
+            bool default_is_strk[kMaxLocals];
+            int default_count = 0;
+            DynamicDefault dyn[kMaxDynamicDefaults];
+            int dyn_count = 0;
+        };
+        void parameter_list(ParamList &p);
+        void store_parameters(ObjFunc *fn, const ParamList &p);
         void class_declaration();
         void struct_declaration();
         void enum_declaration();

@@ -22,6 +22,18 @@ context. **No source file has been changed yet.** Only analysis and the speed ba
 - Next free test numbers: 122, 123, 124 (`j28-valores-errados`, not merged, uses 117-119; main has 120, 121).
 - J28 also changes the compiler: expect merge conflicts, nothing to do about it here.
 
+## Done
+- Corpus before: 696/712 (list in `tmp/j29-corpus-before.txt`).
+- Section 1 (69, 70) done: `Compiler::parameter_list` + `store_parameters` + `struct ParamList` (def, method; lambda
+  shares the struct and the store). Fill of `fn->defaults` skipped after an error.
+- Both "seen by reading" cases were real, fixed and in bugs.md as 93 (second `*`) and 94 (names cut at 128/64).
+- Tests: `tests/122_many_parameters.py` (same as CPython), `tests/errors/star_twice*.py`, a block in `run_tests.sh`
+  that wants exact exit status + message and no sanitizer report (069, 070). 159/159 release and ASAN.
+- Bytecode of the 923 files that compile with the base binary (tests + corpus): identical.
+- Found, not fixed: bugs.md 95 (duplicate parameter name), 96 (bare `*` with nothing after), 97 (VM: defaults
+  ignored on a keyword call of a function with `*args`).
+- Lambda keeps its limit of 16 defaults (it already was a clean error).
+
 ## To do, in order
 1. Corpus before any change:
    `tools/check_corpus.py --zen $PWD/tmp/zen-j29-base --list > tmp/j29-corpus-before.txt` (task says 696 of 712).

@@ -34,11 +34,43 @@ namespace zen
         return val_obj((Obj *)arr);
     }
 
+    /* Numbers only or strings only, without a key: nothing can run script or fail, so the list is
+    ** sorted where it is. */
+    static bool sort_plain_list(ObjArray *arr, bool reverse)
+    {
+        bool ints = true, numbers = true, strings = true;
+        for (const Value *v = arr->data; v < arr->end; v++)
+        {
+            ints &= v->type == VAL_INT;
+            numbers &= is_numeric_like(*v);
+            strings &= is_string(*v);
+            if (!numbers && !strings)
+                return false;
+        }
+        if (ints)
+            ct::stable_sort(arr->data, arr->end, [reverse](const Value &x, const Value &y) {
+                return reverse ? y.as.integer < x.as.integer : x.as.integer < y.as.integer;
+            });
+        else if (numbers)
+            ct::stable_sort(arr->data, arr->end, [reverse](const Value &x, const Value &y) {
+                const Value &a = reverse ? y : x, &b = reverse ? x : y;
+                return a.type == VAL_INT && b.type == VAL_INT ? a.as.integer < b.as.integer : to_number(a) < to_number(b);
+            });
+        else
+            ct::stable_sort(arr->data, arr->end, [reverse](const Value &x, const Value &y) {
+                return reverse ? values_compare(y, x) < 0 : values_compare(x, y) < 0;
+            });
+        return true;
+    }
+
     /* As in CPython the list is empty while the sort runs, equal elements keep
     ** their order also with reverse, and a list the script filled is an error. */
     bool VM::sort_list(ObjArray *arr, Value keyfn, bool reverse)
     {
+        if (is_nil(keyfn) && sort_plain_list(arr, reverse))
+            return true;
         const int32_t count = arr_count(arr);
+        const bool keyed = !is_nil(keyfn);
         enum { PREV, LIST, KEYFN, FIRST };
         gc_pause(&gc_);
         ObjArray *hold = new_array(&gc_);
@@ -46,44 +78,47 @@ namespace zen
         array_push(&gc_, hold, val_obj((Obj *)arr));
         array_push(&gc_, hold, keyfn);
         array_push_n(&gc_, hold, arr->data, count);
-        array_push_n(&gc_, hold, arr->data, count); /* the keys, until computed */
+        if (keyed)
+            array_push_n(&gc_, hold, arr->data, count); /* the keys, until computed */
         ObjArray *outer = sort_hold_;
         sort_hold_ = hold;
         arr->end = arr->data;
         gc_resume(&gc_);
 
         had_error_ = false;
-        if (!is_nil(keyfn))
+        for (int32_t k = 0; keyed && k < count && !had_error_; k++)
         {
-            for (int32_t k = 0; k < count && !had_error_; k++)
-            {
-                Value arg = hold->data[FIRST + k];
-                Value key = call_fn(keyfn, &arg, 1);
-                hold->data[FIRST + count + k] = key;
-            }
+            Value arg = hold->data[FIRST + k];
+            Value key = call_fn(keyfn, &arg, 1);
+            hold->data[FIRST + count + k] = key;
         }
-        ct::Vector<int32_t> order;
-        order.resize((size_t)count);
+        /* The pairs sit together for the sort; `hold` keeps their objects alive. */
+        struct Keyed { Value key; Value val; };
+        ct::Vector<Keyed> pairs;
+        pairs.resize((size_t)count);
         for (int32_t k = 0; k < count; k++)
-            order[k] = k;
-        if (!had_error_)
         {
-            const Value *keys = hold->data + FIRST + count;
+            pairs[k].val = hold->data[FIRST + k];
+            pairs[k].key = hold->data[FIRST + (keyed ? count : 0) + k];
+        }
+        const bool failed = had_error_;
+        if (!failed)
+        {
             VM *vm = this;
-            ct::stable_sort(order.begin(), order.end(), [vm, keys, reverse](int32_t x, int32_t y) {
+            ct::stable_sort(pairs.begin(), pairs.end(), [vm, reverse](const Keyed &x, const Keyed &y) {
                 if (vm->had_error())
                     return false;
-                return zen_order(vm, keys[reverse ? y : x], keys[reverse ? x : y], false) > 0;
+                return zen_order(vm, reverse ? y.key : x.key, reverse ? x.key : y.key, false) > 0;
             });
         }
 
-        const bool failed = had_error_;
+        const bool raised = had_error_;
         const bool modified = arr_count(arr) != 0;
         arr->end = arr->data;
         for (int32_t k = 0; k < count; k++)
-            array_push(&gc_, arr, hold->data[FIRST + (failed ? k : order[k])]);
+            array_push(&gc_, arr, raised ? hold->data[FIRST + k] : pairs[k].val);
         sort_hold_ = outer;
-        if (failed)
+        if (raised)
             return false;
         if (modified)
         {

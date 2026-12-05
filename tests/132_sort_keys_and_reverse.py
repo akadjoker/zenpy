@@ -105,4 +105,23 @@ words.sort(key=len, reverse=True)
 check(words, ["ccc", "bb", "a"])
 check(sorted([3, 1, 2]), [1, 2, 3])
 check(max([1, 5, 2]), 5)
+big = [(i * 7919) % 5003 for i in range(5003)]
+big.sort()
+check(big, list(range(5003)))
+big.sort(reverse=True)
+check(big[:3], [5002, 5001, 5000])
+mix = [3, 1.5, True, 2, 1.0, 0]
+mix.sort()
+check(str(mix), "[0, True, 1.0, 1.5, 2, 3]")
+mix = [1, 1.0, True, 0]
+mix.sort(reverse=True)
+check(str(mix), "[1, 1.0, True, 0]")
+names = ["bb", "a", "c", "ab", ""]
+names.sort()
+check(names, ["", "a", "ab", "bb", "c"])
+names.sort(reverse=True)
+check(names, ["c", "bb", "ab", "a", ""])
+empty = []
+empty.sort()
+check(empty, [])
 print("ok")

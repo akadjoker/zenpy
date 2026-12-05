@@ -197,6 +197,15 @@ namespace zen
         /* Registers */
         int next_reg;               /* next free register */
         int max_reg;                /* high-water mark */
+        /* Inside a loop max_reg counts from the entry of the outermost one; this keeps the
+        ** mark from before it (see enter_loop_regs). */
+        int max_reg_before_loop = 0;
+        /* Registers kept for the names the outermost loop being compiled assigns, below every
+        ** temporary of that loop (see reserve_loop_locals). */
+        static const int kMaxReserved = 128;
+        struct Reserved { Token name; int reg; };
+        Reserved reserved[kMaxReserved];
+        int reserved_count = 0;
 
         /* Upvalues */
         Upvalue upvalues[kMaxUpvalues];
@@ -612,7 +621,9 @@ namespace zen
 
         /* --- Variable declaration/assignment --- */
         int declare_local(const Token &name);
-        int add_local(const Token &name);
+        int add_local(const Token &name, int reg = -1);
+        /* add_local() for a name that belongs to the whole function (Python has no block scope). */
+        int add_function_local(const Token &name);
         /* A debugger sees the local from here on, once its value is in. */
         void start_local(int local);
         /* The function's named locals, from the records, into fn. */
@@ -639,6 +650,11 @@ namespace zen
         bool is_local_reg(int reg) const;
         /* next_reg = top, but never below a live local's register (see compiler.cpp). */
         void release_regs_to(int top);
+        /* Around a loop body (see compiler.cpp). */
+        void enter_loop_regs();
+        void leave_loop_regs();
+        void skip_regs_used_in_loop();
+        void reserve_loop_locals();
         /* `dst = <expr>` where the expression's value sits in temporary
         ** `src`: instead of a MOVE, make the instruction that produced the
         ** value write `dst` directly. Only when that instruction is the

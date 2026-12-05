@@ -94,11 +94,21 @@ case STR_LOWER:
     break;
 }
 case STR_SPLIT:
+case STR_RSPLIT:
 {
-    if (arg_count > 1 || (arg_count == 1 && !is_string(args[0])))
-        RT_ERROR("split() expects zero args or a string separator");
-
-    R[base] = val_obj((Obj *)string_split(&gc_, str, arg_count ? as_string(args[0]) : nullptr));
+    ObjString *sep;
+    int maxsplit;
+    SAVE_IP();
+    if (!split_arguments(this, mname, args, arg_count, kwmap, &sep, &maxsplit))
+        ERROR_EXIT();
+    if (vm_method == STR_SPLIT)
+        R[base] = val_obj((Obj *)string_split(&gc_, str, sep, maxsplit));
+    else
+    {
+        if (sep && sep->length == 0)
+            RT_ERROR("ValueError: empty separator");
+        R[base] = val_obj((Obj *)string_rsplit(&gc_, str, sep, maxsplit));
+    }
     break;
 }
 case STR_TRIM:
@@ -147,7 +157,32 @@ case STR_REPLACE:
     ObjString *new_s = as_string(args[1]);
     if (old_s->length == 0)
     {
-        R[base] = receiver;
+        /* before every character and at the end */
+        int64_t places = 1;
+        for (int k = 0; k < str->length; k++)
+            places += k == 0 || (str->chars[k] & 0xC0) != 0x80;
+        if (str->length == 0)
+            places = 1;
+        if (replace_limit >= 0 && places > replace_limit)
+            places = replace_limit;
+        const int64_t new_len64 = (int64_t)str->length + places * new_s->length;
+        STR_SIZE_OK(new_len64);
+        char *buf = (char *)malloc((size_t)new_len64 + 1);
+        char *wp = buf;
+        int64_t put = 0;
+        for (int k = 0; k <= str->length; k++)
+        {
+            if (put < places && (k == 0 || k == str->length || (str->chars[k] & 0xC0) != 0x80))
+            {
+                memcpy(wp, new_s->chars, (size_t)new_s->length);
+                wp += new_s->length;
+                put++;
+            }
+            if (k < str->length)
+                *wp++ = str->chars[k];
+        }
+        R[base] = val_obj((Obj *)create_string(&gc_, buf, (int)new_len64));
+        free(buf);
     }
     else
     {
@@ -559,7 +594,6 @@ case STR_SPLITLINES:
     gc_resume(&gc_);
     break;
 }
-case STR_RSPLIT:
 case STR_PARTITION:
 case STR_RPARTITION:
 {
@@ -569,42 +603,21 @@ case STR_RPARTITION:
     gc_pause(&gc_);
     ObjArray *result = new_array(&gc_);
     R[base] = val_obj((Obj *)result);
-    if (vm_method == STR_RSPLIT)
+    bool right = vm_method == STR_RPARTITION;
+    int k = -1;
+    if (right) { for (int j = str->length - sep->length; j >= 0; j--) if (memcmp(str->chars + j, sep->chars, (size_t)sep->length) == 0) { k = j; break; } }
+    else { const char *f = find_sep(str->chars, str->length, sep->chars, sep->length); k = f ? (int)(f - str->chars) : -1; }
+    if (k < 0)
     {
-        int maxsplit = (arg_count >= 2 && is_int(args[1])) ? (int)args[1].as.integer : -1;
-        int endp = str->length, splits = 0;
-        while (true)
-        {
-            int k = endp - sep->length;
-            while (k >= 0 && memcmp(str->chars + k, sep->chars, (size_t)sep->length) != 0) k--;
-            if (k < 0 || (maxsplit >= 0 && splits >= maxsplit))
-            {
-                array_insert(&gc_, result, 0, val_obj((Obj *)create_string(&gc_, str->chars, endp)));
-                break;
-            }
-            array_insert(&gc_, result, 0, val_obj((Obj *)create_string(&gc_, str->chars + k + sep->length, endp - k - sep->length)));
-            endp = k;
-            splits++;
-        }
+        array_push(&gc_, result, right ? val_obj((Obj *)create_string(&gc_, "", 0)) : receiver);
+        array_push(&gc_, result, val_obj((Obj *)create_string(&gc_, "", 0)));
+        array_push(&gc_, result, right ? receiver : val_obj((Obj *)create_string(&gc_, "", 0)));
     }
     else
     {
-        bool right = vm_method == STR_RPARTITION;
-        int k = -1;
-        if (right) { for (int j = str->length - sep->length; j >= 0; j--) if (memcmp(str->chars + j, sep->chars, (size_t)sep->length) == 0) { k = j; break; } }
-        else { const char *f = find_sep(str->chars, str->length, sep->chars, sep->length); k = f ? (int)(f - str->chars) : -1; }
-        if (k < 0)
-        {
-            array_push(&gc_, result, right ? val_obj((Obj *)create_string(&gc_, "", 0)) : receiver);
-            array_push(&gc_, result, val_obj((Obj *)create_string(&gc_, "", 0)));
-            array_push(&gc_, result, right ? receiver : val_obj((Obj *)create_string(&gc_, "", 0)));
-        }
-        else
-        {
-            array_push(&gc_, result, val_obj((Obj *)create_string(&gc_, str->chars, k)));
-            array_push(&gc_, result, val_obj((Obj *)sep));
-            array_push(&gc_, result, val_obj((Obj *)create_string(&gc_, str->chars + k + sep->length, str->length - k - sep->length)));
-        }
+        array_push(&gc_, result, val_obj((Obj *)create_string(&gc_, str->chars, k)));
+        array_push(&gc_, result, val_obj((Obj *)sep));
+        array_push(&gc_, result, val_obj((Obj *)create_string(&gc_, str->chars + k + sep->length, str->length - k - sep->length)));
     }
     gc_resume(&gc_);
     break;

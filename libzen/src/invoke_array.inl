@@ -30,7 +30,8 @@ case ARR_APPEND:
     }
     for (int ai = 0; ai < arg_count; ai++)
         array_push(&gc_, arr, args[ai]);
-    R[base] = val_int(arr_count(arr));
+    /* push() returns the new length; append() returns None, as in Python */
+    R[base] = vm_method == ARR_PUSH ? val_int(arr_count(arr)) : val_nil();
     break;
 }
 case ARR_POP:
@@ -249,32 +250,11 @@ case ARR_SORT:
         v = map_get(kwmap, val_obj((Obj *)make_string("key")), &found);
         if (found) keyfn = v;
     }
-    int32_t count = arr_count(arr);
-    if (count > 1)
+    if (arr_count(arr) > 1)
     {
         SAVE_IP();
-        struct Keyed { Value key; Value val; };
-        ct::Vector<Keyed> keyed;
-        keyed.resize((size_t)count);
-        for (int32_t k = 0; k < count; k++)
-        {
-            keyed[k].val = arr->data[k];
-            if (is_nil(keyfn))
-                keyed[k].key = arr->data[k];
-            else
-            {
-                Value arg = arr->data[k];
-                keyed[k].key = call_fn(keyfn, &arg, 1);
-                if (had_error_) ERROR_EXIT();
-            }
-        }
-        VM *self_vm = this;
-        ct::stable_sort(keyed.begin(), keyed.end(), [self_vm](const Keyed &x, const Keyed &y) {
-            return zen_compare_vm(self_vm, x.key, y.key) < 0; /* stable, as Python's sort */
-        });
-        if (had_error_) ERROR_EXIT();
-        for (int32_t k = 0; k < count; k++)
-            arr->data[descending ? count - 1 - k : k] = keyed[k].val;
+        if (!sort_list(arr, keyfn, descending))
+            ERROR_EXIT();
         LOAD_STATE();
     }
     R[base] = val_nil();

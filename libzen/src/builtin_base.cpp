@@ -801,6 +801,20 @@ namespace zen
         args[0] = val_nil();
         return 1;
     }
+    static int nat_delattr(VM *vm, Value *args, int nargs)
+    {
+        if (nargs < 2 || !is_string(args[1])) { vm->runtime_error("delattr() expects (object, name)"); return -1; }
+        int deleted = vm->instance_delete_attr(args[0], as_string(args[1]));
+        if (deleted < 0) return -1;
+        if (deleted == 0)
+        {
+            vm->runtime_error("AttributeError: '%s' object has no attribute '%s'",
+                              zen_type_name(args[0]), as_string(args[1])->chars);
+            return -1;
+        }
+        args[0] = val_nil();
+        return 1;
+    }
     static int nat_issubclass(VM *vm, Value *args, int nargs)
     {
         if (nargs < 2 || !is_class(args[0])) { vm->runtime_error("issubclass() arg 1 must be a class"); return -1; }
@@ -1748,6 +1762,33 @@ namespace zen
         out.append(as_string(r)->chars, (size_t)as_string(r)->length);
     }
 
+    /* repr() of a string, quoted and escaped as CPython does it. */
+    static ZEN_NOINLINE void py_append_quoted(ct::String &out, const char *s, int len)
+    {
+        const char quote = memchr(s, '\'', (size_t)len) && !memchr(s, '"', (size_t)len) ? '"' : '\'';
+        out += quote;
+        for (int i = 0; i < len; i++)
+        {
+            const unsigned char c = (unsigned char)s[i];
+            const unsigned char next = i + 1 < len ? (unsigned char)s[i + 1] : 0;
+            /* U+0080..U+00A0 and U+00AD are not printable */
+            const bool high = c == 0xC2 && ((next >= 0x80 && next <= 0xA0) || next == 0xAD);
+            if (c == (unsigned char)quote || c == '\\') { out += '\\'; out += (char)c; }
+            else if (c == '\n') out += "\\n";
+            else if (c == '\r') out += "\\r";
+            else if (c == '\t') out += "\\t";
+            else if (c < 0x20 || c == 0x7F || high)
+            {
+                char hex[8];
+                snprintf(hex, sizeof hex, "\\x%02x", high ? next : c);
+                out += hex;
+                i += high;
+            }
+            else out += (char)c;
+        }
+        out += quote;
+    }
+
     /* Text of a value exactly as print() shows it (repr: strings quoted). */
     static void py_append_value(VM *vm, ct::String &out, Value v, bool repr)
     {
@@ -1764,9 +1805,10 @@ namespace zen
         else if (is_string(v))
         {
             ObjString *str = as_string(v);
-            if (repr) out += '\'';
-            out.append(str->chars, (size_t)str->length);
-            if (repr) out += '\'';
+            if (repr)
+                py_append_quoted(out, str->chars, str->length);
+            else
+                out.append(str->chars, (size_t)str->length);
         }
         else if (is_array(v))
         {
@@ -1891,8 +1933,9 @@ namespace zen
         {
             Value k = items[i];
             if (has_key) { Value arg = items[i]; k = vm->call_fn(keyfn, &arg, 1); if (vm->had_error()) return -1; }
-            int c = zen_compare_vm(vm, k, best_key);
-            if (want_max ? c > 0 : c < 0) { best = items[i]; best_key = k; }
+            const int better = want_max ? zen_order(vm, best_key, k, false) : zen_order(vm, k, best_key, false);
+            if (better < 0) return -1;
+            if (better) { best = items[i]; best_key = k; }
         }
         args[0] = best;
         return 1;
@@ -1980,11 +2023,13 @@ namespace zen
             }
             keyed.push_back(kv);
         }
-        ct::stable_sort(keyed.begin(), keyed.end(), [vm](const KeyedValue &a, const KeyedValue &b) {
-            return zen_compare_vm(vm, a.key, b.key) < 0;
+        ct::stable_sort(keyed.begin(), keyed.end(), [vm, reverse](const KeyedValue &a, const KeyedValue &b) {
+            if (vm->had_error())
+                return false;
+            return zen_order(vm, reverse ? b.key : a.key, reverse ? a.key : b.key, false) > 0;
         });
+        if (vm->had_error()) return -1;
         for (size_t i = 0; i < keyed.size(); i++) items[i] = keyed[i].val;
-        if (reverse) py_reverse(items);
         args[0] = py_array_from(vm, items);
         return 1;
     }
@@ -2204,33 +2249,6 @@ namespace zen
         return 1;
     }
 
-    /* values_compare() plus __lt__ on instances (sorted(), min(), max(), list.sort()). */
-    int zen_compare_vm(VM *vm, Value a, Value b)
-    {
-        if (is_vec(a) || is_vec(b))
-        {
-            vm->runtime_error("ordering is not defined for Vec2/Vec3 (cannot compare %s and %s)",
-                              is_vec(a) ? (a.type == VAL_VEC3 ? "Vec3" : "Vec2") : "a non-vector",
-                              is_vec(b) ? (b.type == VAL_VEC3 ? "Vec3" : "Vec2") : "a non-vector");
-            return 0;
-        }
-        if (is_instance(a) || is_instance(b))
-        {
-            Value inst = is_instance(a) ? a : b;
-            if (!is_nil(as_instance(inst)->klass->operator_slots[VM::SLOT_LT]))
-            {
-                Value arg = b;
-                Value r = is_instance(a) ? vm->invoke_operator(a, VM::SLOT_LT, &arg, 1) : val_bool(false);
-                if (py_truthy(r)) return -1;
-                arg = a;
-                r = is_instance(b) ? vm->invoke_operator(b, VM::SLOT_LT, &arg, 1) : val_bool(false);
-                if (py_truthy(r)) return 1;
-                return 0;
-            }
-        }
-        return values_compare(a, b);
-    }
-
     /* "fmt" % rhs for OP_MOD: rhs is one value or a tuple (array) of them. */
     Value zen_percent_format(VM *vm, Value fmt, Value rhs)
     {
@@ -2309,14 +2327,16 @@ namespace zen
         }
     }
 
-    static void dir_add_class(GC *gc, ObjArray *out, ObjClass *klass)
+    static void dir_add_class(GC *gc, ObjArray *out, ObjClass *klass, const ObjInstance *inst = nullptr)
     {
         for (ObjClass *k = klass; k; k = k->parent)
         {
             if (k->methods)
                 dir_add_map_keys(gc, out, k->methods);
-            for (int i = 0; i < k->num_fields; i++)
-                if (k->field_names && k->field_names[i])
+            for (int i = 0; (!inst || k == klass) && i < k->num_fields; i++)
+                if (k->field_names && k->field_names[i] &&
+                    !is_missing_field(inst && i < inst->num_fields ? inst->fields[i]
+                                         : i < k->num_field_defaults ? k->field_defaults[i] : val_nil()))
                     dir_add(gc, out, val_obj((Obj *)k->field_names[i]));
             for (int i = 0; i < k->num_props; i++)
                 if (k->props[i].name)
@@ -2340,7 +2360,7 @@ namespace zen
         else if (is_class(subject))
             dir_add_class(gc, out, as_class(subject));
         else if (is_instance(subject))
-            dir_add_class(gc, out, as_instance(subject)->klass);
+            dir_add_class(gc, out, as_instance(subject)->klass, as_instance(subject));
         else
         {
             vm->runtime_error("TypeError: dir() supports modules, classes and instances, not '%s'", zen_type_name(subject));
@@ -2390,6 +2410,7 @@ namespace zen
         {"getattr", nat_getattr, -1},
         {"hasattr", nat_hasattr, 2},
         {"setattr", nat_setattr, 3},
+        {"delattr", nat_delattr, 2},
         {"issubclass", nat_issubclass, 2},
         {"int", nat_int, 1},
         {"float", nat_float, 1},

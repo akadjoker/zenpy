@@ -468,7 +468,7 @@ namespace zen
         int len;
     };
 
-    static int split_spans(const ObjString *s, const ObjString *sep, Span *out, int cap)
+    static int split_spans(const ObjString *s, const ObjString *sep, int maxsplit, Span *out, int cap)
     {
         const char *p = s->chars;
         const char *end = p + s->length;
@@ -483,6 +483,8 @@ namespace zen
                 if (p >= end)
                     break;
                 const char *start = p;
+                if (n == maxsplit)
+                    p = end;
                 while (p < end && !ws[(uint8_t)*p])
                     p++;
                 if (n < cap)
@@ -493,14 +495,19 @@ namespace zen
         else if (sep->length == 0)
         {
             for (; p < end; p++, n++)
+            {
+                const bool rest = n == maxsplit;
                 if (n < cap)
-                    out[n] = {p, 1};
+                    out[n] = {p, rest ? (int)(end - p) : 1};
+                if (rest)
+                    p = end - 1;
+            }
         }
         else
         {
             for (;;)
             {
-                const char *found = find_sep(p, (int)(end - p), sep->chars, sep->length);
+                const char *found = n == maxsplit ? nullptr : find_sep(p, (int)(end - p), sep->chars, sep->length);
                 const char *stop = found ? found : end;
                 if (n < cap)
                     out[n] = {p, (int)(stop - p)};
@@ -513,22 +520,63 @@ namespace zen
         return n;
     }
 
-    ObjArray *string_split(GC *gc, const ObjString *s, const ObjString *sep)
+    ObjArray *string_split(GC *gc, const ObjString *s, const ObjString *sep, int maxsplit)
     {
         constexpr int kSpans = 32;
         Span local[kSpans];
         Span *spans = local;
-        const int n = split_spans(s, sep, local, kSpans);
+        const int n = split_spans(s, sep, maxsplit, local, kSpans);
         if (n > kSpans)
         {
             spans = (Span *)malloc(sizeof(Span) * n);
-            split_spans(s, sep, spans, n);
+            split_spans(s, sep, maxsplit, spans, n);
         }
         ObjArray *result = new_array_sized(gc, n);
         for (int i = 0; i < n; i++)
             array_push(gc, result, val_obj((Obj *)split_piece(gc, spans[i].p, spans[i].len)));
         if (spans != local)
             free(spans);
+        return result;
+    }
+
+    ObjArray *string_rsplit(GC *gc, const ObjString *s, const ObjString *sep, int maxsplit)
+    {
+        gc_pause(gc);
+        ObjArray *result = new_array(gc);
+        const uint8_t *ws = get_ws_table();
+        int end = s->length;
+        for (int splits = 0;; splits++)
+        {
+            int start = 0;
+            if (!sep)
+            {
+                while (end > 0 && ws[(uint8_t)s->chars[end - 1]])
+                    end--;
+                if (end == 0)
+                    break;
+                start = splits == maxsplit ? 0 : end;
+                while (start > 0 && !ws[(uint8_t)s->chars[start - 1]])
+                    start--;
+            }
+            else if (splits != maxsplit)
+            {
+                int k = end - sep->length;
+                while (k >= 0 && memcmp(s->chars + k, sep->chars, (size_t)sep->length) != 0)
+                    k--;
+                start = k < 0 ? 0 : k + sep->length;
+            }
+            array_push(gc, result, val_obj((Obj *)split_piece(gc, s->chars + start, end - start)));
+            if (sep && start == 0)
+                break;
+            end = sep ? start - sep->length : start;
+        }
+        for (int32_t a = 0, b = arr_count(result) - 1; a < b; a++, b--)
+        {
+            const Value t = result->data[a];
+            result->data[a] = result->data[b];
+            result->data[b] = t;
+        }
+        gc_resume(gc);
         return result;
     }
 
@@ -1552,6 +1600,7 @@ namespace zen
         cls->persistent = parent ? parent->persistent : false;
         cls->constructable = true;
         cls->sealed = false;
+        cls->first_dynamic_field = INT32_MAX;
         /* Allocate methods map AFTER all fields are safe for GC traversal */
         cls->methods = new_map(gc);
         return cls;

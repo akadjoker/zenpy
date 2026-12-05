@@ -1732,7 +1732,7 @@
                 if (n->length == 0)
                     found = true;
                 else if (n->length <= h->length)
-                    found = strstr(h->chars, n->chars) != nullptr;
+                    found = find_sep(h->chars, h->length, n->chars, n->length) != nullptr;
             }
             else if (is_instance(haystack))
             {
@@ -3374,7 +3374,10 @@
                 {
                     if (klass->field_names[fi] == name) /* pointer compare (interned) */
                     {
-                        R[ZEN_A(i)] = (fi < inst->num_fields) ? inst->fields[fi] : val_nil();
+                        const Value v = instance_field(inst, fi);
+                        if (__builtin_expect(is_missing_field(v), 0))
+                            break;
+                        R[ZEN_A(i)] = v;
                         goto getfield_done;
                     }
                 }
@@ -3463,7 +3466,10 @@
                 {
                     if (klass->field_names[fi] == name)
                     {
-                        R[ZEN_A(i)] = fi < klass->num_field_defaults ? klass->field_defaults[fi] : val_nil();
+                        const Value v = fi < klass->num_field_defaults ? klass->field_defaults[fi] : val_nil();
+                        if (is_missing_field(v))
+                            break;
+                        R[ZEN_A(i)] = v;
                         goto getfield_done;
                     }
                 }
@@ -3747,7 +3753,7 @@
                     }
                     gc_resume(&gc_);
                     for (int fi = old_n; fi < new_n; fi++)
-                        inst->fields[fi] = val_nil();
+                        inst->fields[fi] = fi < inst->klass->num_field_defaults ? inst->klass->field_defaults[fi] : val_nil();
                     inst->num_fields = new_n;
                     inst->fields[field_idx] = R[ZEN_C(i)];
                 }
@@ -4957,6 +4963,8 @@
                     klass->field_defaults[fi] = parent->field_defaults[fi];
                 klass->num_field_defaults = n;
             }
+            if (parent)
+                klass->first_dynamic_field = parent->first_dynamic_field;
             NEXT();
         }
         CASE(OP_NEWINSTANCE)
@@ -5026,6 +5034,13 @@
                 klass->num_fields = new_n;
             }
             klass->field_names[field_idx] = fname;
+            /* the slot may have come from the parent as a field added at run time */
+            if (__builtin_expect(field_idx >= klass->first_dynamic_field, 0))
+            {
+                klass->first_dynamic_field = field_idx + 1;
+                if (field_idx < klass->num_field_defaults)
+                    klass->field_defaults[field_idx] = val_nil();
+            }
             NEXT();
         }
 
@@ -5074,6 +5089,13 @@
                 klass->num_fields = new_n;
             }
             klass->field_names[field_idx] = fname;
+            /* the slot may have come from the parent as a field added at run time */
+            if (__builtin_expect(field_idx >= klass->first_dynamic_field, 0))
+            {
+                klass->first_dynamic_field = field_idx + 1;
+                if (field_idx < klass->num_field_defaults)
+                    klass->field_defaults[field_idx] = val_nil();
+            }
             NEXT();
         }
 

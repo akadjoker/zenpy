@@ -665,7 +665,11 @@ namespace zen
                 }
                 (void)self_doc;
 
-                int expr_len = (int)(expr_end - expr_start);
+                /* the sub-lexer would take leading blanks for an indented block */
+                const char *code = expr_start;
+                while (code < expr_end && strchr(" \t\r\n", *code))
+                    code++;
+                int expr_len = (int)(expr_end - code);
 
                 /* Compile the expression by feeding it to a sub-lexer */
                 char expr_buf[1024];
@@ -674,7 +678,7 @@ namespace zen
                     error("F-string expression too long.");
                     break;
                 }
-                memcpy(expr_buf, expr_start, expr_len);
+                memcpy(expr_buf, code, expr_len);
                 expr_buf[expr_len] = '\n';
                 expr_buf[expr_len + 1] = '\0';
 
@@ -719,7 +723,7 @@ namespace zen
                 emit_move(value_reg, slot);
                 int nargs = 1;
                 int spec_reg = -1;
-                if (spec_start || repr_conv)
+                if (spec_start || conv)
                 {
                     spec_reg = alloc_reg();
                     nargs = 2;
@@ -733,7 +737,7 @@ namespace zen
                     }
                 }
                 int conv_reg = -1;
-                if (repr_conv || (conv == 's' && spec_start))
+                if (conv)
                 {
                     conv_reg = alloc_reg();
                     nargs = 3;

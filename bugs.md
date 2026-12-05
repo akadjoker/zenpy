@@ -1947,21 +1947,26 @@ setattr(o, "f" + str(1), 5)   # zen: setattr() needs an instance of a class     
 Só falhava quando o nome não aparecia escrito em lado nenhum da fonte: os nomes de campo são comparados por ponteiro
 e a string concatenada não era internada. O `setattr` interna agora o nome. Teste: `tests/125_runtime_string_names.py`.
 
-### 105. Um campo criado numa instância aparece em todas as instâncias da classe (menor; por corrigir)
+### 105. Um campo criado numa instância aparece em todas as instâncias da classe (menor; CORRIGIDO na J30)
 ```python
 a = C(); a.z = 5              # ou setattr(a, "z", 5)
 b = C()
 print(hasattr(b, "z"), getattr(b, "z", "x"))   # zen: True None     CPython: False x
 ```
 
-### 106. `delattr` não existe (menor; por corrigir)
+### 106. `delattr` não existe (menor; CORRIGIDO na J30)
 `delattr(a, "x")` -> `'NoneType' object is not callable`.
+Corrigidas as duas: um campo criado em execução fica "por definir" nas outras instâncias (`AttributeError`,
+`hasattr` False, fora do `dir`). O `delattr` apaga esses campos; num campo declarado pela classe (atribuído como
+`self.x` ou no corpo) dá um `TypeError` claro, porque as leituras por índice não o veriam. `del obj.x` continua a não
+compilar. Um campo declarado e ainda não atribuído continua a ler `None`. Teste: `tests/134_instance_own_fields.py`.
 
 ### 107. Um `str` ou `repr` do utilizador muda todas as f-strings (GRAVE; CORRIGIDO na J30)
 `def str(x): return "SHADOW"` e `print(f"a{5}b")` -> zen: `aSHADOWb`; CPython: `a5b`.
 
-### 108. Um espaço depois da chaveta numa f-string não compila (menor; por corrigir)
+### 108. Um espaço depois da chaveta numa f-string não compila (menor; CORRIGIDO na J30)
 `f"{ x }"` ou `f"{ {1: 2} }"` -> `Expected expression.` CPython aceita.
+Teste: `tests/135_text_cases.py`.
 
 ### 109. `repr` de uma instância ignora o `__repr__` (GRAVE; CORRIGIDO na J30)
 Com `__str__` e `__repr__` próprios, `repr(p)` e `f"{p!r}"` dão o texto do `__str__`, e `print([p])` dá `<P instance>`.
@@ -1970,22 +1975,27 @@ Corrigido: `repr` usa o `__repr__`, `str`/`print` usam o `__str__` e caem no `__
 contentores. Uma instância sem nenhum dos dois mostra-se `<P object>` (o `print` dizia `<P instance>`).
 Teste: `tests/131_repr_dunder.py`.
 
-### 110. `__format__` do utilizador: não é chamado sem spec e um spec próprio é recusado (menor; por corrigir)
+### 110. `__format__` do utilizador: não é chamado sem spec e um spec próprio é recusado (menor; CORRIGIDO na J30)
 `f"{obj}"` usa o `__str__` (CPython chama `__format__('')`); `f"{obj:abc}"` -> `ValueError: Invalid format
 specifier`.
+Teste: `tests/135_text_cases.py`.
 
-### 111. `list.append` devolve um valor (menor; por corrigir)
+### 111. `list.append` devolve um valor (menor; CORRIGIDO na J30)
 `print(xs.append(2))` -> zen: o tamanho; CPython: `None`.
+O `push` (só do zen) continua a devolver o tamanho. Teste: `tests/135_text_cases.py`.
 
 ### 112. Um nome declarado dentro de uma f-string apontava para a pilha do compilador (GRAVE; CORRIGIDO na J30)
 `f"{[x for x in xs]}"` ou `f"{(y := 1)}"`: os nomes ficavam a apontar para o buffer da expressão (ASAN:
 stack-use-after-return em `store_locvars`). Teste: `tests/129_fstring_declares_names.py`.
 
-### 113. Casos de texto que diferem do CPython, vistos na J30 (menor; por corrigir)
+### 113. Casos de texto que diferem do CPython, vistos na J30 (menor; CORRIGIDO na J30)
 - `"\0" in "a"` -> zen `True` (o `in` pára no byte NUL).
 - `"a".replace("", "-")` -> zen `a`; CPython `-a-`.
 - `s.split(sep, 1)` (maxsplit) não é aceite.
 - O `repr` de uma lista com uma string com NUL imprime o byte em bruto em vez de `\x00`.
+- Ao corrigir: o `repr` não escapava nada (`\n`, `\\`, aspas), o `rsplit()` sem separador era um erro e a comparação de
+  strings parava no byte NUL. O `split("")` do zen (dá os caracteres; o CPython levanta) fica como está.
+Teste: `tests/135_text_cases.py`.
 
 ### 114. Um erro dentro de `str.format` ou de `list.sort` saltava o `try/except` (GRAVE; CORRIGIDO na J30)
 `try: "{x}".format()  except KeyError:` e um `sort` com um `key` ou `__lt__` que levanta: o script acabava com
@@ -1994,3 +2004,13 @@ exit 1 sem mensagem. Os três ramos saíam do ciclo da VM com `return`. Teste: `
 ### 115. Um dunder nativo não se podia chamar pelo nome (menor; CORRIGIDO na J30)
 `ValueError(1).__str__()` e `super().__str__()` numa subclasse de uma excepção -> `has no method '__str__'`.
 Teste: `tests/131_repr_dunder.py`.
+
+### 116. `list.sort(key=...)`: as chaves não eram raízes do GC (GRAVE; CORRIGIDO na J30)
+Um `key` que devolve strings novas e aloca o suficiente para uma recolha: a lista saía mal ordenada, sem erro
+(`[0, 37, 74, 10, ...]`). E um `key` que acrescentava à lista passava sem erro.
+Corrigido: chaves e valores guardados num contentor marcado; a lista aparece vazia durante o sort e, se o script lhe
+puser algo, `ValueError: list modified during sort`, como no CPython. Teste: `tests/132_sort_keys_and_reverse.py`.
+
+### 117. `reverse=True` trocava a ordem dos elementos iguais (GRAVE; CORRIGIDO na J30)
+`list.sort(key=..., reverse=True)` e `sorted(...)` invertiam o resultado no fim. E depois de um `__lt__` levantar,
+`sort`/`sorted`/`min`/`max` voltavam a chamar o script. Teste: `tests/132_sort_keys_and_reverse.py`.

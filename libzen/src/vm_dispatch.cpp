@@ -34,6 +34,65 @@ namespace zen
         return val_obj((Obj *)arr);
     }
 
+    /* As in CPython the list is empty while the sort runs, equal elements keep
+    ** their order also with reverse, and a list the script filled is an error. */
+    bool VM::sort_list(ObjArray *arr, Value keyfn, bool reverse)
+    {
+        const int32_t count = arr_count(arr);
+        enum { PREV, LIST, KEYFN, FIRST };
+        gc_pause(&gc_);
+        ObjArray *hold = new_array(&gc_);
+        array_push(&gc_, hold, sort_hold_ ? val_obj((Obj *)sort_hold_) : val_nil());
+        array_push(&gc_, hold, val_obj((Obj *)arr));
+        array_push(&gc_, hold, keyfn);
+        array_push_n(&gc_, hold, arr->data, count);
+        array_push_n(&gc_, hold, arr->data, count); /* the keys, until computed */
+        ObjArray *outer = sort_hold_;
+        sort_hold_ = hold;
+        arr->end = arr->data;
+        gc_resume(&gc_);
+
+        had_error_ = false;
+        if (!is_nil(keyfn))
+        {
+            for (int32_t k = 0; k < count && !had_error_; k++)
+            {
+                Value arg = hold->data[FIRST + k];
+                Value key = call_fn(keyfn, &arg, 1);
+                hold->data[FIRST + count + k] = key;
+            }
+        }
+        ct::Vector<int32_t> order;
+        order.resize((size_t)count);
+        for (int32_t k = 0; k < count; k++)
+            order[k] = k;
+        if (!had_error_)
+        {
+            const Value *keys = hold->data + FIRST + count;
+            VM *vm = this;
+            ct::stable_sort(order.begin(), order.end(), [vm, keys, reverse](int32_t x, int32_t y) {
+                if (vm->had_error())
+                    return false;
+                return zen_order(vm, keys[reverse ? y : x], keys[reverse ? x : y], false) > 0;
+            });
+        }
+
+        const bool failed = had_error_;
+        const bool modified = arr_count(arr) != 0;
+        arr->end = arr->data;
+        for (int32_t k = 0; k < count; k++)
+            array_push(&gc_, arr, hold->data[FIRST + (failed ? k : order[k])]);
+        sort_hold_ = outer;
+        if (failed)
+            return false;
+        if (modified)
+        {
+            runtime_error("ValueError: list modified during sort");
+            return false;
+        }
+        return true;
+    }
+
     /* A native gave nret values where the call wants nresults > 1. One value is
     ** a sequence to unpack; none is None; several that do not fit are an error,
     ** as in CPython. False with the error set. */
@@ -546,7 +605,7 @@ namespace zen
         ObjClass *klass = inst->klass;
         for (int32_t fi = 0; fi < inst->num_fields && fi < klass->num_fields; fi++)
         {
-            if (klass->field_names[fi] != name)
+            if (klass->field_names[fi] != name || is_missing_field(inst->fields[fi]))
                 continue;
             *out = inst->fields[fi];
             return (is_closure(*out) || is_native(*out) || is_bound_method(*out)) ? 1 : -1;
@@ -958,6 +1017,109 @@ namespace zen
         return false;
     }
 
+    int zen_order(VM *vm, Value a, Value b, bool or_equal)
+    {
+        /* Lists are ordered by their first different pair: a loop, not recursion. */
+        for (int depth = 0; depth < 1000; depth++)
+        {
+            if (a.type == VAL_INT && b.type == VAL_INT)
+                return or_equal ? a.as.integer <= b.as.integer : a.as.integer < b.as.integer;
+            if (is_numeric_like(a) && is_numeric_like(b))
+                return or_equal ? to_number(a) <= to_number(b) : to_number(a) < to_number(b);
+            if (is_string(a) && is_string(b))
+            {
+                const int c = values_compare(a, b);
+                return or_equal ? c <= 0 : c < 0;
+            }
+            if (is_array(a) && is_array(b))
+            {
+                ObjArray *xa = as_array(a), *xb = as_array(b);
+                int32_t k = 0;
+                while (k < arr_count(xa) && k < arr_count(xb) && values_deep_equal(xa->data[k], xb->data[k]))
+                    k++;
+                if (k < arr_count(xa) && k < arr_count(xb))
+                {
+                    a = xa->data[k];
+                    b = xb->data[k];
+                    continue;
+                }
+                return or_equal ? arr_count(xa) <= arr_count(xb) : arr_count(xa) < arr_count(xb);
+            }
+            if (is_set(a) && is_set(b))
+            {
+                ObjSet *sa = as_set(a), *sb = as_set(b);
+                for (int32_t i = 0; i < sa->capacity; i++)
+                    if (sa->nodes[i].hash != 0xFFFFFFFFu && !set_contains(sb, sa->nodes[i].key))
+                        return 0;
+                return or_equal || sa->count < sb->count;
+            }
+            if (is_instance(a) || is_instance(b))
+            {
+                Value result;
+                if (try_binary_operator(vm, a, b, or_equal ? VM::SLOT_LE : VM::SLOT_LT,
+                                        or_equal ? VM::SLOT_GE : VM::SLOT_GT, &result))
+                    return vm->had_error() ? -1 : (int)is_truthy_full(result);
+            }
+            const char *op = or_equal ? "<=" : "<";
+            if (is_vec(a) || is_vec(b))
+                vm->runtime_error("unsupported operand type(s) for %s: '%s' and '%s'", op,
+                                  zen_type_name_of(a), zen_type_name_of(b));
+            else
+                vm->runtime_error("TypeError: '%s' not supported between instances of '%s' and '%s'", op,
+                                  zen_type_name_of(a), zen_type_name_of(b));
+            return -1;
+        }
+        vm->runtime_error("RecursionError: maximum recursion depth exceeded in comparison");
+        return -1;
+    }
+
+    /* split([sep[, maxsplit]]) and rsplit(); *sep is null for whitespace. */
+    static ZEN_NOINLINE bool split_arguments(VM *vm, const char *method, const Value *args, int nargs,
+                                             ObjMap *kw, ObjString **sep, int *maxsplit)
+    {
+        Value given[2] = {nargs >= 1 ? args[0] : val_nil(), nargs >= 2 ? args[1] : val_int(-1)};
+        if (nargs > 2)
+        {
+            vm->runtime_error("TypeError: %s() expects at most 2 arguments", method);
+            return false;
+        }
+        int used = 0;
+        static const char *const names[2] = {"sep", "maxsplit"};
+        for (int i = 0; kw && i < 2; i++)
+        {
+            bool found = false;
+            const Value v = map_get(kw, val_obj((Obj *)vm->make_string(names[i])), &found);
+            if (!found)
+                continue;
+            if (i < nargs)
+            {
+                vm->runtime_error("TypeError: %s() got multiple values for argument '%s'", method, names[i]);
+                return false;
+            }
+            given[i] = v;
+            used++;
+        }
+        if (kw && kw->count != used)
+        {
+            vm->runtime_error("TypeError: %s() expects only the keywords sep and maxsplit", method);
+            return false;
+        }
+        if (!is_nil(given[0]) && !is_string(given[0]))
+        {
+            vm->runtime_error("TypeError: %s() expects a string separator or None", method);
+            return false;
+        }
+        if (!is_int(given[1]) && !is_bool(given[1]))
+        {
+            vm->runtime_error("TypeError: %s() maxsplit must be an integer", method);
+            return false;
+        }
+        const int64_t limit = to_integer(given[1]);
+        *sep = is_nil(given[0]) ? nullptr : as_string(given[0]);
+        *maxsplit = limit < 0 || limit > 0x7FFFFFFF ? -1 : (int)limit;
+        return true;
+    }
+
     /* to_number() for the numeric paths of the arithmetic opcodes, which
     ** is_numeric_type lets None into: it must not count as 0. */
     static inline bool arith_number(Value v, double *out)
@@ -1174,7 +1336,10 @@ namespace zen
         {
             if (klass->field_names[fi] == name)
             {
-                *out = fi < inst->num_fields ? inst->fields[fi] : val_nil();
+                const Value v = instance_field(inst, fi);
+                if (is_missing_field(v))
+                    break;
+                *out = v;
                 return 1;
             }
         }
@@ -1206,11 +1371,55 @@ namespace zen
         ObjClass *klass = as_instance(receiver)->klass;
         for (int32_t fi = 0; fi < klass->num_fields; fi++)
             if (klass->field_names[fi] == name)
+            {
+                if (is_missing_field(instance_field(as_instance(receiver), fi)))
+                    break;
                 return true;
+            }
         if (const NativeProperty *prop = class_find_property(klass, name))
             return prop->getter != nullptr;
         Value method;
         return find_method_in_chain(klass, name, &method) && (is_closure(method) || is_native(method));
+    }
+
+    static void grow_field_defaults(GC *gc, ObjClass *klass, int32_t count)
+    {
+        const int32_t old_n = klass->num_field_defaults;
+        if (count <= old_n)
+            return;
+        gc_pause(gc);
+        klass->field_defaults = (Value *)zen_realloc(gc, klass->field_defaults,
+                                                     sizeof(Value) * old_n, sizeof(Value) * count);
+        gc_resume(gc);
+        for (int32_t fi = old_n; fi < count; fi++)
+            klass->field_defaults[fi] = val_nil();
+        klass->num_field_defaults = count;
+    }
+
+    int VM::instance_delete_attr(Value receiver, ObjString *name)
+    {
+        if (!is_instance(receiver))
+            return 0;
+        name = interned_name(&gc_, name);
+        ObjInstance *inst = as_instance(receiver);
+        ObjClass *klass = inst->klass;
+        for (int32_t fi = 0; name && fi < klass->num_fields; fi++)
+        {
+            if (klass->field_names[fi] != name)
+                continue;
+            if (fi >= inst->num_fields || is_missing_field(inst->fields[fi]))
+                break;
+            /* self.field reads of a declared field go by index and could not tell. */
+            if (fi < klass->first_dynamic_field)
+            {
+                runtime_error("TypeError: cannot delete '%s', a field declared by class '%s'",
+                              name->chars, klass->name->chars);
+                return -1;
+            }
+            inst->fields[fi] = val_missing_field();
+            return 1;
+        }
+        return 0;
     }
 
     int VM::instance_set_attr(Value receiver, ObjString *name, Value val)
@@ -1261,6 +1470,10 @@ namespace zen
                 sizeof(ObjString *) * (class_idx + 1));
             gc_resume(&gc_);
             klass->field_names[class_idx] = name;
+            grow_field_defaults(&gc_, klass, class_idx + 1);
+            klass->field_defaults[class_idx] = val_missing_field();
+            if (class_idx < klass->first_dynamic_field)
+                klass->first_dynamic_field = class_idx;
         }
         /* Grow the instance's fields; all of them live in the arena. */
         int32_t old_n = inst->num_fields;
@@ -1283,7 +1496,7 @@ namespace zen
         }
         gc_resume(&gc_);
         for (int32_t fi = old_n; fi < new_n; fi++)
-            inst->fields[fi] = val_nil();
+            inst->fields[fi] = fi < klass->num_field_defaults ? klass->field_defaults[fi] : val_nil();
         inst->fields[class_idx] = val;
         inst->num_fields = new_n;
         return 1;

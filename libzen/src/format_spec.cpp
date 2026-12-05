@@ -436,6 +436,28 @@ namespace zen
     Value zen_format_value(VM *vm, Value v, const char *spec, int spec_len)
     {
         ct::String out;
+        if (is_instance(v))
+        {
+            Value fn;
+            if (vm->find_instance_method(v, "__format__", &fn))
+            {
+                Value arg = val_obj((Obj *)vm->make_string(spec, spec_len));
+                Value r = vm->call_method(v, fn, &arg, 1);
+                if (vm->had_error())
+                    return val_nil();
+                if (!is_string(r))
+                {
+                    vm->runtime_error("TypeError: __format__ must return a str, not %s", type_name_of(r));
+                    return val_nil();
+                }
+                return r;
+            }
+            if (spec_len > 0)
+            {
+                vm->runtime_error("TypeError: unsupported format string passed to %s.__format__", type_name_of(v));
+                return val_nil();
+            }
+        }
         if (spec_len == 0)
         {
             zen_append_value(vm, out, v, false);
@@ -567,7 +589,8 @@ namespace zen
                         for (int f = 0; f < inst->klass->num_fields && f < inst->num_fields; f++)
                         {
                             ObjString *fn = inst->klass->field_names[f];
-                            if (fn && fn->length == alen && memcmp(fn->chars, a, (size_t)alen) == 0)
+                            if (fn && fn->length == alen && memcmp(fn->chars, a, (size_t)alen) == 0 &&
+                                !is_missing_field(inst->fields[f]))
                             {
                                 cur = inst->fields[f];
                                 ok = true;

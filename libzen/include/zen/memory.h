@@ -105,7 +105,9 @@ namespace zen
     ObjNative *new_native(GC *gc, NativeFn fn, int arity, ObjString *name, int flags = 0);
     ObjNative *new_native_generic(GC *gc, GenericNativeFn fn, int generic_arity, int arity, ObjString *name, int flags = 0);
     ObjArray *new_array(GC *gc);
-    ObjArray *string_split(GC *gc, const ObjString *s, const ObjString *sep);
+    /* maxsplit < 0: no limit */
+    ObjArray *string_split(GC *gc, const ObjString *s, const ObjString *sep, int maxsplit = -1);
+    ObjArray *string_rsplit(GC *gc, const ObjString *s, const ObjString *sep, int maxsplit);
     ObjMap *new_map(GC *gc);
     ObjClass *new_class(GC *gc, ObjString *name, ObjClass *parent);
     ObjInstance *new_instance(GC *gc, ObjClass *klass);

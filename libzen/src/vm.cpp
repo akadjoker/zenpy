@@ -1705,6 +1705,8 @@ namespace zen
         if (kw_extras_)
             gc_mark_obj(gc, (Obj *)kw_extras_);
         gc_mark_value(gc, pending_exception_);
+        if (sort_hold_)
+            gc_mark_obj(gc, (Obj *)sort_hold_);
         for (int i = 0; i < EXC_COUNT; i++)
             if (exception_classes_[i])
                 gc_mark_obj(gc, (Obj *)exception_classes_[i]);

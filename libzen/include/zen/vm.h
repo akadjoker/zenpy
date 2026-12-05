@@ -678,6 +678,10 @@ namespace zen
         bool call_make_struct(Value *R, int a, int nargs, Value callee);
         void call_make_native_struct(Value *R, int a, int nargs, Value callee);
         ObjFunc *compile_eval_source(const char *source);
+        /* list.sort(). False with the error set. */
+        bool sort_list(ObjArray *arr, Value keyfn, bool reverse);
+        /* Innermost list.sort() in progress; slot 0 links to the one around it. */
+        ObjArray *sort_hold_ = nullptr;
 
         /* Dense method ids, per receiver type.
         **
@@ -792,6 +796,8 @@ namespace zen
         ** existing field, else a native property's setter, else a new field.
         ** 1 when stored, 0 when the receiver is not an instance, -1 on a
         ** runtime error (read-only property, setter failure). */
+        /* delattr(): 1 deleted, 0 the instance has no such field, -1 with the error set. */
+        int instance_delete_attr(Value receiver, ObjString *name);
         int instance_set_attr(Value receiver, ObjString *name, Value val);
 
         /* Intern a method name → slot index (0..255). Same name → same slot. */
@@ -859,8 +865,8 @@ namespace zen
     Value zen_format_value(VM *vm, Value v, const char *spec, int spec_len);
     /* format_spec.cpp: "{}".format(...) — the template, the positional arguments, the keyword map or null */
     Value zen_str_format(VM *vm, ObjString *tmpl, Value *args, int nargs, ObjMap *kw);
-    /* builtin_base.cpp: ordering with __lt__ on instances, values_compare() otherwise */
-    int zen_compare_vm(VM *vm, Value a, Value b);
+    /* vm_dispatch.cpp: a < b (<= with or_equal) as the operators give it; -1 with the error set */
+    int zen_order(VM *vm, Value a, Value b, bool or_equal);
 
     /* builtin_base.cpp: unpack an iterable into count slots (star = index of the starred target or -1); false with the error set */
     bool zen_unpack_values(VM *vm, Value seq, Value *dst, int count, int star);

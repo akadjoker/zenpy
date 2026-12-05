@@ -126,6 +126,16 @@ namespace zen
         return v;
     }
 
+    /* In an instance field the instance does not have; never reaches a script. A pointer of its
+    ** own: val_nil() leaves the payload unwritten, so no nil can serve as the mark. */
+    inline void *missing_field_mark()
+    {
+        static char mark;
+        return &mark;
+    }
+    inline Value val_missing_field() { return val_ptr(missing_field_mark()); }
+    inline bool is_missing_field(Value v) { return v.type == VAL_PTR && v.as.pointer == missing_field_mark(); }
+
     inline Value val_vec2(float x, float y)
     {
         Value v;

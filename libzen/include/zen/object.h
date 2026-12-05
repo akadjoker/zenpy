@@ -646,6 +646,8 @@ namespace zen
         ** This is a deliberate engine-VM contract: method layout is fixed
         ** before gameplay starts, which lets compiled call sites use slots. */
         bool sealed;
+        /* Fields from this index on were added to instances at run time; delattr takes only those. */
+        int32_t first_dynamic_field;
     };
 
     struct ObjInstance
@@ -665,6 +667,16 @@ namespace zen
         ** nor by destroy_instance(). */
         bool borrowed;
     };
+
+    /* What `inst.field_names[fi]` reads: the instance's value, else the class's. A field added
+    ** to one instance at run time is undefined (is_missing_field) for the others. */
+    inline Value instance_field(const ObjInstance *inst, int32_t fi)
+    {
+        if (fi < inst->num_fields && !is_missing_field(inst->fields[fi]))
+            return inst->fields[fi];
+        const ObjClass *k = inst->klass;
+        return fi < k->num_field_defaults ? k->field_defaults[fi] : val_nil();
+    }
 
     /* The native property `name` of `k` or of an ancestor, or NULL. */
     inline const NativeProperty *class_find_property(const ObjClass *k, const ObjString *name)

@@ -76,6 +76,10 @@ void *arena_alloc(Arena *a, size_t size)
     {
         ArenaBlock *block = a->free_lists[index];
         a->free_lists[index] = block->next;
+#if defined(__GNUC__) || defined(__clang__)
+        /* The next pop reads it and swept lists are scattered. Never a null address: it would walk the page tables. */
+        __builtin_prefetch(block->next ? block->next : block, 1, 3);
+#endif
         a->bytes_allocated += block_size;
         return block;
     }

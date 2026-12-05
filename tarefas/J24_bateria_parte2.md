@@ -5,8 +5,10 @@ in the original project folder `/media/projectos/projects/cpp/zenpy`. One agent 
 Read Round 12 and Round 13 of `bugs.md` first. The separate build folders from J23 (`build-stress/`, `build-asan/`)
 are used here too.
 
-zenpy is not meant to be 100% CPython: it is a fast language for game engines, and speed comes first. Classify
-differences the same way as in J23: Bug, By design, or Missing.
+zenpy should behave the way people who know Python expect, but it stays small, portable and fast: nothing that slows
+the VM down or makes it big. The aim of this task is real bugs and edge cases: crashes, leaks, hangs, wrong values
+without an error, a pack script that breaks. CPython is the reference for what a result should be; Lua 5.4 is the
+reference for speed and memory. Classify differences as in J23: Bug, By design, or Missing.
 
 ## 1. Native objects freed by the GC
 Tests in `tests/`, each one run normally, under stress GC and with ASAN:
@@ -30,10 +32,18 @@ The harness is in `tests/fuzz` (`ZEN_BUILD_FUZZ=ON`, libFuzzer). Seed it with th
 `try`/`with`/`except` and nested functions. Minimise every crash with `-minimize_crash`, add it to Round 14 and keep it
 in `tests/fuzz/crashes/`.
 
-## 4. Performance with real scripts
-Run `benchmark_vs_python.py` on the heaviest pack scripts. Use the ones that only need plain Python, or copies with
-`anim` taken out. Keep the numbers in a file in git (for example `bench/packs_baseline.md`), so a change that makes
-things slower can be seen.
+## 4. Performance: zen against CPython and Lua
+- Run `benchmark_vs_python.py` on the heaviest pack scripts. Use the ones that only need plain Python, or copies with
+  `anim` taken out.
+- Lua 5.4.8 is installed (`/usr/local/bin/lua`). Write the same programs in Lua under `bench/lua/` (the same algorithm,
+  idiomatic in each language, no tricks in one only): loops and arithmetic, function calls and recursion, table/dict and
+  list work, strings and concatenation, objects (class vs table with metatable), closures, an allocation-heavy one that
+  makes the GC work, and two or three taken from pack scripts. Each prints a check value that must match across the
+  three.
+- One script `bench/run_vs.sh` runs zen (release), python3 and lua: best of 5 wall time and peak memory (`VmHWM`), only
+  with the load below 4. Also note the binary sizes (`bin/zen` stripped, `lua`, `python3` plus its libs).
+- Keep the table in git (`bench/vs_python_lua.md`), so a change that makes things slower can be seen. Every case where
+  zen is slower than Lua is a finding (menor), with the likely place in the code.
 
 ## Findings
 Add **"Round 14 — the battery, part 2"** to `bugs.md`, in the same format as Round 13: minimal script, zen vs CPython

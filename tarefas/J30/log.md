@@ -40,13 +40,26 @@ for ints. Test 126. vs item 2 binary (best of 7): strings 0.713 -> 0.589 s (-17%
 program loses (objects +4.3% wall is noise: same instructions, cycles +0.5%). Micros str() -26..-46%. 192/192 release,
 tests 125/126 under ASAN ok. strings now: ~0.82x Lua, ~1.32x CPython (goal <= CPython: 0.445 s on the base run).
 
+### Item 4, f-strings: done and committed (`+` chains still to do)
+`0f9e290`: fix 112 (names declared inside an f-string pointed into the compiler's stack buffer; test 129), alone.
+f-strings: pieces wait in a register window of `kBuildStrMax` = 8, `OP_BUILDSTR` (in the slot of the never emitted
+OP_CONCAT) joins them with one allocation and formats ints in place; `OP_FSTRJMP` (slot of OP_TOSTRING) + `OP_JMP`
+skip the conversion call for an int (or a str without !r); every conversion goes through `__format__(v[, spec[,
+"r"|"s"]])`, so a user `str`/`repr` no longer changes f-strings (107). Bytecode minor 17. Tests 127, 128.
+Release 195/195 (also --bytecode), ASAN 195/195. diff_cpython on 127/129: 0 diffs.
+vs item 3 binary (best of 7): strings 0.560 -> 0.450 s (-19.6%), peak 31.2 -> 29.0 MB (base 1.041 -> 0.450 in the same
+run; CPython 0.445 on the base run). Others noise (closures fewer instructions; alloc +0.3% instructions).
+Micros: f"{i}:{x}" -63%, f"<{s}>" -49%, float / spec fields +1.7%.
+Found in passing, in bugs.md: 108-111 (f"{ x }", repr ignores __repr__, user __format__, list.append returns).
+
 ### Next, in order
-- Item 4: f-strings into one allocation (they compile to `GETGLOBAL str; CALL` + `ADD`s; first check whether a user
-  global `str` breaks f-strings), `+` chains only with the guard-opcode design below. New opcodes: tables, disassembler,
-  bytecode minor 16 -> 17, test against CPython.
+- Item 4, `+` chains: guard opcode in front of the unchanged ADDs (design below, under "3."), only with a string
+  literal among the first operands and third and later operands literals or plain locals. `OP_BUILDSTR` and
+  `kBuildStrMax` can do the joining. strings.py has `"item" + str(i % 1000) + ";"` (800k times).
 - Item 5: `find_sep` (`memory.h`) / `split_spans`: memchr for the first byte, then memcmp.
-- Then re-measure the parked str()/%/format non-interning, run `tools/speed_gate.sh tests/manual/baseline/j30-base.md`
-  and `bench/run_vs.sh`, then section 1 (design below), section 2 (GC; also the tables page faults), 3, 4, report.
+- Then re-measure the parked str()/%/format non-interning, `tools/speed_gate.sh tests/manual/baseline/j30-base.md`,
+  `bench/run_vs.sh`, then section 1 (design below), section 2 (GC; also the tables page faults), 3, 4, report.
+- Final gates still to run: --stress-gc, --switch-dispatch (also measured), test_embedding in stress GC.
 
 ## Order changed (2026-12-05, user, second window): strings first, then section 1
 Goal added: **zen <= Lua on `strings` too** (base 1.52x Lua, 2.44x CPython); "48% behind Lua is not acceptable on any

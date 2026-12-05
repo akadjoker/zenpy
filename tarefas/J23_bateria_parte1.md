@@ -97,7 +97,85 @@ order.
 
 ## Onde ficou
 
-### Handoff 8 (2026-12-05 ~08:08; written at 66% context). Read this one first.
+### Handoff 9 (2026-12-05 ~08:58; written at 66% context). Read this one first.
+
+**The user's order for this window** (pasted prompt): (1) speed gate and bug 21 cost with load below 4, load next to
+every number; revert `7cf9e26` if measurable; (2) say which other fix shows a slowdown and by how much; (3) battery
+with ASAN + stress GC together, explain `test_embedding` under stress (real bug or a test that assumes no collection?);
+(4) final `run_tests.sh`, normal and ASAN; (5) fill "Falhas encontradas" / "Onde ficou" with all the numbers.
+**No new fixes.** Commit and push, do not merge.
+
+**Done**
+- Bug 21: reverted (`65599e7`), `bugs.md` 21 updated. `foreach_dict.py` `ea59cd5` -> `7cf9e26`: best of 15
+  0.1426 -> 0.1655 s (+16.0%, median +18.1%, load 3.15-3.86); best of 31 0.1406 -> 0.1667 s (+18.6%, median +16.1%,
+  load 3.87-4.20). Bug 21 = "fix pending, needs a cheaper design". So GRAVE fixed: 18, 19, 20, 24, 40 (and 15, which
+  is outside 18-53). Test 115 went with the revert.
+- `tools/speed_gate.sh tests/manual/baseline/port-ct-7ca94f1.md` (latest baseline), back to back, started with load
+  below 3.8; the gate itself does 12-job clean builds first. **Before** (libzen of `2b68ca5`): exit 0, start load 2.18,
+  end 4.88, load while benchmarks ran about 5 to 5.8. **After** (`65599e7`): exit 0, start 3.69, end 6.64, load while
+  benchmarks ran 7 to 9.7 (load average; the 5 s process sample showed only desktop programs then). Baseline -> before
+  / after, %: algo_0..5 -33/-35, -35/-37, -19/-25, -14/-16, -27/-27, -27/-18; binary_trees -25/-27; call_base -49/-49;
+  call_f0 -36/-34; call_f3 -22/-22; call_fbig -27/-27; call_m_dyn -20/-21; call_m_typed -25/-25; call_m_void -25/-25;
+  fib -14/-13; for_loop -55/-54; for_loop_local -49/-49; foreach -25/-28; forrange -53/-53; forrange_empty +9.1/+10.6
+  (already before the fixes); method_call -30/-27; selffield -44/-43; typedparam -32/-31. **Weak gate:** current
+  numbers are 14 to 55% faster than that September baseline, so its 15% threshold would let a large regression pass.
+  Not gated, gate reports: `run_tests.sh` release wall 10.07 -> 11.66 s (the new tests 110 and 111 take 2.4 and 2.3 s);
+  `--check` x100: `22_stress` 0.436 -> 0.437, `23_edge_brutal` 0.472 -> 0.480, `spatial` 0.416 -> 0.426 s.
+- Direct A/B (release builds of `2b68ca5` and `65599e7`, alternating, best of 15, load 2.55-3.25), best-of delta:
+  fib -2.8, for_loop -3.1, for_loop_local **+2.5** (median +3.7), method_call 0.0, binary_trees +1.2, call_base 0.0,
+  call_f0 -3.1, call_f3 -2.4, call_fbig -0.3, call_m_typed -1.7, call_m_dyn +0.5, call_m_void -3.0, typedparam +0.7,
+  selffield +1.5, foreach -0.5, forrange +0.4, forrange_empty -4.3, foreach_dict 0.0, astar +0.9, dijkstra -2.4,
+  quadtree +0.3, octree +3.0 (median +3.5), hanoi -2.1, floodfill -0.1 (all %). A first A/B run was spoiled halfway by
+  a load jump (3.8 -> 9) and was discarded for the rows above load 4.
+- Attribution, per fix commit (best of N, cumulative against `2b68ca5`, load 2.1-3.0; +15 / +18,19 / +24 / +20 / +40):
+  `for_loop_local` (25) -0.4 / -0.3 / -0.7 / **+3.1** / +3.0 %: appears with `ea59cd5` (bug 20); its bytecode is
+  identical (`--dis-only`), so probably binary layout (my reading, not proven).
+  `--check` x100 `23_edge_brutal` (7) +1.8 / **+5.9** / +6.0 / +5.7 / +7.1 %; `spatial` +0.2 / **+2.8** / +3.1 / +2.9 /
+  +3.4 %: **script compile time got slower, mostly with `dff7524` (bugs 18/19)**, raw wall including process start
+  (~0.31 s of ~0.43-0.50). A third run (11 rounds, load 1.85-3.12) gave raw `edge_brutal` +2.7 (+15) / +3.8 (18/19) /
+  +4.4 (end), `spatial` +0.5 / +1.6 / +2.1, `22_stress` -1.3 / +2.0 / -0.3 %. Subtracting the empty-script time was too
+  noisy to give a compile-only number.
+  `75_gc_safepoint` -5.0 / +0.9 / +1.6 / +0.7 / -0.5 % and the sum of the 107 older tests -2.1 / +1.8 / +0.6 / -2.0 /
+  -2.0 %: noise, no slowdown. (`perf` is not usable here: `perf_event_paranoid` 4.)
+- `test_embedding` under stress: with stress + ASAN, run alone from an empty folder, **300 passed, 0 failed**, no
+  report. With stress only, 296 passed, 1 failed, 3 of 3 runs, at "BC_VEC2 / BC_VEC3 constants round-trip"
+  (`tests/cpp/test_embedding.cpp` ~2164), with a message that varies ("invalid string length" / "failed to write
+  bytecode"). Reading so far, **to confirm**: `Compiler::compile` only pauses the GC while compiling, the returned
+  `ObjFunc` is unrooted, and the test calls `zen_alloc` (~2180) before dumping it, so stress GC frees it. ASAN cannot
+  see it because small blocks come from the arena free lists (`libzen/src/zen_arena.cpp`), never from `free`.
+  `VM::run(ObjFunc*)` pauses the GC for this reason (`libzen/src/vm.cpp` ~295). So: the test assumes no collection; it
+  is also a host API trap (nothing in `libzen/include/zen/compiler.h` ~296 says the result is unrooted). The same
+  arena blindness weakens every ASAN run for objects up to 640 bytes: worth saying in the report.
+
+**Suites on `65599e7`** (script `/tmp/claude-1000/s/267961410271/scratchpad/suites.sh`, running in background when
+this was written; results in `suites.txt` and `suite_<name>.log` beside it):
+- default `./run_tests.sh` (`bin/zen` from `build/`, which is Debug ASAN+UBSan by default): 143 run, 143 passed.
+- release (`build_release/bin`): 143 run, 143 passed.
+- `build-asan/`: 143 run, 143 passed.
+- `build-stress/` and `build-stress-asan/` (new; all rebuilt on `65599e7`): **pending**. If the scratchpad or the run
+  is gone, rerun them with the command in Handoff 2 (stress+ASAN is slow: `92_in_instance_gc` alone takes minutes).
+
+**To do, in this order**
+1. Read the stress and stress+ASAN results (rerun if lost). Expected under stress: only `test_embedding`.
+2. Confirm the `test_embedding` reading with a small C++ harness in the scratchpad linked to
+   `build-stress/libzen/libzen.a` (compile `x = 1`, look at `fn->const_count`/`constants` before and after a
+   `zen_alloc`, and again with `dvm.get_gc().pause_depth++`), or with `gdb`. Do not change the test (no new fixes).
+3. `speed_report.sh` item of "Falhas encontradas": confirm (`wall()` ignores the exit status, so a missing `$ZEN`
+   times as near zero) and add to `bugs.md` Round 13 as finding 54 (menor, tooling).
+4. Fill "Falhas encontradas" and "Onde ficou": tests run, failures in each mode, differential cases and differences
+   (Handoff 7 and 8; whole-corpus totals in Handoff 6: default same 1213, diff 117, zen-compile 49, zen-runtime 69,
+   cascade 23, py-error 1; strict 1218/108/49/73/23/1, from before the bug 40 fix), findings GRAVE and menor (18 to
+   53: 36, 28 GRAVE and 8 menor; plus 54), fixed (15, 18, 19, 20, 24, 40) and not fixed, speed gate results (above).
+   `bugs.md` 21 is already updated; check Round 13 summaries and `docs/zenpy_python_compat.md` for text that still
+   says bug 21 is fixed or that a dict raises on growth.
+5. Final commit and push, no merge.
+
+**Read first**: this section; "Falhas encontradas" above it; `bugs.md` Round 13 (from line 998).
+**Careful with**: `tarefas/J25_registos.md` and `tarefas/J27_memtrack.md` are untracked and belong to others; the J19
+stash; `/media/projectos` has about 6 GB free; do not commit `tests/manual/baseline/gate-*.md` (the two of this window
+were moved to the scratchpad as `report_before.md` / `report_after.md`).
+
+### Handoff 8 (2026-12-05 ~08:08; written at 66% context).
 
 **The user's order stays that of Handoff 5**: no new fixes; timing work only when the 1-minute load is below 4. Load was
 5.5 at 08:01 and 22 at 08:06 (`record.py`, `animator`, `ffmpeg` of other sessions): nothing was timed.

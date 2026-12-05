@@ -1029,11 +1029,12 @@ Também dentro de funções (`if`, `try`, `with`, ciclos). Agora é da função,
 não suportam dão `TypeError: unsupported operand type(s) for |: 'dict' and 'dict'`. A junção de dicts não foi
 acrescentada (é uma função nova; ver "Em falta"). Teste `tests/114_bit_operands.py`.
 
-### 21. Acrescentar chaves a um dict enquanto se itera nunca acabava (GRAVE) — corrigido (`7cf9e26`), custo POR MEDIR
-CPython: `RuntimeError: dictionary changed size during iteration`. Agora dá o mesmo erro quando o dict ou o set
-**cresce**; apagar durante a iteração continua a funcionar. Custa uma comparação por passo: o utilizador só o quer
-se não for mensurável em `tests/manual/microbench/foreach_dict.py`; se for, `git revert 7cf9e26`.
-Teste `tests/115_dict_grows_while_iterating.py`.
+### 21. Acrescentar chaves a um dict enquanto se itera nunca acabava (GRAVE) — por corrigir, precisa de um desenho mais barato
+CPython: `RuntimeError: dictionary changed size during iteration`. zen: o ciclo não acaba. A correcção `7cf9e26`
+(uma comparação do tamanho por passo em `iter_step_table`) foi **revertida** (`65599e7`): custa no
+`tests/manual/microbench/foreach_dict.py`, `ea59cd5` -> `7cf9e26`, melhor de 15: 0,1426 -> 0,1655 s (+16,0%, mediana
++18,1%, carga 3,15 a 3,86); melhor de 31: 0,1406 -> 0,1667 s (+18,6%, mediana +16,1%, carga 3,87 a 4,20).
+O teste `tests/115_dict_grows_while_iterating.py` saiu com a reversão (está em `7cf9e26`).
 
 ### 22. `e` de `except ... as e` lido depois do bloco vale `None` (menor) — por corrigir
 ```python

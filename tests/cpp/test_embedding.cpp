@@ -3085,6 +3085,40 @@ static void mem_err_cb(const char *str, int len, void *)
     g_mem_err.append(str, (size_t)len);
 }
 
+static void test_source_with_length()
+{
+    printf("\n--- Source given with its length ---\n");
+    {
+        VM vm;
+        Compiler compiler;
+        const char src[] = "x = 1\n\0x = 2\n";
+        TEST("a NUL byte inside the buffer is a compile error");
+        ObjFunc *fn = compiler.compile(&vm.get_gc(), &vm, src, sizeof(src) - 1, "nul.py");
+        CHECK(fn == nullptr && compiler.had_error(), "expected no function");
+
+        TEST("a buffer with no terminator compiles up to its length");
+        const std::string text = "v = 41 + 1\n)))";
+        char *exact = (char *)malloc(11);
+        memcpy(exact, text.data(), 11);
+        fn = compiler.compile(&vm.get_gc(), &vm, exact, 11, "exact.py");
+        free(exact);
+        if (fn)
+        {
+            vm.run(fn);
+            vm.release_function(fn);
+        }
+        CHECK(fn && !vm.had_error() && global_int(vm, "v") == 42, "expected 42");
+    }
+    {
+        VM vm;
+        const char src[] = "VAL = 1\n\0VAL = 2\n";
+        vm.add_module_source("zmem_nul", src, sizeof(src) - 1);
+        TEST("a module in memory with a NUL byte does not import");
+        run_source(vm, "import zmem_nul\n", "main.py");
+        CHECK(vm.had_error(), "expected an ImportError");
+    }
+}
+
 static void test_add_module_source()
 {
     printf("\n--- Modules kept in memory ---\n");
@@ -3342,6 +3376,7 @@ int main()
     test_native_properties();
     test_trace_source_survives_gc();
     test_forget_script_modules();
+    test_source_with_length();
     test_add_module_source();
     test_strict_mode();
     test_sleep_stop();

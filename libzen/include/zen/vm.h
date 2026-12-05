@@ -357,6 +357,8 @@ namespace zen
         ** text (so folders win, then memory). Works with set_import_sandbox and forget_script_modules.
         ** Errors name it "<name>.py". The text is copied; the same name again replaces it. */
         void add_module_source(const char *name, const char *source);
+        /* The same from `length` bytes; a NUL byte among them fails the import. */
+        void add_module_source(const char *name, const char *source, size_t length);
         char *read_file(const char *path, const char *relative_to, long *out_size,
                         char *resolved_path = nullptr, int resolved_max = 0);
 
@@ -598,7 +600,7 @@ namespace zen
         static const int MAX_SEARCH_PATHS = 16;
         char *search_paths_[MAX_SEARCH_PATHS];
         int num_search_paths_;
-        struct MemModule { char *name; char *source; };
+        struct MemModule { char *name; char *source; size_t length; };
         MemModule *mem_modules_ = nullptr;
         int num_mem_modules_ = 0;
         int mem_modules_capacity_ = 0;

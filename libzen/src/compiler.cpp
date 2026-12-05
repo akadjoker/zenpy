@@ -28,7 +28,22 @@ namespace zen
         return fn;
     }
 
-    ObjFunc *Compiler::compile_unkept(GC *gc, VM *vm, const char *source, const char *filename)
+    ObjFunc *Compiler::compile(GC *gc, VM *vm, const char *source, size_t length, const char *filename)
+    {
+        char *copy = (char *)malloc(length + 1);
+        if (!copy)
+            return nullptr;
+        if (length)
+            memcpy(copy, source, length);
+        copy[length] = '\0';
+        ObjFunc *fn = compile_unkept(gc, vm, copy, filename, length);
+        free(copy);
+        if (fn)
+            vm->keep_function(fn);
+        return fn;
+    }
+
+    ObjFunc *Compiler::compile_unkept(GC *gc, VM *vm, const char *source, const char *filename, size_t length)
     {
         expr_depth_ = 0;
         gc_ = gc;
@@ -70,6 +85,24 @@ namespace zen
         fn_written_global_count_ = 0;
         fn_written_globals_full_ = false;
         last_cmp_.valid = false;
+
+        const char *nul = length == (size_t)-1 ? nullptr : (const char *)memchr(source, '\0', length);
+        if (nul)
+        {
+            Token token;
+            token.type = TOK_ERROR;
+            token.start = nul;
+            token.length = 0;
+            token.line = 1;
+            for (const char *p = source; p < nul; p++)
+                if (*p == '\n')
+                    token.line++;
+            src_begin_ = src_end_ = nullptr;
+            current_fn_name_ = nullptr;
+            error_at(token, "source code cannot contain null bytes");
+            gc_resume(gc_);
+            return nullptr;
+        }
 
         sigs_ = nullptr; sig_count_ = 0; sig_cap_ = 0;
         sig_params_ = nullptr; sig_param_count_ = 0; sig_param_cap_ = 0;

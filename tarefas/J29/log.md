@@ -43,6 +43,16 @@ context. **No source file has been changed yet.** Only analysis and the speed ba
 - 185/185 release and ASAN. Bytecode: only `tests/123_...` differs from base (chains the base got wrong).
 - Found, not fixed: bugs.md 100 (CRLF), 101 (chain order), 102 (valid code refused).
 
+- Section 3 (72) done: `Compiler::compile(gc, vm, source, length, filename)` (copies, terminator not needed),
+  `VM::add_module_source(name, source, length)`, CLI and import pass the length. **The animator should move to the
+  `compile` overload with length** (and to the `add_module_source` one if it feeds modules). The old calls stop at the
+  first NUL, as before. `eval` and `compile_eval` still take a C string: passing the length means editing the OP_EVAL
+  handler, which the task forbids.
+- `069_method_defaults_from_fuzz.py` holds a NUL byte, so it now stops there (as CPython); clean method copies
+  added (`069_method_more_than_32_defaults.py`, `070_method_error_after_defaults.py`).
+- Corpus with both binaries on today's corpus (722 files): 706 compile with each, same 16 failing files.
+- Left: speed gate, bugs.md CORRIGIDO marks, docs, CHANGELOG, task file, push.
+
 ## To do, in order
 1. Corpus before any change:
    `tools/check_corpus.py --zen $PWD/tmp/zen-j29-base --list > tmp/j29-corpus-before.txt` (task says 696 of 712).

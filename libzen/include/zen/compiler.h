@@ -306,6 +306,9 @@ namespace zen
         /* The host owns one keep of the returned function: it lives until the VM
         ** dies or the host calls VM::release_function, after it is done running it. */
         ObjFunc *compile(GC *gc, VM *vm, const char *source, const char *filename);
+        /* A buffer of `length` bytes, terminator not needed. A NUL byte inside it is a compile
+        ** error; the overload above stops at the first one, as any C string. */
+        ObjFunc *compile(GC *gc, VM *vm, const char *source, size_t length, const char *filename);
         /* Each file's top-level variables its own. A name assigned at module
         ** level (in an if, a loop or not) or declared global in one of its
         ** functions becomes the global "<filename>:<name>", so two scripts
@@ -327,7 +330,8 @@ namespace zen
         friend class VM;
         /* compile() without keeping the result: for eval and import, which root
         ** it themselves before anything can collect. */
-        ObjFunc *compile_unkept(GC *gc, VM *vm, const char *source, const char *filename);
+        ObjFunc *compile_unkept(GC *gc, VM *vm, const char *source, const char *filename,
+                                size_t length = (size_t)-1);
 
     public:
         ObjFunc *compile_eval(GC *gc, VM *vm, const char *source, const char *filename, bool silent = false);

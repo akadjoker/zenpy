@@ -2804,16 +2804,25 @@ namespace zen
 
     void VM::add_module_source(const char *name, const char *source)
     {
+        if (source)
+            add_module_source(name, source, strlen(source));
+    }
+
+    void VM::add_module_source(const char *name, const char *source, size_t length)
+    {
         if (!name || !source)
             return;
-        char *text = strdup(source);
+        char *text = (char *)malloc(length + 1);
         if (!text)
             return;
+        memcpy(text, source, length);
+        text[length] = '\0';
         for (int i = 0; i < num_mem_modules_; i++)
             if (strcmp(mem_modules_[i].name, name) == 0)
             {
                 free(mem_modules_[i].source);
                 mem_modules_[i].source = text;
+                mem_modules_[i].length = length;
                 return;
             }
         if (num_mem_modules_ == mem_modules_capacity_)
@@ -2836,6 +2845,7 @@ namespace zen
         }
         mem_modules_[num_mem_modules_].name = key;
         mem_modules_[num_mem_modules_].source = text;
+        mem_modules_[num_mem_modules_].length = length;
         num_mem_modules_++;
     }
 
@@ -3347,7 +3357,10 @@ namespace zen
             for (int i = 0; i < num_mem_modules_; i++)
                 if (strcmp(mem_modules_[i].name, mod_name) == 0)
                 {
-                    source = strdup(mem_modules_[i].source);
+                    src_size = (long)mem_modules_[i].length;
+                    source = (char *)malloc(mem_modules_[i].length + 1);
+                    if (source)
+                        memcpy(source, mem_modules_[i].source, mem_modules_[i].length + 1);
                     snprintf(resolved, sizeof(resolved), "%s.py", mod_name);
                     break;
                 }
@@ -3363,7 +3376,7 @@ namespace zen
         /* Compile the module source */
         Compiler compiler;
         compiler.set_module_namespace(true);
-        ObjFunc *mod_func = compiler.compile_unkept(&gc_, this, source, resolved);
+        ObjFunc *mod_func = compiler.compile_unkept(&gc_, this, source, resolved, (size_t)src_size);
         free(source);
 
         if (!mod_func)

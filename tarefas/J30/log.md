@@ -52,11 +52,16 @@ run; CPython 0.445 on the base run). Others noise (closures fewer instructions; 
 Micros: f"{i}:{x}" -63%, f"<{s}>" -49%, float / spec fields +1.7%.
 Found in passing, in bugs.md: 108-111 (f"{ x }", repr ignores __repr__, user __format__, list.append returns).
 
+### Item 5: done and committed
+`find_sep` (`memory.h`): first byte tested in line, `memchr` to the next candidate, second byte in line, `memcmp` for
+the rest. Test 130 (base, new and CPython agree). vs item 4 binary (best of 7): strings 0.452 -> 0.389 s (-14%), others
+within +-1%; micros long find/count/split -65%, dense first byte -27% (a first version with `memchr` at every position
+was +49% there). rfind / rsplit / rpartition still use a `memcmp` per position (not in any bench). Bugs 113.
+
 ### Next, in order
 - Item 4, `+` chains: guard opcode in front of the unchanged ADDs (design below, under "3."), only with a string
   literal among the first operands and third and later operands literals or plain locals. `OP_BUILDSTR` and
   `kBuildStrMax` can do the joining. strings.py has `"item" + str(i % 1000) + ";"` (800k times).
-- Item 5: `find_sep` (`memory.h`) / `split_spans`: memchr for the first byte, then memcmp.
 - Then re-measure the parked str()/%/format non-interning, `tools/speed_gate.sh tests/manual/baseline/j30-base.md`,
   `bench/run_vs.sh`, then section 1 (design below), section 2 (GC; also the tables page faults), 3, 4, report.
 - Final gates still to run: --stress-gc, --switch-dispatch (also measured), test_embedding in stress GC.

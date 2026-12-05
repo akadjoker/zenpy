@@ -1024,11 +1024,16 @@ print(top())   # zen: 'NoneType' object is not callable   CPython: 1
 ```
 Também dentro de funções (`if`, `try`, `with`, ciclos). Agora é da função, ou do módulo.
 
-### 20. `dict | dict` e `|=` dão `0`, sem erro (GRAVE) — por corrigir
-`print({"a": 1} | {"b": 2})` -> zen `0`. Ver `tests/diff/25_dicts_sets.py`.
+### 20. `dict | dict` e `|=` davam `0`, sem erro (GRAVE) — CORRIGIDO (`ea59cd5`)
+`print({"a": 1} | {"b": 2})` -> zen `0`. Ver `tests/diff/25_dicts_sets.py`. Agora `|`, `&` e `^` sobre operandos que
+não suportam dão `TypeError: unsupported operand type(s) for |: 'dict' and 'dict'`. A junção de dicts não foi
+acrescentada (é uma função nova; ver "Em falta"). Teste `tests/114_bit_operands.py`.
 
-### 21. Acrescentar chaves a um dict enquanto se itera nunca acaba (GRAVE) — por corrigir
-CPython: `RuntimeError: dictionary changed size during iteration`.
+### 21. Acrescentar chaves a um dict enquanto se itera nunca acabava (GRAVE) — corrigido (`7cf9e26`), custo POR MEDIR
+CPython: `RuntimeError: dictionary changed size during iteration`. Agora dá o mesmo erro quando o dict ou o set
+**cresce**; apagar durante a iteração continua a funcionar. Custa uma comparação por passo: o utilizador só o quer
+se não for mensurável em `tests/manual/microbench/foreach_dict.py`; se for, `git revert 7cf9e26`.
+Teste `tests/115_dict_grows_while_iterating.py`.
 
 ### 22. `e` de `except ... as e` lido depois do bloco vale `None` (menor) — por corrigir
 
@@ -1052,3 +1057,12 @@ print(f())   # zen: 1   CPython: 2
 O handler fecha os upvalues a partir de `close_reg` (`try_statement`), que ficava abaixo da local (secção 17).
 Dava-se o mesmo com `with`. Agora o `try` e o `with` reservam os registos dos nomes que atribuem abaixo do
 `close_reg`, como os ciclos (`Compiler::reserve_region_locals`). Teste `tests/113_try_with_closures.py`.
+
+### 25. `~`, `<<` e `>>` sobre o que não é número dão um valor sem erro (GRAVE) — por corrigir
+`print(~"a", "a" << 1, [1] >> 0)` -> zen `-1 0 0`; CPython: `TypeError`. `OP_BNOT`, `OP_SHL`, `OP_SHR`
+(`vm_execute.inl`): `to_integer` dá 0.
+
+### Em falta, não proposto
+- `dict | dict` e `|=` (e `__or__`, `__and__`, `__xor__` em classes): erro claro desde o bug 20. Uso nos scripts dos
+  packs: não contado. Custo no caminho quente: nenhum para ints (ficam no ramo rápido).
+

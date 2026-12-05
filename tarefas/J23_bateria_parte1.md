@@ -97,6 +97,50 @@ order.
 
 ## Onde ficou
 
+### Handoff 4 (2026-12-05; written because the context was at 65%). Read this one first.
+
+**The user's rules, said mid-session (they override Handoff 3):**
+1. Bug 20: no `dict | dict` / `|=` (new feature). Only `| & ^` on unsupported operands raise `TypeError`. Done so.
+   `set | set` worked before and stays.
+2. Bug 21: keep the size check only if the speed gate shows no measurable cost on dict iteration. Write the numbers.
+3. Run the speed gate for the committed fixes (15, 18, 19, 24) as soon as the machine is quiet (`uptime` load below
+   4), **before fixing anything else**.
+4. **Stop after 20 and 21: no more fixes in this task.** 22, 23, 25 and what is unclassified go into Round 13 as
+   written findings only.
+
+**Done (commits on `j23-bateria`)**
+- `a06ab6e` bug 24: `try` and `with` reserve the registers of the locals they assign below `close_reg`
+  (`Compiler::reserve_region_locals`, `enter_reserve_region` in `compiler.cpp` / `compiler_statements.cpp`); test 113.
+  `zen --check` on the 1458 `kinetix2d-games` scripts: 1409 OK before and after, same list (compile only).
+- `ea59cd5` bug 20: `bitwise_slow` in `vm_dispatch.cpp`; test 114.
+- `7cf9e26` bug 21: `iter_step_table` (`iter_steps.h`) returns -1 when the dict/set grew; test 115. **Not measured.**
+- `./run_tests.sh` on `bin/zen` from `build/` (Debug, ASAN+UBSan) with 20 (including a dict merge, since removed) and
+  21: 143 run, 143 passed (rerun after removing the merge: 143 of 143).
+- `bugs.md` Round 13: 20, 21, 24 updated; 25 added (`~ << >>` on non-numbers); "Em falta" started.
+- The related OP_CLOSE doubt of Handoff 3 (loop variable popped by `end_scope`) did not reproduce (script with a
+  captured loop variable and a captured local declared in the body: same as CPython).
+
+**To do, in this order**
+1. Wait for load below 4 (it was 16 to 24 all session: a `python` at 600% and two `animator` processes of another
+   session; do not kill them). Clean tree. Speed gate, back to back, against `tests/manual/baseline/port-ct-7ca94f1.md`:
+   - before: `git checkout 2b68ca5 -- libzen`; `tools/speed_gate.sh <baseline>`; `git checkout HEAD -- libzen`;
+   - after 15/18/19/24: `git checkout a06ab6e -- libzen`; gate; `git checkout HEAD -- libzen`;
+   - after 20/21: gate on HEAD.
+   Do not commit `tests/manual/baseline/gate-*.md`. It rebuilds `build_release` and `build`. Check that
+   `build_release/bin/zen` exists afterwards (see the `speed_report.sh` item in "Falhas encontradas").
+2. Bug 21 cost: the gate has no dict iteration, so time `tests/manual/microbench/foreach_dict.py` (from that folder),
+   best of 5, with a release `zen` at `ea59cd5` and at `7cf9e26`. Measurable -> `git revert 7cf9e26`, mark 21 as not
+   fixed in `bugs.md`. Either way write the numbers here and in `bugs.md` 21.
+3. Findings only, no fixes: reproduce alone, classify and add to Round 13 the "Seen in the differential" list of
+   Handoff 2; by design -> `docs/zenpy_python_compat.md` (note there that `for` over a dict raises only on growth, if
+   21 stays); missing -> "Em falta" at the end of Round 13, with pack usage and hot-path cost.
+4. Rerun `tools/diff_cpython.py` (the 20-31 numbers of Handoff 2 are from before `dff7524`). Left from Handoff 2:
+   `build-stress-asan/` and `test_embedding` under stress; plain Python scripts of `tests/` through the differential;
+   the other two items of section 17; `speed_report.sh`.
+5. Final `./run_tests.sh`, fill "Falhas encontradas" / "Onde ficou" with the numbers asked for, push.
+
+**Read first**: this section; `bugs.md` Round 13; Handoff 2 below (build commands, strict-mode runner, lists).
+
 ### Handoff 3 (2026-12-05; written because the context was at 68%). Read this one first.
 
 The user's words: if we conclude that `try` is a problem we remove it; do not focus much on speed, focus on bugs.

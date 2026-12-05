@@ -97,7 +97,80 @@ order.
 
 ## Onde ficou
 
-### Handoff 4 (2026-12-05; written because the context was at 65%). Read this one first.
+### Handoff 5 (2026-12-05 07:31; written at 65% context). Read this one first.
+
+**The user's order for this window** (replaces the order of Handoff 4): the machine stays busy for a while (another
+agent is recording a video), so the speed gate and the bug 21 cost go last; do only work that does not depend on
+timing. Steps: (1) compile check of the game scripts; (2) differential on the whole corpus, classify every
+unclassified difference; (3) section 4 of the task, items of bug 17; (4) write findings 22, 23, 25 in full;
+(5) suite under stress GC + ASAN on this branch. **No new fixes.** When `uptime` shows a 1-minute load below 4, stop
+and run the speed gate for fixes 15, 18, 19, 24 and the bug 21 microbenchmark (Handoff 4, "To do" 1 and 2).
+Commit and push after each step. Load was 10 to 16 all this window (07:22 to 07:30).
+
+**Done**
+- Step 1 (`6fca53e`): `build_release/bin/zen` rebuilt (it was stale, from 07:05). 1460 scripts, 1409 compile, 51 fail
+  (the 49 of before plus 2 new files in `vendas/_ferramentas`). The pre-fix binary (`2b68ca5`) fails the same 51 with
+  the same messages. Classified by first error in `bugs.md` Round 13: none is a Bug (Missing, or By design for `match`).
+- Step 2, partly (`331ff42`): differential run. Default zen: same 1213, diff 117, zen-compile 49, zen-runtime 69,
+  cascade 23, py-error 1. Strict: same 1218, diff 108, zen-compile 49, zen-runtime 73, cascade 23, py-error 1.
+  The py-error is a corpus line (`20_kwargs_defaults.py`, `o.area(1, h=2)`). Findings 26 to 39 reproduced alone and
+  written in `bugs.md` Round 13; `x in range(n)` and `__call__` added to "Em falta".
+
+**To do, in this order**
+1. Step 2, finish. Reproduce alone and add (next number is 40):
+   - empty stderr with non-zero exit in a `try` chunk of `20_kwargs_defaults.py` (about line 85,
+     `dmod_a.Fig().line(1,2,3,4,q=1)` and the next ones): look for a crash first;
+   - `22_try_with_locals.py` `s()` prints `<object>` (`e` read after `except ... as e`; this is bug 22, probably not
+     menor: check what the value is);
+   - strict, `23_exceptions.py`: no error for `del d["no"]`, `[1,2].index(9)`, `chr(-1)`, `-"a"`, `[1] < 2`,
+     `int(None)`, `0 ** -1` (`{[1]: 2}` is by design); wrong class: `set.remove` (ValueError), `assert False`
+     (RuntimeError), arity errors (RuntimeError, `20_*`); a chunk where CPython prints `no error` and zen nothing;
+     wording: attribute errors, `divmod` by zero, `for` over an int, assignment index, UnboundLocalError -> NameError;
+   - modules (`24_*`): `hasattr` on a module is False (silent), `getattr`/`setattr` on a module error;
+   - `list(enumerate(..)), list(zip(..)), list(map(str, ..)), list(filter(None, ..))` (`08_builtins.py` line 10)
+     "value is not callable" (probably `filter(None, ...)`, missing); `zip(*x)` compile error (`08` line 18);
+   - `31_json_ospath.py`: `os.path.join("a","")`, `basename("/x/y/")`, `dirname` of `"/x/y/"` and `"y"`: these are the
+     documented behaviour of the `path` module (`docs/zenpy_path.md`: empty parts removed, `"."`, trailing slash
+     stripped), so By design, but note that `os.path` inherits them; `json.loads` errors are RuntimeError (check
+     `docs/zenpy_json.md` before classifying), non-serializable is RuntimeError.
+   - By design, to write in `docs/zenpy_python_compat.md`: tuples print as lists (already there); strings are UTF-8
+     bytes (`len`, index, slice, iteration, `index()`, `upper()` only ASCII; `ord` of a lone lead byte gives 192, not
+     195); int64 overflow (`*` wraps silently, `**` and `2**63-1` become float: say both); `sum` of floats is plain
+     addition; a generator expression passed to a call is built as a list; `json.dumps` keeps non ASCII (documented in
+     `zenpy_json.md`); `for` variable after the loop (already there); `for` over a dict raises only when it grows
+     (only if 21 stays).
+   - Missing, for "Em falta" (all give a clear error): slice assignment, `del a[1:3]`, slices of `range` and user
+     classes, `d[1, 3]`, `{**a}`, `h(*a, 2, **b)`, `print(*a, sep=)`, `zip(*x)`, `for/while ... else`, class body fields
+     that are expressions, `class C(mod.Base)`, `module.__name__`, `isinstance(x, object)`, `__class__`, `id`, `hash`,
+     `slice`, `bytes`, `frozenset`, `d.update(k=v)`, `set.update/pop`, `union(str)`, `dict.fromkeys/popitem`, `d.get`
+     as a value, `str.upper` as a value, `casefold`, `expandtabs`, `removeprefix`, `split(sep, maxsplit)`,
+     `startswith(tuple)`, `join` of str/dict, `int("1_000")`, `__format__`, unary `+`, octal escape `"\101"`,
+     `yield from`, `gen.send`, `in` on a generator, `StopIteration.value`, `(genexp)`, `max(genexp, default=)`,
+     `json.dump/load`, `json.dumps(sort_keys, ensure_ascii, separators)`, `os.makedirs/rmdir/environ`,
+     `os.path.abspath/normpath/getsize/split`, `File.readline`, iterating a `File`. Say pack usage and hot-path cost.
+   - Already known: closures reading a name assigned after the `def` (compile error, documented), `__cause__`
+     (documented), closed file RuntimeError (documented, bug 17), `xs.remove(i)` removes an index (documented).
+2. Step 3: section 4 of the task (bug 17, three items; items of `bugs.md` 17). The third is bug 24, fixed.
+3. Step 4: findings 22, 23, 25 in full (minimal script, zen vs CPython, place). 23: see `tests/diff/30_long_expressions.py`
+   (200 terms of bug 12, `or` of 300, sum of 150 locals, `if`/`elif` of 300, over 200 locals, over 100 arguments).
+4. Step 5: `build-stress-asan/` (does not exist yet): Debug, `ZEN_SANITIZE=ON`, both stress GC flags as in
+   `build-stress/CMakeCache.txt`, `-DZEN_BIN_DIR=$PWD/build-stress-asan/bin`, `nice -n 19`, `-j4`. Also rebuild
+   `build-asan/` and `build-stress/` first, both are from before fixes 18 to 21. Suite command in Handoff 2.
+   `test_embedding` failed one check under stress (Handoff 2): get the ASAN stack. `/media/projectos` has 6.6 GB free.
+5. Speed gate and bug 21 cost (Handoff 4, "To do" 1 and 2), when load is below 4.
+6. Final `./run_tests.sh` (run `cmake --build build` first), `speed_report.sh` item of "Falhas encontradas", fill
+   "Falhas encontradas" / "Onde ficou" with the numbers asked for, push.
+
+**Tools made this window** (in the scratchpad, may be gone; quick to redo):
+`/tmp/claude-1000/s/284090326346/scratchpad/strict/zen_strict` (recipe in Handoff 2);
+`/tmp/claude-1000/s/284090326346/scratchpad/diff_full.py` (copy of `tools/diff_cpython.py` showing 12 differing lines
+per chunk instead of 2, `MODS` made absolute) and its output `diff_strict_full.txt` beside it;
+`/tmp/claude-1000/s/284090326346/scratchpad/r/run.py` (takes a file of snippets separated by `#---name` and runs each
+in python3, zen and zen_strict).
+
+**Read first**: this section; `bugs.md` Round 13; Handoff 4 "To do" 1 and 2; Handoff 2 (build commands, strict runner).
+
+### Handoff 4 (2026-12-05; written because the context was at 65%)
 
 **The user's rules, said mid-session (they override Handoff 3):**
 1. Bug 20: no `dict | dict` / `|=` (new feature). Only `| & ^` on unsupported operands raise `TypeError`. Done so.

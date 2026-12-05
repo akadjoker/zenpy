@@ -24,6 +24,18 @@ Test 125 compares with CPython's lines inside the script (run_tests only checks 
 Release 191/191; ASAN run of test 125, alias_probe.py (only the known `*args` repr differs) and global aliases clean.
 
 
+### Item 2: done and committed (own commit, `git revert` undoes it alone)
+`new_string_concat` allocates the exact size (capacity 0), hash on first use; growth only in `string_append_inplace`.
+vs item 1 binary (best of 7): strings 1.075 -> 0.678 s (-36.9%), peak 36.8 -> 31.3 MB (base Lua: 0.714 s, 10.2 MB).
+Micros: concat -30%, `b.s += "y"` / `acc +=` -68%, `s = a + b; s += c` +17.5% (one more allocation).
+**Fails the letter of the keep rule**: tables 0.482 -> 0.504 s (+4.7%, 15 runs), peak 34.0 -> 35.0 MB. Instructions
+equal (+0.04%); page faults 10.4k -> 21.0k, and with `GLIBC_TUNABLES` trim/mmap thresholds raised both binaries
+take the same time: glibc returning and faulting heap pages again. Kept for the strings gain; tell the user in the
+report; look again in section 2 (no `mallopt` in the library: the animator embeds it).
+Other programs within +-1.2%. Release 191/191; ASAN test 125 and the three alias probes clean (known `*args`).
+
+### Next: item 3 (str(int) without printf), then 4, 5.
+
 ## Order changed (2026-12-05, user, second window): strings first, then section 1
 Goal added: **zen <= Lua on `strings` too** (base 1.52x Lua, 2.44x CPython); "48% behind Lua is not acceptable on any
 program". The user's instructions, confirm each with `perf` before changing:

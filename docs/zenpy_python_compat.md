@@ -70,6 +70,8 @@ def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after i
 - `*args` now works in `__init__`, and a class's methods inherit the operator methods
   (`__str__`, `__add__`, ...) of the class they extend.
 - Not there: a required keyword-only parameter after one with a default.
+- A `def` takes as many parameters and default values as it can have locals (200); a second `*name` is a
+  `SyntaxError`. At most 32 defaults that are not literals, and 16 defaults in a `lambda`: more is a compile error.
 - The first parameter of a method is the receiver, whatever it is called: `def __init__(s): s.x = 1`,
   `this`, `cls`, `me` all work, and `self` too. A method is always called with the object in front, so a
   method written without a receiver (`def area(w, h)` in a class, which used to mean `self` plus `w` and `h`)
@@ -84,6 +86,16 @@ def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after i
   `__truediv__` (or `__div__`), `__floordiv__`, `__mod__` and `__pow__`; there is no `__rtruediv__`, `__rfloordiv__`
   or `__rpow__`.
 - `del d[k]` of a missing key is a `KeyError` and `xs.index(v)` of a missing value a `ValueError`, in both modes.
+- A statement ends at the end of its line, at `;`, or at the end of its block: `x = 1 2` or `retrun x` are errors.
+  A decorator takes a line of its own.
+- `=`, `+=` and friends are statements: `if x = 5:`, `y = (x = 7)` or `y = x += 1` are errors. `x = y = 0` works,
+  also with attributes and indices (they are assigned right to left, CPython does left to right).
+- A tuple on the right of `=` takes parentheses: `t = (1, 2)`. `t = 1, 2` is a compile error that says so.
+  `a, b = 1, 2` and `return a, b` work.
+- There is no `var`: `var x = 1`, which compiled by accident, is an error.
+- The `{}` of an f-string holds one expression and nothing after it; a bare tuple (`f"{a, b}"`) is not there.
+- A source file with a NUL byte does not compile. Embedding: give `Compiler::compile` and `VM::add_module_source`
+  the length of the buffer to get that error; the forms that take only a C string stop at the first NUL.
 - `(n := len(xs)) > 3` makes `n` a local of the function that holds it (a global at module level).
 - `1_000`, `.5`, `5.`, `0o17`, `0b101`, `0xff_ff`.
 - `from module import *` for a module that is a `.py` file (it already worked for native modules).

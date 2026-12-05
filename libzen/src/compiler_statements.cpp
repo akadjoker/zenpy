@@ -18,7 +18,9 @@ namespace zen
         if (match(TOK_NEWLINE) || check(TOK_EOF) || check(TOK_DEDENT) ||
             previous_.type == TOK_NEWLINE || previous_.type == TOK_DEDENT)
             return;
-        error_at_current(current_.type == TOK_EQ ? kNoAssignHere : "Expected newline or ';' after statement.");
+        error_at_current(current_.type == TOK_EQ      ? kNoAssignHere
+                         : current_.type == TOK_COMMA ? "A tuple needs parentheses here: write (a, b)."
+                                                      : "Expected newline or ';' after statement.");
     }
 
     /* =========================================================

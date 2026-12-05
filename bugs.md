@@ -1609,7 +1609,7 @@ um `bool` inválido (UBSan); `p.c = 300` -> `44`; `p.u = -1` -> `4294967295`; um
 `vm_execute.inl` ~3560-3590: `*(int32_t *)base = (int32_t)val.as.integer` sem olhar para `val.type`. Visto com um host
 de teste à parte contra a biblioteca; o `zen` da linha de comandos não regista structs destas.
 
-### 69. Mais de 32 valores por omissão num `def` escrevem fora da pilha do compilador (GRAVE)
+### 69. Mais de 32 valores por omissão num `def` escrevem fora da pilha do compilador (GRAVE) — CORRIGIDO (`9513af5`)
 ```python
 def f(p0=0, p1=1, ..., p139=139):    # 140 parametros com valor por omissao
     return p0 + p139
@@ -1619,7 +1619,7 @@ zen release: SIGSEGV (140); com 40 dá o valor certo por sorte. `bin/zen` (ASAN)
 `compiler_statements.cpp` ~599 (`kMaxDefaults = 32`) e ~655: `default_is_strk[di]` e `default_vals[di]` sem verificar
 `di`; o caminho dos métodos (~989-1129) é igual.
 
-### 70. Um erro de sintaxe a seguir a funções com valores por omissão rebenta o compilador (GRAVE)
+### 70. Um erro de sintaxe a seguir a funções com valores por omissão rebenta o compilador (GRAVE) — CORRIGIDO (`9513af5`)
 ```python
 def f1(p, a="x", b="y", c="z"):
     pass
@@ -1632,7 +1632,7 @@ zen release (`--check` também): escreve `Non-default parameter cannot follow a 
 do lixo na pilha: com um `def` sozinho pode não rebentar. Num animator, um script de um modelo com este erro mata o
 programa em vez de dar a mensagem.
 
-### 71. Duas instruções na mesma linha sem separador são aceites (GRAVE)
+### 71. Duas instruções na mesma linha sem separador são aceites (GRAVE) — CORRIGIDO (`a333dec`)
 ```python
 x = 1 2                      # zen: x = 1
 print("a") print("b")        # zen: a, b
@@ -1648,7 +1648,7 @@ y = 5x = 1
 Todas são `SyntaxError` no CPython. No fim de `Compiler::declaration` (`compiler_statements.cpp` ~137-147) e nas
 outras instruções o fim de linha é `match(TOK_NEWLINE)`, opcional: nada exige `NEWLINE`, `;`, `DEDENT` ou o fim.
 
-### 72. Um byte NUL no ficheiro fonte acaba o programa ali, sem erro (GRAVE)
+### 72. Um byte NUL no ficheiro fonte acaba o programa ali, sem erro (GRAVE) — CORRIGIDO (`3fbb4c1`)
 `printf 'print("a")\n\0print("b")\nraise ValueError("c")\n' > n.py; zen n.py` -> escreve `a` e sai com 0. CPython:
 `SyntaxError: source code cannot contain null bytes`. `Lexer::is_at_end` (`lexer.cpp` ~376) é `*current_ == '\0'`;
 o `read_file` da linha de comandos (`cli/main.cpp` ~27) dá o tamanho, que não chega ao lexer.
@@ -1780,7 +1780,7 @@ a 070 depende do lixo na pilha: rebenta no `zen` release, no harness pode passar
 (`d&1e38`) e `084_assignment_inside_assert.py` (41 bytes). Os crashes que não repetem no harness não se podem
 minimizar nele.
 
-### 84. `=` é aceite onde se pede um valor: `if x = 5:` atribui, e `assert a.n = 5` lê um registo nunca escrito (GRAVE)
+### 84. `=` é aceite onde se pede um valor: `if x = 5:` atribui, e `assert a.n = 5` lê um registo nunca escrito (GRAVE) — CORRIGIDO (`a333dec`)
 ```python
 x = 0
 if x = 5: print("entrou", x)     # zen: entrou 5          CPython: SyntaxError
@@ -1879,7 +1879,7 @@ falha no CPython (`.push`); usa `./bin/zen`, que na raiz deste repositório é o
 
 Reproduzidos no binário de `4d14cfc` (`tmp/zen-j29-base`).
 
-### 93. Um segundo `*nome` nos parâmetros é aceite e conta um valor por omissão que nunca foi escrito (GRAVE; CORRIGIDO na J29)
+### 93. Um segundo `*nome` nos parâmetros é aceite e conta um valor por omissão que nunca foi escrito (GRAVE; CORRIGIDO, `9513af5`)
 ```python
 def f(a="x", *x, *y):
     return a
@@ -1888,7 +1888,7 @@ print(f())                   # zen: x          CPython: SyntaxError: * argument 
 O mesmo com `def f(*, *x)` e `lambda *x, *y: 0`. O `continue` a seguir ao `*` saltava a verificação, e o
 `default_count` ficava com uma entrada de `default_vals` por escrever. Agora: `* argument may appear only once.`
 
-### 94. Os nomes dos parâmetros eram cortados aos 128 (64 numa lambda) (menor; CORRIGIDO na J29)
+### 94. Os nomes dos parâmetros eram cortados aos 128 (64 numa lambda) (menor; CORRIGIDO, `9513af5`)
 Uma função com 140 parâmetros chamada por nome dava `TypeError: f() was compiled without parameter names, keyword
 arguments cannot be matched`. CPython aceita. Os nomes cabem agora todos (o limite é o dos locais, 200).
 
@@ -1906,7 +1906,7 @@ print(f(k=2))                # zen: TypeError: f() missing 1 required positional
 ```
 É do VM, não do compilador: `VM::bind_keyword_args` (`vm.cpp` ~3008) usa `required = P` quando a aridade é negativa.
 
-### 98. `a.n = b.n = 4` deixa `a.n` a `None`: o valor de uma atribuição a atributo ou índice é lixo (GRAVE; CORRIGIDO na J29)
+### 98. `a.n = b.n = 4` deixa `a.n` a `None`: o valor de uma atribuição a atributo ou índice é lixo (GRAVE; CORRIGIDO, `a333dec`)
 ```python
 a = C(); b = C()
 a.n = b.n = 4
@@ -1915,7 +1915,7 @@ l = [0, 0]; m = l[0] = 8     # zen: m = [8, 0]  CPython: 8
 ```
 É a mesma raiz do 84: a "expressão" `b.n = 4` devolvia um registo que ninguém escrevia.
 
-### 99. Texto a mais dentro de um `{}` de f-string é ignorado (GRAVE; CORRIGIDO na J29)
+### 99. Texto a mais dentro de um `{}` de f-string é ignorado (GRAVE; CORRIGIDO, `a333dec`)
 `f"{x x}"` -> zen: o valor de `x`; `f"{x = 1}"` atribuía. CPython: `SyntaxError`. Também `f"{a, b}"`, que o CPython
 aceita (um tuplo) e o zen imprimia só como `a`: agora é erro de compilação.
 
@@ -1931,3 +1931,8 @@ antigo.
 - `@staticmethod` (qualquer decorador) dentro do corpo de uma classe -> `Expected method definition in class body.`
 - `(x[1]) = 3` (alvo entre parênteses).
 - `match = 3` (`match` é palavra reservada no zen).
+
+### 103. Um tuplo sem parênteses à direita de `=` não existe (menor; por corrigir)
+`t = 1, 2` -> erro de compilação (antes `Expected expression.`, desde a J29 `A tuple needs parentheses here`); CPython
+`(1, 2)`. Quando o primeiro valor é um nome (`t = x, y`) compila e dá `ValueError: too many values to unpack
+(expected 1)` ao correr.

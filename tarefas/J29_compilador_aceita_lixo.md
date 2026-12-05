@@ -68,7 +68,28 @@ features.
 - Nothing worked around in silence: anything that fails goes into "Falhas encontradas" and `bugs.md`.
 
 ## Falhas encontradas
+Corrigidas aqui (entradas novas em `bugs.md`): 93 (segundo `*nome` aceite), 94 (nomes de parametros cortados aos 128,
+64 em lambdas), 98 (`a.n = b.n = 4` deixava `a.n` a `None`), 99 (texto a mais num `{}` de f-string ignorado).
+
+Por corrigir: 95 (nome de parametro repetido aceite), 96 (`def f(a, *)` aceite), 97 (VM: chamada por nome a uma funcao
+com `*args` ignora os valores por omissao), 100 (fonte com CRLF nao compila), 101 (atribuicao encadeada da direita para
+a esquerda), 102 (codigo valido recusado: `else` de um `while` numa linha, decorador no corpo de classe, `(x[1]) = 3`,
+`match` como nome), 103 (tuplo sem parenteses a direita de `=`).
+
+Para quem revê:
+- `var x = 1` deixou de compilar (era o achado 71: lia `var` e depois atribuia). `tests/67_builtin_methods.py`,
+  `README.md` e `docs/README.md` usavam-no e foram editados.
+- `f"{a, b}"` passou a erro (imprimia so `a`).
+- `eval` e `compile_eval` continuam a receber so uma string C: um NUL dentro da string de um `eval` corta-a. Passar o
+  comprimento pedia mexer no `OP_EVAL`, que a tarefa proibe.
+- O animator deve passar a usar `Compiler::compile(gc, vm, source, length, filename)` (e
+  `VM::add_module_source(name, source, length)` se der modulos); as formas antigas param no primeiro NUL, como antes.
+- `tests/fuzz/crashes/069_method_defaults_from_fuzz.py` tem um byte NUL: agora para ai. O caminho dos metodos ficou
+  coberto por `069_method_more_than_32_defaults.py` e `070_method_error_after_defaults.py`.
 
 ## Onde ficou
-2026-12-05, first window stopped for context. No source change yet: analysis and speed baseline only. Resume from
-`tarefas/J29/log.md` (read first, to do in order, file:line notes).
+2026-12-05: tarefa feita (commits `9513af5`, `a333dec`, `3fbb4c1` e o do fecho). `run_tests.sh` 190/190 em release e em
+`bin/zen` (ASAN+UBSan). Bytecode dos ficheiros que ja compilavam igual ao de `4d14cfc`, salvo o teste novo 123
+(encadeamentos que antes davam o valor errado). Corpus: 708 de 724 (o corpus cresceu durante a tarefa), os 16 que
+falham sao os mesmos do binario base. Speed gate contra `gate-j29-base.md`: passou (pior caso +12,5% num tempo de
+8 ms). Ramo enviado, sem merge. A J28 tambem mexe no compilador: contar com conflitos.

@@ -51,16 +51,14 @@ context. **No source file has been changed yet.** Only analysis and the speed ba
 - `069_method_defaults_from_fuzz.py` holds a NUL byte, so it now stops there (as CPython); clean method copies
   added (`069_method_more_than_32_defaults.py`, `070_method_error_after_defaults.py`).
 - Corpus with both binaries on today's corpus (722 files): 706 compile with each, same 16 failing files.
-- Left: speed gate, bugs.md CORRIGIDO marks, docs, CHANGELOG, task file, push.
+- Speed gate against `gate-j29-base.md`: passed (threshold 15%). Worst: algo_5 0.008 -> 0.009 s (+12.5%), algo_4
+  0.038 -> 0.042 s (+10.5%), both a few ms; fib 0.112 -> 0.110, for_loop 0.070 -> 0.069, method_call 0.093 -> 0.095,
+  binary_trees 0.198 -> 0.201. Report `tests/manual/baseline/gate-1796479703.md` (not committed). After the gate only
+  an error message changed (comma after a statement, bugs.md 103).
+- Final: `run_tests.sh` 190/190 release and ASAN+UBSan; corpus 708/724, the 16 that fail are the base's 16.
+- bugs.md marks, `docs/zenpy_python_compat.md`, CHANGELOG, task file: done. **Task finished.**
 
-## To do, in order
-1. Corpus before any change:
-   `tools/check_corpus.py --zen $PWD/tmp/zen-j29-base --list > tmp/j29-corpus-before.txt` (task says 696 of 712).
-2. Section 1 (69, 70). Build, test, commit.
-3. Section 2 (71, 84). Corpus again, compare file by file. Commit.
-4. Section 3 (72). Commit.
-5. Speed gate, `./run_tests.sh` release and `bin/zen`, `bugs.md` (CORRIGIDO + commit),
-   `docs/zenpy_python_compat.md`, `CHANGELOG.md`, "Falhas encontradas" and "Onde ficou" in the task file, push.
+The notes below are the first window's analysis, kept for reference.
 
 ## Section 1: analysis (compiler_statements.cpp unless said)
 - `fun_declaration`: arrays `kMaxDefaults = 32` at 598-604, unchecked write at 654-660, error at 663, count at 669,
@@ -108,4 +106,4 @@ context. **No source file has been changed yet.** Only analysis and the speed ba
 - The animator moves to the new `compile` overload with length (say so here when it exists; do not touch it).
 
 ## Falhas encontradas
-- (none run yet; see the two "seen by reading" items in section 1)
+See the task file.

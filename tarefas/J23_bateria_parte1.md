@@ -97,20 +97,95 @@ order.
 
 ## Onde ficou
 
-### Handoff to a new window (2026-12-05, about 06:35; written because the context was at 65%)
+### Handoff 2 to a new window (2026-12-05; written because the context was at 65%)
 
 **Done**
-- Branch `j23-bateria` created from `main` (`2b68ca5`).
-- Commit `5d5ddae`: fix for bug 15. New field `GC::owner` (set in `VM::VM`, never cleared), used for the three
-  destructor calls in `memory.cpp` (`destroy_instance` ~1670, native struct ~2108, class instance ~2138).
-  `gc->vm` stays null during a collection, so nothing can start another one. Checked in the code: the sweep only
-  calls `zen_free`, `free` and the destructors; the builtin destructors do not allocate in the VM. `if (vm)` added
-  to `file_dtor` and `base_file_dtor`; the other builtin destructors (image, random, popen, pipe) do not use the VM.
-  Tests `tests/110_file_gc_dtor.py`, `tests/111_io_file_gc_dtor.py`, and 3 cases in `tests/cpp/test_gc_native.cpp`.
-  `.gitignore` has `build-stress/`, `build-asan/`, `build-stress-asan/` (the folders do not exist yet).
-- `./run_tests.sh` after the fix, `bin/zen` from `build/` (Debug, ASAN+UBSan): 139 run, 139 passed, 0 failed.
-- `build_release` was reconfigured with `-DZEN_BIN_DIR=$PWD/build_release/bin`, which is where
-  `speed_report.sh` and `diff_cpython.py` look for the binary. `bin/` now holds only the Debug build.
+- Bug 15 fixed (`5d5ddae`), see the details in `git show 5d5ddae`. `./run_tests.sh` after it, `bin/zen` from `build/`
+  (Debug, ASAN+UBSan): 139 run, 139 passed, 0 failed.
+- `build-stress/` (Debug, `ZEN_SANITIZE=OFF`, `-DZEN_DEBUG_STRESS_GC`) built; suite run: **139 run, 138 passed,
+  1 failed: `test_embedding`** (296 checks passed, 1 failed: "BC_VEC2 / BC_VEC3 constants round-trip",
+  `tests/cpp/test_embedding.cpp` ~2164, load says "invalid string length"). Not confirmed, my reading: the test
+  calls `zen_alloc` while the `ObjFunc` returned by `compile` is not rooted, so under stress GC it is freed
+  (a test bug, or a host API trap). Confirm with the stack ASAN gives in `build-stress-asan/`.
+  Slowest under stress: `92_in_instance_gc.py` 198 s, `80_vec_values.py` 30 s.
+- `build-asan/` (Debug, `ZEN_SANITIZE=ON`) built; its suite was running when this was written (result below, if added).
+- `build_release/bin/zen` up to date. `tools/diff_cpython.py` as it was (corpus 01-19): same 590, diff 44,
+  zen-compile 14, zen-runtime 16, cascade 8, py-error 0. Files 11-19 have no differences.
+- Commit `a8ececb`: corpus `tests/diff/20_*.py` to `31_*.py`, modules in `tests/diff/mods/`; `diff_cpython.py` now
+  passes `-I tests/diff/mods` to zen and `PYTHONPATH` to python.
+
+**How to run the suite against another build** (never `./run_tests.sh --stress-gc`, it does `rm -rf build/`):
+`B=$PWD/build-X/bin; ZEN=$B/zen EMBED=$B/test_embedding DEBUGHOOK=$B/test_debug_hook INFO=$B/test_script_info
+GCNATIVE=$B/test_gc_native BINDTEST=$B/test_bind NODEENG=$B/test_node_engine HOSTOUT=$B/test_host_output
+nice -n 19 ./run_tests.sh --verbose`
+
+**Strict mode runner** (the animator runs strict; the CLI has no flag): copy `cli/main.cpp` outside the repo, add
+`vm.set_strict(true);` after `vm.open_lib_globals(&zen_lib_base);`, compile it with the flags of `cli/main.cpp` in
+`build_release/compile_commands.json` (plus `-Icli`), link
+`g++ -O3 -rdynamic main_strict.o build_release/libzen/libzen.a -ldl -lpthread -o zen_strict`, then
+`tools/diff_cpython.py --zen <path>/zen_strict`. Without strict, `1 + "a"`, an undefined name and a missing key are
+documented deviations (`docs/zenpy_sandbox.md`, table under "Strict mode"): classify with the strict output.
+
+**New corpus, results** (20, 22 with the default zen; 21, 23, 24 with both; 25-31 strict). Totals
+same/diff/zen-compile/zen-runtime: 20: 52/0/4/3 (1 py-error, a corpus line) · 21: 54/0/2/4 · 22: 42/3/0/0 ·
+23 strict: 112/25/0/0 · 24: 49/4/1/4 · 25: 68/6/2/11 · 26: 39/12/10/3 · 27: 38/10/1/9 · 28: 48/0/1/1 ·
+29: 66/1/1/4 · 30: 16/0/13/0 · 31: 39/5/0/21.
+
+**Confirmed with a minimal script (release zen), GRAVE candidates for Round 13**
+1. A `def` inside a block (`if`, `try`, `with`) is lost after the block: `y = 5; if True: def get(): return y` then
+   `return get()` -> "'NoneType' object is not callable" (strict: "name 'get' is not defined"). `21_closures.py`.
+2. In a loop with `try`/`except`/`finally`, a local first assigned in `except` is overwritten by one assigned in
+   `finally`: `for i in range(3): try: (if i == 1: raise IndexError) ok = i*2; except IndexError: bad = i*3;
+   finally: fin = i` then `[ok, bad]` -> zen `[4, 2]`, CPython `[4, 3]`. Looks like J19 again.
+3. `{"a": 1} | {"b": 2}` gives `0`, no error (`25_dicts_sets.py`, also `|=`).
+4. Adding keys to a dict while iterating it never ends (CPython: RuntimeError).
+5. `except ... as e` and then reading `e` after the block gives `None` (CPython: unbound). Probably menor.
+
+**Confirmed, bug 12 is only partly fixed:** a left chain of 1000 `+ a` is "Too many registers needed".
+Also in `30_long_expressions.py` (check each alone): 200 terms of bugs.md 12, `or` chain of 300, sum of 150 locals,
+**an `if`/`elif` chain of 300 branches**, more than ~200 locals, more than ~100 call arguments.
+
+**Seen in the differential, still to reproduce alone and classify**
+- Silent wrong values: set operators `<= >= < >` (25); `str.strip("x")`, `lstrip`, `rstrip` ignore the argument (27);
+  `__repr__` not used by `repr`, `!r`, `str`, lists; `%(a)s` printed as is (27); `a[True:3]` (26, minor);
+  assigning to a tuple element works (29, tuples are lists, by design); `print(s)` in 22 (`<object>`, see item 5);
+  `str(KeyError("x"))` inside `print` of a list shows `''second''` (quotes not escaped in repr, 22/27);
+  `os.path.join("a", "")`, `basename("/x/y/")`, `dirname("y") == ""` (31); `json.dumps` does not escape non ASCII (31);
+  `upper()` and indexing of non ASCII strings (strings are bytes: by design?, 27);
+  `hasattr`/`getattr`/`setattr` on a module: False / error (24; `hasattr` False is silent).
+- Strict mode, no error where CPython raises (23): `del d["no"]`, `[1,2].index(9)`, `chr(-1)`, `-"a"`, `{[1]: 2}`
+  (by design), `[1] < 2`, `int(None)`, `0 ** -1`. Wrong class: `list.remove` (IndexError, removes by index:
+  documented), `set.remove` (ValueError), `closed file` (RuntimeError, documented, section 17), `assert False`
+  (RuntimeError). Wording only: attribute errors, KeyError text with doubled quotes `''falta''`, assignment index.
+- `a += [4]` on a list makes a new list, aliases do not see it (existing corpus 10); closures in a loop; the `for`
+  variable after the loop (documented); `**` and `*` overflow of int64 (documented, but inconsistent: float vs wrap).
+- Missing (clear error): slice assignment and `del a[1:3]`, slices of `range` and of user classes, `d[1, 3]`,
+  `{**a}`, `h(*a, 2, **b)`, `print(*a, sep=...)`, `d.update(k=v)`, `set.update/pop`, `frozenset`, `bytes`, `hash`,
+  `dict.fromkeys/popitem`, `d.get` passed as a value (`key=d.get`), `str.casefold/expandtabs/removeprefix`,
+  `join` of a string/dict/generator, `split(sep, maxsplit)`, `startswith(tuple)`, `str.upper` as a value,
+  `__format__`, unary `+`, generator expressions as an argument (some forms), `yield from`, `gen.send`,
+  `in` on a generator, `StopIteration.value`, `filter(None, ...)`, `raise ... from` `__cause__` (documented),
+  `class C(mod.Base)`, `module.__name__`, `json.dump/load`, `json.dumps(sort_keys, ensure_ascii, separators)`,
+  `json.loads` errors are RuntimeError not ValueError, `os.makedirs`, `os.rmdir`, `os.path.abspath/getsize/split/
+  normpath`, `File.readline`, iterating a `File`, class body fields that are expressions, `for ... else`.
+- Compile errors that are documented: nested function reading a name assigned after the `def`; mutual recursion.
+
+**Still to do, in this order**
+1. Finish ASAN: result of `build-asan` suite; then `build-stress-asan/` (Debug, `ZEN_SANITIZE=ON`, both stress
+   flags, `-DZEN_BIN_DIR=$PWD/build-stress-asan/bin`, `nice -n 19 ... -j4`) and its suite. Confirm `test_embedding`.
+2. Plain-Python scripts of `tests/` through `diff_cpython.py` (`--whole` or chunk).
+3. Reproduce the three items of section 17.
+4. Reproduce and classify the lists above; write "Round 13 — the battery, part 1 (2026-12-05)" in `bugs.md` after
+   line 996, findings from 18, GRAVE/menor. By design -> `docs/zenpy_python_compat.md`. Missing -> short list at the
+   end of Round 13 with pack usage (`kinetix2d-games/packs/*`, to be located) and hot-path cost.
+5. Check the `speed_report.sh` item in "Falhas encontradas".
+6. Speed gate before and after, back to back, quiet machine (`uptime` load well below 4; at 06:30 an `animator`
+   of J22 used ~420% CPU, load 15). "Before": `git checkout 2b68ca5 -- libzen`, run
+   `tools/speed_gate.sh tests/manual/baseline/port-ct-7ca94f1.md`, then `git checkout HEAD -- libzen` (only with a
+   clean `libzen`) and run again. It rebuilds `build_release` and `build`; do not commit `tests/manual/baseline/gate-*.md`.
+7. Rebuild `build/`, final `./run_tests.sh`, fill the sections here with the numbers asked for, push.
+
+**Earlier speed gate attempt (not usable)**
 - `speed_gate.sh` against `port-ct-7ca94f1.md` BEFORE the fix: ran, exit 1, but **not usable**: load average 14-17
   on 12 cores (an `animator` process of J22, from another session, at 300-370% CPU, plus builds). Delta % vs
   baseline: algo_0 -21, algo_1 -13, algo_2 -4, algo_3 +28, algo_4 -21, algo_5 -18, binary_trees -13,
@@ -119,32 +194,12 @@ order.
   selffield +17, typedparam +21. The pre-fix release binary was copied to
   `/tmp/claude-1000/s/369491656445/scratchpad/zen_before` (if gone, rebuild from `2b68ca5`).
 
-**Still to do, in this order**
-1. `build-stress/`: Debug, `ZEN_SANITIZE=OFF`, `-DCMAKE_CXX_FLAGS=-DZEN_DEBUG_STRESS_GC` (and C flags),
-   `-DZEN_BIN_DIR=$PWD/build-stress/bin`; `nice -n 19 cmake --build build-stress -j4`. Do NOT use
-   `./run_tests.sh --stress-gc`: it does `rm -rf build/`. Run `./run_tests.sh --verbose` with `ZEN`, `EMBED`,
-   `DEBUGHOOK`, `INFO`, `GCNATIVE`, `BINDTEST`, `NODEENG`, `HOSTOUT` all pointing into `build-stress/bin/`
-   (any one left out falls back to `bin/`). Note the 30 s style timeouts do not exist in the script; stress is slow.
-2. `build-asan/` (Debug, `ZEN_SANITIZE=ON`) and `build-stress-asan/` (both), same way.
-3. `tools/diff_cpython.py` as it is (note the totals), then the new `tests/diff/20_*.py` onwards, one or more per
-   area of section 3; then the plain-Python scripts of `tests/`. Classify: bug / by design
-   (`docs/zenpy_python_compat.md`) / missing (list at the end of Round 13, with pack usage and hot-path cost;
-   packs are in `kinetix2d-games/packs/*`, to be located).
-4. Reproduce the three items of section 17.
-5. Write "Round 13 — the battery, part 1 (2026-12-05)" in `bugs.md`, findings numbered from 18.
-6. Speed gate before and after, back to back, with a quiet machine (`uptime` load well below 4). "Before":
-   `git checkout 2b68ca5 -- libzen`, run `tools/speed_gate.sh tests/manual/baseline/port-ct-7ca94f1.md`, then
-   `git checkout HEAD -- libzen` (only with a clean `libzen`) and run it again. It rebuilds `build_release` and
-   `build` at full parallelism, and leaves `tests/manual/baseline/gate-*.md`: do not commit those. An interleaved
-   A/B of `zen_before` against `build_release/bin/zen` on the slower benchmarks helps against noise.
-7. Rebuild `build/`, final `./run_tests.sh`, fill the two sections here with the numbers asked for, push.
-
 **Read first**
-- this file; `bugs.md` lines 855-996 (rounds 11 and 12; Round 13 goes after line 996)
-- `tools/diff_cpython.py` (whole), `run_tests.sh` lines 28-110, `tools/speed_report.sh`, `tools/speed_gate.sh`
-- `CMakeLists.txt` lines 18-35 (`ZEN_BIN_DIR`, `ZEN_SANITIZE`)
+- this section and the task above; `bugs.md` lines 855-996
+- `tests/diff/21_closures.py`, `22_try_with_locals.py`, `25_dicts_sets.py`
+- `docs/zenpy_python_compat.md` (all), `docs/zenpy_sandbox.md` lines 70-100
 
 **Careful with**
 - `git stash list` has a stash from J19 that is not from this task: leave it.
-- `/media/projectos` is 96% full (about 3.6 GB free before the extra build folders).
+- `/media/projectos` is 96% full (3.3 GB free; `build-asan` takes 283 MB).
 - `git add` by file name only; commit messages in Portuguese without accents, no attribution lines; push, no merge.

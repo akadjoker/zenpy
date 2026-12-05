@@ -1351,20 +1351,29 @@ com as mesmas mensagens: as correcções não partiram nada na compilação. Os 
   Custo no caminho quente: um tipo novo; nenhum no caminho quente.
 
 ### Em falta, não proposto
-- `x in range(n)` e `not in range(n)`: erro `argument of type 'object' is not iterable` (a mensagem não diz `range`).
-  Uso nos scripts dos packs: não contado. Custo no caminho quente: nenhum (o ramo lento do `in`).
-- `__call__` numa classe: `'V' object is not callable`. Uso: não contado. Custo: nenhum nas chamadas de funções
-  (só no ramo que hoje dá erro).
-- `dict | dict` e `|=` (e `__or__`, `__and__`, `__xor__` em classes): erro claro desde o bug 20. Uso nos scripts dos
-  packs: não contado. Custo no caminho quente: nenhum para ints (ficam no ramo rápido).
-- Do diferencial (todos dão um erro claro; uso nos scripts dos packs e custo no caminho quente **por contar**):
-  atribuição a uma fatia, `del a[1:3]`, fatias de `range` e de classes do utilizador, `d[1, 3]`, `[*a]`, `{**a}`,
-  `h(*a, 2, **b)`, `print(*a, sep=)`, `for`/`while ... else`, campos de classe que são expressões,
-  `class C(mod.Base)`, `module.__name__`, `isinstance(x, object)`, `__class__`, `id`, `hash`, `slice`, `bytes`,
-  `frozenset`, `UnboundLocalError`, `d.update(k=v)`, `set.update`/`pop`, `union(str)`, `dict.fromkeys`/`popitem`,
-  `d.get` e `str.upper` como valores, `casefold`, `expandtabs`, `removeprefix`, `split(sep, maxsplit)`,
-  `startswith(tuplo)`, `join` de uma string ou dict, `int("1_000")`, `__format__`, `+` unário, escape octal `"\101"`,
-  `yield from`, `gen.send`, `in` sobre um gerador, `StopIteration.value`, `filter(None, ...)`, algumas formas de
-  expressão geradora (entre parênteses, `max(genexp, default=)`), `json.dump`/`load`,
-  `json.dumps(sort_keys, ensure_ascii, separators)`, `os.makedirs`/`rmdir`/`environ`,
-  `os.path.abspath`/`normpath`/`getsize`/`split`, `File.readline`, iterar um `File`.
+Tudo aqui dá um erro claro. **Uso nos scripts dos packs: 0 em todas as linhas** da tabela, salvo onde diz "não
+contável". Contado com o `ast` do CPython sobre os `.py` de `kinetix2d-games/packs`: 696 ficheiros, dos quais 38
+são ferramentas para o CPython (importam PIL, numpy, scipy, `sys`, `base64`, etc.) e ficam de fora; sobram 658
+scripts de zen. Não se conta sem tipos: fatias de classes do utilizador, `set.update`/`pop`, `union(str)`, `join`
+de uma string ou dict, `in` sobre um gerador; `dict | dict` só se conta quando um dos lados é um literal. (Os usos
+das construções nas ferramentas estão na tabela de cima, "scripts dos jogos que não compilam".)
+
+| o que falta | custo no caminho quente se for feito |
+|---|---|
+| `x in range(n)`, `not in range(n)` (erro `argument of type 'object' is not iterable`, não diz `range`) | nenhum: o ramo lento do `in` |
+| `__call__` numa classe (`'V' object is not callable`) | nenhum: só o ramo que hoje dá erro |
+| `dict \| dict`, `\|=`, `__or__`, `__and__`, `__xor__` (erro claro desde o bug 20) | nenhum para ints: o ramo lento |
+| atribuição a uma fatia, `del a[1:3]` | nenhum: caminho novo no compilador e na VM |
+| fatias de `range` e de classes do utilizador, `d[1, 3]` | nenhum para listas e strings: ramo lento; pede um objecto fatia |
+| `[*a]`, `{**a}`, `h(*a, 2, **b)`, `print(*a, sep=)` | nenhum nas chamadas e literais sem `*` |
+| `for`/`while ... else`, `+` unário, escape octal `"\101"`, `int("1_000")` | nenhum: compilador ou biblioteca |
+| campos de classe que são expressões, `class C(mod.Base)` | nenhum: só na definição da classe |
+| `module.__name__`, `__class__`, `isinstance(x, object)` | nenhum se ficarem no ramo do atributo não encontrado |
+| `id`, `hash`, `slice`, `bytes`, `frozenset` | nenhum: funções e tipos novos (`__hash__` em chaves é o 32) |
+| `UnboundLocalError` | **sim**: uma verificação nas leituras de locais; não é de fazer |
+| `d.update(k=v)`, `set.update`/`pop`, `union(str)`, `dict.fromkeys`/`popitem`, `casefold`, `expandtabs`, `removeprefix`, `split(sep, maxsplit)`, `startswith(tuplo)`, `join` de uma string ou dict, `filter(None, ...)` | nenhum: biblioteca |
+| `d.get` e `str.upper` como valores | nenhum nas chamadas `x.metodo()`; ramo lento do acesso a atributos |
+| `__format__` | nenhum: só ao formatar uma instância |
+| `yield from`, `gen.send`, `in` sobre um gerador, `StopIteration.value` | pequeno ou nenhum, a medir: mexem na retoma dos geradores |
+| algumas formas de expressão geradora (entre parênteses, `next(genexp)`, `max(genexp, default=)`) | nenhum: compilador |
+| `json.dump`/`load`, `json.dumps(sort_keys, ensure_ascii, separators)`, `os.makedirs`/`rmdir`/`environ`, `os.path.abspath`/`normpath`/`getsize`/`split`, `File.readline`, iterar um `File` | nenhum: biblioteca |

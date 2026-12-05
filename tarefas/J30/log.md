@@ -1,5 +1,29 @@
 # J30 log
 
+## Third window (2026-12-05): strings, one change at a time
+User's order now: (1) no interning of run-time strings + setattr; (2) concat exact size, lazy hash; rerun
+alias_probe.py; (3) str(int)/f-string ints without printf; (4) f-strings into one allocation, `+` chains only where
+the order is kept; (5) find_sep/split_spans with memchr. Then the task as written (constant operands, GC).
+Run the build and the binary copy as separate commands. At about 85-90% of context: stop, summarise here, leave a note.
+
+Tools: `tarefas/J30/ab.sh base new [more]` (interleaved, best of N, peak RSS). Base binary = build of `1a680b2`
+(copy kept in the scratchpad; rebuild from that commit if gone). A/A noise +-1.2%; between two builds with identical
+instruction counts (`perf stat`) cycles still move +-3% (layout): check instructions before blaming a change.
+
+### Item 1: done, split by measurement
+- `7bac1e3`: setattr interns the field name (bug 104, was broken on the base). Test 125. Bugs 105, 106 recorded.
+- second commit: `s[i]` / `for c in s` use `char_string` (now interned, so `"abc"[0] is "a"` stays True).
+  vs the binary before: no program loses > 1%; micro index -23%, iteration -31%.
+- NOT kept (parked): str(), %, format, repr... without interning. vs base: strings 1.061 -> 1.190 s (+12.2%),
+  micros distinct values -33..-43%, repeated values +5..+12%, `%` repeated peak 4.9 -> 13.4 MB. Interning dedups
+  `str(i % 1000)`; without it each is allocated and collected. Re-measure after items 3 and 4.
+  To redo: a `value_string(gc, p, len)` (len 1 -> char_string, else create_string) in nat_str, nat_repr, nat_char,
+  input, bin/hex/oct, nat_format (also `%`), default_to_string, format_spec.cpp results.
+- No `delattr` in zen (bug 106): not added.
+Test 125 compares with CPython's lines inside the script (run_tests only checks the exit code).
+Release 191/191; ASAN run of test 125, alias_probe.py (only the known `*args` repr differs) and global aliases clean.
+
+
 ## Order changed (2026-12-05, user, second window): strings first, then section 1
 Goal added: **zen <= Lua on `strings` too** (base 1.52x Lua, 2.44x CPython); "48% behind Lua is not acceptable on any
 program". The user's instructions, confirm each with `perf` before changing:

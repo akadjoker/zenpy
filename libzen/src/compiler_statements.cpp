@@ -198,13 +198,13 @@ namespace zen
     static bool is_open_bracket(TokenType t);
     static bool is_close_bracket(TokenType t);
 
-    /* Reads ahead over the loop now starting and keeps a register for each name its body may make a local
-    ** of the function: the targets of `=`, and what follows `def`, `const` and `as`. A name kept for
-    ** nothing only costs its register; a name missed is placed by skip_regs_used_in_loop(). Nothing
-    ** becomes visible here: a name is a local from its first assignment on, as before. */
-    void Compiler::reserve_loop_locals()
+    /* Reads ahead over the loop, try (with all its clauses) or with now starting and keeps a register for
+    ** each name it may make a local of the function: the targets of `=`, and what follows `def`, `const`
+    ** and `as` (but not `except ... as`, which is a local of its clause). A name kept for nothing only
+    ** costs its register; a name missed is placed by skip_regs_used_in_loop(). Nothing becomes visible
+    ** here: a name is a local from its first assignment on, as before. */
+    void Compiler::reserve_region_locals(bool is_try)
     {
-        state_->reserved_count = 0;
         if (state_->parent == nullptr)
             return;
         static const int kMaxLine = 32;
@@ -230,15 +230,25 @@ namespace zen
         bool skip_entered = false;
         bool at_line_start = false;
         bool block_header = false; /* the line starts with a keyword: its ':' ends the header */
+        bool except_header = false;
+        bool clause_ended = false; /* a block back at depth 0 closed: a try may go on */
         Token prev = current_;
         for (;;)
         {
             Token t = lexer_.next_token();
+            if (clause_ended)
+            {
+                if (!is_try || (t.type != TOK_EXCEPT && t.type != TOK_ELSE && t.type != TOK_FINALLY))
+                    break;
+                clause_ended = false;
+                entered = false;
+                at_line_start = true;
+            }
             if (t.type == TOK_EOF || t.type == TOK_ERROR)
                 break;
             const bool names_a_binding = prev.type == TOK_DEF || prev.type == TOK_CONST ||
                                          (prev.type == TOK_IDENTIFIER && prev.length == 2 && memcmp(prev.start, "as", 2) == 0);
-            if (skip_depth < 0 && t.type == TOK_IDENTIFIER && names_a_binding)
+            if (skip_depth < 0 && t.type == TOK_IDENTIFIER && names_a_binding && !except_header)
                 keep(t);
             else if (skip_depth >= 0 && prev.type == TOK_DEF && depth == skip_depth && t.type == TOK_IDENTIFIER)
                 keep(t);
@@ -258,7 +268,7 @@ namespace zen
                         skip_depth = -1;
                 }
                 else if (entered && depth == 0)
-                    break;
+                    clause_ended = true;
                 at_line_start = true;
             }
             else if (t.type == TOK_NEWLINE)
@@ -266,7 +276,7 @@ namespace zen
                 if (skip_depth >= 0 && !skip_entered && depth == skip_depth)
                     skip_depth = -1;
                 else if (!entered && skip_depth < 0 && depth == 0 && prev.type != TOK_COLON)
-                    break; /* a one-line body */
+                    clause_ended = true; /* a one-line body */
                 line_count = 0;
                 at_line_start = true;
             }
@@ -283,6 +293,7 @@ namespace zen
                     block_header = t.type == TOK_IF || t.type == TOK_ELIF || t.type == TOK_ELSE ||
                                    t.type == TOK_WHILE || t.type == TOK_FOR || t.type == TOK_TRY ||
                                    t.type == TOK_EXCEPT || t.type == TOK_FINALLY || t.type == TOK_WITH;
+                    except_header = t.type == TOK_EXCEPT;
                     at_line_start = false;
                 }
                 if (prev.type == TOK_IDENTIFIER && t.type != TOK_DOT && t.type != TOK_LPAREN &&
@@ -302,6 +313,7 @@ namespace zen
                 {
                     line_count = 0;
                     block_header = false;
+                    except_header = false;
                 }
                 /* `x.name` is not a binding of `name` */
                 if (t.type == TOK_IDENTIFIER && prev.type == TOK_DOT)
@@ -2962,6 +2974,7 @@ namespace zen
         const int line = previous_.line;
         const int saved_reg = state_->next_reg;
         const bool has_finally = try_has_finally();
+        enter_reserve_region(true); /* below val_reg and close_reg */
 
         const int val_reg = alloc_reg();
         int act_reg = -1;
@@ -3075,6 +3088,7 @@ namespace zen
         {
             if (!saw_except)
                 error("A 'try' needs an 'except' or a 'finally' clause.");
+            leave_reserve_region();
             release_regs_to(saved_reg);
             return;
         }
@@ -3095,6 +3109,7 @@ namespace zen
         colon_block();
 
         finally_dispatch(ctx, act_reg, val_reg, line);
+        leave_reserve_region();
         release_regs_to(saved_reg);
     }
 
@@ -3997,6 +4012,7 @@ namespace zen
         if (has_target)
             declare_function_local(target);
         const int keep_reg = state_->next_reg;
+        enter_reserve_region(false); /* below close_reg */
 
         const int mgr = alloc_reg();
         const int e = expression(mgr);
@@ -4062,6 +4078,7 @@ namespace zen
         release_regs_to(close_reg);
 
         finally_dispatch(ctx, act_reg, val_reg, line);
+        leave_reserve_region();
         release_regs_to(keep_reg);
     }
 

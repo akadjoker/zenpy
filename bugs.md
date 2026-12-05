@@ -1036,7 +1036,7 @@ CPython: `RuntimeError: dictionary changed size during iteration`.
 Uma cadeia de 1000 `+ a` dá "Too many registers needed". Ver `tests/diff/30_long_expressions.py`: `or` com 300
 termos, soma de 150 locais, `if`/`elif` com 300 ramos, mais de ~200 locais ou ~100 argumentos.
 
-### 24. Fecho sobre uma local declarada num `try` fica com o valor antigo depois de uma excepção (GRAVE) — por corrigir
+### 24. Fecho sobre uma local declarada num `try` fica com o valor antigo depois de uma excepção (GRAVE) — CORRIGIDO
 ```python
 def f():
     try:
@@ -1049,4 +1049,6 @@ def f():
     return g()
 print(f())   # zen: 1   CPython: 2
 ```
-O handler fecha os upvalues a partir de `close_reg` (`try_statement`), que fica abaixo da local (secção 17).
+O handler fecha os upvalues a partir de `close_reg` (`try_statement`), que ficava abaixo da local (secção 17).
+Dava-se o mesmo com `with`. Agora o `try` e o `with` reservam os registos dos nomes que atribuem abaixo do
+`close_reg`, como os ciclos (`Compiler::reserve_region_locals`). Teste `tests/113_try_with_closures.py`.

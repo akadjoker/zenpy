@@ -200,12 +200,13 @@ namespace zen
         /* Inside a loop max_reg counts from the entry of the outermost one; this keeps the
         ** mark from before it (see enter_loop_regs). */
         int max_reg_before_loop = 0;
-        /* Registers kept for the names the outermost loop being compiled assigns, below every
-        ** temporary of that loop (see reserve_loop_locals). */
+        /* Registers kept for the names the outermost loop, try or with being compiled assigns,
+        ** below every temporary and handler close_reg of it (see reserve_region_locals). */
         static const int kMaxReserved = 128;
         struct Reserved { Token name; int reg; };
         Reserved reserved[kMaxReserved];
         int reserved_count = 0;
+        int reserve_depth = 0; /* loops, trys and withs around the code now compiled */
 
         /* Upvalues */
         Upvalue upvalues[kMaxUpvalues];
@@ -654,7 +655,10 @@ namespace zen
         void enter_loop_regs();
         void leave_loop_regs();
         void skip_regs_used_in_loop();
-        void reserve_loop_locals();
+        /* Around a loop, a try or a with (see reserve_region_locals). */
+        void enter_reserve_region(bool is_try);
+        void leave_reserve_region();
+        void reserve_region_locals(bool is_try);
         /* `dst = <expr>` where the expression's value sits in temporary
         ** `src`: instead of a MOVE, make the instruction that produced the
         ** value write `dst` directly. Only when that instruction is the

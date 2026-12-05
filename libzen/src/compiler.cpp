@@ -450,27 +450,43 @@ namespace zen
         state_->next_reg = top;
     }
 
-    /* A loop runs again the instructions emitted before a local was declared in its body. A register one
-    ** of them wrote as a temporary must not become that local: it would be overwritten on the next
-    ** iteration. So the outermost loop reserves, before its first instruction, a register for each name
-    ** its body assigns. A local the read-ahead did not see goes above every register the loop has used:
-    ** for that, max_reg counts from the entry of the loop while it is compiled.
+    /* A name first assigned inside a loop, a try or a with is a local of the whole function, so it needs
+    ** a register below what those constructs treat as theirs:
+    ** - a loop runs again the instructions emitted before the local was declared; a register one of them
+    **   wrote as a temporary would be overwritten on the next iteration;
+    ** - an exception handler closes the upvalues from its close_reg up; a closure over a local above it
+    **   would keep the value of the moment of the exception.
+    ** So the outermost of them reserves, before its first instruction, a register for each name it
+    ** assigns. */
+    void Compiler::enter_reserve_region(bool is_try)
+    {
+        if (state_->reserve_depth++ == 0)
+            reserve_region_locals(is_try);
+    }
+
+    void Compiler::leave_reserve_region()
+    {
+        if (--state_->reserve_depth == 0)
+            state_->reserved_count = 0;
+    }
+
+    /* A local the read-ahead did not see goes above every register the loop has used: for that, max_reg
+    ** counts from the entry of the loop while it is compiled.
     ** Call enter after loop_depth++, leave after loop_depth--. */
     void Compiler::enter_loop_regs()
     {
-        if (state_->loop_depth != 1)
-            return;
-        state_->max_reg_before_loop = state_->max_reg;
-        state_->max_reg = state_->next_reg;
-        reserve_loop_locals();
+        if (state_->loop_depth == 1)
+        {
+            state_->max_reg_before_loop = state_->max_reg;
+            state_->max_reg = state_->next_reg;
+        }
+        enter_reserve_region(false);
     }
 
     void Compiler::leave_loop_regs()
     {
-        if (state_->loop_depth != 0)
-            return;
-        state_->reserved_count = 0;
-        if (state_->max_reg < state_->max_reg_before_loop)
+        leave_reserve_region();
+        if (state_->loop_depth == 0 && state_->max_reg < state_->max_reg_before_loop)
             state_->max_reg = state_->max_reg_before_loop;
     }
 

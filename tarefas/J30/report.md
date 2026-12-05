@@ -185,6 +185,22 @@ só valor.
 O custo do GC no `alloc` é percorrer ~230 mil objectos vivos e libertar ~120 mil por coleta, com falhas de cache em
 ambos. Baixá-lo a sério pede um GC geracional (marcar só os novos), que a tarefa deixa de fora: este ponto pára aqui.
 
+### Tabela depois da secção 2 (`e45287e`)
+
+| program | zen s | python s | lua s | zen/python | zen/lua | zen MB | python MB | lua MB | check |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| alloc | 1.017 | 1.505 | 0.886 | 0.68 | 1.15 | 95.8 | 29.0 | 42.5 | same |
+| calls | 0.447 | 1.806 | 0.411 | 0.25 | 1.09 | 4.8 | 9.0 | 2.2 | same |
+| closures | 0.339 | 0.871 | 0.351 | 0.39 | 0.97 | 21.6 | 9.2 | 2.2 | same |
+| loops | 0.670 | 3.295 | 0.673 | 0.20 | 1.00 | 4.7 | 8.9 | 2.3 | same |
+| objects | 0.322 | 1.208 | 0.680 | 0.27 | 0.47 | 5.0 | 9.2 | 2.5 | same |
+| pack_field | 0.610 | 1.340 | 0.478 | 0.46 | 1.28 | 14.0 | 10.0 | 2.8 | same |
+| pack_tiles | 0.515 | 1.804 | 0.402 | 0.29 | 1.28 | 12.9 | 9.4 | 2.4 | same |
+| strings | 0.339 | 0.435 | 0.682 | 0.78 | 0.50 | 29.1 | 22.6 | 10.1 | same |
+| tables | 0.360 | 1.244 | 1.003 | 0.29 | 0.36 | 25.6 | 19.2 | 11.6 | same |
+
+Melhor de 5, load 1,1; Lua 5.4.8, Python 3.12.3.
+
 ## `list.sort` (`0849a37`)
 
 A correcção do 116 tinha deixado `tables` 47% mais caro em ciclos. Números e strings sem `key` passaram a ordenar no

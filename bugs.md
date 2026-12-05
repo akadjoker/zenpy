@@ -1183,7 +1183,7 @@ print("%s" % V())         # CPython: (v)
 ### 39. `f"{True:5}"` formata a palavra e não o número (menor)
 zen `True ` ; CPython `    1`. `f"{True:d}"` está certo.
 
-### 40. Um erro de argumentos numa chamada dentro de um `try` acaba o script em silêncio (GRAVE)
+### 40. Um erro de argumentos numa chamada dentro de um `try` acaba o script em silêncio (GRAVE) — CORRIGIDO
 ```python
 import dmod_a                         # tests/diff/mods
 print("s")
@@ -1196,9 +1196,11 @@ print("end")
 zen: `s` e sai com código 1, **sem nenhuma mensagem**; não passa pelo `except`. CPython: `s`, `T line() got an
 unexpected keyword argument 'q'`, `end`. O mesmo com argumento em falta ou repetido, num método (`o.area(w=1)`), num
 construtor por variável (`K(q=1)`), numa função por variável, em `f(**d)`, e ao escrever numa propriedade nativa só
-de leitura (`p.stdout.closed = 1`). Fora de um `try` a mensagem aparece. `vm_execute.inl`: `return;` em vez de
-`ERROR_EXIT();` depois de `bind_keyword_args` (~1972, ~4246, ~4792) e de `instance_set_attr` (~3599). Há o mesmo
-`return;` depois de `call_make_struct` (~2284) e de `property_get` (~3394): visto só no código, não reproduzido.
+de leitura (`p.stdout.closed = 1`). Fora de um `try` a mensagem aparece. Era um `return;` em `vm_execute.inl` depois
+de `bind_keyword_args` (três sítios) e de `instance_set_attr`; agora é `ERROR_EXIT()`, com o `ip` guardado antes para
+o `try` da própria função ser encontrado. O mesmo `return;` depois de `call_make_struct` e de `property_get` também
+foi trocado (visto no código; o teste não passa por esses dois). Só mudam ramos de erro.
+Teste `tests/116_kwarg_error_in_try.py` (antes: código 1 sem mensagem; depois passa).
 
 ### 41. `lambda i=i:` dentro de uma compreensão não guarda o valor (GRAVE)
 ```python

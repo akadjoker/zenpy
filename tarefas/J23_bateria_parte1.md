@@ -107,8 +107,19 @@ Load was 15 to 19 in this window, so nothing was timed.
 - Step 2, finished (`826b67c`): findings 40 to 50 written in `bugs.md` Round 13, 22 written in full, deliberate
   deviations added to `docs/zenpy_python_compat.md`, missing features added to "Em falta". Findings 18 to 50 so far:
   33, of which 26 GRAVE and 7 menor; GRAVE fixed: 18, 19, 20, 24, and 21 (cost still to measure).
-- Worth telling the user first: 40 (keyword argument error inside a `try` ends the script with exit 1 and no message)
-  looks like a very small fix (`return;` -> `ERROR_EXIT();` in `vm_execute.inl`). Not made, because of the rule.
+- Bug 40 fixed afterwards, because the user asked for it ("corrige o 40"): `return;` -> `ERROR_EXIT();` at six sites
+  of `vm_execute.inl`, test `tests/116_kwarg_error_in_try.py` (failed before with exit 1 and no output). `cmake --build
+  build` then `./run_tests.sh` on `bin/zen` (Debug, ASAN+UBSan): 144 run, 144 passed. `build_release` rebuilt. Speed
+  gate not run (load 15): include it in item 6. GRAVE fixed now: 18, 19, 20, 21, 24, 40.
+
+**The user's notes for when the fixes are chosen** (said after bug 40; nothing here is an order to fix now)
+- The compile check of the game scripts should leave out the `vendas` folder. Counted: 17 of the 51 failures are under
+  `vendas`, so without it 34 remain (the older 49 included `vendas` copies; 49 is 51 minus the 2 new files).
+- Some findings have a fix that makes zen faster: `xs += [x]` making a new list (27) copies the whole list on every
+  pass; `strip("x")` (29) and `a, b = c = 1, 2` (28) are simple compiler or library errors.
+- `__bool__`, `__repr__`, `__hash__` (30, 31, 32) need care. A badly placed `__bool__` makes every `if` check for an
+  object with that method, on the hottest path. A fix must cost nothing for ints and bools and pass `speed_gate`.
+  Alternative: leave them as missing, with a clear error when a class defines them.
 
 **To do, in this order**
 1. Step 3: section 4 of the task (the items of `bugs.md` 17; the third one is bug 24, fixed; the second, closed file

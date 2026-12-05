@@ -147,6 +147,7 @@ shows the file, the line, the function, the line of source and a caret under the
   passes them on.
 - `File.readlines()` returns the lines without their line breaks.
 - A module is a dict: `math["pi"]` reads the name, where Python raises `TypeError`.
+- A bare name on a line of a class body (`class C:` then `n`) declares a field that starts as `None` (Python: `NameError`).
 - The register limit is 250 per function. A function that needs more is `Too many registers needed in function 'f'
   (defined at line N): split the function or the literal`. Literals of any length are fine (a list of 300 tuples
   compiles); the limit is hit by one expression nested very deep next to very many locals.

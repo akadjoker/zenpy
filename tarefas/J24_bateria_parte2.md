@@ -68,8 +68,8 @@ At the end, fill in "Falhas encontradas" and "Onde ficou", with numbers.
   `build-stress/` e num build à parte com stress GC + ASAN + arena em `malloc`, onde a suite deu 146 de 147: o
   `tests/92_in_instance_gc.py` foi morto à mão ao fim de 8 minutos, **não verificado** nesse modo). Secção 2
   (`tools/check_corpus.py`: 712 ficheiros, 696 compilam, 16 só no CPython). `bugs.md` Round 14, achados 59 a 83.
-- **Secção 3:** dois fuzzers de 2400 s a correr desde ~12:12 (A: harness oficial, `build-fuzz/`, 3 processos; B: o
-  mesmo com a arena em `malloc`, 2 processos), em `bwrap`. Falta: minimizar, `tests/fuzz/crashes/`, achados.
+- **Secção 3:** feita (A 2427 s, B 2410 s, C 1518 s; 56 crashes, todos explicados pelos achados 69, 70, 73/74 e 84;
+  reproduções em `tests/fuzz/crashes/`, dicionário em `tests/fuzz/python.dict`; achados 84 e 85).
 - **Secção 4:** por começar (só com carga abaixo de 4).
 
 ### Handoff 1 (2026-12-05 ~12:00, written at 66% context). Read this first.

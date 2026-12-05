@@ -1752,3 +1752,73 @@ constantes e chama as funções sem argumentos obrigatórios: 420 módulos, 2343
 | espaços no formato do `struct` | não contado | nenhum: biblioteca |
 | `os.listdir()` sem argumento | não contado | nenhum: biblioteca |
 | as construções das 16 ferramentas (83) | 16 ferramentas | as da tabela da Round 13 |
+
+### O fuzz do compilador (secção 3)
+libFuzzer com ASAN e UBSan, `-max_len=4096 -timeout=5`, em `bwrap` (tudo só de leitura menos a pasta do corpus, sem
+rede) e com tecto de memória. Sementes: 261 ficheiros tirados de `tests/`, `tests/diff/`, módulos, erros e o corpus
+antigo (cortados a 3-4 KB), mais 5 escritos à mão com `try`/`with`/funções aninhadas, geradores, muitos registos e
+classes. Dicionário de Python em `tests/fuzz/python.dict` (322 entradas). Build à parte (`build-fuzz/`) com o `libzen`
+instrumentado (ver 85).
+
+| corrida | o que é | tempo | processos | execuções | artefactos de crash | artefactos de tempo esgotado |
+|---|---|---|---|---|---|---|
+| A | o harness como está no repositório | 2427 s | 3 | 2,35 milhões | 46 | 37 |
+| B | cópia com a arena trocada por `malloc` (o ASAN vê os objectos pequenos, ver 55) | 2410 s | 2 | 1,35 milhões | 8 | 19 |
+| C | cópia da B com os 69, 70 e o `to_integer` tapados, para o fuzz passar para lá deles | 1518 s | 3 | 1,21 milhões | 2 (os dois são o 84) | 28 |
+
+Ao todo cerca de 61 minutos de relógio e 4,9 milhões de execuções.
+
+**Os 54 crashes das corridas A e B, e os 2 da C, estão todos explicados.** A maior parte não repetia sozinha (liam lixo da pilha).
+Num build com `-ftrivial-auto-var-init=pattern` (a pilha começa sempre com o mesmo padrão) repetem os 54:
+
+| onde o UBSan/ASAN pára | artefactos | achado |
+|---|---|---|
+| `compiler_statements.cpp` 731 (`default_is_strk` nunca escrito, `def`) | 46 | 70 |
+| `compiler_statements.cpp` 1126 (o mesmo, método) | 2 | 70 |
+| `compiler_statements.cpp` 1043 (índice 49 em `bool[32]`, método) | 1 | 69 |
+| `value.h` 227 (`to_integer` de um float fora do int64) | 4 | 73, 74 |
+| `object.h` 731 (valor nunca escrito, a partir de `OP_ASSERT`) | 1 | 84 |
+
+Os tempos esgotados são ciclos que as mutações tornaram infinitos (`--check` compila todos os de A, B e C vistos até às
+13:00 em menos de 5 s; com o `gdb`, 62 dos 72 estavam no `execute_plain` e os outros 10 em concatenação de strings,
+`str()`, comparação, chamadas de operadores, escrita de `print` ou alocação, dentro de ciclos). **Nenhum encravamento
+do compilador.** Nos registos e nos blocos `try`/`with`/`except` e funções aninhadas não apareceu nenhum crash novo.
+
+Reproduções em `tests/fuzz/crashes/`: `069_more_than_32_defaults.py` e `070_error_after_defaults.py` (escritas à mão;
+a 070 depende do lixo na pilha: rebenta no `zen` release, no harness pode passar), `070_error_after_defaults_min.py`
+(`def=,`, 5 bytes, do `-minimize_crash`; rebenta no build com o padrão na pilha), `073_bitwise_on_huge_float.py`
+(`d&1e38`) e `084_assignment_inside_assert.py` (41 bytes). Os crashes que não repetem no harness não se podem
+minimizar nele.
+
+### 84. `=` é aceite onde se pede um valor: `if x = 5:` atribui, e `assert a.n = 5` lê um registo nunca escrito (GRAVE)
+```python
+x = 0
+if x = 5: print("entrou", x)     # zen: entrou 5          CPython: SyntaxError
+while x = 0: pass                # zen: atribui e sai
+y = (x = 7)                      # zen: y = 7
+if x > 0 and x = 0: pass         # zen: aceite, x = 0
+class C: pass
+a = C(); a.n = 1
+if a.n = 5: print("sim")
+else: print("nao", a.n)          # zen: nao 5  (atribui e o teste lê lixo)
+print(a.n = 9, a.n)              # zen: None 9
+assert a.n = 5                   # zen release: AssertionError; bin/zen (ASAN): SIGSEGV em is_truthy_full
+```
+Um `=` em vez de `==` num script muda a variável sem erro. Com um atributo ou um índice à esquerda, o valor da
+"expressão" é um registo que ninguém escreveu (lixo do que lá estava: o fuzz apanhou-o como leitura de memória não
+inicializada, `object.h` ~731, a partir de `OP_ASSERT`). `prefix_rule` (`compiler_expressions.cpp` ~188) passa
+`can_assign = true` ao `variable` qualquer que seja a precedência; o mesmo no ponto e no índice. Devia ser só quando
+se está a ler uma instrução (`expression()` entra com `PREC_ASSIGNMENT + 1`). Caso minimizado:
+`tests/fuzz/crashes/084_assignment_inside_assert.py`.
+
+### 85. O harness de fuzz mede pouco e esconde erros (menor, ferramentas)
+- `tests/fuzz/CMakeLists.txt` não compila o `libzen` com `-fsanitize=fuzzer-no-link`: com a configuração por omissão o
+  libFuzzer só vê a cobertura do próprio harness (o `vm.cpp` leva só `-fsanitize=address,undefined`). O fuzz anda às
+  cegas.
+- O UBSan não pára (`-fno-sanitize-recover` em falta): um comportamento indefinido só escreve uma linha.
+- O harness **corre** o script com o `open()` verdadeiro: sem uma caixa (`bwrap`), um script mutado escreve no disco.
+- Um erro que dependa do lixo na pilha não repete; compilar com `-ftrivial-auto-var-init=pattern` torna-o certo.
+
+Como foi corrido aqui: `-DZEN_BUILD_FUZZ=ON -DCMAKE_BUILD_TYPE=Debug -DZEN_SANITIZE=OFF`, `CMAKE_C_FLAGS` e
+`CMAKE_CXX_FLAGS` com `-O1 -g -fsanitize=fuzzer-no-link,address,undefined`, clang 18, e
+`UBSAN_OPTIONS=halt_on_error=1`.

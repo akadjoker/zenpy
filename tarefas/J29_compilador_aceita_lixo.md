@@ -70,3 +70,5 @@ features.
 ## Falhas encontradas
 
 ## Onde ficou
+2026-12-05, first window stopped for context. No source change yet: analysis and speed baseline only. Resume from
+`tarefas/J29/log.md` (read first, to do in order, file:line notes).

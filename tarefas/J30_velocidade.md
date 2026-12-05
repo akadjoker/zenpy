@@ -109,7 +109,7 @@ attribute on a module, argument passing to a native) and fix what pays.
 
 ## Falhas encontradas
 
-Em `bugs.md`, Round 16: 104 a 118 corrigidas; 119 por corrigir (metodo de builtin como valor).
+Em `bugs.md`, Round 16: 104 a 118 e 120 corrigidas; 119 por corrigir (metodo de builtin como valor).
 
 ## Onde ficou
 
@@ -123,3 +123,7 @@ change), before section 1. Profile and code reading done, still no source change
 2026-12-05, third window: strings done (items 1, 2, 3, 4 f-strings, 5): `strings` 0.396 s, 0.87x CPython, 0.56x Lua.
 `+` chains, sections 1 to 4 and the final gates to do. Report so far in `tarefas/J30/report.md`; state in
 `tarefas/J30/log.md`.
+
+2026-12-05, sixth window: section 1 done (`ac579b7`; `loops` 17/16 -> 11/10 instructions per iteration, zen/lua 0.98),
+sort cost of bug 116 removed (`0849a37`). `objects` +5.7% cycles against the previous binary (interpreter layout, in
+the report). Sections 2, 3, 4, the `+` chains and the final gates to do.

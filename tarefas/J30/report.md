@@ -1,7 +1,8 @@
 # J30: velocidade (relatório)
 
-Estado a 2026-12-05: **a parte das strings está feita e o objectivo cumprido; as secções 1 (operandos constantes),
-2 (GC), 3 (resto) e 4 (builtins) da tarefa estão por fazer.**
+Estado a 2026-12-05: **as strings e a secção 1 (operandos constantes) estão feitas; as secções 2 (GC), 3 (resto) e
+4 (builtins) da tarefa estão por fazer.** `loops` passou o Lua (zen/lua 0,98); `calls` (1,07), `closures` (1,04),
+`pack_field` (1,32), `pack_tiles` (1,31) e `alloc` (1,25) continuam atrás.
 
 ## strings: antes e depois
 
@@ -63,9 +64,89 @@ Versão menor 16 → 17: `OP_BUILDSTR` e `OP_FSTRJMP`, nos lugares dos nunca emi
 - `tools/speed_gate.sh tests/manual/baseline/j30-base.md`: passa (pior: `call_base` +7,7%, em 26 ms).
 - Por correr no fim da tarefa: `--switch-dispatch` (e medi-lo).
 
+## Secção 1: operandos constantes (`ac579b7`)
+
+Dez opcodes: `MULI`, `MODI`, `IDIVI` (literal int8), `ADDK`, `SUBK`, `MULK`, `MODK`, `IDIVK`, `DIVK`, `RSUBK`
+(constante no pool). Cada um ocupa duas palavras: a segunda é a instrução genérica de sempre. Com números a primeira
+calcula e salta a segunda; com outra coisa põe a constante no registo e deixa correr a segunda, por isso os erros, os
+dunders, o `*` de strings e listas e o `%` de formatação são o mesmo código. Bytecode: versão menor 18.
+
+Ciclo interior de `loops`: **17 / 16 instruções por iteração -> 11 / 10** (`i` par / ímpar).
+
+Contra o binário imediatamente anterior (`0849a37`), `perf stat`, ciclos melhor de 9 (15 em `objects`, `calls`,
+`alloc`):
+
+| programa | instruções | ciclos |
+|---|---:|---:|
+| loops | −27,8% | −19,0% |
+| calls | +0,6% | −7,9% |
+| closures | −4,0% | −7,1% |
+| pack_tiles | −5,5% | −8,1% |
+| alloc | +0,3% | −4,3% |
+| pack_field | −1,7% | −3,0% |
+| strings | −0,8% | −1,2% |
+| tables | −4,3% | −0,1% |
+| objects | +0,5% | **+5,7%** |
+
+**`objects` não cumpre à letra a regra "não perder mais de 1%".** São 3,9 milhões de saltos indirectos mal previstos
+(contra 28 mil no binário anterior), um por chamada de método. Aparecem também a correr o bytecode antigo no binário
+novo, e o binário do início desta janela (`9fd4e3f`) já os tinha (3,9 milhões, 1,41 contra 1,40 G ciclos): é a
+disposição do interpretador no preditor, e o binário intermédio calhava não os ter. Não há registo de saltos nem
+amostragem precisa nesta máquina sem privilégios, por isso o salto em causa não foi isolado. `git revert ac579b7`
+desfaz a secção (e com ela a correcção do 120).
+
+Não feito: comparações com constantes fora de int8 (`x > 1000` continua `LOADI` + salto). Nos programas do bench só
+`objects` as tem no ciclo quente, e a estimativa (não medida) é de uns 2%, abaixo dos 3% da regra. `POWK` e os
+operadores de bits com constante: nenhum programa os pede.
+
+## `list.sort` (`0849a37`)
+
+A correcção do 116 tinha deixado `tables` 47% mais caro em ciclos. Números e strings sem `key` passaram a ordenar no
+sítio e com `key` os pares ficam juntos. `tables`, entre as medições nos commits `709ad1b` e `ac579b7`: 0,502 ->
+0,362 s e 34,9 -> 25,6 MB (as page faults, que o ponto 2 tinha subido para 21 mil, ficam em cerca de 10 mil).
+
+## Tabela depois da secção 1
+
+| program | zen s | python s | lua s | zen/python | zen/lua | zen MB | python MB | lua MB | check |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| alloc | 1.162 | 1.550 | 0.932 | 0.75 | 1.25 | 95.6 | 29.0 | 42.3 | same |
+| calls | 0.445 | 1.807 | 0.415 | 0.25 | 1.07 | 4.8 | 9.0 | 2.2 | same |
+| closures | 0.360 | 0.896 | 0.347 | 0.40 | 1.04 | 21.7 | 9.2 | 2.2 | same |
+| loops | 0.673 | 3.360 | 0.687 | 0.20 | 0.98 | 4.8 | 8.9 | 2.3 | same |
+| objects | 0.341 | 1.235 | 0.660 | 0.28 | 0.52 | 5.0 | 9.2 | 2.5 | same |
+| pack_field | 0.644 | 1.347 | 0.487 | 0.48 | 1.32 | 14.0 | 10.0 | 2.8 | same |
+| pack_tiles | 0.532 | 1.845 | 0.406 | 0.29 | 1.31 | 12.9 | 9.5 | 2.5 | same |
+| strings | 0.373 | 0.444 | 0.705 | 0.84 | 0.53 | 29.0 | 22.7 | 10.1 | same |
+| tables | 0.362 | 1.310 | 1.005 | 0.28 | 0.36 | 25.6 | 19.2 | 11.6 | same |
+
+## Testes e gates (no estado `ac579b7`)
+
+- `run_tests.sh --bytecode`: release 202/202, ASAN+UBSan 202/202.
+- Stress de GC (build à parte, ASAN): testes 132, 134 e 136.
+- `tools/diff_cpython.py` no teste 136: 234 iguais, 0 diferenças.
+- `tools/speed_gate.sh tests/manual/baseline/j30-base.md`: passa (pior: `algo_4` +5,4%). Corridas anteriores com o
+  load a subir marcaram dezenas de falsos positivos.
+- Por correr no fim da tarefa: `run_tests.sh --stress-gc` completo, `--switch-dispatch` (e medi-lo; os opcodes novos
+  ainda não correram nessa forma), `test_embedding` em stress de GC.
+
+## Comportamento que mudou (a saber por quem junta)
+
+- Comparar tipos sem relação (`None < 2`, `"a" < 2`) passa a dar `TypeError` (118; `git revert fd61bba` desfaz só os
+  operadores). O teste 59 fixava o resultado antigo e foi mudado.
+- `list.append` devolve `None` (111); o `repr` de strings escapa como o do CPython (113).
+- `delattr` num campo declarado na classe dá `TypeError`.
+
+## Falhas encontradas depois das strings (em `bugs.md`)
+
+- Corrigidas: 105, 106, 108, 109, 110, 111, 113, 114, 115, 116 (chaves do `sort` sem raiz no GC), 117 (`reverse`
+  trocava iguais), 118, 120 (resto float zero sem o sinal do divisor).
+- Por corrigir: 119 (um método de builtin como valor, `f = xs.append`, dá um erro claro). Também não compila
+  `del obj.x` (há `delattr`), e `split("")` no zen continua a dar os caracteres.
+
 ## A seguir
 
-1. Secção 1, operandos constantes (desenho em `log.md`).
-2. Secção 2, GC (inclui as page faults de `tables` e voltar a medir o 1c).
-3. Cadeias de `+` com texto (`"item" + str(n) + ";"`) numa alocação.
+1. Cadeias de `+` com texto (`"item" + str(n) + ";"`) numa alocação (desenho em `log.md`).
+2. Voltar a medir o 1c.
+3. Secção 2, GC. Ver o pico de `alloc`: 84 MB em `709ad1b`, entre 95 e 100 MB nos binários seguintes, a variar de
+   binário para binário com alterações que não alocam por objecto (suspeita: a fase do GC; não confirmado).
 4. Secções 3 e 4, gates finais, tabela final.

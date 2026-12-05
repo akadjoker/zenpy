@@ -118,3 +118,20 @@ ainda por fazer). Mesma máquina, Lua 5.4.8, Python 3.12.3, melhor de 5.
 | pack_tiles | 0.580 | 1.870 | 0.413 | 0.31 | 1.40 | 12.9 | 9.6 | 2.5 | same |
 | strings | 0.396 | 0.454 | 0.712 | 0.87 | 0.56 | 29.0 | 22.8 | 10.2 | same |
 | tables | 0.502 | 1.467 | 1.022 | 0.34 | 0.49 | 34.9 | 19.3 | 11.5 | same |
+
+## J30 (2026-12-05): operandos constantes
+
+`bench/run_vs.sh build_release/bin/zen` no commit `ac579b7` (secção 1 da J30; GC e builtins ainda por fazer). Mesma
+máquina, Lua 5.4.8, Python 3.12.3, melhor de 5, load 2,4.
+
+| program | zen s | python s | lua s | zen/python | zen/lua | zen MB | python MB | lua MB | check |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| alloc | 1.162 | 1.550 | 0.932 | 0.75 | 1.25 | 95.6 | 29.0 | 42.3 | same |
+| calls | 0.445 | 1.807 | 0.415 | 0.25 | 1.07 | 4.8 | 9.0 | 2.2 | same |
+| closures | 0.360 | 0.896 | 0.347 | 0.40 | 1.04 | 21.7 | 9.2 | 2.2 | same |
+| loops | 0.673 | 3.360 | 0.687 | 0.20 | 0.98 | 4.8 | 8.9 | 2.3 | same |
+| objects | 0.341 | 1.235 | 0.660 | 0.28 | 0.52 | 5.0 | 9.2 | 2.5 | same |
+| pack_field | 0.644 | 1.347 | 0.487 | 0.48 | 1.32 | 14.0 | 10.0 | 2.8 | same |
+| pack_tiles | 0.532 | 1.845 | 0.406 | 0.29 | 1.31 | 12.9 | 9.5 | 2.5 | same |
+| strings | 0.373 | 0.444 | 0.705 | 0.84 | 0.53 | 29.0 | 22.7 | 10.1 | same |
+| tables | 0.362 | 1.310 | 1.005 | 0.28 | 0.36 | 25.6 | 19.2 | 11.6 | same |

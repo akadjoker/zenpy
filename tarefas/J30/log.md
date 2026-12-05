@@ -1,5 +1,16 @@
 # J30 log
 
+## Sexta janela (2026-12-05): seccao 1 feita; ler isto primeiro
+- `0849a37`: sort sem key ordena no sitio (o 116 tinha custado 47% de ciclos em `tables`).
+- `ac579b7`: seccao 1 (MULI..RSUBK, duas palavras, bytecode 18) e bug 120. `loops` 17/16 -> 11/10 dispatches.
+  Release e ASAN 202/202 `--bytecode`; speed gate passa com load < 3. Numeros e decisoes em `report.md`.
+- `objects` +5.7% ciclos contra o binario anterior: saltos indirectos mal previstos pela disposicao do interpretador
+  (o `9fd4e3f` ja os tinha). Medir com `perf stat -e ex_ret_brn_ind_misp:u` antes de julgar `objects` (CPU AMD, sem LBR).
+- Ao esperar por um `speed_gate` num script, nao usar `pgrep -f speed_gate.sh`: apanha o proprio shell e nunca acaba.
+- Comparar com um binario antigo: `git archive <commit> | tar -x -C <dir>`, cmake com clang, alvo `zen`.
+- A seguir: cadeias de `+`, 1c, seccao 2 (GC; pico de `alloc`), 3, 4, gates finais (stress-gc, switch-dispatch,
+  test_embedding em stress).
+
 ## Quinta janela (2026-12-05): bugs fechados, a seguir a seccao 1
 - `9fd4e3f`: ASAN+UBSan com `--bytecode` 197/197.
 - `6eaa74a`: 105, 106, 108, 110, 111, 113 e as duas suspeitas do sort, ambas confirmadas no binario anterior (116: chaves

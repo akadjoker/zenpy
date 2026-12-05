@@ -5,6 +5,9 @@ in the original project folder `/media/projectos/projects/cpp/zenpy`. One agent 
 Read Round 12 and Round 13 of `bugs.md` first. The separate build folders from J23 (`build-stress/`, `build-asan/`)
 are used here too.
 
+zenpy is not meant to be 100% CPython: it is a fast language for game engines, and speed comes first. Classify
+differences the same way as in J23: Bug, By design, or Missing.
+
 ## 1. Native objects freed by the GC
 Tests in `tests/`, each one run normally, under stress GC and with ASAN:
 - files opened without `close`, `with open` with an exception in the middle, reading and writing a closed file;

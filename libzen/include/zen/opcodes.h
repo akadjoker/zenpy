@@ -18,6 +18,8 @@
 namespace zen
 {
 
+    static constexpr int kBuildStrMax = 8; /* most pieces one OP_BUILDSTR joins */
+
     enum OpCode : uint8_t
     {
         /* --- Load/Store --- */
@@ -123,9 +125,9 @@ namespace zen
         OP_CLASSFIELD,  /* as_class(R[A]).field_names[B] = K[C]    */
 
         /* --- Misc --- */
-        OP_CONCAT,   /* R[A] = R[B] .. R[C]  (string concat)   */
+        OP_BUILDSTR, /* R[A] = text of R[B .. B+C-1], each a str or an int (f-strings) */
         OP_STRADD,   /* R[A] = R[A] + R[B]  (in-place append)  */
-        OP_TOSTRING, /* R[A] = tostring(R[B])                   */
+        OP_FSTRJMP,  /* runs the next word (a jump past the conversion call) if R[A] is an int, or a str and B == 0; else skips it */
         OP_TOSTRING_OBJ, /* R[A] = R[B].__str__()                */
         OP_LEN,      /* R[A] = #R[B]; C=1: tolerant (comprehension bound: nil/no length -> 0 instead of erroring) */
         OP_PRINT,    /* print R[A]; B=1 → newline               */

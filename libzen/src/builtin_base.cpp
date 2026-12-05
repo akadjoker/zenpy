@@ -895,13 +895,22 @@ namespace zen
 
     static int nat_format_spec(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 1 || nargs > 2 || (nargs == 2 && !is_string(args[1])))
+        /* A third argument is the !r / !s conversion of an f-string field. */
+        if (nargs < 1 || nargs > 3 || (nargs >= 2 && !is_string(args[1])) || (nargs == 3 && !is_string(args[2])))
         {
             vm->runtime_error("TypeError: format() argument 2 must be str");
             return -1;
         }
+        if (nargs == 3)
+        {
+            ct::String text;
+            zen_append_value(vm, text, args[0], safe_string_chars(args[2])[0] != 's');
+            if (vm->had_error())
+                return -1;
+            args[0] = val_obj((Obj *)vm->make_string(text.c_str(), (int)text.size()));
+        }
         Value r;
-        if (nargs == 2)
+        if (nargs >= 2)
             r = zen_format_value(vm, args[0], as_string(args[1])->chars, as_string(args[1])->length);
         else
             r = zen_format_value(vm, args[0], "", 0);

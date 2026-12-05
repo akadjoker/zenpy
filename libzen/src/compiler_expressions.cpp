@@ -483,26 +483,53 @@ namespace zen
         /* Accumulate literal chars to emit as string pieces */
         char buf[4096];
         int buf_len = 0;
-        bool has_result = false;
 
-        /* Helper: emit current buf as string constant and ADD to reg */
+        /* The pieces wait in registers and OP_BUILDSTR joins them at once; a full
+        ** window is joined into its first register and filled again. */
+        int parts[kBuildStrMax];
+        int part_count = 0;
+        auto build = [&](int dst)
+        {
+            bool contiguous = true;
+            for (int k = 1; k < part_count; k++)
+                contiguous = contiguous && parts[k] == parts[0] + k;
+            int first = parts[0];
+            if (!contiguous)
+            {
+                for (int k = 0; k < part_count; k++)
+                {
+                    const int r = alloc_reg();
+                    if (k == 0)
+                        first = r;
+                    emit_move(r, parts[k]);
+                }
+            }
+            state_->emitter.emit_abc(OP_BUILDSTR, dst, first, part_count, line);
+            if (!contiguous)
+                for (int k = part_count - 1; k >= 0; k--)
+                    free_reg(first + k);
+        };
+        auto new_part = [&]()
+        {
+            if (part_count == kBuildStrMax)
+            {
+                build(parts[0]);
+                for (int k = part_count - 1; k > 0; k--)
+                    free_reg(parts[k]);
+                part_count = 1;
+            }
+            const int r = alloc_reg();
+            parts[part_count++] = r;
+            return r;
+        };
+
+        /* Helper: the current buf becomes a literal piece */
         auto flush_literal = [&]()
         {
             if (buf_len == 0)
                 return;
             int ki = state_->emitter.add_escaped_string_constant(buf, buf_len);
-            int tmp = alloc_reg();
-            state_->emitter.emit_abx(OP_LOADK, tmp, ki, line);
-            if (!has_result)
-            {
-                emit_move(reg, tmp);
-                has_result = true;
-            }
-            else
-            {
-                state_->emitter.emit_abc(OP_ADD, reg, reg, tmp, line);
-            }
-            free_reg(tmp);
+            state_->emitter.emit_abx(OP_LOADK, new_part(), ki, line);
             buf_len = 0;
         };
 
@@ -656,6 +683,8 @@ namespace zen
                 Token saved_prev = previous_;
                 Token saved_curr = current_;
 
+                const int slot = new_part();
+
                 /* A name declared inside the expression (:=, a comprehension) points into this text until
                 ** the compile ends: it goes to the GC heap, which the compiler holds paused. */
                 lexer_.init(intern_string(gc_, expr_buf, expr_len + 1)->chars, current_file_);
@@ -671,60 +700,56 @@ namespace zen
                 if (left_over != TOK_NEWLINE && left_over != TOK_EOF)
                     error(left_over == TOK_EQ ? kNoAssignHere : "Unexpected text after the expression in an f-string.");
 
-                /* Emit: str(expr), repr(expr) or __format__(expr, spec) */
-                const char *callee = "str";
-                if (conv == 'r' || conv == 'a')
-                    callee = "repr";
-                int fn_gidx = find_or_add_global(spec_start ? "__format__" : callee, spec_start ? 10 : (int)strlen(callee));
-                int str_reg = alloc_reg();
-                int arg_reg = alloc_reg();
-                int nargs = 1;
-                state_->emitter.emit_abx(OP_GETGLOBAL, str_reg, fn_gidx, line);
-                emit_move(arg_reg, expr_reg);
-                if (spec_start && conv)
+                emit_move(slot, expr_reg);
+                if (expr_reg != slot)
+                    free_reg(expr_reg);
+
+                /* The field becomes text through __format__(value[, spec[, conversion]]); an int or, with
+                ** no conversion, a str needs no call: OP_BUILDSTR takes them as they are. */
+                const bool repr_conv = conv == 'r' || conv == 'a';
+                int done = -1;
+                if (!spec_start)
                 {
-                    /* !r / !s applied first, then the spec */
-                    int conv_fn = find_or_add_global(conv == 's' ? "str" : "repr", conv == 's' ? 3 : 4);
-                    int conv_reg = alloc_reg();
-                    int conv_arg = alloc_reg();
-                    state_->emitter.emit_abx(OP_GETGLOBAL, conv_reg, conv_fn, line);
-                    emit_move(conv_arg, arg_reg);
-                    state_->emitter.emit_abc(OP_CALL, conv_reg, 1, 1, line);
-                    emit_move(arg_reg, conv_reg);
-                    free_reg(conv_arg);
-                    free_reg(conv_reg);
+                    state_->emitter.emit_abc(OP_FSTRJMP, slot, repr_conv ? 1 : 0, 0, line);
+                    done = state_->emitter.emit_jump(OP_JMP, 0, line);
                 }
-                if (spec_start)
+                const int fn_reg = alloc_reg();
+                state_->emitter.emit_abx(OP_GETGLOBAL, fn_reg, find_or_add_global("__format__", 10), line);
+                const int value_reg = alloc_reg();
+                emit_move(value_reg, slot);
+                int nargs = 1;
+                int spec_reg = -1;
+                if (spec_start || repr_conv)
                 {
-                    int spec_reg = alloc_reg();
-                    bool nested = memchr(spec_start, '{', (size_t)(spec_end - spec_start)) != nullptr;
-                    if (nested)
+                    spec_reg = alloc_reg();
+                    nargs = 2;
+                    if (spec_start && memchr(spec_start, '{', (size_t)(spec_end - spec_start)) != nullptr)
                         fstring_body(spec_start, (int)(spec_end - spec_start), line, spec_reg);
                     else
                     {
-                        int ski = state_->emitter.add_escaped_string_constant(spec_start, (int)(spec_end - spec_start));
+                        const int ski = state_->emitter.add_escaped_string_constant(
+                            spec_start ? spec_start : "", spec_start ? (int)(spec_end - spec_start) : 0);
                         state_->emitter.emit_abx(OP_LOADK, spec_reg, ski, line);
                     }
-                    nargs = 2;
                 }
-                state_->emitter.emit_abc(OP_CALL, str_reg, nargs, 1, line);
-                if (nargs == 2)
-                    free_reg(arg_reg + 1);
-                free_reg(arg_reg);
-                /* result in str_reg */
-
-                if (!has_result)
+                int conv_reg = -1;
+                if (repr_conv || (conv == 's' && spec_start))
                 {
-                    emit_move(reg, str_reg);
-                    has_result = true;
+                    conv_reg = alloc_reg();
+                    nargs = 3;
+                    state_->emitter.emit_abx(OP_LOADK, conv_reg,
+                                             state_->emitter.add_escaped_string_constant(conv == 's' ? "s" : "r", 1), line);
                 }
-                else
-                {
-                    state_->emitter.emit_abc(OP_ADD, reg, reg, str_reg, line);
-                }
-                free_reg(str_reg);
-                if (expr_reg != reg && expr_reg != str_reg)
-                    free_reg(expr_reg);
+                state_->emitter.emit_abc(OP_CALL, fn_reg, nargs, 1, line);
+                emit_move(slot, fn_reg);
+                if (conv_reg >= 0)
+                    free_reg(conv_reg);
+                if (spec_reg >= 0)
+                    free_reg(spec_reg);
+                free_reg(value_reg);
+                free_reg(fn_reg);
+                if (done >= 0)
+                    state_->emitter.patch_jump(done);
                 continue;
             }
             /* Regular char — handle escape sequences for the buffer */
@@ -765,12 +790,15 @@ namespace zen
         }
         flush_literal();
 
-        /* If no content at all, emit empty string */
-        if (!has_result)
+        if (part_count == 0)
         {
             int ki = state_->emitter.add_escaped_string_constant("", 0);
             state_->emitter.emit_abx(OP_LOADK, reg, ki, line);
+            return;
         }
+        build(reg);
+        for (int k = part_count - 1; k >= 0; k--)
+            free_reg(parts[k]);
     }
 
     /* =========================================================

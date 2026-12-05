@@ -84,9 +84,9 @@ namespace zen
         "NEWINSTANCE",
         "GETMETHOD",
         "CLASSFIELD",
-        "CONCAT",
+        "BUILDSTR",
         "STRADD",
-        "TOSTRING",
+        "FSTRJMP",
         "TOSTRING_OBJ",
         "LEN",
         "PRINT",
@@ -854,14 +854,14 @@ namespace zen
         }
 
         /* === String/Misc === */
-        case OP_CONCAT:
-            printf("R[%d] = R[%d] + R[%d]  \t; str concat", a, b, c);
+        case OP_BUILDSTR:
+            printf("R[%d] = str of R[%d] .. R[%d]", a, b, b + c - 1);
             break;
         case OP_STRADD:
             printf("R[%d] += R[%d]  \t; str append", a, b);
             break;
-        case OP_TOSTRING:
-            printf("R[%d] = str(R[%d])", a, b);
+        case OP_FSTRJMP:
+            printf("if R[%d] is int%s: next word", a, b ? "" : " or str");
             break;
         case OP_TOSTRING_OBJ:
             printf("R[%d] = R[%d].__str__()", a, b);

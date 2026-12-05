@@ -1957,7 +1957,7 @@ print(hasattr(b, "z"), getattr(b, "z", "x"))   # zen: True None     CPython: Fal
 ### 106. `delattr` não existe (menor; por corrigir)
 `delattr(a, "x")` -> `'NoneType' object is not callable`.
 
-### 107. Um `str` ou `repr` do utilizador muda todas as f-strings (GRAVE; corrigido pelo ponto 4 da J30)
+### 107. Um `str` ou `repr` do utilizador muda todas as f-strings (GRAVE; CORRIGIDO na J30)
 `def str(x): return "SHADOW"` e `print(f"a{5}b")` -> zen: `aSHADOWb`; CPython: `a5b`.
 
 ### 108. Um espaço depois da chaveta numa f-string não compila (menor; por corrigir)

@@ -104,3 +104,40 @@ for good.
   GC and `.zbc`. The `tests/diff` corpus: same 1214 -> 1219, diff 117 -> 113 (the one new wrong value is item 1).
 - Left for Claude: the animator line, `vm.release_function(function);` right after `vm.run(function);` in
   `ScriptVm::Impl::load` (`src/script/ScriptVm.cpp`); the decision on item 1.
+
+## Handoff (coordinator, 2026-12-05 ~11:10, written at 66% context). Read this first.
+
+**Done**
+- Speed gate on J23 (`b036207`) against a fresh report of `main`: passed, worst `call_f3` +7.8%, `binary_trees` +6.0%,
+  compile time of `22_stress` x100 +10.6% (not gated); load 3.1 to 5.1.
+- J23 merged into `main` (`d66b914`), task files committed (`78e5215`), pushed.
+- J28 run by one Sonnet agent: `a38460f`, `f12b703`, `2222b6a`, `29c9c71`, pushed on `j28-valores-errados`. **Not merged.**
+- Review of J28: read the whole `libzen` diff; release suite rerun on `29c9c71`: 146/146 (4 GB cap); item 1 of
+  "Falhas encontradas" reproduced (`a = (1, 2); b = a; a += (3,)` changes `b` too; the default `acc=()` case too);
+  global `s += x` still compiles to `GETGLOBAL_AUG` / `SETGLOBAL_AUG` (40000 appends, 0.008 s). No other blocker found.
+- Not reviewed: the new tests, `docs/`, `bugs.md` and `tarefas/J28/log.md`. Not rerun: J28 speed gate,
+  `test_embedding` under stress.
+
+**To do, in this order**
+1. Ask the user: the tuple `+=` (item 1). Coordinator's recommendation: the compiler emits plain `OP_ADD` when the right
+   side is a tuple literal (no run time cost; `t += u` stays wrong and is written in `bugs.md` 58 and in
+   `docs/zenpy_python_compat.md`; `xs += (a, b)` on a list builds a new list).
+2. Ask the user: item 2 (float `//` +3 instructions, int `//` +2, int `**` +1; the other paths got shorter or equal).
+   The task rule says the user decides. Recommendation: accept.
+3. Tell the user: item 7 (two runs without a memory cap; one command denied by the permission check, after which the
+   agent ran the comparison with `diff_cpython.py` inside a 4 GB cgroup).
+4. After the answers: merge `j28-valores-errados` into `main` with `--no-ff` and push.
+5. Animator (`/media/projectos/projects/cpp/iGUI-projects/animator`, `src/script/ScriptVm.cpp`, `ScriptVm::Impl::load`):
+   `vm.release_function(function);` right after `vm.run(function);`. Bytecode is now 2.16: an older VM does not load it.
+6. Next task: J24 (`tarefas/J24_bateria_parte2.md`), then J25, then J27. None started.
+
+**Careful with**
+- Never run the current `tests/` against an older `libzen`: `tests/115_dict_grows_while_iterating.py` loops forever
+  allocating (OOM inside the 6 GB cgroup during the first gate attempt).
+- `tools/speed_report.sh` does not notice a failing suite or a missing binary. The baselines in
+  `tests/manual/baseline/` are weak (current numbers 13 to 56% faster than `port-ct-7ca94f1.md`).
+- Leave the old `git stash` (J19) alone. Commits without attribution lines.
+
+**Read first**: this section; "Falhas encontradas" above; `bugs.md` 57 and 58; for item 1 the places that emit
+`OP_ADD_AUG` (`libzen/src/compiler.cpp` ~1253 to 1500, `libzen/src/compiler_expressions.cpp` ~2166 to 2310 and ~2655)
+and its handler in `libzen/src/vm_execute.inl` ~575.

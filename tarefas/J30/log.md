@@ -34,7 +34,19 @@ take the same time: glibc returning and faulting heap pages again. Kept for the 
 report; look again in section 2 (no `mallopt` in the library: the animator embeds it).
 Other programs within +-1.2%. Release 191/191; ASAN test 125 and the three alias probes clean (known `*args`).
 
-### Next: item 3 (str(int) without printf), then 4, 5.
+### Item 3: done and committed
+`int_to_cstr` moved to `text_internal.h`; `nat_str` has an int fast path (no `ct::String`); `py_append_value` uses it
+for ints. Test 126. vs item 2 binary (best of 7): strings 0.713 -> 0.589 s (-17%; base 1.138 in the same run), no other
+program loses (objects +4.3% wall is noise: same instructions, cycles +0.5%). Micros str() -26..-46%. 192/192 release,
+tests 125/126 under ASAN ok. strings now: ~0.82x Lua, ~1.32x CPython (goal <= CPython: 0.445 s on the base run).
+
+### Next, in order
+- Item 4: f-strings into one allocation (they compile to `GETGLOBAL str; CALL` + `ADD`s; first check whether a user
+  global `str` breaks f-strings), `+` chains only with the guard-opcode design below. New opcodes: tables, disassembler,
+  bytecode minor 16 -> 17, test against CPython.
+- Item 5: `find_sep` (`memory.h`) / `split_spans`: memchr for the first byte, then memcmp.
+- Then re-measure the parked str()/%/format non-interning, run `tools/speed_gate.sh tests/manual/baseline/j30-base.md`
+  and `bench/run_vs.sh`, then section 1 (design below), section 2 (GC; also the tables page faults), 3, 4, report.
 
 ## Order changed (2026-12-05, user, second window): strings first, then section 1
 Goal added: **zen <= Lua on `strings` too** (base 1.52x Lua, 2.44x CPython); "48% behind Lua is not acceptable on any

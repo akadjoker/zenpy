@@ -94,6 +94,7 @@ namespace zen
         gc->pause_saved_next_gc = gc->min_threshold;
         gc->pause_depth = 0;
         gc->vm = nullptr;
+        gc->owner = nullptr;
         gc->extra_mark = nullptr;
         gc->extra_mark_ud = nullptr;
         memset(gc->char_strings, 0, sizeof(gc->char_strings));
@@ -1666,7 +1667,7 @@ namespace zen
                 dtor_src = dtor_src->parent;
             if (dtor_src && dtor_src->native_dtor)
             {
-                dtor_src->native_dtor((VM *)gc->vm, inst->native_data);
+                dtor_src->native_dtor((VM *)gc->owner, inst->native_data);
                 inst->native_data = nullptr;
             }
         }
@@ -2104,7 +2105,7 @@ namespace zen
         {
             ObjNativeStruct *ns = (ObjNativeStruct *)obj;
             if (ns->def->dtor)
-                ns->def->dtor(nullptr, ns->data);
+                ns->def->dtor((VM *)gc->owner, ns->data);
             if (ns->data)
                 zen_free(gc, ns->data, ns->def->struct_size);
             break;
@@ -2134,7 +2135,7 @@ namespace zen
                     dtor_src = dtor_src->parent;
                 if (dtor_src && dtor_src->native_dtor)
                 {
-                    dtor_src->native_dtor((VM *)gc->vm, inst->native_data);
+                    dtor_src->native_dtor((VM *)gc->owner, inst->native_data);
                     inst->native_data = nullptr;
                 }
             }

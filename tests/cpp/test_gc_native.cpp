@@ -101,9 +101,57 @@ static int nat_root_flood(VM *vm, Value *args, int nargs)
     return 0;
 }
 
+/* Native destructors must receive the VM, whoever frees the object: a
+** collection, VM::destroy_instance() or the VM's own destructor. */
+static VM *g_dtor_vm = nullptr;
+static int g_dtor_good = 0;
+static int g_dtor_bad = 0;
+
+static void *probe_ctor(VM *, int, Value *) { return &g_dtor_good; }
+static void probe_dtor(VM *vm, void *)
+{
+    if (vm && vm == g_dtor_vm) g_dtor_good++; else g_dtor_bad++;
+}
+static void probe_struct_dtor(VM *vm, void *)
+{
+    if (vm && vm == g_dtor_vm) g_dtor_good++; else g_dtor_bad++;
+}
+
+static void test_dtor_vm()
+{
+    g_dtor_good = g_dtor_bad = 0;
+    {
+        VM vm;
+        g_dtor_vm = &vm;
+        vm.open_lib_globals(&zen_lib_base);
+        vm.def_class("Probe").ctor(probe_ctor).dtor(probe_dtor).end();
+        NativeStructDef *def = vm.register_native_struct("ProbeS", 8, nullptr, probe_struct_dtor)
+                                   .i32("a", 0)
+                                   .end();
+
+        TEST("class destructor receives the VM in a collection");
+        bool ok = run_source(vm, "for i in range(100):\n    p = Probe()\np = None\ncollect()\ncollect()\n");
+        CHECK(ok && g_dtor_good >= 99 && g_dtor_bad == 0, "destructor ran without the VM");
+
+        TEST("native struct destructor receives the VM");
+        int before = g_dtor_good;
+        for (int i = 0; i < 100; i++)
+            vm.make_native_struct(def);
+        vm.collect();
+        vm.collect();
+        CHECK(g_dtor_good - before >= 99 && g_dtor_bad == 0, "destructor ran without the VM");
+
+        run_source(vm, "keep = Probe()\n"); /* freed by the VM's destructor */
+    }
+    TEST("destructors receive the VM at VM teardown");
+    CHECK(g_dtor_bad == 0, "destructor ran without the VM");
+    g_dtor_vm = nullptr;
+}
+
 int main()
 {
     printf("=== GC-safe natives ===\n");
+    test_dtor_vm();
 
     {
         VM vm;

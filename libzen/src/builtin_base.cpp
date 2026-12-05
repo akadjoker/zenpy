@@ -65,7 +65,7 @@ namespace zen
     static void base_file_dtor(VM *vm, void *data)
     {
         BaseFileData *fd = (BaseFileData *)data;
-        if (fd && !fd->closed && fd->handle)
+        if (vm && fd && !fd->closed && fd->handle) /* no VM: no callbacks to close with */
         {
             const ZenCallbacks &cb = vm->callbacks();
             cb.io.close(fd->handle, cb.userdata);

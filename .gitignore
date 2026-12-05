@@ -54,3 +54,7 @@ tests/fuzz/corpus_embedding/*
 /build_prof/
 /build_pgo/
 /build_pgo2/
+# J23: stress GC and ASAN builds of the test battery
+/build-stress/
+/build-asan/
+/build-stress-asan/

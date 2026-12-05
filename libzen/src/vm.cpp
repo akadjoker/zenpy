@@ -114,6 +114,7 @@ namespace zen
     {
         gc_init(&gc_);
         gc_.vm = this;
+        gc_.owner = this;
 
         callbacks_ = zen_default_callbacks();
 

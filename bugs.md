@@ -1118,13 +1118,15 @@ print({1} < {1, 2})
 zen: `True True True False False False True` e `False`. CPython: `False True True True True False True` e `True`.
 `OP_LT`/`OP_LE` (`vm_execute.inl` ~1659).
 
-### 27. `xs += [x]` faz uma lista nova: quem partilha a lista não vê (GRAVE)
+### 27. `xs += [x]` faz uma lista nova: quem partilha a lista não vê (GRAVE) — CORRIGIDO (`2222b6a`)
 ```python
 def add(xs):
     xs += [9]
 x = [1]; add(x); print(x)
 ```
 zen: `[1]`. CPython: `[1, 9]`. O mesmo com `b = a; a += [4]` e com um atributo (`alias = c.items; c.items += [1]`).
+**Correcção:** o `+=` compila para `OP_ADD_AUG`, que usa o mesmo código do `OP_ADD`; só com uma lista à esquerda (e uma
+lista ou string à direita) a lista cresce no lugar. Bytecode 2.16. Ver o 58 (tuplos).
 
 ### 28. Atribuição em cadeia com um tuplo (GRAVE)
 ```python
@@ -1134,8 +1136,10 @@ print(a, b, c)            # zen: 1 2 1        CPython: 1 2 (1, 2)
 `u, v = v, u = 1, 2` e `c = a, b = 3, 4` dão `ValueError: too many values to unpack` (o segundo, em strict,
 `NameError: name 'a' is not defined`). `x = y = 5` está certo.
 
-### 29. `strip`, `lstrip` e `rstrip` ignoram o argumento (GRAVE)
+### 29. `strip`, `lstrip` e `rstrip` ignoram o argumento (GRAVE) — CORRIGIDO (`2222b6a`)
 `print("xxaxx".strip("x"), "--a".strip("-"))` -> zen `xxaxx --a`; CPython `a a`. `str_strip` (métodos de string).
+**Correcção:** em `78e5215` o `strip` já usava o argumento; eram o `lstrip` e o `rstrip` que o ignoravam. Agora os três
+usam-no, e um argumento que não é string nem `None` é `TypeError`.
 
 ### 30. `__repr__` de uma classe não é usado (GRAVE)
 ```python
@@ -1200,7 +1204,7 @@ except KeyError as e:
 ```
 `raise KeyError("x")` escrito no script está certo.
 
-### 37. `"%s" % obj` com uma instância dá `float modulo by zero` (menor)
+### 37. `"%s" % obj` com uma instância dá `float modulo by zero` (menor) — CORRIGIDO (`f12b703`)
 ```python
 class V:
     def __str__(self): return "(v)"
@@ -1242,13 +1246,14 @@ print([f(10) for f in mk()])     # zen: [12, 12, 12]   CPython: [10, 11, 12]
 Também `[lambda k=i * 2: k for i in range(3)]` -> `[4, 4, 4]`, e no topo do módulo. Num ciclo `for` normal está
 certo (`zenpy_python_compat.md` diz que cada `lambda` guarda o seu `i`).
 
-### 42. `del d["no"]` de uma chave que não existe não dá erro, mesmo em strict (GRAVE)
+### 42. `del d["no"]` de uma chave que não existe não dá erro, mesmo em strict (GRAVE) — CORRIGIDO (`2222b6a`)
 CPython: `KeyError: 'no'`.
 
-### 43. `lista.index(x)` de um valor que não está dá `-1` (GRAVE)
+### 43. `lista.index(x)` de um valor que não está dá `-1` (GRAVE) — CORRIGIDO (`2222b6a`)
 `xs = ["a", "b", "c"]; print(xs[xs.index("zz")])` -> zen `c`; CPython `ValueError`. Em `str.index` há erro.
+O `index_of` (nome do zen) continua a dar `-1`.
 
-### 44. `-` sobre uma string, lista, dict ou função dá um número (GRAVE)
+### 44. `-` sobre uma string, lista, dict ou função dá um número (GRAVE) — CORRIGIDO (`f12b703`)
 `print(-"a", -[1], -None, -{}, -True)` -> zen `-0.0 -0.0 -0.0 -0.0 -1.0` (os dois modos); CPython: `TypeError`, e
 `-True` é `-1`. `OP_NEG` (`vm_execute.inl` ~1156).
 
@@ -1299,7 +1304,7 @@ Já era assim em `2b68ca5`. Local provável: `comparison` guarda o registo do li
 (`last_cmp_`, `compiler_expressions.cpp` ~1029) e `cond_false_jump` -> `emit_cond_jump` (`compiler.cpp`) só liberta o
 do resultado; o `free_reg` só liberta o do topo. O `return` do literal não foi seguido no código.
 
-### 52. `/`, `//` e `**` sobre o que não é número dão `0.0`, mesmo em strict (GRAVE) — por corrigir
+### 52. `/`, `//` e `**` sobre o que não é número dão `0.0`, mesmo em strict (GRAVE) — CORRIGIDO (`f12b703`)
 ```python
 def f(x, y):
     print(x / y)
@@ -1313,10 +1318,13 @@ Nos dois modos: `x / 2`, `x // 2` e `x ** 2` com `x` `None`, string, lista, dict
 (`name_tables.h`, `kOperatorNames`); `//` e `**` não têm nome nenhum. É o que faz falhar `tests/38_operators.py` no
 CPython.
 Local: os caminhos lentos de `OP_DIV`, `OP_IDIV`, `OP_POW` e o de `OP_MOD` para instâncias (`vm_execute.inl`
-~950-1140) passam o operando por `to_number`, que dá 0. Já era assim em `2b68ca5`. O caminho dos números não precisa
-de mudar.
+~950-1140) passam o operando por `to_number`, que dá 0. Já era assim em `2b68ca5`.
+**Correcção:** erro `TypeError` nos ramos lentos; `__truediv__`, `__floordiv__` e `__pow__` são procurados (dois slots
+de operador novos, bytecode 2.16). O `None` passa pelo ramo dos números (`is_numeric_type` inclui-o), por isso a
+conversão para float desses ramos teve de mudar; custo medido em `tarefas/J28/log.md`. Não há `__rtruediv__`,
+`__rfloordiv__` nem `__rpow__` (dão `TypeError`).
 
-### 53. `x - 1` e `x + 1` com um literal dão um número onde `x - y` dá erro (GRAVE) — por corrigir
+### 53. `x - 1` e `x + 1` com um literal dão um número onde `x - y` dá erro (GRAVE) — CORRIGIDO (`f12b703`)
 ```python
 print([1] + 1, {} + 1, "10" - 1)    # zen: 1.0 1.0 -1.0    CPython: TypeError
 y = 1
@@ -1357,17 +1365,42 @@ nunca passam por `free`, e a arena não os marca com `ASAN_POISON_MEMORY_REGION`
 `test_embedding` passa (300 de 300). Um uso depois de libertado de um objecto pequeno passa em todas as corridas com
 ASAN desta tarefa.
 
-**Correcção:** o `compile` e o `load_bytecode_buffer` guardam a função como raiz do GC até a VM morrer
-(`VM::keep_function`), por isso o host pode corrê-la mais tarde e mais do que uma vez. O `eval` e o `import` usam o
-`Compiler::compile_unkept` e não guardam nada. O preço: um host que recompile muitas vezes na mesma VM (recarregar um
-script) acumula o corpo de cada versão. O `compile_eval` público continua a devolver a função solta. Teste em
-`tests/cpp/test_embedding.cpp`, "a compiled function survives collections". A cegueira do ASAN na arena continua.
+**Correcção:** o `compile` e o `load_bytecode_buffer` guardam a função como raiz do GC (`VM::keep_function`) até a VM
+morrer ou até o host a largar com `VM::release_function` (`a38460f`), por isso o host pode corrê-la mais tarde e mais do
+que uma vez. O `eval` e o `import` usam o `Compiler::compile_unkept` e não guardam nada. O preço: um host que recompile
+muitas vezes na mesma VM (recarregar um script) e não largue as versões antigas acumula o corpo de cada uma; o animator
+precisa de `vm.release_function(function);` a seguir ao `vm.run(function);` em `ScriptVm::Impl::load`. O `compile_eval`
+público continua a devolver a função solta. Testes em `tests/cpp/test_embedding.cpp`, "a compiled function survives
+collections" e `test_release_function`. A cegueira do ASAN na arena continua.
 
 ### 56. `tests/81_gc_tuning.py` falha às vezes num build com stress GC (menor, testes) — por corrigir
 O teste descobre o stress GC pelo tempo (`FULL = probe() < 0.05`). No `build-stress/` (Debug sem ASAN) o `probe` dá
 0,040 a 0,060 s: quando fica abaixo de 0,05 o teste exige menos colectas com o limiar grande e falha com
 `AssertionError: large threshold should collect less often`. Em 5 corridas seguidas: 2 falharam (carga 3,8). Não é um
 erro do GC.
+
+### 57. O `switch` de dispatch (o caminho do MSVC) não compila (GRAVE, portabilidade) — por corrigir
+`-DZEN_DISPATCH_MODE=1`: `vm_execute.inl`: `use of undeclared identifier 'ZEN_METER_TICK'`. A macro está definida
+dentro do `#ifdef ZEN_COMPUTED_GOTO` e o ramo do `switch` também a usa. Já é assim em `78e5215` (visto compilando esse
+`libzen`). Numa cópia com o bloco da macro movido para antes do `#ifdef`, o `vm_dispatch.cpp` compila e os testes 38,
+117 e 118 dão a mesma saída.
+
+### 58. `t += (x,)` num tuplo muda o tuplo no lugar (consequência do 27, para decidir)
+Os tuplos são listas, por isso o `+=` do 27 também vale para eles; antes (`78e5215`) e no CPython `t` passava a ser um
+tuplo novo.
+```python
+def f(x, acc=()):
+    acc += (x,)
+    return acc
+print(f(1), f(2))            # antes e CPython: [1] [2]      agora: [1, 2] [1, 2]
+BASE = ("a",); names = BASE; names += ("b",)
+print(BASE)                  # antes e CPython: ['a']        agora: ['a', 'b']
+```
+Para os separar é preciso a VM saber que a lista nasceu de um tuplo (uma marca no objecto) ou o compilador tratar à
+parte o `+=` de um literal `(...)`.
+Aparece no corpus diferencial: `tests/diff/10_misc_semantics.py:16` (`c = (1, 2); dd = c; c += (3,)`) dava o valor certo
+(só escrito como lista) e agora o `dd` muda. Um `grep` por `+= (a,` no `scriptlib/` e `examples/` do animator e nos
+packs não encontrou nada; um `t += u` entre duas variáveis não se encontra por `grep`.
 
 ### Os scripts de `tests/` que são só Python, no diferencial
 `tools/diff_cpython.py` sobre uma cópia de `tests/`, com o `zen` release por omissão; de fora ficam `*_net`,

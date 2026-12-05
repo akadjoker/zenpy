@@ -72,4 +72,35 @@ for good.
 
 ## Falhas encontradas
 
+1. **To decide before merging: `t += (x,)` on a tuple now changes it in place** (`bugs.md` 58, a consequence of the fix
+   for 27, because tuples are lists). `def f(x, acc=()): acc += (x,); return acc` then `print(f(1), f(2))` gave
+   `[1] [2]` on `78e5215` (as CPython) and now gives `[1, 2] [1, 2]`, with no error. `tests/diff/10_misc_semantics.py:16`
+   shows it. No `+= (a,` in the animator's `scriptlib/` and `examples/` or in the packs; `t += u` between two variables
+   cannot be found by grep. Ways out: a mark on lists born from a tuple (VM change), or the compiler emitting plain `+`
+   when the right side is a tuple literal (no run time cost, does not cover `t += u`, and `xs += (a, b)` on a list
+   would build a new list again). Neither was done.
+2. **The fast paths did not keep exactly their instructions.** `None` counts as numeric (`is_numeric_type`), so
+   `None / 2` goes through the number branches and their float conversion had to change. Instructions per pass of the
+   handler, `78e5215` -> final: float `//` 45->48, int `//` 47->49, int `**` 62->63 (register allocation; the int/int
+   source is unchanged); float `/` 43->39, int `/` 50->45, int `%` 51->46, float `%` 56->50, float `**` 51->43,
+   negative int `**` 64->54, float unary `-` 31->28; int unary `-`, `x + 1`, `x - 1` the same. A/B on the final binary
+   (best of 31): float `//` loop +1.8%, int `//` loop +0.6%, mixed `/ % ** -` loop -9.1%. Speed gate passes.
+3. **The `switch` dispatch (the MSVC path) does not compile** (`bugs.md` 57): `ZEN_METER_TICK` undeclared with
+   `-DZEN_DISPATCH_MODE=1`, already on `78e5215`. Not fixed (outside this task). Checked in a scratch copy with the
+   macro moved: tests 38, 117 and 118 give the same output.
+4. Not added: `__rtruediv__`, `__rfloordiv__`, `__rpow__` (they raise `TypeError`).
+5. For augmented operators CPython's message names `/=`; zen's names `/`. Same exception class.
+6. Finding 29 was partly wrong: `strip` already used its argument; only `lstrip` and `rstrip` did not.
+7. Memory ceiling: two direct runs early in section 2 had no cgroup ceiling (a `%`-format probe with the `78e5215`
+   binary, and the first try of test 117, which the harness denied). Everything after ran under `MemoryMax`.
+8. The runner is `./run_tests.sh` at the root; there is no `tests/run_tests.sh`.
+
 ## Onde ficou
+
+- The three sections are done and committed on `j28-valores-errados`: `a38460f` (1), `f12b703` (2), `2222b6a` (3), then
+  the notes. Pushed, not merged.
+- Final: release suite 146/146; `test_embedding` under stress GC 308/308; tests 117 and 118 equal to CPython
+  (`diff_cpython.py`), 118 also with ASAN+UBSan, stress GC, `.zbc` and the `switch` build; 117 with ASAN+UBSan, stress
+  GC and `.zbc`. The `tests/diff` corpus: same 1214 -> 1219, diff 117 -> 113 (the one new wrong value is item 1).
+- Left for Claude: the animator line, `vm.release_function(function);` right after `vm.run(function);` in
+  `ScriptVm::Impl::load` (`src/script/ScriptVm.cpp`); the decision on item 1.

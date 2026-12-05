@@ -78,6 +78,12 @@ def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after i
 ## Assignments and expressions
 
 - `a, *rest = seq`, `*init, last = seq`, `a, *mid, z = seq`, also with attributes and indices as targets.
+- `xs += ys` on a list extends the list itself (`ys` a list or a string), so every name that holds it sees the new
+  items; also `obj.items += ys` and `d[k] += ys`. Tuples are lists, so `t += (x,)` changes `t` in place too (see below).
+- `/ // % **`, `+`, `-` and unary minus on operands they do not take are a `TypeError`. A class can define
+  `__truediv__` (or `__div__`), `__floordiv__`, `__mod__` and `__pow__`; there is no `__rtruediv__`, `__rfloordiv__`
+  or `__rpow__`.
+- `del d[k]` of a missing key is a `KeyError` and `xs.index(v)` of a missing value a `ValueError`, in both modes.
 - `(n := len(xs)) > 3` makes `n` a local of the function that holds it (a global at module level).
 - `1_000`, `.5`, `5.`, `0o17`, `0b101`, `0xff_ff`.
 - `from module import *` for a module that is a `.py` file (it already worked for native modules).
@@ -135,6 +141,8 @@ shows the file, the line, the function, the line of source and a caret under the
   compiles); the limit is hit by one expression nested very deep next to very many locals.
 - Tuples are lists: `print((1, 2))` writes `[1, 2]`, `type((1,))` is `list`. As a dict key or set member a list hashes and
   compares by value, as a tuple does (`d[(x, y)]`, `(x, y) in s`); mutating it after is not detected.
+- Because of that, `t += (x,)` extends `t` in place: another name for the same tuple sees it, and a default `acc=()`
+  keeps what earlier calls added. Write `t = t + (x,)` for a new one.
 - Integers are 64 bits: no big integers.
 - `d[k]` of a missing key is `None`, not a `KeyError` (`d.get(k)` is the same), unless the host turned on `set_strict`
   (the animator does: there it is a `KeyError`, an undefined name is a `NameError` and `1 + 'a'` a `TypeError`; see

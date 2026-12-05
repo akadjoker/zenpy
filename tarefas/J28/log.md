@@ -80,4 +80,15 @@ first try of test 117, which the harness denied). Everything after ran under `sy
 
 ## Section 3 gate
 `speed_gate.sh gate-j28-base`, load 2.0 at start, 5.7 right after (its own builds and runs): exit 0, all between
--12.8% and +5.6% (`octree`).
+-12.8% and +5.6% (`octree`). Commit `2222b6a`.
+
+## Final checks (on the code of `2222b6a`)
+- Release suite 146/146; `test_embedding` in `build-stress/` 308 passed, 0 failed.
+- `tests/diff` corpus (`diff_cpython.py`, per chunk), `78e5215` -> now: same 1214 -> 1219, diff 117 -> 113,
+  zen-runtime 68 -> 67. One chunk got a worse value: `10_misc_semantics.py:16`, the tuple `+=` of `bugs.md` 58.
+- Instructions per pass again on the final binary: as in section 2 except int `//`, now 47->49 (register allocation).
+- A/B (best of 31, load 1.7): float `//` loop +1.8%, int `//` loop +0.6%, mixed loop -9.1%.
+- `bugs.md`, `CHANGELOG.md`, `docs/zenpy_python_compat.md` updated.
+
+## Next
+- Nothing; waiting for review (see "Onde ficou" in the task file).

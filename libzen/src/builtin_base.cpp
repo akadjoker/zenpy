@@ -1718,6 +1718,36 @@ namespace zen
         return true;
     }
 
+    /* str() takes __str__ and falls back to __repr__; repr() only __repr__. */
+    static ZEN_NOINLINE void py_append_instance(VM *vm, ct::String &out, Value v, bool repr)
+    {
+        /* Calling more script code would clear the error already raised. */
+        if (vm->had_error()) return;
+        ObjInstance *inst = as_instance(v);
+        const char *who = "__str__";
+        Value r;
+        if (!repr && !is_nil(inst->klass->operator_slots[VM::SLOT_STR]))
+            r = vm->invoke_operator(v, VM::SLOT_STR, nullptr, 0);
+        else
+        {
+            Value fn;
+            who = "__repr__";
+            if (!vm->find_instance_method(v, who, &fn))
+            {
+                out += '<'; out += inst->klass->name->chars; out += " object>";
+                return;
+            }
+            r = vm->call_method(v, fn, nullptr, 0);
+        }
+        if (vm->had_error()) return;
+        if (!is_string(r))
+        {
+            vm->runtime_error("TypeError: %s returned non-string (type %s)", who, zen_type_name(r));
+            return;
+        }
+        out.append(as_string(r)->chars, (size_t)as_string(r)->length);
+    }
+
     /* Text of a value exactly as print() shows it (repr: strings quoted). */
     static void py_append_value(VM *vm, ct::String &out, Value v, bool repr)
     {
@@ -1780,33 +1810,7 @@ namespace zen
             }
             out += '}';
         }
-        else if (is_instance(v))
-        {
-            ObjInstance *inst = as_instance(v);
-            if (repr && vm->is_exception_instance(v))
-            {
-                out += inst->klass->name->chars;
-                out += '(';
-                if (inst->num_fields > 0 && is_array(inst->fields[0]))
-                {
-                    ObjArray *list = as_array(inst->fields[0]);
-                    for (int i = 0; i < arr_count(list); i++)
-                    {
-                        if (i) out += ", ";
-                        py_append_value(vm, out, list->data[i], true);
-                    }
-                }
-                out += ')';
-                return;
-            }
-            Value slot = inst->klass->operator_slots[VM::SLOT_STR];
-            if (!is_nil(slot))
-            {
-                Value r = vm->invoke_operator(v, VM::SLOT_STR, nullptr, 0);
-                if (is_string(r)) { out.append(as_string(r)->chars, (size_t)as_string(r)->length); return; }
-            }
-            out += '<'; out += inst->klass->name->chars; out += " object>";
-        }
+        else if (is_instance(v)) py_append_instance(vm, out, v, repr);
         else if (is_class(v)) { out += "<class '"; out += as_class(v)->name->chars; out += "'>"; }
         else if (is_bound_method(v))
         {
@@ -1841,7 +1845,10 @@ namespace zen
         if (!out || capacity <= 0)
             return 0;
         ct::String text;
+        const bool failed = had_error_;
+        had_error_ = false;
         py_append_value(this, text, value, true);
+        had_error_ = failed;
         const int length = (int)text.size() < capacity - 1 ? (int)text.size() : capacity - 1;
         memcpy(out, text.c_str(), (size_t)length);
         out[length] = '\0';

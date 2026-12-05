@@ -666,11 +666,16 @@ namespace zen
                         mn ? mn->chars : "?");
     }
 
-    static void print_value_py(Value v, bool repr)
+    static ZEN_NOINLINE void print_object(VM *vm, Value v)
     {
-        PrintGuard guard;
-        if (is_array(v) && !guard.enter(v.as.obj)) { zen_writes("[...]"); return; }
-        if ((is_map(v) || is_set(v)) && !guard.enter(v.as.obj)) { zen_writes("{...}"); return; }
+        ct::String text;
+        zen_append_value(vm, text, v, false);
+        if (!vm->had_error())
+            zen_write(text.c_str(), text.size());
+    }
+
+    static void print_value_py(VM *vm, Value v)
+    {
         if (is_nil(v))
         {
             zen_writes("None");
@@ -700,80 +705,11 @@ namespace zen
         else if (is_string(v))
         {
             ObjString *s = as_string(v);
-            if (repr)
-            {
-                zen_writes("'");
-                zen_write(s->chars, (size_t)s->length);
-                zen_writes("'");
-            }
-            else
-            {
-                zen_write(s->chars, (size_t)s->length);
-            }
-        }
-        else if (is_array(v))
-        {
-            ObjArray *a = as_array(v);
-            int32_t n = arr_count(a);
-            zen_writes("[");
-            for (int32_t i = 0; i < n; i++)
-            {
-                if (i > 0)
-                    zen_writes(", ");
-                print_value_py(a->data[i], true);
-            }
-            zen_writes("]");
-        }
-        else if (is_map(v))
-        {
-            ObjMap *m = as_map(v);
-            zen_writes("{");
-            bool first = true;
-            for (int32_t i = 0; i < m->capacity; i++)
-            {
-                if (m->nodes[i].hash == 0xFFFFFFFFu)
-                    continue;
-                if (!first)
-                    zen_writes(", ");
-                first = false;
-                print_value_py(m->nodes[i].key, true);
-                zen_writes(": ");
-                print_value_py(m->nodes[i].value, true);
-            }
-            zen_writes("}");
-        }
-        else if (is_set(v))
-        {
-            ObjSet *s = as_set(v);
-            zen_writes("{");
-            bool first = true;
-            for (int32_t i = 0; i < s->capacity; i++)
-            {
-                if (s->nodes[i].hash == 0xFFFFFFFFu)
-                    continue;
-                if (!first)
-                    zen_writes(", ");
-                first = false;
-                print_value_py(s->nodes[i].key, true);
-            }
-            zen_writes("}");
-        }
-        else if (is_instance(v))
-        {
-            ObjInstance *inst = as_instance(v);
-            char buf[128];
-            snprintf(buf, sizeof(buf), "<%s instance>", inst->klass->name->chars);
-            zen_writes(buf);
-        }
-        else if (is_bound_method(v))
-        {
-            char buf[256];
-            bound_method_label(v, buf, sizeof buf);
-            zen_writes(buf);
+            zen_write(s->chars, (size_t)s->length);
         }
         else
         {
-            zen_writes("<object>");
+            print_object(vm, v);
         }
     }
 

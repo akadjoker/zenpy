@@ -614,7 +614,7 @@ case STR_FORMAT:
     SAVE_IP();
     Value formatted = zen_str_format(this, str, args, arg_count, kwmap);
     if (had_error_)
-        return;
+        ERROR_EXIT();
     R[base] = formatted;
     break;
 }

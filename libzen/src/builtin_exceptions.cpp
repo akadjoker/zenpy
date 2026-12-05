@@ -418,7 +418,10 @@ namespace zen
             ObjInstance *inst = as_instance(exc);
             header += inst->klass->name->chars;
             ct::String text;
+            const bool failed = had_error_;
+            had_error_ = false;
             zen_append_value(this, text, exc, false);
+            had_error_ = failed;
             if (!text.empty())
             {
                 header += ": ";

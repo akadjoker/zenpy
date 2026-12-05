@@ -1996,6 +1996,7 @@ namespace zen
                     .field("stderr")
                     .method("__init__", completed_process_init, -1)
                     .method("__str__", completed_process_str, 1)
+                    .method("__repr__", completed_process_str, 1)
                     .method("check_returncode", completed_process_check_returncode, 0);
                 define_hidden(vm, CLS_COMPLETED_PROCESS, b);
             }
@@ -2014,7 +2015,8 @@ namespace zen
                     .method("communicate", popen_communicate, -1)
                     .method("terminate", popen_terminate, 0)
                     .method("kill", popen_kill, 0)
-                    .method("__str__", popen_str, 1);
+                    .method("__str__", popen_str, 1)
+                    .method("__repr__", popen_str, 1);
                 define_hidden(vm, CLS_POPEN, b);
             }
             {

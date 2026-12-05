@@ -2151,12 +2151,9 @@ namespace zen
         int name_len = (int)strlen(name);
         int op_slot = operator_slot_for_name(name, name_len);
         if (op_slot >= 0)
-        {
             klass_->operator_slots[op_slot] = val_obj((Obj *)nat);
-            return *this;
-        }
 
-        /* Also register in vtable */
+        /* Also register in vtable: `e.__str__()` and `super().__str__()` call it by name */
         int slot = vm_->intern_selector(name, name_len);
         if (slot >= klass_->vtable_size)
         {

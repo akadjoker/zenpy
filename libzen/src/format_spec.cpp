@@ -711,6 +711,8 @@ namespace zen
                     {
                         ct::String text;
                         zen_append_value(vm, text, v, conv != 's');
+                        if (vm->had_error())
+                            return false;
                         v = val_obj((Obj *)vm->make_string(text.c_str(), (int)text.size()));
                     }
                     Value piece = zen_format_value(vm, v, spec.c_str(), (int)spec.size());

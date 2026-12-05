@@ -5424,33 +5424,12 @@
             uint32_t i = *ip;
             if (ZEN_C(i) != 1)
             { /* C=0: value + separator/newline; C=2: value only (print(sep=, end=)) */
-                Value v = R[ZEN_A(i)];
-                if (is_instance(v) && instance_has_method_slot(v, SLOT_STR))
-                {
-                    Value result;
-                    SAVE_IP();
-                    if (!try_string_operator(this, v, &result))
-                    {
-                        LOAD_STATE();
-                        print_value_py(v, false);
-                        goto print_end;
-                    }
-                    if (had_error_)
-                        ERROR_EXIT();
-                    LOAD_STATE();
-                    if (!is_string(result))
-                    {
-                        RT_ERROR("__str__ must return a string");
-                    }
-                    ObjString *s = as_string(result);
-                    zen_write(s->chars, (size_t)s->length);
-                }
-                else
-                {
-                    print_value_py(v, false);
-                }
+                SAVE_IP();
+                print_value_py(this, R[ZEN_A(i)]);
+                if (had_error_)
+                    ERROR_EXIT();
+                LOAD_STATE();
             }
-        print_end:
             if (ZEN_C(i) == 2)
                 NEXT();
             if (ZEN_B(i))

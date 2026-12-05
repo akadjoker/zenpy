@@ -265,14 +265,14 @@ case ARR_SORT:
             {
                 Value arg = arr->data[k];
                 keyed[k].key = call_fn(keyfn, &arg, 1);
-                if (had_error_) return;
+                if (had_error_) ERROR_EXIT();
             }
         }
         VM *self_vm = this;
         ct::stable_sort(keyed.begin(), keyed.end(), [self_vm](const Keyed &x, const Keyed &y) {
             return zen_compare_vm(self_vm, x.key, y.key) < 0; /* stable, as Python's sort */
         });
-        if (had_error_) return;
+        if (had_error_) ERROR_EXIT();
         for (int32_t k = 0; k < count; k++)
             arr->data[descending ? count - 1 - k : k] = keyed[k].val;
         LOAD_STATE();
@@ -294,6 +294,8 @@ case ARR_INDEX:
         SAVE_IP();
         ct::String text;
         zen_append_value(this, text, args[0], true);
+        if (had_error_)
+            ERROR_EXIT();
         RT_ERROR("ValueError: %s is not in list", text.c_str());
     }
     R[base] = val_int(found);

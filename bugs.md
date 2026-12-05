@@ -1963,9 +1963,12 @@ print(hasattr(b, "z"), getattr(b, "z", "x"))   # zen: True None     CPython: Fal
 ### 108. Um espaço depois da chaveta numa f-string não compila (menor; por corrigir)
 `f"{ x }"` ou `f"{ {1: 2} }"` -> `Expected expression.` CPython aceita.
 
-### 109. `repr` de uma instância ignora o `__repr__` (GRAVE; por corrigir)
+### 109. `repr` de uma instância ignora o `__repr__` (GRAVE; CORRIGIDO na J30)
 Com `__str__` e `__repr__` próprios, `repr(p)` e `f"{p!r}"` dão o texto do `__str__`, e `print([p])` dá `<P instance>`.
 Um `__str__` que não devolve str dá `<P object>` em vez de `TypeError`.
+Corrigido: `repr` usa o `__repr__`, `str`/`print` usam o `__str__` e caem no `__repr__`, também dentro de
+contentores. Uma instância sem nenhum dos dois mostra-se `<P object>` (o `print` dizia `<P instance>`).
+Teste: `tests/131_repr_dunder.py`.
 
 ### 110. `__format__` do utilizador: não é chamado sem spec e um spec próprio é recusado (menor; por corrigir)
 `f"{obj}"` usa o `__str__` (CPython chama `__format__('')`); `f"{obj:abc}"` -> `ValueError: Invalid format
@@ -1983,3 +1986,11 @@ stack-use-after-return em `store_locvars`). Teste: `tests/129_fstring_declares_n
 - `"a".replace("", "-")` -> zen `a`; CPython `-a-`.
 - `s.split(sep, 1)` (maxsplit) não é aceite.
 - O `repr` de uma lista com uma string com NUL imprime o byte em bruto em vez de `\x00`.
+
+### 114. Um erro dentro de `str.format` ou de `list.sort` saltava o `try/except` (GRAVE; CORRIGIDO na J30)
+`try: "{x}".format()  except KeyError:` e um `sort` com um `key` ou `__lt__` que levanta: o script acabava com
+exit 1 sem mensagem. Os três ramos saíam do ciclo da VM com `return`. Teste: `tests/131_repr_dunder.py`.
+
+### 115. Um dunder nativo não se podia chamar pelo nome (menor; CORRIGIDO na J30)
+`ValueError(1).__str__()` e `super().__str__()` numa subclasse de uma excepção -> `has no method '__str__'`.
+Teste: `tests/131_repr_dunder.py`.

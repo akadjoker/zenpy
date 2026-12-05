@@ -62,6 +62,16 @@ At the end, fill in "Falhas encontradas" and "Onde ficou", with numbers.
 
 ## Onde ficou
 
+### Handoff 2 (2026-12-05 ~12:45). Ler primeiro.
+
+- **Feito:** secção 1 (testes 120 e 121, `test_gc_native`, `tests/modules/image_gc.py`; passam no release, `bin/zen`,
+  `build-stress/` e num build à parte com stress GC + ASAN + arena em `malloc`, onde a suite deu 146 de 147: o
+  `tests/92_in_instance_gc.py` foi morto à mão ao fim de 8 minutos, **não verificado** nesse modo). Secção 2
+  (`tools/check_corpus.py`: 712 ficheiros, 696 compilam, 16 só no CPython). `bugs.md` Round 14, achados 59 a 83.
+- **Secção 3:** dois fuzzers de 2400 s a correr desde ~12:12 (A: harness oficial, `build-fuzz/`, 3 processos; B: o
+  mesmo com a arena em `malloc`, 2 processos), em `bwrap`. Falta: minimizar, `tests/fuzz/crashes/`, achados.
+- **Secção 4:** por começar (só com carga abaixo de 4).
+
 ### Handoff 1 (2026-12-05 ~12:00, written at 66% context). Read this first.
 
 **Done**

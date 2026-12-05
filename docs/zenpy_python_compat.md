@@ -136,6 +136,17 @@ shows the file, the line, the function, the line of source and a caret under the
   other: define the one that is called first.
 - A keyword argument to a method of a receiver the compiler cannot type (`self.f.line(x, z=7)`, `mod.Cls().m(k=1)`) is
   matched by name when the call runs; it is never placed by looking at another class that has a method of that name.
+- A generator that is abandoned (a `break` out of the `for` over it, or the last reference gone) never runs
+  its `finally` or the `__exit__` of a `with` it is inside: there are no finalizers that run script code.
+- A file opened for writing and not closed is flushed when the collector frees it or when the VM ends, not when
+  the last reference goes: use `with` or `close()` before reading it back.
+- `==` between lists nested more than 512 levels deep is `False`, and lists used as dict keys are compared down to 32
+  levels.
+- An integer outside int64 read by `json.loads` becomes a float.
+- A subclass of `random.Random` is seeded from the arguments of the constructor, whether or not its `__init__`
+  passes them on.
+- `File.readlines()` returns the lines without their line breaks.
+- A module is a dict: `math["pi"]` reads the name, where Python raises `TypeError`.
 - The register limit is 250 per function. A function that needs more is `Too many registers needed in function 'f'
   (defined at line N): split the function or the literal`. Literals of any length are fine (a list of 300 tuples
   compiles); the limit is hit by one expression nested very deep next to very many locals.

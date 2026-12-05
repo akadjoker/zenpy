@@ -1533,40 +1533,31 @@
         CASE(OP_BAND)
         {
             uint32_t i = *ip;
-            if (__builtin_expect(is_set(R[ZEN_B(i)]) && is_set(R[ZEN_C(i)]), 0))
-            {
-                gc_pause(&gc_);
-                R[ZEN_A(i)] = val_obj((Obj *)set_binop(&gc_, as_set(R[ZEN_B(i)]), as_set(R[ZEN_C(i)]), 1));
-                gc_resume(&gc_);
-                NEXT();
-            }
-            R[ZEN_A(i)] = val_int(to_integer(R[ZEN_B(i)]) & to_integer(R[ZEN_C(i)]));
+            Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
+            if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))
+                R[ZEN_A(i)] = val_int(vb.as.integer & vc.as.integer);
+            else if (!bitwise_slow(&gc_, vb, vc, 1, &R[ZEN_A(i)]))
+                RT_ERROR("TypeError: unsupported operand type(s) for &: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
             NEXT();
         }
         CASE(OP_BOR)
         {
             uint32_t i = *ip;
-            if (__builtin_expect(is_set(R[ZEN_B(i)]) && is_set(R[ZEN_C(i)]), 0))
-            {
-                gc_pause(&gc_);
-                R[ZEN_A(i)] = val_obj((Obj *)set_binop(&gc_, as_set(R[ZEN_B(i)]), as_set(R[ZEN_C(i)]), 0));
-                gc_resume(&gc_);
-                NEXT();
-            }
-            R[ZEN_A(i)] = val_int(to_integer(R[ZEN_B(i)]) | to_integer(R[ZEN_C(i)]));
+            Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
+            if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))
+                R[ZEN_A(i)] = val_int(vb.as.integer | vc.as.integer);
+            else if (!bitwise_slow(&gc_, vb, vc, 0, &R[ZEN_A(i)]))
+                RT_ERROR("TypeError: unsupported operand type(s) for |: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
             NEXT();
         }
         CASE(OP_BXOR)
         {
             uint32_t i = *ip;
-            if (__builtin_expect(is_set(R[ZEN_B(i)]) && is_set(R[ZEN_C(i)]), 0))
-            {
-                gc_pause(&gc_);
-                R[ZEN_A(i)] = val_obj((Obj *)set_binop(&gc_, as_set(R[ZEN_B(i)]), as_set(R[ZEN_C(i)]), 3));
-                gc_resume(&gc_);
-                NEXT();
-            }
-            R[ZEN_A(i)] = val_int(to_integer(R[ZEN_B(i)]) ^ to_integer(R[ZEN_C(i)]));
+            Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
+            if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))
+                R[ZEN_A(i)] = val_int(vb.as.integer ^ vc.as.integer);
+            else if (!bitwise_slow(&gc_, vb, vc, 3, &R[ZEN_A(i)]))
+                RT_ERROR("TypeError: unsupported operand type(s) for ^: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
             NEXT();
         }
         CASE(OP_BNOT)
@@ -1978,7 +1969,7 @@
                 if (!kcl)
                     RT_ERROR("keyword arguments need a function the compiler can see (or a native function)");
                 if (!bind_keyword_args(kcl->func, &R[a + 1], &nargs, kwmap, fiber->stack_end))
-                    return;
+                    ERROR_EXIT();
                 kwmap = nullptr;
             }
             /* Mark string args as shared — protects against in-place
@@ -2290,7 +2281,7 @@
             if (is_struct_def(callee))
             {
                 if (!call_make_struct(R, a, nargs, callee))
-                    return;
+                    ERROR_EXIT();
                 UNPACK_SINGLE_RESULT(a, nresults);
                 DISPATCH();
             }
@@ -3185,7 +3176,10 @@
             {
                 /* for k in d: the keys, in table order */
                 int64_t pos = R[b + 1].as.integer;
-                if (iter_step_table(as_map(iterable), pos, R[a]))
+                const int step = iter_step_table(as_map(iterable), pos, R[a]);
+                if (__builtin_expect(step < 0, 0))
+                    RT_ERROR("RuntimeError: dictionary changed size during iteration");
+                if (step > 0)
                 {
                     R[b + 1] = val_int(pos);
                     ip += offset;
@@ -3195,7 +3189,10 @@
             else if (is_set(iterable))
             {
                 int64_t pos = R[b + 1].as.integer;
-                if (iter_step_table(as_set(iterable), pos, R[a]))
+                const int step = iter_step_table(as_set(iterable), pos, R[a]);
+                if (__builtin_expect(step < 0, 0))
+                    RT_ERROR("RuntimeError: set changed size during iteration");
+                if (step > 0)
                 {
                     R[b + 1] = val_int(pos);
                     ip += offset;
@@ -3394,7 +3391,7 @@
                             RT_ERROR("'%s.%s' is write-only", klass->name->chars, name->chars);
                         Value pv;
                         if (!property_get(this, prop, receiver, &pv))
-                            return;
+                            ERROR_EXIT();
                         R[ZEN_A(i)] = pv;
                         goto getfield_done;
                     }
@@ -3599,7 +3596,7 @@
                 ** property, or a brand new field. */
                 SAVE_IP();
                 if (instance_set_attr(receiver, name, val) < 0)
-                    return;
+                    ERROR_EXIT();
                 goto setfield_done;
             }
             if (is_vec(receiver))
@@ -4245,8 +4242,9 @@
                     ObjFunc *fn = cl->func;
                     if (__builtin_expect(kwmap != nullptr, 0))
                     {
+                        SAVE_IP();
                         if (!bind_keyword_args(fn, args, &arg_count, kwmap, fiber->stack_end))
-                            return;
+                            ERROR_EXIT();
                         kwmap = nullptr;
                     }
                     /* Common case first: exact arity, no defaults or *args, not
@@ -4791,8 +4789,9 @@
                 ObjFunc *fn = cl->func;
                 if (__builtin_expect(skw != nullptr, 0))
                 {
+                    SAVE_IP();
                     if (!bind_keyword_args(fn, &R[base + 1], &arg_count, skw, fiber->stack_end))
-                        return;
+                        ERROR_EXIT();
                     skw = nullptr;
                 }
                 /* super().method<T>(...) has no dedicated syntax/opcode yet

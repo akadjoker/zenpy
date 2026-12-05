@@ -195,6 +195,135 @@ namespace zen
             set_local_type_hint(param_reg, type_tok);
     }
 
+    static bool is_open_bracket(TokenType t);
+    static bool is_close_bracket(TokenType t);
+
+    /* Reads ahead over the loop, try (with all its clauses) or with now starting and keeps a register for
+    ** each name it may make a local of the function: the targets of `=`, and what follows `def`, `const`
+    ** and `as` (but not `except ... as`, which is a local of its clause). A name kept for nothing only
+    ** costs its register; a name missed is placed by skip_regs_used_in_loop(). Nothing becomes visible
+    ** here: a name is a local from its first assignment on, as before. */
+    void Compiler::reserve_region_locals(bool is_try)
+    {
+        if (state_->parent == nullptr)
+            return;
+        static const int kMaxLine = 32;
+        Token line[kMaxLine];
+        int line_count = 0;
+        auto keep = [&](const Token &name) {
+            if (state_->reserved_count >= CompilerState::kMaxReserved || state_->next_reg >= kMaxRegisters - 32 ||
+                resolve_local(state_, name) != -1 || is_declared_global(name))
+                return;
+            for (int i = 0; i < state_->reserved_count; i++)
+                if (identifiers_equal(state_->reserved[i].name, name))
+                    return;
+            CompilerState::Reserved &r = state_->reserved[state_->reserved_count++];
+            r.name = name;
+            r.reg = alloc_reg();
+        };
+
+        const LexerState saved_lex = lexer_.save_state();
+        int depth = 0;
+        int brackets = 0;
+        bool entered = false;
+        int skip_depth = -1; /* inside a nested def/class: its names are not ours */
+        bool skip_entered = false;
+        bool at_line_start = false;
+        bool block_header = false; /* the line starts with a keyword: its ':' ends the header */
+        bool except_header = false;
+        bool clause_ended = false; /* a block back at depth 0 closed: a try may go on */
+        Token prev = current_;
+        for (;;)
+        {
+            Token t = lexer_.next_token();
+            if (clause_ended)
+            {
+                if (!is_try || (t.type != TOK_EXCEPT && t.type != TOK_ELSE && t.type != TOK_FINALLY))
+                    break;
+                clause_ended = false;
+                entered = false;
+                at_line_start = true;
+            }
+            if (t.type == TOK_EOF || t.type == TOK_ERROR)
+                break;
+            const bool names_a_binding = prev.type == TOK_DEF || prev.type == TOK_CONST ||
+                                         (prev.type == TOK_IDENTIFIER && prev.length == 2 && memcmp(prev.start, "as", 2) == 0);
+            if (skip_depth < 0 && t.type == TOK_IDENTIFIER && names_a_binding && !except_header)
+                keep(t);
+            else if (skip_depth >= 0 && prev.type == TOK_DEF && depth == skip_depth && t.type == TOK_IDENTIFIER)
+                keep(t);
+
+            if (t.type == TOK_INDENT)
+            {
+                depth++;
+                if (skip_depth >= 0) skip_entered = true; else entered = true;
+                at_line_start = true;
+            }
+            else if (t.type == TOK_DEDENT)
+            {
+                depth--;
+                if (skip_depth >= 0)
+                {
+                    if (depth == skip_depth && skip_entered)
+                        skip_depth = -1;
+                }
+                else if (entered && depth == 0)
+                    clause_ended = true;
+                at_line_start = true;
+            }
+            else if (t.type == TOK_NEWLINE)
+            {
+                if (skip_depth >= 0 && !skip_entered && depth == skip_depth)
+                    skip_depth = -1;
+                else if (!entered && skip_depth < 0 && depth == 0 && prev.type != TOK_COLON)
+                    clause_ended = true; /* a one-line body */
+                line_count = 0;
+                at_line_start = true;
+            }
+            else if (skip_depth < 0 && (t.type == TOK_DEF || t.type == TOK_CLASS))
+            {
+                skip_depth = depth;
+                skip_entered = false;
+                line_count = 0;
+            }
+            else if (skip_depth < 0)
+            {
+                if (at_line_start)
+                {
+                    block_header = t.type == TOK_IF || t.type == TOK_ELIF || t.type == TOK_ELSE ||
+                                   t.type == TOK_WHILE || t.type == TOK_FOR || t.type == TOK_TRY ||
+                                   t.type == TOK_EXCEPT || t.type == TOK_FINALLY || t.type == TOK_WITH;
+                    except_header = t.type == TOK_EXCEPT;
+                    at_line_start = false;
+                }
+                if (prev.type == TOK_IDENTIFIER && t.type != TOK_DOT && t.type != TOK_LPAREN &&
+                    t.type != TOK_LBRACKET && line_count < kMaxLine)
+                    line[line_count++] = prev;
+                if (is_open_bracket(t.type))
+                    brackets++;
+                else if (is_close_bracket(t.type))
+                    brackets--;
+                else if (brackets == 0 && t.type == TOK_EQ)
+                {
+                    for (int i = 0; i < line_count; i++)
+                        keep(line[i]);
+                    line_count = 0;
+                }
+                else if (brackets == 0 && (t.type == TOK_SEMICOLON || (t.type == TOK_COLON && block_header)))
+                {
+                    line_count = 0;
+                    block_header = false;
+                    except_header = false;
+                }
+                /* `x.name` is not a binding of `name` */
+                if (t.type == TOK_IDENTIFIER && prev.type == TOK_DOT)
+                    t.type = TOK_DOT;
+            }
+            prev = t;
+        }
+        lexer_.restore_state(saved_lex);
+    }
+
     void Compiler::declare_walrus_locals()
     {
         if (!has_walrus_ || state_->parent == nullptr)
@@ -331,6 +460,7 @@ namespace zen
         state_ = child->parent;
         if (state_->scope_depth > 0)
         {
+            skip_regs_used_in_loop();
             int reg = add_local(hidden);
             int v = expression(reg);
             if (v != reg)
@@ -434,10 +564,19 @@ namespace zen
 
         /* Pre-declare the function name as a local in the enclosing scope
         ** BEFORE compiling the body, so recursive calls can resolve as upvalue. */
+        const bool is_local_fn = state_->parent != nullptr && !is_declared_global(name);
         int local_reg = -1;
-        if (state_->scope_depth > 0)
+        if (is_local_fn)
         {
-            local_reg = add_local(name);
+            /* A name the function already has (a second def in the other branch) keeps its register. */
+            local_reg = resolve_local(state_, name);
+            if (local_reg < 0)
+                local_reg = add_function_local(name);
+            else
+            {
+                last_expr_ctor_valid_ = false;
+                infer_assigned_class_local(local_reg);
+            }
         }
 
         CompilerState *enclosing = state_;
@@ -617,7 +756,7 @@ namespace zen
         /* Store function as closure */
         int ki = state_->emitter.add_constant(val_obj((Obj *)fn));
 
-        if (state_->scope_depth > 0)
+        if (is_local_fn)
         {
             /* Local function — local_reg was pre-declared before body compilation */
             int reg = local_reg;
@@ -659,6 +798,8 @@ namespace zen
             }
             pending_decorator_count_ = 0;
 
+            if (state_->parent != nullptr)
+                note_global_written_in_function(gidx);
             state_->emitter.emit_abx(OP_SETGLOBAL, reg, gidx, name.line);
             free_reg(reg);
         }
@@ -1304,10 +1445,12 @@ namespace zen
 
         consume(TOK_EQ, "Expected '=' after constant name.");
 
-        if (state_->scope_depth > 0)
+        if (state_->parent != nullptr && !is_declared_global(name_tok))
         {
             /* Local const */
-            int reg = add_local(name_tok);
+            int reg = add_function_local(name_tok);
+            if (reg < 0)
+                return;
             const int local = state_->local_count - 1;
             state_->locals[local].is_const = true;
             int val = expression(reg);
@@ -1703,9 +1846,8 @@ namespace zen
                             ** function must create the same function-local
                             ** x as `x = expr`, not write a global every time
                             ** through a hot loop. */
-                            int local_reg = add_local(name_tok);
+                            int local_reg = add_function_local(name_tok);
                             const int local = state_->local_count - 1;
-                            state_->locals[local].depth = 1;
                             if (has_simple_type)
                                 set_local_type_hint(local_reg, type_tok);
                             else if (has_array_element_type)
@@ -1806,10 +1948,8 @@ namespace zen
                         /* Create new local at FUNCTION scope depth (depth 1).
                         ** Python has no block scoping — locals created inside if/while/for
                         ** survive after the block ends. */
-                        int local_reg = add_local(name_tok);
+                        int local_reg = add_function_local(name_tok);
                         const int local = state_->local_count - 1;
-                        /* Override depth to function level so end_scope doesn't destroy it */
-                        state_->locals[local].depth = 1;
                         int val = expression(local_reg);
                         if (val != local_reg) emit_move(local_reg, val);
                         start_local(local);
@@ -2136,6 +2276,7 @@ namespace zen
     {
         /* Set up loop info */
         int loop_idx = state_->loop_depth++;
+        enter_loop_regs();
         LoopInfo &loop = state_->loops[loop_idx];
         loop.break_count = 0;
         loop.continue_count = 0;
@@ -2231,6 +2372,7 @@ namespace zen
             state_->emitter.patch_jump(loop.breaks[i]);
 
         state_->loop_depth--;
+        leave_loop_regs();
     }
 
     /* =========================================================
@@ -2346,6 +2488,7 @@ namespace zen
                 error("internal: numeric for register layout.");
 
             int loop_idx = state_->loop_depth++;
+            enter_loop_regs();
             LoopInfo &loop = state_->loops[loop_idx];
             loop.break_count = 0;
             loop.continue_count = 0;
@@ -2368,6 +2511,7 @@ namespace zen
                 state_->emitter.patch_jump(loop.breaks[i]);
 
             state_->loop_depth--;
+            leave_loop_regs();
             end_scope();
             /* end_scope released the loop variable; the schedule registers
             ** below it are dead too. */
@@ -2424,6 +2568,7 @@ namespace zen
 
         /* Loop info */
         int loop_idx = state_->loop_depth++;
+        enter_loop_regs();
         LoopInfo &loop = state_->loops[loop_idx];
         loop.break_count = 0;
         loop.continue_count = 0;
@@ -2480,6 +2625,7 @@ namespace zen
             state_->emitter.patch_jump(loop.breaks[i]);
 
         state_->loop_depth--;
+        leave_loop_regs();
         end_scope();
     }
 
@@ -2729,9 +2875,6 @@ namespace zen
     ** try / except / else / finally, raise
     ** ========================================================= */
 
-    static bool is_open_bracket(TokenType t);
-    static bool is_close_bracket(TokenType t);
-
     void Compiler::add_handler(int start, int end, int target, int exc_reg, int close_reg)
     {
         CompilerState &st = *state_;
@@ -2831,6 +2974,7 @@ namespace zen
         const int line = previous_.line;
         const int saved_reg = state_->next_reg;
         const bool has_finally = try_has_finally();
+        enter_reserve_region(true); /* below val_reg and close_reg */
 
         const int val_reg = alloc_reg();
         int act_reg = -1;
@@ -2944,6 +3088,7 @@ namespace zen
         {
             if (!saw_except)
                 error("A 'try' needs an 'except' or a 'finally' clause.");
+            leave_reserve_region();
             release_regs_to(saved_reg);
             return;
         }
@@ -2964,6 +3109,7 @@ namespace zen
         colon_block();
 
         finally_dispatch(ctx, act_reg, val_reg, line);
+        leave_reserve_region();
         release_regs_to(saved_reg);
     }
 
@@ -3211,11 +3357,8 @@ namespace zen
         if (state_->parent == nullptr || name.type == TOK_UNDERSCORE ||
             resolve_local(state_, name) != -1 || is_declared_global(name))
             return false;
-        add_local(name);
-        const int local = state_->local_count - 1;
-        /* Function scope, as `name = expr` makes it: Python has no block scope. */
-        state_->locals[local].depth = 1;
-        start_local(local);
+        add_function_local(name);
+        start_local(state_->local_count - 1);
         return true;
     }
 
@@ -3869,6 +4012,7 @@ namespace zen
         if (has_target)
             declare_function_local(target);
         const int keep_reg = state_->next_reg;
+        enter_reserve_region(false); /* below close_reg */
 
         const int mgr = alloc_reg();
         const int e = expression(mgr);
@@ -3934,6 +4078,7 @@ namespace zen
         release_regs_to(close_reg);
 
         finally_dispatch(ctx, act_reg, val_reg, line);
+        leave_reserve_region();
         release_regs_to(keep_reg);
     }
 

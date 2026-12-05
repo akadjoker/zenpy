@@ -94,6 +94,7 @@ namespace zen
         gc->pause_saved_next_gc = gc->min_threshold;
         gc->pause_depth = 0;
         gc->vm = nullptr;
+        gc->owner = nullptr;
         gc->extra_mark = nullptr;
         gc->extra_mark_ud = nullptr;
         memset(gc->char_strings, 0, sizeof(gc->char_strings));
@@ -1238,23 +1239,20 @@ namespace zen
 
     int32_t map_count(ObjMap *map) { return map->count; }
 
+    /* Empties the table and keeps its arrays: a `for` walking it relies on the
+    ** nodes below the end it started with staying allocated (iter_steps.h). */
     void map_clear(GC *gc, ObjMap *map)
     {
+        for (int32_t i = 0; i < map->capacity; i++)
+        {
+            map->nodes[i].key = val_nil();
+            map->nodes[i].value = val_nil();
+            map->nodes[i].hash = 0xFFFFFFFFu;
+            map->nodes[i].next = -1;
+        }
         if (map->buckets)
-        {
-            gc->bytes_allocated -= sizeof(int32_t) * map->bucket_count;
-            free(map->buckets);
-        }
-        if (map->nodes)
-        {
-            gc->bytes_allocated -= sizeof(MapNode) * map->capacity;
-            free(map->nodes);
-        }
-        map->buckets = nullptr;
-        map->nodes = nullptr;
+            memset(map->buckets, 0xFF, sizeof(int32_t) * map->bucket_count);
         map->count = 0;
-        map->capacity = 0;
-        map->bucket_count = 0;
         map->free_head = 0;
     }
 
@@ -1436,24 +1434,19 @@ namespace zen
         return false;
     }
 
+    /* as map_clear: the arrays stay, every node goes back to the free list */
     void set_clear(GC *gc, ObjSet *set)
     {
+        for (int32_t i = 0; i < set->capacity; i++)
+        {
+            set->nodes[i].key = val_nil();
+            set->nodes[i].hash = 0xFFFFFFFFu;
+            set->nodes[i].next = (i + 1 < set->capacity) ? i + 1 : -1;
+        }
         if (set->buckets)
-        {
-            gc->bytes_allocated -= sizeof(int32_t) * set->bucket_count;
-            free(set->buckets);
-        }
-        if (set->nodes)
-        {
-            gc->bytes_allocated -= sizeof(SetNode) * set->capacity;
-            free(set->nodes);
-        }
-        set->buckets = nullptr;
-        set->nodes = nullptr;
+            memset(set->buckets, 0xFF, sizeof(int32_t) * set->bucket_count);
         set->count = 0;
-        set->capacity = 0;
-        set->bucket_count = 0;
-        set->free_head = -1;
+        set->free_head = set->capacity > 0 ? 0 : -1;
     }
 
     int32_t set_count(ObjSet *set) { return set->count; }
@@ -1666,7 +1659,7 @@ namespace zen
                 dtor_src = dtor_src->parent;
             if (dtor_src && dtor_src->native_dtor)
             {
-                dtor_src->native_dtor((VM *)gc->vm, inst->native_data);
+                dtor_src->native_dtor((VM *)gc->owner, inst->native_data);
                 inst->native_data = nullptr;
             }
         }
@@ -2104,7 +2097,7 @@ namespace zen
         {
             ObjNativeStruct *ns = (ObjNativeStruct *)obj;
             if (ns->def->dtor)
-                ns->def->dtor(nullptr, ns->data);
+                ns->def->dtor((VM *)gc->owner, ns->data);
             if (ns->data)
                 zen_free(gc, ns->data, ns->def->struct_size);
             break;
@@ -2134,7 +2127,7 @@ namespace zen
                     dtor_src = dtor_src->parent;
                 if (dtor_src && dtor_src->native_dtor)
                 {
-                    dtor_src->native_dtor((VM *)gc->vm, inst->native_data);
+                    dtor_src->native_dtor((VM *)gc->owner, inst->native_data);
                     inst->native_data = nullptr;
                 }
             }

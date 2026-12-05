@@ -76,6 +76,10 @@ namespace zen
 
         /* Back-pointer to VM (for GC trigger from zen_alloc) */
         void *vm;
+        /* The VM that owns this heap, for native destructors. Unlike `vm` it
+        ** is never cleared: `vm` is null while a collection runs, so that
+        ** nothing starts another one, and a destructor still needs the VM. */
+        void *owner;
 
         /* Optional external roots owned outside the GC object list. */
         void (*extra_mark)(GC *gc, void *ud);

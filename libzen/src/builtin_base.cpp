@@ -65,7 +65,7 @@ namespace zen
     static void base_file_dtor(VM *vm, void *data)
     {
         BaseFileData *fd = (BaseFileData *)data;
-        if (fd && !fd->closed && fd->handle)
+        if (vm && fd && !fd->closed && fd->handle) /* no VM: no callbacks to close with */
         {
             const ZenCallbacks &cb = vm->callbacks();
             cb.io.close(fd->handle, cb.userdata);
@@ -1556,13 +1556,13 @@ namespace zen
         }
         if (is_map(v))
         {
-            while (out.size() < limit && iter_step_table(as_map(v), pos, item))
+            while (out.size() < limit && iter_step_table(as_map(v), pos, item) > 0)
                 out.push_back(item);
             return true;
         }
         if (is_set(v))
         {
-            while (out.size() < limit && iter_step_table(as_set(v), pos, item))
+            while (out.size() < limit && iter_step_table(as_set(v), pos, item) > 0)
                 out.push_back(item);
             return true;
         }

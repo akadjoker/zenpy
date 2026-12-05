@@ -273,16 +273,22 @@ namespace zen
         if (is_map(it))
         {
             int64_t pos = idx->as.integer;
-            if (!iter_step_table(as_map(it), pos, *out))
-                return 0;
+            const int step = iter_step_table(as_map(it), pos, *out);
+            if (step < 0)
+                runtime_error("RuntimeError: dictionary changed size during iteration");
+            if (step <= 0)
+                return step;
             *idx = val_int(pos);
             return 1;
         }
         if (is_set(it))
         {
             int64_t pos = idx->as.integer;
-            if (!iter_step_table(as_set(it), pos, *out))
-                return 0;
+            const int step = iter_step_table(as_set(it), pos, *out);
+            if (step < 0)
+                runtime_error("RuntimeError: set changed size during iteration");
+            if (step <= 0)
+                return step;
             *idx = val_int(pos);
             return 1;
         }
@@ -637,6 +643,31 @@ namespace zen
                     set_add(gc, out, b->nodes[i].key);
             }
         return out;
+    }
+
+    /* The operands | & ^ take as numbers. to_integer() gives 0 for anything else,
+    ** which would be a wrong value with no error. */
+    static inline bool is_bit_operand(Value v)
+    {
+        return v.type != VAL_OBJ && v.type != VAL_VEC2 && v.type != VAL_VEC3;
+    }
+
+    /* | & ^ when the operands are not two ints. kind as in set_binop: 0 |, 1 &, 3 ^.
+    ** False: the operator does not take these types. */
+    static bool bitwise_slow(GC *gc, Value b, Value c, int kind, Value *out)
+    {
+        if (is_set(b) && is_set(c))
+        {
+            gc_pause(gc);
+            *out = val_obj((Obj *)set_binop(gc, as_set(b), as_set(c), kind));
+            gc_resume(gc);
+            return true;
+        }
+        if (!is_bit_operand(b) || !is_bit_operand(c))
+            return false;
+        const int64_t x = to_integer(b), y = to_integer(c);
+        *out = val_int(kind == 0 ? x | y : kind == 1 ? x & y : x ^ y);
+        return true;
     }
 
     /* "<bound method Class.name>" -- what print()/str() show for obj.method. */
@@ -1305,7 +1336,7 @@ namespace zen
         if (!fn)
         {
             Compiler comp2;
-            fn = comp2.compile(&gc_, this, source, "<eval>");
+            fn = comp2.compile_unkept(&gc_, this, source, "<eval>");
         }
         return fn;
     }

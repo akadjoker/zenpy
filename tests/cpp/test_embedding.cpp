@@ -1497,6 +1497,52 @@ static void test_failing_native_ctor()
 ** and the load failed with "selector mismatch at slot 87". Any script that
 ** called a method on a user class, and every script with an import, hit it.
 ** ========================================================= */
+static void test_compiled_function_stays_alive()
+{
+    printf("\n[Test] a compiled function survives collections until the VM dies\n");
+    VM vm;
+    vm.open_lib_globals(&zen_lib_base);
+    Compiler c1, c2;
+    ObjFunc *a = c1.compile(&vm.get_gc(), &vm, "i = 0\nwhile i < 200000:\n    t = [i, i]\n    i += 1\n", "<a>");
+    ObjFunc *b = c2.compile(&vm.get_gc(), &vm, "def answer():\n    return 'forty' + 'one'\n", "<b>");
+    TEST("compile two scripts");
+    CHECK(a && b, "compile failed");
+    if (!a || !b)
+        return;
+
+    auto listed = [&vm](const void *p) {
+        for (Obj *o = vm.get_gc().objects; o; o = o->gc_next)
+            if (o == p)
+                return true;
+        return false;
+    };
+    gc_collect(&vm);
+    vm.run(a);
+    gc_collect(&vm);
+    TEST("the one not run yet survives running the other");
+    CHECK(listed(a) && listed(b), "a compiled function was swept");
+    if (!listed(a) || !listed(b))
+        return;
+    vm.run(b);
+    gc_collect(&vm);
+    TEST("and it can be run again after another collection");
+    vm.run(b);
+    Value out = vm.call_global("answer", nullptr, 0);
+    CHECK(!vm.had_error() && is_string(out), "second run failed");
+
+    /* eval compiles internally: those functions must not pile up */
+    ObjFunc *e = c1.compile(&vm.get_gc(), &vm,
+                            "def spin():\n    for i in range(2000):\n        eval('x = ' + str(i))\n", "<e>");
+    vm.run(e);
+    vm.call_global("spin", nullptr, 0);
+    gc_collect(&vm);
+    const size_t before = vm.get_gc().bytes_allocated;
+    vm.call_global("spin", nullptr, 0);
+    gc_collect(&vm);
+    TEST("eval does not keep what it compiles");
+    CHECK(!vm.had_error() && vm.get_gc().bytes_allocated < before + 64 * 1024, "eval functions pile up");
+}
+
 static void register_roundtrip_libs(VM &vm)
 {
     vm.open_lib_globals(&zen_lib_base);
@@ -3229,6 +3275,7 @@ int main()
     test_native_class_inference();
     test_failing_native_ctor();
     test_bytecode_roundtrip_fresh_vm();
+    test_compiled_function_stays_alive();
     test_bytecode_many_selectors();
     test_index_beyond_32_bits();
     test_native_keyword_arguments();

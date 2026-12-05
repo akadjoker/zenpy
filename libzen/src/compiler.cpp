@@ -22,6 +22,14 @@ namespace zen
 
     ObjFunc *Compiler::compile(GC *gc, VM *vm, const char *source, const char *filename)
     {
+        ObjFunc *fn = compile_unkept(gc, vm, source, filename);
+        if (fn)
+            vm->keep_function(fn);
+        return fn;
+    }
+
+    ObjFunc *Compiler::compile_unkept(GC *gc, VM *vm, const char *source, const char *filename)
+    {
         expr_depth_ = 0;
         gc_ = gc;
         vm_ = vm;
@@ -450,6 +458,52 @@ namespace zen
         state_->next_reg = top;
     }
 
+    /* A name first assigned inside a loop, a try or a with is a local of the whole function, so it needs
+    ** a register below what those constructs treat as theirs:
+    ** - a loop runs again the instructions emitted before the local was declared; a register one of them
+    **   wrote as a temporary would be overwritten on the next iteration;
+    ** - an exception handler closes the upvalues from its close_reg up; a closure over a local above it
+    **   would keep the value of the moment of the exception.
+    ** So the outermost of them reserves, before its first instruction, a register for each name it
+    ** assigns. */
+    void Compiler::enter_reserve_region(bool is_try)
+    {
+        if (state_->reserve_depth++ == 0)
+            reserve_region_locals(is_try);
+    }
+
+    void Compiler::leave_reserve_region()
+    {
+        if (--state_->reserve_depth == 0)
+            state_->reserved_count = 0;
+    }
+
+    /* A local the read-ahead did not see goes above every register the loop has used: for that, max_reg
+    ** counts from the entry of the loop while it is compiled.
+    ** Call enter after loop_depth++, leave after loop_depth--. */
+    void Compiler::enter_loop_regs()
+    {
+        if (state_->loop_depth == 1)
+        {
+            state_->max_reg_before_loop = state_->max_reg;
+            state_->max_reg = state_->next_reg;
+        }
+        enter_reserve_region(false);
+    }
+
+    void Compiler::leave_loop_regs()
+    {
+        leave_reserve_region();
+        if (state_->loop_depth == 0 && state_->max_reg < state_->max_reg_before_loop)
+            state_->max_reg = state_->max_reg_before_loop;
+    }
+
+    void Compiler::skip_regs_used_in_loop()
+    {
+        if (state_->loop_depth > 0 && state_->next_reg < state_->max_reg)
+            state_->next_reg = state_->max_reg;
+    }
+
     bool Compiler::retarget_last_producer(int rhs_start, int jumps_before, int src, int dst)
     {
         if (src == dst)
@@ -726,14 +780,14 @@ namespace zen
     /* Emit OP_CLOSE for the lowest captured local register (before return/move) */
     void Compiler::close_captured_locals()
     {
+        /* One OP_CLOSE at the lowest captured register closes all above it. The
+        ** locals are not in register order: a loop reserves registers ahead. */
+        int lowest = -1;
         for (int i = 0; i < state_->local_count; i++)
-        {
-            if (state_->locals[i].captured)
-            {
-                state_->emitter.emit_abc(OP_CLOSE, state_->locals[i].reg, 0, 0, previous_.line);
-                return; /* one OP_CLOSE at lowest reg closes all >= that reg */
-            }
-        }
+            if (state_->locals[i].captured && (lowest < 0 || state_->locals[i].reg < lowest))
+                lowest = state_->locals[i].reg;
+        if (lowest >= 0)
+            state_->emitter.emit_abc(OP_CLOSE, lowest, 0, 0, previous_.line);
     }
 
     /* =========================================================
@@ -755,6 +809,20 @@ namespace zen
             }
         }
         return add_local(name);
+    }
+
+    int Compiler::add_function_local(const Token &name)
+    {
+        int kept = -1;
+        for (int i = 0; i < state_->reserved_count && kept < 0; i++)
+            if (identifiers_equal(state_->reserved[i].name, name))
+                kept = state_->reserved[i].reg;
+        if (kept < 0)
+            skip_regs_used_in_loop();
+        const int reg = add_local(name, kept);
+        if (reg >= 0)
+            state_->locals[state_->local_count - 1].depth = 1;
+        return reg;
     }
 
     void Compiler::store_locvars(ObjFunc *fn)
@@ -829,7 +897,7 @@ namespace zen
         }
     }
 
-    int Compiler::add_local(const Token &name)
+    int Compiler::add_local(const Token &name, int reg)
     {
         if (state_->local_count >= kMaxLocals)
         {
@@ -851,7 +919,8 @@ namespace zen
             error_at(name, text);
             break;
         }
-        int reg = alloc_reg();
+        if (reg < 0)
+            reg = alloc_reg();
         Local &local = state_->locals[state_->local_count++];
         if (state_->locvar_record_count == state_->locvar_record_capacity)
         {

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Differential test: run scripts under CPython and Zen, compare stdout.
+Modules the corpus imports live in tests/diff/mods.
 
     tools/diff_cpython.py [--zen PATH] [--whole] [-v] [files or dirs...]
 
@@ -10,11 +11,25 @@ cannot compile (or that fails at run time) is reported and left out of the
 following prefixes, so one unsupported construct does not hide the rest.
 --whole compares complete files instead.
 """
-import argparse, os, subprocess, sys, tempfile
+import argparse, os, resource, subprocess, sys, tempfile
+
+# modules the corpus imports: tests/diff/mods (a subfolder, so they are not corpus files)
+MODS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "diff", "mods")
+ENV = dict(os.environ, PYTHONPATH=MODS, PYTHONDONTWRITEBYTECODE="1", PYTHONHASHSEED="0")
+
+# A chunk can loop while allocating (bugs.md 21) and take the whole machine down
+# long before the timeout: every child gets a memory ceiling.
+MEM_LIMIT = 1024 * 1024 * 1024
+
+def limit_memory():
+    resource.setrlimit(resource.RLIMIT_AS, (MEM_LIMIT, MEM_LIMIT))
 
 def run(cmd, path):
+    if cmd[0] != sys.executable:
+        cmd = cmd + ["-I", MODS]
     try:
-        p = subprocess.run(cmd + [path], capture_output=True, text=True, errors="replace", timeout=60)
+        p = subprocess.run(cmd + [path], capture_output=True, text=True, errors="replace", timeout=60, env=ENV,
+                           preexec_fn=limit_memory)
         return p.returncode, p.stdout, (p.stderr or "").strip()
     except subprocess.TimeoutExpired:
         return -1, "", "timeout"

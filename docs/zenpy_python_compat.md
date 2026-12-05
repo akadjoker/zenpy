@@ -112,6 +112,16 @@ shows the file, the line, the function, the line of source and a caret under the
 
 ## Where it still differs from Python
 
+- Strings are UTF-8 bytes: `len`, indexing, slicing, iteration and the position `index()` returns count bytes,
+  `upper()`/`lower()` change ASCII only, and `ord()` of a lone byte of a longer character is not its code point.
+- Integer overflow is not uniform: `*` wraps around silently, `**` and `2 ** 63 - 1` become floats.
+- `sum()` of floats is plain addition (`sum([0.1] * 10)` is `0.9999999999999999`).
+- A generator expression passed to a call is built as a list.
+- `os.path.join`, `basename` and `dirname` are those of the `path` module (`zenpy_path.md`): empty parts and
+  trailing slashes are removed, and a name with no directory has `"."` as its `dirname`.
+- A `for` over a dict that gains keys goes through the keys it had at the start and then raises `RuntimeError`
+  (Python raises on the next step). A set raises only when its table has to grow; until then the walk may visit the
+  new items, and it ends. `clear()` keeps the table's memory.
 - **A nested function binds the names of the function around it when the `def` is compiled.** A variable the outer
   function already has is shared, so a later `x = 2` is seen when the inner function runs (and `nonlocal` works). A name
   the outer function only assigns *after* the `def` is not there yet: Python would read it from the outer function when
@@ -132,3 +142,11 @@ shows the file, the line, the function, the line of source and a caret under the
 - A `for` variable is not visible after the loop.
 - `math.sqrt(-1)` is `nan`; `math.random` exists.
 - No `dataclasses`, `match` is Zen's own.
+- `struct` packs without native alignment: `struct.calcsize("BHI")` is 7 (8 in Python, which pads when the format has
+  no `<`, `>`, `=` or `!`); see `zenpy_struct.md`.
+- Each read of `obj.method` makes a new bound method and `==` is identity: `c.get == c.get` is `False`, and
+  `c.get in callbacks` does not find a `c.get` stored before. Keep the value you stored and compare with it.
+- `"abc".split("")` returns the characters (`ValueError: empty separator` in Python).
+- A dict can be a dict key or set member, by identity (Python rejects it).
+- `type(x)` of a value that is not an instance is the type name as a string (`type([1]) == "list"`).
+- `dir(x)` lists the names the script gave (no dunders) and works only for modules, classes and instances.

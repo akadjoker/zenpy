@@ -197,6 +197,16 @@ namespace zen
         /* Registers */
         int next_reg;               /* next free register */
         int max_reg;                /* high-water mark */
+        /* Inside a loop max_reg counts from the entry of the outermost one; this keeps the
+        ** mark from before it (see enter_loop_regs). */
+        int max_reg_before_loop = 0;
+        /* Registers kept for the names the outermost loop, try or with being compiled assigns,
+        ** below every temporary and handler close_reg of it (see reserve_region_locals). */
+        static const int kMaxReserved = 128;
+        struct Reserved { Token name; int reg; };
+        Reserved reserved[kMaxReserved];
+        int reserved_count = 0;
+        int reserve_depth = 0; /* loops, trys and withs around the code now compiled */
 
         /* Upvalues */
         Upvalue upvalues[kMaxUpvalues];
@@ -283,6 +293,7 @@ namespace zen
         Compiler(const Compiler &) = delete;
         Compiler &operator=(const Compiler &) = delete;
 
+        /* The function stays alive as long as the VM (VM::keep_function). */
         ObjFunc *compile(GC *gc, VM *vm, const char *source, const char *filename);
         /* Each file's top-level variables its own. A name assigned at module
         ** level (in an if, a loop or not) or declared global in one of its
@@ -301,6 +312,13 @@ namespace zen
             module_namespace_ = on;
             private_globals_ = on;
         }
+    private:
+        friend class VM;
+        /* compile() without keeping the result: for eval and import, which root
+        ** it themselves before anything can collect. */
+        ObjFunc *compile_unkept(GC *gc, VM *vm, const char *source, const char *filename);
+
+    public:
         ObjFunc *compile_eval(GC *gc, VM *vm, const char *source, const char *filename, bool silent = false);
         bool had_error() const { return had_error_; }
 
@@ -612,7 +630,9 @@ namespace zen
 
         /* --- Variable declaration/assignment --- */
         int declare_local(const Token &name);
-        int add_local(const Token &name);
+        int add_local(const Token &name, int reg = -1);
+        /* add_local() for a name that belongs to the whole function (Python has no block scope). */
+        int add_function_local(const Token &name);
         /* A debugger sees the local from here on, once its value is in. */
         void start_local(int local);
         /* The function's named locals, from the records, into fn. */
@@ -639,6 +659,14 @@ namespace zen
         bool is_local_reg(int reg) const;
         /* next_reg = top, but never below a live local's register (see compiler.cpp). */
         void release_regs_to(int top);
+        /* Around a loop body (see compiler.cpp). */
+        void enter_loop_regs();
+        void leave_loop_regs();
+        void skip_regs_used_in_loop();
+        /* Around a loop, a try or a with (see reserve_region_locals). */
+        void enter_reserve_region(bool is_try);
+        void leave_reserve_region();
+        void reserve_region_locals(bool is_try);
         /* `dst = <expr>` where the expression's value sits in temporary
         ** `src`: instead of a MOVE, make the instruction that produced the
         ** value write `dst` directly. Only when that instruction is the

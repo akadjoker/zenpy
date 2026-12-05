@@ -240,6 +240,12 @@ namespace zen
             args[0] = v;
             return 1;
         }
+        if (is_int(v))
+        {
+            char buf[24];
+            args[0] = val_obj((Obj *)vm->make_string(buf, int_to_cstr(v.as.integer, buf)));
+            return 1;
+        }
         ct::String out;
         py_append_value(vm, out, v, false); /* str(x) == what print(x) shows */
         args[0] = val_obj((Obj *)vm->make_string(out.c_str(), (int)out.size()));
@@ -1713,7 +1719,7 @@ namespace zen
         if (is_set(v) && !guard.enter(v.as.obj)) { out += "{...}"; return; }
         if (is_nil(v)) out += "None";
         else if (is_bool(v)) out += v.as.boolean ? "True" : "False";
-        else if (is_int(v)) { snprintf(buf, sizeof buf, "%lld", (long long)v.as.integer); out += buf; }
+        else if (is_int(v)) out.append(buf, (size_t)int_to_cstr(v.as.integer, buf));
         else if (is_float(v)) { format_float_py(v.as.number, buf, sizeof buf); out += buf; }
         else if (is_vec(v)) { format_vec_py(v, buf, sizeof buf); out += buf; }
         else if (is_string(v))

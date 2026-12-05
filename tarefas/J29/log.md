@@ -34,6 +34,15 @@ context. **No source file has been changed yet.** Only analysis and the speed ba
   ignored on a keyword call of a function with `*args`).
 - Lambda keeps its limit of 16 defaults (it already was a clean error).
 
+- Section 2 (71, 84) done: `Compiler::end_statement`; `AssignLevel` + `PREC_STATEMENT` (`statement_expression`,
+  `chain_expression`, `expression`). Chained attribute/index assignment now yields the value (bugs.md 98), f-string
+  expressions must be consumed whole (99).
+- `var x = 1` was only accepted by accident (finding 71 shape): now SyntaxError; `tests/67_builtin_methods.py`,
+  `README.md` and `docs/README.md` used it and were edited.
+- Corpus after: 701/717 (the corpus gained 5 files, all compile); same 16 failing files as before.
+- 185/185 release and ASAN. Bytecode: only `tests/123_...` differs from base (chains the base got wrong).
+- Found, not fixed: bugs.md 100 (CRLF), 101 (chain order), 102 (valid code refused).
+
 ## To do, in order
 1. Corpus before any change:
    `tools/check_corpus.py --zen $PWD/tmp/zen-j29-base --list > tmp/j29-corpus-before.txt` (task says 696 of 712).

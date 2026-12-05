@@ -195,6 +195,7 @@ tests/fuzz/crashes/069_too_many_locals_in_defaults.py|1|Too many local variables
 tests/fuzz/crashes/070_error_after_defaults.py|1|Non-default parameter cannot follow a default parameter.
 tests/fuzz/crashes/070_error_after_defaults_min.py|1|Expected function name.
 tests/fuzz/crashes/070_method_error_after_defaults_from_fuzz.py|1|Expected method name.
+tests/fuzz/crashes/084_assignment_inside_assert.py|1|Expected newline or ';' after statement.
 EOF
 
 echo ""

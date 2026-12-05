@@ -39,7 +39,8 @@ namespace zen
     enum Precedence
     {
         PREC_NONE = 0,
-        PREC_ASSIGNMENT,    /* = += -= etc */
+        PREC_STATEMENT,     /* a whole statement: may assign and augment */
+        PREC_ASSIGNMENT,    /* the right-hand side of `=`: may assign again (a = b = 0) */
         PREC_TERNARY,       /* x if cond else y */
         PREC_OR,            /* or */
         PREC_AND,           /* and */
@@ -56,6 +57,15 @@ namespace zen
         PREC_CALL,          /* () [] . */
         PREC_PRIMARY,
     };
+
+    enum AssignLevel
+    {
+        kNoAssign,
+        kChainAssign,    /* `=` only */
+        kStatementAssign /* `=` and `+=` and friends */
+    };
+
+    static const char *const kNoAssignHere = "'=' cannot assign here (use '==' to compare).";
 
     /* Maximum constants/locals/upvalues per function */
     static const int kMaxLocals = 200;
@@ -352,6 +362,7 @@ namespace zen
         void declaration();
         void fun_declaration(bool force_async = false);
         void param_type_hint(int param_reg);
+        void end_statement();
         /* `(n := expr)` inside a function makes n a local of that function: found by reading ahead over the body, before it compiles. */
         bool has_walrus_ = false;
         const char *src_begin_ = nullptr; /* the source being compiled, to show the line an error is on */
@@ -458,6 +469,9 @@ namespace zen
         bool inject_here() const;
         bool match_assign();
         int assigned_value();
+        bool match_name_assign(const Token &name, AssignLevel can_assign, bool &walrus);
+        int chain_expression(int dest);
+        int statement_expression(int dest);
 
         /* --- Block parsing --- */
         void block();           /* consume INDENT, parse until DEDENT */
@@ -467,7 +481,7 @@ namespace zen
         int expression(int dest = -1);
         int parse_precedence(int prec, int dest);
         int parse_precedence_inner(int prec, int dest);
-        int prefix_rule(Token token, int dest);
+        int prefix_rule(Token token, int dest, AssignLevel can_assign);
         /* Where an operand began, in both the token stream and the emitted
         ** code — ternary_expr() rewinds to it to move `a` inside the branch
         ** that actually wants it. */
@@ -479,7 +493,7 @@ namespace zen
             int code_offset;
         };
 
-        int infix_rule(Token op, int left, int dest, const OperandSnapshot *snap);
+        int infix_rule(Token op, int left, int dest, const OperandSnapshot *snap, AssignLevel can_assign = kNoAssign);
         int number(Token token, int dest);
         int string_literal(Token token, int dest);
         /* The constant index of a string token: raw or escaped, single or triple quotes. */
@@ -490,7 +504,7 @@ namespace zen
         /* The pieces of an f-string body (also the nested fields of a format spec), concatenated into `reg`. */
         void fstring_body(const char *raw, int raw_len, int line, int reg);
         int literal(Token token, int dest);
-        int variable(Token token, int dest, bool can_assign);
+        int variable(Token token, int dest, AssignLevel can_assign);
         int unary(Token token, int dest);
         int binary(Token op, int left, int dest);
         int comparison(Token op, int left, int dest);
@@ -509,7 +523,7 @@ namespace zen
         bool local_operand_reads_in_place(const Token &name) const;
         int call_expr(int callee, int dest);
         int generic_call_expr(int callee, int dest);
-        int dot_expr(int obj, int dest, bool can_assign);
+        int dot_expr(int obj, int dest, AssignLevel can_assign);
         /* Where a field-assignment receiver was read from, so a store into a
         ** value-type receiver (Vec2/Vec3 live in the register, not on the
         ** heap) can be written back: `a.b.x = v` is `t = a.b; t.x = v;
@@ -531,7 +545,7 @@ namespace zen
         int name_operand(int name_ki, int line);
         int safe_dot_expr(int obj, int dest);
         int null_coalesce(int left, int dest);
-        int subscript_expr(int obj, int dest, bool can_assign);
+        int subscript_expr(int obj, int dest, AssignLevel can_assign);
         int slice_expr(int obj, int dest, int start_reg);
         int array_literal(int dest);
         int map_literal(int dest);
@@ -655,7 +669,7 @@ namespace zen
         void start_local(int local);
         /* The function's named locals, from the records, into fn. */
         void store_locvars(ObjFunc *fn);
-        int named_variable(const Token &name, int dest, bool can_assign);
+        int named_variable(const Token &name, int dest, AssignLevel can_assign);
         bool sandbox_refuses(const Token &name) const;
 
         /* --- Scope management --- */

@@ -12,6 +12,15 @@
 namespace zen
 {
 
+    void Compiler::end_statement()
+    {
+        /* A compound statement has already consumed the end of its last line. */
+        if (match(TOK_NEWLINE) || check(TOK_EOF) || check(TOK_DEDENT) ||
+            previous_.type == TOK_NEWLINE || previous_.type == TOK_DEDENT)
+            return;
+        error_at_current(current_.type == TOK_EQ ? kNoAssignHere : "Expected newline or ';' after statement.");
+    }
+
     /* =========================================================
     ** Top-level dispatcher
     ** ========================================================= */
@@ -104,7 +113,7 @@ namespace zen
                 }
                 int reg = expression(alloc_reg());
                 pending_decorator_regs_[pending_decorator_count_++] = reg;
-                match(TOK_NEWLINE);
+                consume(TOK_NEWLINE, "Expected newline after decorator.");
             }
             /* Now expect def or class */
             if (match(TOK_DEF))
@@ -144,7 +153,7 @@ namespace zen
             declaration();
             return; /* declaration() will consume its own trailing newline */
         }
-        match(TOK_NEWLINE);
+        end_statement();
     }
 
     /* =========================================================
@@ -835,7 +844,7 @@ namespace zen
             consume(TOK_IDENTIFIER, "Expected parent class name.");
             parent_name_tok = previous_;
             parent_reg = alloc_reg();
-            named_variable(parent_name_tok, parent_reg, false);
+            named_variable(parent_name_tok, parent_reg, kNoAssign);
             consume(TOK_RPAREN, "Expected ')' after parent class.");
         }
 
@@ -878,7 +887,10 @@ namespace zen
         /* `class Empty: pass` (or a docstring) on one line has no body block. */
         const bool one_line = match(TOK_PASS) || match(TOK_STRING);
         if (one_line)
-            match(TOK_NEWLINE);
+        {
+            if (!check(TOK_SEMICOLON))
+                end_statement();
+        }
         else
         {
             consume(TOK_NEWLINE, "Expected newline after ':'.");
@@ -1070,12 +1082,12 @@ namespace zen
                                          method_name.line);
                 free_reg(method_reg);
 
-                match(TOK_NEWLINE);
+                end_statement();
             }
             else if (match(TOK_PASS) || match(TOK_STRING))
             {
                 /* `pass`, or a docstring: nothing to compile. */
-                match(TOK_NEWLINE);
+                end_statement();
             }
             else if (check(TOK_IDENTIFIER))
             {
@@ -1163,7 +1175,7 @@ namespace zen
                     }
                 }
 
-                match(TOK_NEWLINE);
+                end_statement();
             }
             else
             {
@@ -1848,7 +1860,7 @@ namespace zen
                         ** overwrite the local before the RHS finishes reading it. */
                         int rhs_start = state_->emitter.current_offset();
                         int jumps_before = state_->emitter.jump_count();
-                        int val = expression(-1);
+                        int val = chain_expression(-1);
                         if (!retarget_last_producer(rhs_start, jumps_before, val, local))
                             emit_move(local, val);
                         free_reg(val);
@@ -1861,7 +1873,7 @@ namespace zen
                         ** survive after the block ends. */
                         int local_reg = add_function_local(name_tok);
                         const int local = state_->local_count - 1;
-                        int val = expression(local_reg);
+                        int val = chain_expression(local_reg);
                         if (val != local_reg) emit_move(local_reg, val);
                         start_local(local);
                         infer_assigned_class_local(local_reg);
@@ -3584,7 +3596,7 @@ namespace zen
         const int top = state_->next_reg;
         inject_reg_ = src;
         inject_end_ = end;
-        expression(-1);
+        statement_expression(-1);
         if (inject_reg_ >= 0)
         {
             inject_reg_ = -1;
@@ -3609,7 +3621,7 @@ namespace zen
     int Compiler::assigned_value()
     {
         if (inject_reg_ < 0)
-            return expression(-1);
+            return chain_expression(-1);
         const int reg = inject_reg_;
         inject_reg_ = -1;
         last_expr_ctor_valid_ = false;
@@ -3628,7 +3640,7 @@ namespace zen
         /* `(a, b) = seq` and `[a, b] = seq`: the brackets only group the targets */
         const bool group_outer = !check(TOK_STAR) && group_assign_ahead();
         const bool star_first = check(TOK_STAR) || group_outer; /* `*a, b = seq` */
-        int reg = star_first ? -1 : expression(-1);
+        int reg = star_first ? -1 : statement_expression(-1);
 
         /* Multi-assign detected when next token is ',' */
         bool is_subscript_lhs = (previous_.type == TOK_RBRACKET);
@@ -3674,7 +3686,7 @@ namespace zen
             if (state_->next_reg > state_->max_reg) state_->max_reg = state_->next_reg;
             bool saved_multi_rhs = multi_assign_rhs_;
             multi_assign_rhs_ = true; /* keep the call patchable: see patch_c_at below */
-            int r0 = expression(rhs_base);
+            int r0 = chain_expression(rhs_base);
             multi_assign_rhs_ = saved_multi_rhs;
 
             int src_base = rhs_base;

@@ -1905,3 +1905,29 @@ def f(a=1, *x, **kw):
 print(f(k=2))                # zen: TypeError: f() missing 1 required positional argument: 'a'    CPython: 1
 ```
 É do VM, não do compilador: `VM::bind_keyword_args` (`vm.cpp` ~3008) usa `required = P` quando a aridade é negativa.
+
+### 98. `a.n = b.n = 4` deixa `a.n` a `None`: o valor de uma atribuição a atributo ou índice é lixo (GRAVE; CORRIGIDO na J29)
+```python
+a = C(); b = C()
+a.n = b.n = 4
+print(a.n, b.n)              # zen: None 4     CPython: 4 4
+l = [0, 0]; m = l[0] = 8     # zen: m = [8, 0]  CPython: 8
+```
+É a mesma raiz do 84: a "expressão" `b.n = 4` devolvia um registo que ninguém escrevia.
+
+### 99. Texto a mais dentro de um `{}` de f-string é ignorado (GRAVE; CORRIGIDO na J29)
+`f"{x x}"` -> zen: o valor de `x`; `f"{x = 1}"` atribuía. CPython: `SyntaxError`. Também `f"{a, b}"`, que o CPython
+aceita (um tuplo) e o zen imprimia só como `a`: agora é erro de compilação.
+
+### 100. Um ficheiro fonte com fins de linha CRLF não compila (GRAVE; por corrigir)
+`printf 'if True:\r\n    print(1)\r\n' > a.py; zen a.py` -> `[line 1] Error: Unexpected character.` CPython: `1`.
+
+### 101. Atribuições encadeadas são feitas da direita para a esquerda (menor; por corrigir)
+`x = 0; d = [5, 5]; x = d[x] = 1` -> CPython faz `x = 1` e depois `d[1] = 1`; o zen faz primeiro `d[x]` com o `x`
+antigo.
+
+### 102. Código válido que o zen recusa, visto na J29 (menor; por corrigir)
+- `while False: pass` numa linha seguido de `else:` -> `Expected expression.`
+- `@staticmethod` (qualquer decorador) dentro do corpo de uma classe -> `Expected method definition in class body.`
+- `(x[1]) = 3` (alvo entre parênteses).
+- `match = 3` (`match` é palavra reservada no zen).

@@ -261,7 +261,8 @@ namespace zen
             advance();
             return;
         }
-        error_at_current(msg);
+        const bool closing = type == TOK_COLON || type == TOK_RPAREN || type == TOK_RBRACKET || type == TOK_RBRACE;
+        error_at_current(closing && current_.type == TOK_EQ ? kNoAssignHere : msg);
     }
 
     bool Compiler::check(TokenType type) const
@@ -1188,14 +1189,24 @@ namespace zen
                !(name.length == 8 && memcmp(name.start, "__name__", 8) == 0);
     }
 
-    int Compiler::named_variable(const Token &name, int dest, bool can_assign)
+    bool Compiler::match_name_assign(const Token &name, AssignLevel can_assign, bool &walrus)
     {
+        walrus = name.type != TOK_SELF && check(TOK_WALRUS);
+        if (!walrus && !(can_assign && check(TOK_EQ)))
+            return false;
+        advance();
+        return true;
+    }
+
+    int Compiler::named_variable(const Token &name, int dest, AssignLevel can_assign)
+    {
+        bool walrus = false;
         int reg = resolve_local(state_, name);
 
         if (reg != -1)
         {
             /* Local variable */
-            if (can_assign && (match(TOK_EQ) || match(TOK_WALRUS)))
+            if (match_name_assign(name, can_assign, walrus))
             {
                 /* Check const */
                 for (int i = state_->local_count - 1; i >= 0; i--)
@@ -1207,14 +1218,14 @@ namespace zen
                         return reg;
                     }
                 }
-                int val = expression(reg);
+                int val = walrus ? expression(reg) : chain_expression(reg);
                 if (val != reg)
                     emit_move(reg, val);
                 infer_assigned_class_local(reg);
                 return reg;
             }
             /* Augmented assignment */
-            if (can_assign && (check(TOK_PLUS_EQ) || check(TOK_MINUS_EQ) ||
+            if (can_assign == kStatementAssign && (check(TOK_PLUS_EQ) || check(TOK_MINUS_EQ) ||
                               check(TOK_STAR_EQ) || check(TOK_SLASH_EQ) ||
                               check(TOK_PERCENT_EQ) || check(TOK_DSLASH_EQ) ||
                               check(TOK_DSTAR_EQ) || check(TOK_AMP_EQ) || check(TOK_PIPE_EQ) || check(TOK_CARET_EQ) || check(TOK_LSHIFT_EQ) || check(TOK_RSHIFT_EQ)))
@@ -1295,15 +1306,15 @@ namespace zen
         if (upval != -1)
         {
             int r = (dest >= 0) ? dest : alloc_reg();
-            if (can_assign && (match(TOK_EQ) || match(TOK_WALRUS)))
+            if (match_name_assign(name, can_assign, walrus))
             {
-                int val = expression(r);
+                int val = walrus ? expression(r) : chain_expression(r);
                 if (val != r) emit_move(r, val);
                 state_->emitter.emit_abc(OP_SETUPVAL, r, upval, 0, previous_.line);
                 return r;
             }
             state_->emitter.emit_abc(OP_GETUPVAL, r, upval, 0, previous_.line);
-            if (can_assign && (check(TOK_PLUS_EQ) || check(TOK_MINUS_EQ) ||
+            if (can_assign == kStatementAssign && (check(TOK_PLUS_EQ) || check(TOK_MINUS_EQ) ||
                                check(TOK_STAR_EQ) || check(TOK_SLASH_EQ) ||
                                check(TOK_PERCENT_EQ) || check(TOK_DSLASH_EQ) ||
                                check(TOK_DSTAR_EQ) || check(TOK_AMP_EQ) || check(TOK_PIPE_EQ) ||
@@ -1411,7 +1422,7 @@ namespace zen
         int gidx = find_or_add_global(name.start, name.length);
         int r = (dest >= 0) ? dest : alloc_reg();
 
-        if (can_assign && (match(TOK_EQ) || match(TOK_WALRUS)))
+        if (match_name_assign(name, can_assign, walrus))
         {
             /* `g = g + x` is the same operation as `g += x`, and the += path
             ** already emits the non-marking AUG pair so ADD can append a
@@ -1424,7 +1435,7 @@ namespace zen
             ** loaded by the GETGLOBAL immediately before. Rewrite the pair
             ** rather than re-parse. */
             int rhs_start = state_->emitter.current_offset();
-            int val = expression(r);
+            int val = walrus ? expression(r) : chain_expression(r);
             if (val != r) emit_move(r, val);
 
             bool aug = false;
@@ -1460,7 +1471,7 @@ namespace zen
             return r;
         }
         /* Augmented assignment on global */
-        if (can_assign && (check(TOK_PLUS_EQ) || check(TOK_MINUS_EQ) ||
+        if (can_assign == kStatementAssign && (check(TOK_PLUS_EQ) || check(TOK_MINUS_EQ) ||
                            check(TOK_STAR_EQ) || check(TOK_SLASH_EQ) ||
                            check(TOK_PERCENT_EQ) || check(TOK_DSLASH_EQ) ||
                            check(TOK_DSTAR_EQ) || check(TOK_AMP_EQ) || check(TOK_PIPE_EQ) || check(TOK_CARET_EQ) || check(TOK_LSHIFT_EQ) || check(TOK_RSHIFT_EQ)))

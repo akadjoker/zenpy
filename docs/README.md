@@ -88,27 +88,27 @@ print("Hello, World!")
 ```python
 import io
 
-var f = io.open("data.txt", "w")
+f = io.open("data.txt", "w")
 f.write("Hello")
 f.close()
 
-var data = io.read_all("data.txt")
+data = io.read_all("data.txt")
 ```
 
 ### JSON
 ```python
 import json
 
-var data = {name: "Alice", score: 100}
-var json_str = json.stringify(data)
-var parsed = json.parse(json_str)
+data = {name: "Alice", score: 100}
+json_str = json.stringify(data)
+parsed = json.parse(json_str)
 ```
 
 ### HTTP Request
 ```python
 import http
 
-var response = http.get("https://api.example.com/data")
+response = http.get("https://api.example.com/data")
 print(response)
 ```
 
@@ -121,7 +121,7 @@ Most functions return `nil` or throw exceptions on error. Check documentation fo
 ```python
 import io
 
-var f = io.open("missing.txt", "r")
+f = io.open("missing.txt", "r")
 if f == nil:
     print("File not found")
 ```

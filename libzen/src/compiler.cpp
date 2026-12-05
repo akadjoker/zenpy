@@ -568,7 +568,7 @@ namespace zen
         case OP_ADDI: case OP_SUBI: case OP_NEG:
         case OP_BAND: case OP_BOR: case OP_BXOR: case OP_BNOT: case OP_SHL: case OP_SHR:
         case OP_EQ: case OP_LT: case OP_LE: case OP_NOT:
-        case OP_GETFIELD_IDX: case OP_GETINDEX: case OP_CONCAT: case OP_LEN:
+        case OP_GETFIELD_IDX: case OP_GETINDEX: case OP_BUILDSTR: case OP_LEN:
             break;
         default:
             return false;

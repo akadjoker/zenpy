@@ -266,29 +266,9 @@ namespace zen
             fprintf(stderr, "[zen] string concatenation too large\n");
             return b; /* fallback — avoid crash */
         }
-        int length = (int)length64;
-        int new_cap = (length + 1) * 2;
-        new_cap = new_cap < 64 ? 64 : new_cap;
-        new_cap = (new_cap + 7) & ~7;
-
-        size_t total = sizeof(ObjString) + new_cap;
-
-        
-        ObjString *str = (ObjString *)zen_alloc_now(gc, total);
-        str->obj.type = OBJ_STRING;
-        str->obj.color = gc->black_val;
-        str->obj.interned = 0;
-        str->obj.flags = 0;
-        str->obj.hash = 0;
-        str->obj.gc_next = gc->objects;
-        gc->objects = (Obj *)str;
-
-        str->length = length;
-        str->capacity = new_cap;
+        ObjString *str = new_string_uninit(gc, (int)length64); /* exact size, hash on first use */
         memcpy(str->chars, a->chars, a->length);
         memcpy(str->chars + a->length, b->chars, b->length);
-        str->chars[length] = '\0';
-        str->obj.hash = hash_string(str->chars, length);
         return str;
     }
 
@@ -464,14 +444,14 @@ namespace zen
         return arr;
     }
 
-    static ObjString *char_string(GC *gc, uint8_t c)
+    ObjString *char_string(GC *gc, uint8_t c)
     {
         ObjString *s = gc->char_strings[c];
         if (!s)
         {
             const char ch = (char)c;
-            s = alloc_string_raw(gc, &ch, 1, hash_string(&ch, 1));
-            s->obj.flags = OBJ_FLAG_SHARED;
+            s = intern_string(gc, &ch, 1, hash_string(&ch, 1));
+            s->obj.flags |= OBJ_FLAG_SHARED;
             gc->char_strings[c] = s;
         }
         return s;

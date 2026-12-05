@@ -516,25 +516,6 @@ namespace zen
         return (int32_t)(v > lim ? lim : (v < -lim ? -lim : v));
     }
 
-    static inline int int_to_cstr(int64_t n, char *buf)
-    {
-        bool neg = n < 0;
-        uint64_t u = neg ? -(uint64_t)n : (uint64_t)n;
-        char tmp[21];
-        int i = 20;
-        tmp[i] = '\0';
-        do
-        {
-            tmp[--i] = '0' + (char)(u % 10);
-            u /= 10;
-        } while (u);
-        if (neg)
-            tmp[--i] = '-';
-        int len = 20 - i;
-        memcpy(buf, tmp + i, (size_t)len + 1);
-        return len;
-    }
-
     /* Python-style value printing (for print() statement) */
     /* Python-style type name for error messages. */
     static const char *zen_type_name_of(Value v)
@@ -1300,9 +1281,8 @@ namespace zen
     {
         if (!is_instance(receiver))
             return 0;
-        name = interned_name(&gc_, name);
-        if (!name)
-            return 0;
+        if (!name->obj.interned) /* field names are compared by pointer */
+            name = intern_string(&gc_, name->chars, name->length);
         ObjInstance *inst = as_instance(receiver);
         ObjClass *klass = inst->klass;
         int32_t class_idx = -1;

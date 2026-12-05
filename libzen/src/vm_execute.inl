@@ -311,9 +311,9 @@
             &&lbl_OP_NEWINSTANCE,
             &&lbl_OP_GETMETHOD,
             &&lbl_OP_CLASSFIELD,
-            &&lbl_OP_CONCAT,
+            &&lbl_OP_BUILDSTR,
             &&lbl_OP_STRADD,
-            &&lbl_OP_TOSTRING,
+            &&lbl_OP_FSTRJMP,
             &&lbl_OP_TOSTRING_OBJ,
             &&lbl_OP_LEN,
             &&lbl_OP_PRINT,
@@ -3053,7 +3053,7 @@
                 }
                 
                 /* Create a single-character string */
-                ObjString *char_str = new_string(&gc_, chars + idx, 1);
+                ObjString *char_str = char_string(&gc_, (uint8_t)chars[idx]);
                 R[a] = val_obj((Obj *)char_str);
                 R[b + 1] = val_int(idx + 1);
             }
@@ -3838,7 +3838,7 @@
                 {
                     RT_ERROR("string index out of range");
                 }
-                R[ZEN_A(i)] = val_obj((Obj *)new_string(&gc_, &s->chars[idx], 1));
+                R[ZEN_A(i)] = val_obj((Obj *)char_string(&gc_, (uint8_t)s->chars[idx]));
             }
             else if (is_range(container))
             {
@@ -3900,7 +3900,7 @@
                 {
                     RT_ERROR("string index out of range");
                 }
-                R[ZEN_A(i)] = val_obj((Obj *)new_string(&gc_, &s->chars[idx], 1));
+                R[ZEN_A(i)] = val_obj((Obj *)char_string(&gc_, (uint8_t)s->chars[idx]));
             }
             else if (is_map(container))
             {
@@ -5193,97 +5193,50 @@
         }
 
         /* --- Misc --- */
-        CASE(OP_CONCAT)
+        CASE(OP_BUILDSTR)
         {
             uint32_t i = *ip;
-            Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
-
-            /* Fast path: both are strings already */
-            if (is_string(vb) && is_string(vc))
+            const Value *parts = &R[ZEN_B(i)];
+            const int n = ZEN_C(i);
+            if (n == 1 && is_string(parts[0]))
             {
-                R[ZEN_A(i)] = val_obj((Obj *)new_string_concat(&gc_, as_string(vb), as_string(vc)));
+                R[ZEN_A(i)] = parts[0];
                 NEXT();
             }
-
-            /* Slow path: convert to strings then concat */
-            char buf_b[64], buf_c[64];
-            const char *sb;
-            int lb;
-            const char *sc;
-            int lc;
-            (void)buf_b;
-            (void)buf_c;
-            (void)sb;
-            (void)lb;
-            (void)sc;
-            (void)lc;
-
-            if (is_string(vb))
+            char digits[kBuildStrMax][24];
+            const char *text[kBuildStrMax];
+            int len[kBuildStrMax];
+            int64_t total = 0;
+            if (n > kBuildStrMax)
+                RT_ERROR("invalid f-string");
+            for (int k = 0; k < n; k++)
             {
-                sb = safe_string_chars(vb);
-                lb = safe_string_len(vb);
+                const Value v = parts[k];
+                if (__builtin_expect(is_string(v), 1))
+                {
+                    text[k] = as_string(v)->chars;
+                    len[k] = as_string(v)->length;
+                }
+                else if (is_int(v))
+                {
+                    len[k] = int_to_cstr(v.as.integer, digits[k]);
+                    text[k] = digits[k];
+                }
+                else
+                    RT_ERROR("TypeError: __str__ returned non-string (type %s)", zen_type_name_of(v));
+                total += len[k];
             }
-            else if (is_int(vb))
+            if (total > 0x7FFFFFFF)
+                RT_ERROR("string concatenation too large");
+            ObjString *result = new_string_uninit(&gc_, (int)total);
+            char *out = result->chars;
+            for (int k = 0; k < n; k++)
             {
-                lb = int_to_cstr(vb.as.integer, buf_b);
-                sb = buf_b;
+                memcpy(out, text[k], (size_t)len[k]);
+                out += len[k];
             }
-            else if (is_float(vb))
-            {
-                lb = snprintf(buf_b, sizeof(buf_b), "%g", vb.as.number);
-                sb = buf_b;
-            }
-            else if (is_bool(vb))
-            {
-                sb = vb.as.boolean ? "True" : "False";
-                lb = vb.as.boolean ? 4 : 5;
-            }
-            else if (is_nil(vb))
-            {
-                sb = "None";
-                lb = 4;
-            }
-            else
-            {
-                sb = "<obj>";
-                lb = 5;
-            }
-
-            if (is_string(vc))
-            {
-                sc = safe_string_chars(vc);
-                lc = safe_string_len(vc);
-            }
-            else if (is_int(vc))
-            {
-                lc = int_to_cstr(vc.as.integer, buf_c);
-                sc = buf_c;
-            }
-            else if (is_float(vc))
-            {
-                lc = snprintf(buf_c, sizeof(buf_c), "%g", vc.as.number);
-                sc = buf_c;
-            }
-            else if (is_bool(vc))
-            {
-                sc = vc.as.boolean ? "True" : "False";
-                lc = vc.as.boolean ? 4 : 5;
-            }
-            else if (is_nil(vc))
-            {
-                sc = "None";
-                lc = 4;
-            }
-            else
-            {
-                sc = "<obj>";
-                lc = 5;
-            }
-
-            
- 
-            ObjString *result = new_string_concat(&gc_, (ObjString*)R[ZEN_B(i)].as.obj, (ObjString*)R[ZEN_C(i)].as.obj);
             R[ZEN_A(i)] = val_obj((Obj *)result);
+            ZEN_GC_SAFEPOINT();
             NEXT();
         }
 
@@ -5369,34 +5322,12 @@
             NEXT();
         }
 
-        CASE(OP_TOSTRING)
+        CASE(OP_FSTRJMP)
         {
             uint32_t i = *ip;
-            uint8_t dst = ZEN_A(i);
-            Value v = R[ZEN_B(i)];
-            if (is_instance(v) && instance_has_method_slot(v, SLOT_STR))
-            {
-                Value result;
-                SAVE_IP();
-                if (!try_string_operator(this, v, &result))
-                {
-                    LOAD_STATE();
-                    R[dst] = default_to_string(&gc_, v);
-                    NEXT();
-                }
-                if (had_error_)
-                    ERROR_EXIT();
-                LOAD_STATE();
-                if (!is_string(result))
-                {
-                    RT_ERROR("__str__ must return a string");
-                }
-                R[dst] = result;
-            }
-            else
-            {
-                R[dst] = default_to_string(&gc_, v);
-            }
+            const Value v = R[ZEN_A(i)];
+            if (!(is_int(v) || (ZEN_B(i) == 0 && is_string(v))))
+                ++ip;
             NEXT();
         }
 

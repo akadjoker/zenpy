@@ -101,3 +101,20 @@ No `alloc`, por partes (ms; zen / Lua): árvore que fica (profundidade 16) 25 / 
 | `python3.12` | 8 025 024 | libm, libc, ld, libz 113 000, libexpat 190 728 | `/usr/lib/python3.12`: 51 868 243 (sem `__pycache__`) |
 
 `zen` com as suas bibliotecas: 7,0 MB; `lua`: 3,6 MB; `python3`: 11,6 MB mais 52 MB de biblioteca padrão.
+
+## J30 (2026-12-05): strings
+
+`bench/run_vs.sh build_release/bin/zen` no commit `709ad1b` (strings, pontos 1 a 5 da J30; operandos constantes e GC
+ainda por fazer). Mesma máquina, Lua 5.4.8, Python 3.12.3, melhor de 5.
+
+| program | zen s | python s | lua s | zen/python | zen/lua | zen MB | python MB | lua MB | check |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| alloc | 1.283 | 1.614 | 1.050 | 0.79 | 1.22 | 84.1 | 29.1 | 42.4 | same |
+| calls | 0.463 | 1.838 | 0.424 | 0.25 | 1.09 | 4.8 | 9.2 | 2.3 | same |
+| closures | 0.405 | 0.932 | 0.354 | 0.43 | 1.14 | 21.7 | 9.3 | 2.3 | same |
+| loops | 0.833 | 3.505 | 0.685 | 0.24 | 1.22 | 4.8 | 9.0 | 2.4 | same |
+| objects | 0.334 | 1.236 | 0.634 | 0.27 | 0.53 | 5.0 | 9.3 | 2.4 | same |
+| pack_field | 0.667 | 1.345 | 0.496 | 0.50 | 1.34 | 14.0 | 10.1 | 2.7 | same |
+| pack_tiles | 0.580 | 1.870 | 0.413 | 0.31 | 1.40 | 12.9 | 9.6 | 2.5 | same |
+| strings | 0.396 | 0.454 | 0.712 | 0.87 | 0.56 | 29.0 | 22.8 | 10.2 | same |
+| tables | 0.502 | 1.467 | 1.022 | 0.34 | 0.49 | 34.9 | 19.3 | 11.5 | same |

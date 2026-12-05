@@ -109,4 +109,17 @@ attribute on a module, argument passing to a native) and fix what pays.
 
 ## Falhas encontradas
 
+Em `bugs.md`, Round 16: 104, 107 e 112 corrigidas; 105, 106, 108 a 111 e 113 por corrigir (ja vinham da base).
+
 ## Onde ficou
+
+2026-12-05, first window: branch created, baseline measured, section 1 analysed and designed. No code changed yet.
+**The next window reads `tarefas/J30/log.md`** (baseline table, design, files and lines, next steps in order).
+
+2026-12-05, second window: the user put **strings first** (zen <= Lua on `strings` too, five items and peak memory per
+change), before section 1. Profile and code reading done, still no source changed. **The next window reads
+`tarefas/J30/log.md` from the top** (the five items, what perf confirmed, files and lines, next steps).
+
+2026-12-05, third window: strings done (items 1, 2, 3, 4 f-strings, 5): `strings` 0.396 s, 0.87x CPython, 0.56x Lua.
+`+` chains, sections 1 to 4 and the final gates to do. Report so far in `tarefas/J30/report.md`; state in
+`tarefas/J30/log.md`.

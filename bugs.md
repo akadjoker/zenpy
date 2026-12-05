@@ -1936,3 +1936,50 @@ antigo.
 `t = 1, 2` -> erro de compilação (antes `Expected expression.`, desde a J29 `A tuple needs parentheses here`); CPython
 `(1, 2)`. Quando o primeiro valor é um nome (`t = x, y`) compila e dá `ValueError: too many values to unpack
 (expected 1)` ao correr.
+
+## Round 16 — encontrados na J30 (2026-12-05)
+
+### 104. `setattr` com um nome feito em execução falha num campo novo (GRAVE; CORRIGIDO na J30)
+```python
+o = C()
+setattr(o, "f" + str(1), 5)   # zen: setattr() needs an instance of a class     CPython: ok
+```
+Só falhava quando o nome não aparecia escrito em lado nenhum da fonte: os nomes de campo são comparados por ponteiro
+e a string concatenada não era internada. O `setattr` interna agora o nome. Teste: `tests/125_runtime_string_names.py`.
+
+### 105. Um campo criado numa instância aparece em todas as instâncias da classe (menor; por corrigir)
+```python
+a = C(); a.z = 5              # ou setattr(a, "z", 5)
+b = C()
+print(hasattr(b, "z"), getattr(b, "z", "x"))   # zen: True None     CPython: False x
+```
+
+### 106. `delattr` não existe (menor; por corrigir)
+`delattr(a, "x")` -> `'NoneType' object is not callable`.
+
+### 107. Um `str` ou `repr` do utilizador muda todas as f-strings (GRAVE; CORRIGIDO na J30)
+`def str(x): return "SHADOW"` e `print(f"a{5}b")` -> zen: `aSHADOWb`; CPython: `a5b`.
+
+### 108. Um espaço depois da chaveta numa f-string não compila (menor; por corrigir)
+`f"{ x }"` ou `f"{ {1: 2} }"` -> `Expected expression.` CPython aceita.
+
+### 109. `repr` de uma instância ignora o `__repr__` (GRAVE; por corrigir)
+Com `__str__` e `__repr__` próprios, `repr(p)` e `f"{p!r}"` dão o texto do `__str__`, e `print([p])` dá `<P instance>`.
+Um `__str__` que não devolve str dá `<P object>` em vez de `TypeError`.
+
+### 110. `__format__` do utilizador: não é chamado sem spec e um spec próprio é recusado (menor; por corrigir)
+`f"{obj}"` usa o `__str__` (CPython chama `__format__('')`); `f"{obj:abc}"` -> `ValueError: Invalid format
+specifier`.
+
+### 111. `list.append` devolve um valor (menor; por corrigir)
+`print(xs.append(2))` -> zen: o tamanho; CPython: `None`.
+
+### 112. Um nome declarado dentro de uma f-string apontava para a pilha do compilador (GRAVE; CORRIGIDO na J30)
+`f"{[x for x in xs]}"` ou `f"{(y := 1)}"`: os nomes ficavam a apontar para o buffer da expressão (ASAN:
+stack-use-after-return em `store_locvars`). Teste: `tests/129_fstring_declares_names.py`.
+
+### 113. Casos de texto que diferem do CPython, vistos na J30 (menor; por corrigir)
+- `"\0" in "a"` -> zen `True` (o `in` pára no byte NUL).
+- `"a".replace("", "-")` -> zen `a`; CPython `-a-`.
+- `s.split(sep, 1)` (maxsplit) não é aceite.
+- O `repr` de uma lista com uma string com NUL imprime o byte em bruto em vez de `\x00`.

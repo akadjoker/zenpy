@@ -96,6 +96,7 @@ namespace zen
     ObjString *new_string(GC *gc, const char *chars, int length);
     ObjString *new_string_uninit(GC *gc, int length);
     ObjString *create_string(GC *gc, const char *chars, int length);
+    ObjString *char_string(GC *gc, uint8_t c); /* the cached one-character string */
     ObjString *new_string_concat(GC *gc, ObjString *a, ObjString *b);
     ObjString *string_append_inplace(GC *gc, ObjString *a, ObjString *b);
     
@@ -197,9 +198,22 @@ namespace zen
     inline const char *find_sep(const char *hay, int hlen,
                                 const char *sep, int slen)
     {
-        for (int i = 0; i <= hlen - slen; i++)
-            if (memcmp(hay + i, sep, slen) == 0)
-                return hay + i;
+        if (slen > hlen)
+            return nullptr;
+        if (slen == 0)
+            return hay;
+        const char *const last = hay + (hlen - slen); /* the last possible start */
+        for (const char *p = hay; p <= last; ++p)
+        {
+            if (*p != sep[0]) /* no call where the first byte is everywhere */
+            {
+                p = (const char *)memchr(p, sep[0], (size_t)(last - p) + 1);
+                if (!p)
+                    return nullptr;
+            }
+            if (slen == 1 || (p[1] == sep[1] && memcmp(p + 2, sep + 2, (size_t)slen - 2) == 0))
+                return p;
+        }
         return nullptr;
     }
 

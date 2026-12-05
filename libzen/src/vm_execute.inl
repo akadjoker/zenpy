@@ -234,6 +234,18 @@
         **  DISPATCH SETUP
         ** ================================================================= */
 
+/* The metered loop takes one tick per instruction; op_meter runs when the chunk is used up. */
+#if ZEN_METERED
+#define ZEN_METER_TICK()                                      \
+    do                                                        \
+    {                                                         \
+        if (__builtin_expect(--meter_left_ <= 0, 0))          \
+            goto op_meter;                                    \
+    } while (0)
+#else
+#define ZEN_METER_TICK() ((void)0)
+#endif
+
 #ifdef ZEN_COMPUTED_GOTO
 
         /* --- Computed goto (GCC/Clang) --- */
@@ -376,18 +388,6 @@
         ** into the wrong handler and the VM misbehaves with a clean build. */
         static_assert(sizeof(dispatch_table) / sizeof(dispatch_table[0]) == (size_t)OP_LAST + 1,
                       "dispatch_table is out of sync with the OpCode enum");
-
-/* The metered loop takes one tick per instruction; op_meter runs when the chunk is used up. */
-#if ZEN_METERED
-#define ZEN_METER_TICK()                                      \
-    do                                                        \
-    {                                                         \
-        if (__builtin_expect(--meter_left_ <= 0, 0))          \
-            goto op_meter;                                    \
-    } while (0)
-#else
-#define ZEN_METER_TICK() ((void)0)
-#endif
 
 #ifdef ZEN_OPCODE_PROFILE
 /* Per-opcode cycle profile (build with -DZEN_OPCODE_PROFILE). Every

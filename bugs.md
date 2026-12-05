@@ -2030,3 +2030,8 @@ fixava os resultados antigos de `None < 2` e `"a" < 2` e passou a esperar o `Typ
 ### 120. Um resto de vírgula flutuante igual a zero não levava o sinal do divisor (menor; CORRIGIDO na J30)
 `-2.5 % 2.5` -> `-0.0` (CPython `0.0`), `0.0 % -7` -> `0.0` (CPython `-0.0`); também no `divmod`.
 Teste: `tests/136_constant_operands.py`.
+
+### 121. A forma com `switch` do interpretador não compilava (GRAVE; CORRIGIDO na J30)
+Com `-DZEN_DISPATCH_MODE=1` (a que o MSVC e o WebAssembly usam) dava `use of undeclared identifier 'ZEN_METER_TICK'`:
+a macro estava definida só no ramo do computed goto (desde `c6475af`, antes da J30). Agora compila e passa 202/202
+(`run_tests.sh --bytecode`, testes de C++ incluídos).

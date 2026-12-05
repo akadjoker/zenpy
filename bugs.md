@@ -1062,6 +1062,47 @@ Dava-se o mesmo com `with`. Agora o `try` e o `with` reservam os registos dos no
 `print(~"a", "a" << 1, [1] >> 0)` -> zen `-1 0 0`; CPython: `TypeError`. `OP_BNOT`, `OP_SHL`, `OP_SHR`
 (`vm_execute.inl`): `to_integer` dá 0.
 
+### Os scripts dos jogos que não compilam (`zen --check`, depois dos bugs 20 e 21)
+1460 ficheiros `.py` em `kinetix2d-games`: 1409 compilam, 51 não. São os 49 de antes mais 2 que apareceram entretanto
+em `vendas/_ferramentas` (escritos por outra sessão). O binário de antes das correcções (`2b68ca5`) falha nos mesmos 51
+com as mesmas mensagens: as correcções não partiram nada na compilação. Os 51 são ferramentas escritas para o CPython
+(importam numpy, PIL, scipy, `re`, `subprocess`, `wave`, `pathlib` ou módulos que os importam). A classificação é pelo
+**primeiro** erro de cada ficheiro; cada construção foi reproduzida num script mínimo e todas dão um erro de compilação.
+**Nenhum é Bug.**
+
+| tipo | construção | scripts |
+|---|---|---|
+| Missing | `a[i, j]` e `a[y0:y1, x0:x1]` (índices e fatias com vírgula, quase tudo numpy/PIL) | 30 |
+| Missing | atribuição a uma fatia: `a[:] = x`, `a[:n] += x` | 4 |
+| By design | `match` é palavra do Zen (`zenpy_python_compat.md`): `re.match(...)`, `match = ...` | 4 |
+| Missing | posicionais depois de `*a`: `f(*a, 0, 1)` | 3 |
+| Missing | anotação de retorno que não é um nome ou uma string: `-> None`, `-> Path \| None` (nos parâmetros e nas locais já passa) | 3 |
+| Missing | `print(..., flush=True)` | 2 |
+| Missing | expressão geradora entre parênteses ou como argumento de `next`: `a, b = (f(g) for g in x)`, `next(c for c in x if c)` (em `sum` e `join` já passa) | 2 |
+| Missing | decorador dentro de uma classe (`@property`, `@staticmethod`); em funções soltas já passa | 1 |
+| Missing | `from m import (a, b,` em várias linhas `)` | 1 |
+| Missing | `b"..."` (não há `bytes`) | 1 |
+
+- Missing, índices e fatias com vírgula (30): `dungeon-run/tools/make_assets.py`, `packs/_base/topdown-hero/check.py`, `packs/lumen-drift/check.py`, `packs/neo-gravity-2/check.py`, `packs/neo-gravity-2/neo-gravity/check.py`, `packs/sand-vulture/arte/base.py`, `packs/sand-vulture/arte/div_explosao.py`, `packs/sand-vulture/arte/mundo.py`, `packs/sand-vulture/arte/tiles.py`, `packs/sand-vulture/arte/veic.py`, `packs/sand-vulture/arte/vox.py`, `packs/toad-toss-2/check.py`, `packs/toad-toss/check.py`, `packs/topdown-hero/check.py`, `the-last-spark/tools/build_json.py`, `the-last-spark/tools/depthlib.py`, `the-last-spark/tools/explosion_sheet.py`, `the-last-spark/tools/import_assets.py`, `the-last-spark/tools/level1.py`, `vendas/01-topdown-hero/assets/check.py`, `vendas/07-toad-toss/assets/check.py`, `vendas/08-toad-toss-2/assets/check.py`, `vendas/09-neo-gravity/assets/check.py`, `vendas/09-neo-gravity/assets/neo-gravity/check.py`, `vendas/15-sand-vulture/assets/arte/base.py`, `vendas/15-sand-vulture/assets/arte/div_explosao.py`, `vendas/15-sand-vulture/assets/arte/mundo.py`, `vendas/15-sand-vulture/assets/arte/tiles.py`, `vendas/15-sand-vulture/assets/arte/veic.py`, `vendas/15-sand-vulture/assets/arte/vox.py`
+  Custo no caminho quente: nenhum para os ints e as listas: só o compilador; as fatias de várias dimensões pedem um objecto fatia.
+- Missing, atribuição a uma fatia (4): `packs/sand-vulture/arte/s2.py`, `the-last-spark/tools/cv_sounds.py`, `the-last-spark/tools/t03_sounds.py`, `vendas/15-sand-vulture/assets/arte/s2.py`
+  Custo no caminho quente: nenhum: um caminho novo do compilador e da VM.
+- By design, `match` é palavra do Zen (`zenpy_python_compat.md`) (4): `dungeon-run/tools/bot.py`, `dungeon-run/tools/con.py`, `dungeon-run/tools/loud.py`, `the-last-spark/tools/loud.py`
+- Missing, posicionais depois de `*a` (3): `packs/sand-vulture/arte/casas.py`, `the-last-spark/tools/gen_depths.py`, `vendas/15-sand-vulture/assets/arte/casas.py`
+  Custo no caminho quente: nenhum nas chamadas sem `*`.
+- Missing, anotação de retorno que não é um nome ou uma string (3): `vendas/_ferramentas/conferir.py`, `vendas/_ferramentas/empacotar.py`, `vendas/_ferramentas/gerar_capas.py`
+  Custo no caminho quente: nenhum (compilador).
+- Missing, `print(..., flush=True)` (2): `packs/sand-vulture/arte/s4.py`, `vendas/15-sand-vulture/assets/arte/s4.py`
+  Custo no caminho quente: nenhum (compilador).
+- Missing, expressão geradora entre parênteses ou como argumento de `next` (2): `the-last-spark/tools/apk.py`, `the-last-spark/tools/build_map.py`
+  Custo no caminho quente: nenhum (compilador).
+- Missing, decorador dentro de uma classe (`@property`, `@staticmethod`); em funções soltas já passa (1): `the-last-spark/tools/gen_worlds.py`
+  Custo no caminho quente: `@staticmethod`: nenhum; `@property`: no acesso a atributos, a medir.
+- Missing, `from m import (a, b,` em várias linhas `)` (1): `the-last-spark/tools/build_level.py`
+  Custo no caminho quente: nenhum (compilador).
+- Missing, `b"..."` (não há `bytes`) (1): `the-last-spark/tools/sfx.py`
+  Custo no caminho quente: um tipo novo; nenhum no caminho quente.
+
 ### Em falta, não proposto
 - `dict | dict` e `|=` (e `__or__`, `__and__`, `__xor__` em classes): erro claro desde o bug 20. Uso nos scripts dos
   packs: não contado. Custo no caminho quente: nenhum para ints (ficam no ramo rápido).

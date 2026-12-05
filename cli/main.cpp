@@ -159,7 +159,7 @@ static void disassemble_nested(ObjFunc *fn, VM *vm)
     }
 }
 
-static int run_source(const char *source, const char *filename,
+static int run_source(const char *source, size_t length, const char *filename,
                       int script_argc = 0, char **script_argv = nullptr)
 {
     VM vm;
@@ -167,7 +167,7 @@ static int run_source(const char *source, const char *filename,
     install_args(vm, script_argc, script_argv);
 
     Compiler compiler;
-    ObjFunc *fn = compiler.compile(&vm.get_gc(), &vm, source, filename);
+    ObjFunc *fn = compiler.compile(&vm.get_gc(), &vm, source, length, filename);
 
     if (!fn)
     {
@@ -366,7 +366,7 @@ int main(int argc, char **argv)
 
     if (source_code)
     {
-        return run_source(source_code, "<cmdline>");
+        return run_source(source_code, strlen(source_code), "<cmdline>");
     }
 
     if (file_path)
@@ -378,7 +378,7 @@ int main(int argc, char **argv)
         int sa = script_arg_start;
         int result = is_bytecode_buffer((const uint8_t *)data, (size_t)size)
                          ? run_bytecode((const uint8_t *)data, (size_t)size, file_path, argc - sa, argv + sa)
-                         : run_source(data, file_path, argc - sa, argv + sa);
+                         : run_source(data, (size_t)size, file_path, argc - sa, argv + sa);
         free(data);
         return result;
     }

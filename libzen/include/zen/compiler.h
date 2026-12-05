@@ -39,7 +39,8 @@ namespace zen
     enum Precedence
     {
         PREC_NONE = 0,
-        PREC_ASSIGNMENT,    /* = += -= etc */
+        PREC_STATEMENT,     /* a whole statement: may assign and augment */
+        PREC_ASSIGNMENT,    /* the right-hand side of `=`: may assign again (a = b = 0) */
         PREC_TERNARY,       /* x if cond else y */
         PREC_OR,            /* or */
         PREC_AND,           /* and */
@@ -56,6 +57,15 @@ namespace zen
         PREC_CALL,          /* () [] . */
         PREC_PRIMARY,
     };
+
+    enum AssignLevel
+    {
+        kNoAssign,
+        kChainAssign,    /* `=` only */
+        kStatementAssign /* `=` and `+=` and friends */
+    };
+
+    static const char *const kNoAssignHere = "'=' cannot assign here (use '==' to compare).";
 
     /* Maximum constants/locals/upvalues per function */
     static const int kMaxLocals = 200;
@@ -296,6 +306,9 @@ namespace zen
         /* The host owns one keep of the returned function: it lives until the VM
         ** dies or the host calls VM::release_function, after it is done running it. */
         ObjFunc *compile(GC *gc, VM *vm, const char *source, const char *filename);
+        /* A buffer of `length` bytes, terminator not needed. A NUL byte inside it is a compile
+        ** error; the overload above stops at the first one, as any C string. */
+        ObjFunc *compile(GC *gc, VM *vm, const char *source, size_t length, const char *filename);
         /* Each file's top-level variables its own. A name assigned at module
         ** level (in an if, a loop or not) or declared global in one of its
         ** functions becomes the global "<filename>:<name>", so two scripts
@@ -317,7 +330,8 @@ namespace zen
         friend class VM;
         /* compile() without keeping the result: for eval and import, which root
         ** it themselves before anything can collect. */
-        ObjFunc *compile_unkept(GC *gc, VM *vm, const char *source, const char *filename);
+        ObjFunc *compile_unkept(GC *gc, VM *vm, const char *source, const char *filename,
+                                size_t length = (size_t)-1);
 
     public:
         ObjFunc *compile_eval(GC *gc, VM *vm, const char *source, const char *filename, bool silent = false);
@@ -352,6 +366,7 @@ namespace zen
         void declaration();
         void fun_declaration(bool force_async = false);
         void param_type_hint(int param_reg);
+        void end_statement();
         /* `(n := expr)` inside a function makes n a local of that function: found by reading ahead over the body, before it compiles. */
         bool has_walrus_ = false;
         const char *src_begin_ = nullptr; /* the source being compiled, to show the line an error is on */
@@ -373,6 +388,23 @@ namespace zen
                            DynamicDefault *dyn, int &dyn_count);
         void emit_default_prologue(const DynamicDefault *dyn, int dyn_count, int line);
         int default_marker_constant();
+        struct ParamList
+        {
+            int arity = 0;
+            bool is_vararg = false;
+            bool has_kwargs = false;
+            int kw_reg = -1;
+            ObjString *names[kMaxLocals];
+            int name_count = 0;
+            Value default_vals[kMaxLocals];
+            /* default_vals[i] is a string-constant index, not the value itself */
+            bool default_is_strk[kMaxLocals];
+            int default_count = 0;
+            DynamicDefault dyn[kMaxDynamicDefaults];
+            int dyn_count = 0;
+        };
+        void parameter_list(ParamList &p);
+        void store_parameters(ObjFunc *fn, const ParamList &p);
         void class_declaration();
         void struct_declaration();
         void enum_declaration();
@@ -441,6 +473,9 @@ namespace zen
         bool inject_here() const;
         bool match_assign();
         int assigned_value();
+        bool match_name_assign(const Token &name, AssignLevel can_assign, bool &walrus);
+        int chain_expression(int dest);
+        int statement_expression(int dest);
 
         /* --- Block parsing --- */
         void block();           /* consume INDENT, parse until DEDENT */
@@ -450,7 +485,7 @@ namespace zen
         int expression(int dest = -1);
         int parse_precedence(int prec, int dest);
         int parse_precedence_inner(int prec, int dest);
-        int prefix_rule(Token token, int dest);
+        int prefix_rule(Token token, int dest, AssignLevel can_assign);
         /* Where an operand began, in both the token stream and the emitted
         ** code — ternary_expr() rewinds to it to move `a` inside the branch
         ** that actually wants it. */
@@ -462,7 +497,7 @@ namespace zen
             int code_offset;
         };
 
-        int infix_rule(Token op, int left, int dest, const OperandSnapshot *snap);
+        int infix_rule(Token op, int left, int dest, const OperandSnapshot *snap, AssignLevel can_assign = kNoAssign);
         int number(Token token, int dest);
         int string_literal(Token token, int dest);
         /* The constant index of a string token: raw or escaped, single or triple quotes. */
@@ -473,7 +508,7 @@ namespace zen
         /* The pieces of an f-string body (also the nested fields of a format spec), concatenated into `reg`. */
         void fstring_body(const char *raw, int raw_len, int line, int reg);
         int literal(Token token, int dest);
-        int variable(Token token, int dest, bool can_assign);
+        int variable(Token token, int dest, AssignLevel can_assign);
         int unary(Token token, int dest);
         int binary(Token op, int left, int dest);
         int comparison(Token op, int left, int dest);
@@ -492,7 +527,7 @@ namespace zen
         bool local_operand_reads_in_place(const Token &name) const;
         int call_expr(int callee, int dest);
         int generic_call_expr(int callee, int dest);
-        int dot_expr(int obj, int dest, bool can_assign);
+        int dot_expr(int obj, int dest, AssignLevel can_assign);
         /* Where a field-assignment receiver was read from, so a store into a
         ** value-type receiver (Vec2/Vec3 live in the register, not on the
         ** heap) can be written back: `a.b.x = v` is `t = a.b; t.x = v;
@@ -514,7 +549,7 @@ namespace zen
         int name_operand(int name_ki, int line);
         int safe_dot_expr(int obj, int dest);
         int null_coalesce(int left, int dest);
-        int subscript_expr(int obj, int dest, bool can_assign);
+        int subscript_expr(int obj, int dest, AssignLevel can_assign);
         int slice_expr(int obj, int dest, int start_reg);
         int array_literal(int dest);
         int map_literal(int dest);
@@ -638,7 +673,7 @@ namespace zen
         void start_local(int local);
         /* The function's named locals, from the records, into fn. */
         void store_locvars(ObjFunc *fn);
-        int named_variable(const Token &name, int dest, bool can_assign);
+        int named_variable(const Token &name, int dest, AssignLevel can_assign);
         bool sandbox_refuses(const Token &name) const;
 
         /* --- Scope management --- */

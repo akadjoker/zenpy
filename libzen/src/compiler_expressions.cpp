@@ -19,6 +19,16 @@ namespace zen
         return parse_precedence(PREC_ASSIGNMENT + 1, dest);
     }
 
+    int Compiler::chain_expression(int dest)
+    {
+        return parse_precedence(PREC_ASSIGNMENT, dest);
+    }
+
+    int Compiler::statement_expression(int dest)
+    {
+        return parse_precedence(PREC_STATEMENT, dest);
+    }
+
     /* =========================================================
     ** Pratt parser: precedence climbing
     ** ========================================================= */
@@ -76,7 +86,10 @@ namespace zen
         int prefix_dest = dest;
         if (dest >= 0 && token.type == TOK_IDENTIFIER && local_operand_reads_in_place(token))
             prefix_dest = -1;
-        int reg = prefix_rule(token, prefix_dest);
+        const AssignLevel can_assign = prec <= PREC_STATEMENT    ? kStatementAssign
+                                       : prec == PREC_ASSIGNMENT ? kChainAssign
+                                                                 : kNoAssign;
+        int reg = prefix_rule(token, prefix_dest, can_assign);
         if (had_error_)
             return reg;
         last_expr_ctor_valid_ = false;
@@ -161,7 +174,7 @@ namespace zen
             pending_subscript_receiver_valid_ = bare_name && op.type == TOK_LBRACKET;
             pending_subscript_receiver_ = token;
             bare_name = false;
-            reg = infix_rule(op, reg, dest, &operand_snap);
+            reg = infix_rule(op, reg, dest, &operand_snap, can_assign);
             /* Only a call can leave "this was ClassName(...)" standing. */
             if (op.type != TOK_LPAREN)
                 last_expr_ctor_valid_ = false;
@@ -179,7 +192,7 @@ namespace zen
     ** Prefix rules
     ** ========================================================= */
 
-    int Compiler::prefix_rule(Token token, int dest)
+    int Compiler::prefix_rule(Token token, int dest, AssignLevel can_assign)
     {
         switch (token.type)
         {
@@ -196,9 +209,9 @@ namespace zen
             return literal(token, dest);
         case TOK_IDENTIFIER:
         case TOK_UNDERSCORE:
-            return variable(token, dest, true);
+            return variable(token, dest, can_assign);
         case TOK_SELF:
-            return variable(token, dest, false);
+            return variable(token, dest, kNoAssign);
         case TOK_SUPER:
             return super_expr(dest);
         case TOK_MINUS:
@@ -288,7 +301,7 @@ namespace zen
     ** Infix rules
     ** ========================================================= */
 
-    int Compiler::infix_rule(Token op, int left, int dest, const OperandSnapshot *snap)
+    int Compiler::infix_rule(Token op, int left, int dest, const OperandSnapshot *snap, AssignLevel can_assign)
     {
         switch (op.type)
         {
@@ -331,9 +344,9 @@ namespace zen
         case TOK_LPAREN:
             return call_expr(left, dest);
         case TOK_LBRACKET:
-            return subscript_expr(left, dest, true);
+            return subscript_expr(left, dest, can_assign);
         case TOK_DOT:
-            return dot_expr(left, dest, true);
+            return dot_expr(left, dest, can_assign);
         case TOK_QDOT:
             return safe_dot_expr(left, dest);
         case TOK_DQMARK:
@@ -647,11 +660,14 @@ namespace zen
                 advance(); /* prime current_ */
 
                 int expr_reg = expression(-1);
+                const TokenType left_over = current_.type;
 
                 /* Restore lexer */
                 lexer_.restore_state(saved_lex);
                 previous_ = saved_prev;
                 current_ = saved_curr;
+                if (left_over != TOK_NEWLINE && left_over != TOK_EOF)
+                    error(left_over == TOK_EQ ? kNoAssignHere : "Unexpected text after the expression in an f-string.");
 
                 /* Emit: str(expr), repr(expr) or __format__(expr, spec) */
                 const char *callee = "str";
@@ -783,7 +799,7 @@ namespace zen
     ** Variable access (identifier)
     ** ========================================================= */
 
-    int Compiler::variable(Token token, int dest, bool can_assign)
+    int Compiler::variable(Token token, int dest, AssignLevel can_assign)
     {
         /* Intercept eval("...") as OP_EVAL intrinsic */
         if (token.length == 4 && memcmp(token.start, "eval", 4) == 0 && check(TOK_LPAREN) &&
@@ -1809,7 +1825,7 @@ namespace zen
             while (state_->next_reg <= arg_reg)
                 alloc_reg();
 
-            int type_reg = named_variable(type_name, arg_reg, false);
+            int type_reg = named_variable(type_name, arg_reg, kNoAssign);
             if (type_reg != arg_reg)
                 emit_move(arg_reg, type_reg);
             ngeneric++;
@@ -2036,7 +2052,7 @@ namespace zen
         }
     }
 
-    int Compiler::dot_expr(int obj, int dest, bool can_assign)
+    int Compiler::dot_expr(int obj, int dest, AssignLevel can_assign)
     {
         /* Before anything is emitted: where was `obj` read from? */
         ReceiverOrigin origin;
@@ -2165,6 +2181,8 @@ namespace zen
                             state_->emitter.rewrite_opcode_at(rhs_start, OP_FIELD_MULADD);
                         }
                     }
+                    if (can_assign == kChainAssign)
+                        emit_move(reg, val); /* the value of `a.n = v` is v, for the `x = a.n = v` around it */
                     if (val != reg && !injected)
                         free_reg(val);
                     if (obj != reg)
@@ -2172,7 +2190,7 @@ namespace zen
                     return reg;
                 }
                 /* Augmented assign: self.field += expr  */
-                if (can_assign && (check(TOK_PLUS_EQ) || check(TOK_MINUS_EQ) ||
+                if (can_assign == kStatementAssign && (check(TOK_PLUS_EQ) || check(TOK_MINUS_EQ) ||
                                    check(TOK_STAR_EQ) || check(TOK_SLASH_EQ) || check(TOK_PERCENT_EQ) ||
                                    check(TOK_DSLASH_EQ) || check(TOK_DSTAR_EQ) || check(TOK_AMP_EQ) || check(TOK_PIPE_EQ) || check(TOK_CARET_EQ) || check(TOK_LSHIFT_EQ) || check(TOK_RSHIFT_EQ)))
                 {
@@ -2274,6 +2292,8 @@ namespace zen
             else
                 state_->emitter.emit_abc(OP_SETFIELD, obj, name, val, previous_.line);
             emit_receiver_writeback(origin, obj, previous_.line);
+            if (can_assign == kChainAssign)
+                emit_move(reg, val);
             if (!injected)
                 free_reg(val);
             if (obj != reg)
@@ -2282,7 +2302,7 @@ namespace zen
         }
 
         /* Augmented assignment on any other receiver: obj.field += expr */
-        if (can_assign && (check(TOK_PLUS_EQ) || check(TOK_MINUS_EQ) ||
+        if (can_assign == kStatementAssign && (check(TOK_PLUS_EQ) || check(TOK_MINUS_EQ) ||
                            check(TOK_STAR_EQ) || check(TOK_SLASH_EQ) || check(TOK_PERCENT_EQ) ||
                            check(TOK_DSLASH_EQ) || check(TOK_DSTAR_EQ) || check(TOK_AMP_EQ) || check(TOK_PIPE_EQ) || check(TOK_CARET_EQ) || check(TOK_LSHIFT_EQ) || check(TOK_RSHIFT_EQ)))
         {
@@ -2605,7 +2625,7 @@ namespace zen
     ** Subscript: obj[index] or obj[index] = val
     ** ========================================================= */
 
-    int Compiler::subscript_expr(int obj, int dest, bool can_assign)
+    int Compiler::subscript_expr(int obj, int dest, AssignLevel can_assign)
     {
         /* Slice: a[start:stop:step] — starts with ':' (no start) */
         if (check(TOK_COLON))
@@ -2651,6 +2671,8 @@ namespace zen
 
             int val = assigned_value();
             state_->emitter.emit_abc(OP_SETINDEX, obj_hold, idx_hold, val, previous_.line);
+            if (can_assign == kChainAssign)
+                emit_move(reg, val);
             if (!injected)
                 free_reg(val);
             if (idx_hold != index)
@@ -2664,7 +2686,7 @@ namespace zen
         }
 
         /* Augmented assignment: obj[idx] += expr etc. */
-        if (can_assign && (check(TOK_PLUS_EQ) || check(TOK_MINUS_EQ) ||
+        if (can_assign == kStatementAssign && (check(TOK_PLUS_EQ) || check(TOK_MINUS_EQ) ||
                            check(TOK_STAR_EQ) || check(TOK_SLASH_EQ) ||
                            check(TOK_PERCENT_EQ) || check(TOK_DSLASH_EQ) ||
                            check(TOK_DSTAR_EQ) || check(TOK_AMP_EQ) || check(TOK_PIPE_EQ) || check(TOK_CARET_EQ) || check(TOK_LSHIFT_EQ) || check(TOK_RSHIFT_EQ)))
@@ -3275,18 +3297,7 @@ namespace zen
 
         /* Parameters, with defaults as a def has them */
         static const int kMaxLambdaDefaults = 16;
-        Value default_vals[kMaxLambdaDefaults];
-        bool default_is_strk[kMaxLambdaDefaults];
-        DynamicDefault dyn_defaults[kMaxDynamicDefaults];
-        int dyn_default_count = 0;
-        int default_count = 0;
-        int arity = 0;
-        bool is_vararg = false;
-        bool has_kwargs = false;
-        int kw_reg = -1;
-        static const int kMaxLambdaParams = 64;
-        ObjString *param_names[kMaxLambdaParams];
-        int param_name_count = 0;
+        ParamList params;
         if (!check(TOK_COLON))
         {
             do
@@ -3294,45 +3305,48 @@ namespace zen
                 if (match(TOK_DSTAR))
                 {
                     consume(TOK_IDENTIFIER, "Expected parameter name after '**'.");
-                    kw_reg = add_local(previous_);
-                    has_kwargs = true;
+                    params.kw_reg = add_local(previous_);
+                    params.has_kwargs = true;
                     break;
                 }
                 if (match(TOK_STAR))
                 {
+                    if (params.is_vararg)
+                        error("* argument may appear only once.");
                     consume(TOK_IDENTIFIER, "Expected parameter name after '*'.");
                     add_local(previous_);
-                    arity++;
-                    is_vararg = true;
+                    params.arity++;
+                    params.is_vararg = true;
                     continue;
                 }
-                if (is_vararg)
+                if (params.is_vararg)
                     error("Only **kw may follow *args.");
                 consume(TOK_IDENTIFIER, "Expected parameter name.");
                 const int param_reg = add_local(previous_);
-                if (param_name_count < kMaxLambdaParams)
-                    param_names[param_name_count++] = intern_string(gc_, previous_.start, previous_.length);
-                arity++;
+                if (params.name_count < kMaxLocals)
+                    params.names[params.name_count++] = intern_string(gc_, previous_.start, previous_.length);
+                params.arity++;
                 if (match(TOK_EQ))
                 {
-                    if (default_count < kMaxLambdaDefaults)
+                    if (params.default_count < kMaxLambdaDefaults)
                     {
-                        default_is_strk[default_count] = false;
-                        param_default(default_vals[default_count], default_is_strk[default_count], param_reg,
-                                      dyn_defaults, dyn_default_count);
-                        default_count++;
+                        const int di = params.default_count;
+                        params.default_is_strk[di] = false;
+                        param_default(params.default_vals[di], params.default_is_strk[di], param_reg,
+                                      params.dyn, params.dyn_count);
+                        params.default_count++;
                     }
                     else
                         error("Too many lambda defaults.");
                 }
-                else if (default_count > 0)
+                else if (params.default_count > 0)
                     error("Non-default parameter cannot follow a default parameter.");
             } while (match(TOK_COMMA));
         }
         consume(TOK_COLON, "Expected ':' after lambda parameters.");
-        if (has_kwargs)
-            state_->emitter.emit_abc(OP_KWTAKE, kw_reg, 0, 0, previous_.line);
-        emit_default_prologue(dyn_defaults, dyn_default_count, previous_.line);
+        if (params.has_kwargs)
+            state_->emitter.emit_abc(OP_KWTAKE, params.kw_reg, 0, 0, previous_.line);
+        emit_default_prologue(params.dyn, params.dyn_count, previous_.line);
 
         /* Body: one expression into a temporary above the parameters —
         ** compiled with dest 0 it clobbered parameter 0 (`lambda x: f(g(x))`
@@ -3343,22 +3357,7 @@ namespace zen
         check_operands();
 
         ObjFunc *fn = state_->emitter.end(state_->max_reg);
-        fn->arity = is_vararg ? -arity : arity;
-        fn->has_kwargs = has_kwargs;
-        if (param_name_count > 0)
-        {
-            fn->param_names = (ObjString **)zen_alloc(gc_, sizeof(ObjString *) * (size_t)param_name_count);
-            for (int pi = 0; pi < param_name_count; pi++)
-                fn->param_names[pi] = param_names[pi];
-            fn->param_name_count = param_name_count;
-        }
-        fn->default_count = default_count;
-        if (default_count > 0)
-        {
-            fn->defaults = (Value *)zen_alloc(gc_, default_count * sizeof(Value));
-            for (int di = 0; di < default_count; di++)
-                fn->defaults[di] = default_is_strk[di] ? fn->constants[default_vals[di].as.integer] : default_vals[di];
-        }
+        store_parameters(fn, params);
 
         /* Copy upvalue descriptors */
         int nuv = state_->upvalue_count;

@@ -128,7 +128,7 @@ Try the interactive REPL:
 ```bash
 zen
 >>> print("Hello from Zen!")
->>> var x = 10
+>>> x = 10
 >>> print(x * 2)
 >>> exit()
 ```
@@ -145,12 +145,12 @@ print("Hello, World!")
 import io
 
 # Write
-var f = io.open("data.txt", "w")
+f = io.open("data.txt", "w")
 f.write("Hello, Zen!")
 f.close()
 
 # Read
-var data = io.read_all("data.txt")
+data = io.read_all("data.txt")
 print(data)
 ```
 
@@ -179,8 +179,8 @@ if response is not None:
 ```python
 import numpy as np
 
-var a = np.arange(0, 10)
-var b = np.linspace(0, 1, 10)
+a = np.arange(0, 10)
+b = np.linspace(0, 1, 10)
 print(np.dot(a, b))
 ```
 

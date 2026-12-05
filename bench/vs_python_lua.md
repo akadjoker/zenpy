@@ -1,0 +1,103 @@
+# zen contra CPython e Lua
+
+Os mesmos programas em `bench/py/` (corridos pelo `zen` e pelo `python3`) e em `bench/lua/`. Cada um escreve um valor
+de controlo que tem de ser igual nos três (a coluna `check`).
+
+    bench/run_vs.sh build_release/bin/zen      # melhor de 5; recusa medir com carga 4 ou mais
+
+Correr de novo depois de uma mudança na VM ou no compilador e comparar com esta tabela.
+
+## 2026-12-05, ramo `j24-bateria` (VM e compilador de `3ce15ae`)
+
+`zen` release (clang), Lua 5.4.8, CPython 3.12.3, 12 núcleos. Duas passagens seguidas, carga 1,9 a 2,9 (outra sessão
+tinha um benchmark de um só processo a correr na máquina); as duas diferem menos de 2% no `zen` e até 7% no Lua
+(`objects`). A tabela é a segunda passagem. Memória: o máximo residente do processo (o `VmHWM`), pelo `/usr/bin/time`.
+
+| program | zen s | python s | lua s | zen/python | zen/lua | zen MB | python MB | lua MB | check |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| alloc | 1.161 | 1.523 | 0.878 | 0.76 | 1.32 | 84.8 | 29.0 | 42.5 | same |
+| calls | 0.446 | 1.808 | 0.409 | 0.25 | 1.09 | 4.8 | 9.1 | 2.3 | same |
+| closures | 0.379 | 0.867 | 0.343 | 0.44 | 1.10 | 21.7 | 9.3 | 2.3 | same |
+| loops | 0.819 | 3.311 | 0.670 | 0.25 | 1.22 | 4.8 | 9.0 | 2.4 | same |
+| objects | 0.334 | 1.211 | 0.636 | 0.28 | 0.53 | 5.0 | 9.3 | 2.5 | same |
+| pack_field | 0.660 | 1.324 | 0.485 | 0.50 | 1.36 | 14.0 | 10.1 | 2.8 | same |
+| pack_tiles | 0.576 | 1.816 | 0.397 | 0.32 | 1.45 | 12.9 | 9.6 | 2.5 | same |
+| strings | 1.020 | 0.435 | 0.690 | 2.34 | 1.48 | 37.1 | 22.8 | 10.2 | same |
+| tables | 0.469 | 1.254 | 0.999 | 0.37 | 0.47 | 34.0 | 19.3 | 11.5 | same |
+
+Resumo: o `zen` é 2 a 4 vezes mais rápido do que o CPython, menos nas strings (2,3 vezes mais lento). Contra o Lua
+ganha nos objectos (0,53) e nas listas e dicts (0,47) e perde nos outros sete (1,09 a 1,48). Em memória gasta mais do
+que o Lua em todos (de 2 a 9 vezes).
+
+`loops`, `calls`, `closures`, `objects`, `tables`, `strings` e `alloc` são programas escritos para isto; `pack_field`
+vem do `vfx.py` do pack vfx (o campo de luz pintado em níveis) e `pack_tiles` do `dungeon_tiles.py` do pack dungeon
+(os mosaicos pixel a pixel, com ruído).
+
+## Os scripts dos packs mais pesados, com o `anim` trocado por um falso
+
+Cópias dos scripts, sem mudar uma linha, importadas por um programa à parte que faz de `a` (imagens que são listas,
+ruído em Python); corridas dentro de `bwrap`. Não há versão Lua (são 1164 e 714 linhas). Melhor de 5.
+
+| cópia | o que corre | zen s | python s | zen/python | zen MB | python MB | saída |
+|---|---|---:|---:|---:|---:|---:|---|
+| `dungeon/scripts/dungeon_tiles.py` | os 160 mosaicos, 4 vezes | 2.316 | 4.023 | 0.58 | 18.8 | 17.0 | igual |
+| `vfx/scripts/vfx.py` | disco, anel, cápsulas, estrela, crescente e níveis, 120 imagens | 0.647 | 1.269 | 0.51 | 14.0 | 12.7 | igual |
+
+Estes dois são dos que têm mais ciclos encaixados nos packs; os outros do topo (`title.py` e `ui.py` do toad-toss)
+passam o tempo em `a.tool`, que é do animator, e não se medem sem ele.
+
+## `benchmark_vs_python.py`
+
+Não aceita ficheiros: tem sete testes fixos. Corrido a partir de `build_release/` (para o `./bin/zen` ser o release):
+
+| teste | python s | zen s | zen/python |
+|---|---:|---:|---:|
+| small_strings | 0.0003 | 0.0001 | 0.25 |
+| string_concat | 0.0000 | 0.0000 | 0.83 |
+| dict_small_keys | 0.0001 | 0.0001 | 0.85 |
+| string_methods | 0.0001 | 0.0002 | 1.35 |
+| array_strings | erro no CPython (`.push`) | | |
+| string_interning | 0.0003 | 0.0001 | 0.39 |
+| gc_pressure_strings | 0.0003 | 0.0016 | 4.60 |
+
+São tempos de décimas de milissegundo: não servem para ver regressões (`bugs.md` 92).
+
+## Onde está a diferença para o Lua
+
+Construções soltas, 2 milhões de voltas (as três últimas 300 mil ou menos), melhor de 3, em ms:
+
+| construção | zen | lua |
+|---|---:|---:|
+| ciclo vazio | 6 | 5 |
+| `s = s + 1` | 7 | 7 |
+| `(s + i * 7) % 1000003` | 22 | 17 |
+| `int(math.floor(x))` (Lua `math.floor`) | 89 | 60 |
+| `math.floor(x)` | 70 | 61 |
+| `max(0, min(4, i))` | 162 | 134 |
+| `math.sqrt(x)` | 64 | 51 |
+| chamada com 2 argumentos | 34 | 32 |
+| `[x, x, x]` | 116 | 137 |
+| árvores pequenas (profundidade 12, 40 vezes) | 43 | 52 |
+| dict de 3 chaves com uma lista dentro, 150 mil | 63 | 28 |
+| `"n" + str(i)`, 300 mil | 63 | 54 |
+| `"item" + "x"` em variáveis, 300 mil | 15 | 9 |
+| `str(i % 1000)`, 300 mil | 32 | 46 |
+
+`"item" + str(i % 1000) + ";"` guardado numa lista, 800 mil vezes: zen 0,34 s e 109 MB; Lua 0,21 s e 19 MB.
+
+No `strings`, por partes (16 voltas, ms; zen / Lua / CPython): construir as partes 457 / 137 / 148; `join` 36 / 16 / 7;
+`split` 156 / 104 / 25; contar num dict 40 / 44 / 71; `acc += "x"` 24 / 114 / 13; `upper` e `count` 28 / 67 / 4;
+f-string 217 / 174 / 103; `join` e `replace` 47 / 55 / 6; fatias 17 / 27 / 36.
+
+No `alloc`, por partes (ms; zen / Lua): árvore que fica (profundidade 16) 25 / 24; árvores que morrem 770 / 650;
+300 mil dicts com um nome e uma lista 337 / 220.
+
+## Tamanhos (bytes)
+
+| | binário sem símbolos | bibliotecas partilhadas além do próprio | o resto |
+|---|---:|---|---|
+| `zen` (release) | 921 344 (1 011 224 com símbolos) | libstdc++ 2 592 224, libgcc_s 183 024, libm 952 616, libc 2 129 424, ld 236 616 | nada |
+| `lua` 5.4.8 | 280 800 | libm, libc, ld | nada |
+| `python3.12` | 8 025 024 | libm, libc, ld, libz 113 000, libexpat 190 728 | `/usr/lib/python3.12`: 51 868 243 (sem `__pycache__`) |
+
+`zen` com as suas bibliotecas: 7,0 MB; `lua`: 3,6 MB; `python3`: 11,6 MB mais 52 MB de biblioteca padrão.

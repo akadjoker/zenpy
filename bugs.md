@@ -1742,17 +1742,6 @@ constantes e chama as funções sem argumentos obrigatórios: 420 módulos, 2343
 
 **Não verificado:** os scripts que precisam do `anim` não correram (isso é do animator, `TEST_SCRIPT_RUN`).
 
-### Em falta, não proposto (parte 2)
-
-| o que falta | uso nos scripts dos packs | custo no caminho quente se for feito |
-|---|---|---|
-| os argumentos por nome dos nativos (65): ou um erro claro, ou aceitá-los | 0 | nenhum para um erro: só quando a chamada traz nomes |
-| `super().__init__` de uma base nativa (78) | 0 | nenhum: só o ramo que hoje dá erro |
-| `NaN`/`Infinity` no `json`, mais de 64 níveis no `dumps` | não contável | nenhum: biblioteca |
-| espaços no formato do `struct` | não contado | nenhum: biblioteca |
-| `os.listdir()` sem argumento | não contado | nenhum: biblioteca |
-| as construções das 16 ferramentas (83) | 16 ferramentas | as da tabela da Round 13 |
-
 ### O fuzz do compilador (secção 3)
 libFuzzer com ASAN e UBSan, `-max_len=4096 -timeout=5`, em `bwrap` (tudo só de leitura menos a pasta do corpus, sem
 rede) e com tecto de memória. Sementes: 261 ficheiros tirados de `tests/`, `tests/diff/`, módulos, erros e o corpus
@@ -1822,3 +1811,65 @@ se está a ler uma instrução (`expression()` entra com `PREC_ASSIGNMENT + 1`).
 Como foi corrido aqui: `-DZEN_BUILD_FUZZ=ON -DCMAKE_BUILD_TYPE=Debug -DZEN_SANITIZE=OFF`, `CMAKE_C_FLAGS` e
 `CMAKE_CXX_FLAGS` com `-O1 -g -fsanitize=fuzzer-no-link,address,undefined`, clang 18, e
 `UBSAN_OPTIONS=halt_on_error=1`.
+
+### O desempenho contra o CPython e o Lua (secção 4)
+`bench/run_vs.sh`, tabela e tamanhos em `bench/vs_python_lua.md`. O `zen` release é 2 a 4 vezes mais rápido do que o
+CPython em tudo menos nas strings; contra o Lua 5.4.8 ganha em `objects` (0,53) e `tables` (0,47) e é mais lento nos
+sete casos abaixo. Os valores de controlo são iguais nos três. Os locais prováveis vêm do `--dis-only` e de medições de
+construções soltas; **não houve perfil** (o `perf` não está autorizado nesta máquina).
+
+### 86. `loops`: 1,22 vezes o Lua (menor)
+```python
+acc = (acc + i * 7 + (i // 3) % 11) % 1000003
+if i % 2 == 0: ...
+```
+zen 0,82 s, Lua 0,67 s. Cada constante é primeiro carregada num registo (`LOADI` / `LOADK` antes de `MUL`, `IDIV`,
+`MOD` e da comparação: 6 instruções a mais por volta); o Lua tem `MULK`, `MODK`, `IDIVK`, `EQI`. O zen só tem a forma
+com constante no `+` e no `-` (`ADDI`, `SUBI`) e nas comparações com salto. `compiler_expressions.cpp` (`binary`).
+
+### 87. `calls` 1,09 e `closures` 1,10 vezes o Lua (menor)
+zen 0,45 e 0,38 s; Lua 0,41 e 0,34 s. O bytecode do `fib` já é curto (`LTIJMPIFNOT`, `SUBI`, `CALLGLOBAL`, `ADD`), por
+isso o que sobra é o custo de cada chamada: a montagem do frame no `OP_CALL` / `OP_CALLGLOBAL` (`vm_execute.inl`, com o
+`clear_new_regs`). Nos fechos, `n += step` são quatro instruções (`GETUPVAL`, `GETUPVAL`, `ADD_AUG`, `SETUPVAL`) e o
+programa chega a 21,7 MB contra 2,3 MB do Lua.
+
+### 88. `pack_tiles` (mosaicos do dungeon): 1,45 vezes o Lua (menor)
+zen 0,58 s, Lua 0,40 s. Muitas chamadas a funções nativas dentro de outras: `int(math.floor(x))` custa 1,5 vezes o
+`math.floor` do Lua (são duas chamadas), `max(0, min(a, b))` 1,2 vezes, `math.sqrt` 1,25 vezes. `int(math.floor(x))`
+compila em `GETGLOBAL int`, `MOVE`, `GETGLOBAL math`, `MOVE`, `INVOKE floor`, `CALL`, `MOVE`: a chamada de fora não usa
+o `CALLGLOBAL`. `call_native` (`vm_dispatch.cpp` ~79) e `call_expr` (`compiler_expressions.cpp`).
+
+### 89. `pack_field` (campo de luz do vfx): 1,36 vezes o Lua (menor)
+zen 0,66 s, Lua 0,47 s. Ciclos encaixados com contas em float, `math.sqrt`, `max` / `min` / `int` (ver 88), uma função
+`clamp` e um método `vmax` por pixel (custo por chamada, ver 87).
+
+### 90. `strings`: 1,48 vezes o Lua e 2,3 vezes o CPython (menor)
+zen 1,02 s e 37 MB; Lua 0,68 s e 10 MB; CPython 0,44 s. A maior parte da diferença está em construir muitas strings
+curtas:
+```python
+parts.append("item" + str(i % 1000) + ";")      # 800 mil: zen 0,34 s e 109 MB; Lua 0,21 s e 19 MB
+```
+`new_string_concat` (`memory.cpp` ~258) reserva pelo menos 64 bytes para cada resultado (`new_cap`), calcula o hash e
+não partilha as strings curtas iguais (o Lua partilha-as); o `str()` (`nat_str`, `builtin_base.cpp`) monta o texto num
+`ct::String` e depois procura-o na tabela de internamento. Também o `split` (156 ms contra 104 do Lua e 25 do CPython).
+
+### 91. `alloc`: 1,32 vezes o Lua e o dobro da memória (menor)
+zen 1,16 s e 85 MB; Lua 0,88 s e 43 MB; CPython 1,52 s e 29 MB. 300 mil `{"id": i, "name": "n" + str(i),
+"pos": [i, i + 1]}`: 337 ms contra 220 (a criação do dict, `OP_NEWMAP` e as escritas, e a concatenação do 90). As
+árvores de listas que morrem logo: 770 ms contra 650 (colector, `memory.cpp`). Na memória, o CPython gasta um terço.
+
+### 92. `benchmark_vs_python.py` não mede o que diz (menor, ferramentas)
+Tem sete testes fixos (não aceita os scripts dos packs); os tempos são de décimas de milissegundo; o `array_strings`
+falha no CPython (`.push`); usa `./bin/zen`, que na raiz deste repositório é o build Debug com ASAN; e escreve em
+`/tmp/zenpy_bench.py`. Para comparar, usar o `bench/run_vs.sh`.
+
+### Em falta, não proposto (parte 2)
+
+| o que falta | uso nos scripts dos packs | custo no caminho quente se for feito |
+|---|---|---|
+| os argumentos por nome dos nativos (65): ou um erro claro, ou aceitá-los | 0 | nenhum para um erro: só quando a chamada traz nomes |
+| `super().__init__` de uma base nativa (78) | 0 | nenhum: só o ramo que hoje dá erro |
+| `NaN`/`Infinity` no `json`, mais de 64 níveis no `dumps` | não contável | nenhum: biblioteca |
+| espaços no formato do `struct` | não contado | nenhum: biblioteca |
+| `os.listdir()` sem argumento | não contado | nenhum: biblioteca |
+| as construções das 16 ferramentas (83) | 16 ferramentas | as da tabela da Round 13 |

@@ -60,17 +60,59 @@ At the end, fill in "Falhas encontradas" and "Onde ficou", with numbers.
 
 ## Falhas encontradas
 
+**34 achados em `bugs.md`, "Round 14 — the battery, part 2", do 59 ao 92: 18 GRAVE e 16 menor. Nada foi corrigido.**
+
+GRAVE:
+- 59 `struct.unpack_from` / `pack_into` com offset perto de 2^31: SIGSEGV.
+- 60 `struct` corta valores fora do intervalo (`Q` 2^40 -> 0) e contagens, sem erro.
+- 61 `Signal` sem o `__init__` ou com `_listeners` trocado: SIGSEGV.
+- 62 `json.loads` muito aninhado: SIGSEGV.
+- 63 `json.loads` corta números com mais de 63 caracteres.
+- 64 `json.dumps` escreve as chaves float de outra forma (`2.0` -> `"2"`).
+- 65 os nativos ignoram argumentos por nome (`open(p, mode="w")` abre em leitura).
+- 66 escrever num ficheiro aberto em leitura dá 0 sem erro.
+- 67 um NUL num caminho corta o caminho.
+- 68 campos de structs nativas sem verificação de tipo (host).
+- 69 mais de 32 valores por omissão: escrita fora da pilha do compilador.
+- 70 erro de sintaxe depois de funções com valores por omissão: o compilador rebenta.
+- 71 duas instruções na mesma linha sem separador são aceites.
+- 72 um byte NUL no ficheiro fonte acaba o programa sem erro.
+- 73 operadores de bits sobre floats.
+- 74 `int(1e300 / nan / inf)` dá `-9223372036854775808`.
+- 75 um float onde se pede um inteiro é aceite.
+- 84 `=` aceite como valor (`if x = 5:`); com atributo ou índice lê um registo nunca escrito (SIGSEGV no ASAN).
+
+Menor: 76 (ficheiros por fechar esgotam os descritores), 77, 78, 79, 80, 81, 82, 83 (16 ferramentas dos packs não
+compilam), 85 (harness de fuzz), 86 a 91 (mais lento do que o Lua: `loops` 1,22, `calls` 1,09, `closures` 1,10,
+`pack_tiles` 1,45, `pack_field` 1,36, `strings` 1,48, `alloc` 1,32) e 92 (`benchmark_vs_python.py`).
+
+Números:
+- Objectos nativos e GC: nenhum uso depois de libertado nem fuga.
+- Corpus: 712 ficheiros, 696 compilam, 16 só no CPython (ferramentas), 0 crashes, 0 tempos esgotados.
+- Fuzz: cerca de 61 minutos de relógio, 4,9 milhões de execuções, 56 artefactos de crash, todos explicados (69, 70,
+  73/74, 84); nenhum encravamento do compilador.
+- Desempenho: 2 a 4 vezes mais rápido do que o CPython (strings: 2,3 vezes mais lento); contra o Lua ganha em
+  `objects` e `tables` e perde nos outros sete.
+
 ## Onde ficou
 
-### Handoff 2 (2026-12-05 ~12:45). Ler primeiro.
+### Fim (2026-12-05)
 
-- **Feito:** secção 1 (testes 120 e 121, `test_gc_native`, `tests/modules/image_gc.py`; passam no release, `bin/zen`,
-  `build-stress/` e num build à parte com stress GC + ASAN + arena em `malloc`, onde a suite deu 146 de 147: o
-  `tests/92_in_instance_gc.py` foi morto à mão ao fim de 8 minutos, **não verificado** nesse modo). Secção 2
-  (`tools/check_corpus.py`: 712 ficheiros, 696 compilam, 16 só no CPython). `bugs.md` Round 14, achados 59 a 83.
-- **Secção 3:** feita (A 2427 s, B 2410 s, C 1518 s; 56 crashes, todos explicados pelos achados 69, 70, 73/74 e 84;
-  reproduções em `tests/fuzz/crashes/`, dicionário em `tests/fuzz/python.dict`; achados 84 e 85).
-- **Secção 4:** por começar (só com carga abaixo de 4).
+As quatro secções estão feitas, no ramo `j24-bateria` (não junto). Antes do último commit: suite 149 de 149 no release e
+149 de 149 no `bin/zen` (ASAN+UBSan).
+
+**Não verificado / de fora:**
+- `tests/92_in_instance_gc.py` no build com stress GC + ASAN + arena em `malloc`: morto à mão ao fim de 8 minutos.
+- Os scripts dos packs que precisam do `anim` não correram; o diferencial sobre os 674 só em Python puro é um sinal
+  fraco (nenhum escreve nada por si).
+- `test_host_output` não existe nos builds por omissão (`ZEN_HOST_OUTPUT` desligado).
+- Os locais prováveis dos achados de desempenho (86 a 91) não vêm de um perfil (`perf` não autorizado na máquina).
+- As medições tinham outra sessão com um benchmark de um processo a correr na máquina (carga 1,9 a 2,9).
+- O `test_gc_native` e a parte das structs nativas do host (68) foram vistos com programas de teste; o animator não foi
+  tocado.
+
+**Como correr o que ficou:** `tools/check_corpus.py --list`; `bench/run_vs.sh build_release/bin/zen`; o fuzz como está
+descrito no achado 85, dentro de `bwrap`.
 
 ### Handoff 1 (2026-12-05 ~12:00, written at 66% context). Read this first.
 

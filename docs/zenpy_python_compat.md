@@ -141,8 +141,10 @@ shows the file, the line, the function, the line of source and a caret under the
   compiles); the limit is hit by one expression nested very deep next to very many locals.
 - Tuples are lists: `print((1, 2))` writes `[1, 2]`, `type((1,))` is `list`. As a dict key or set member a list hashes and
   compares by value, as a tuple does (`d[(x, y)]`, `(x, y) in s`); mutating it after is not detected.
-- Because of that, `t += (x,)` extends `t` in place: another name for the same tuple sees it, and a default `acc=()`
-  keeps what earlier calls added. Write `t = t + (x,)` for a new one.
+- Because of that, `+=` cannot tell a tuple from a list. With a tuple literal on the right (`t += (x,)`) it builds a
+  new value, as for a tuple in Python (so `xs += (a, b)` on a list does not change the other names of `xs`). With
+  anything else on the right (`t += u`, `t += (x,) * n`) it extends in place: another name for the same tuple sees
+  it, and a default `acc=()` keeps what earlier calls added. Write `t = t + u` for a new one.
 - Integers are 64 bits: no big integers.
 - `d[k]` of a missing key is `None`, not a `KeyError` (`d.get(k)` is the same), unless the host turned on `set_strict`
   (the animator does: there it is a `KeyError`, an undefined name is a `NameError` and `1 + 'a'` a `TypeError`; see

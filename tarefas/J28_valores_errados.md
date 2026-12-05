@@ -141,3 +141,14 @@ for good.
 **Read first**: this section; "Falhas encontradas" above; `bugs.md` 57 and 58; for item 1 the places that emit
 `OP_ADD_AUG` (`libzen/src/compiler.cpp` ~1253 to 1500, `libzen/src/compiler_expressions.cpp` ~2166 to 2310 and ~2655)
 and its handler in `libzen/src/vm_execute.inl` ~575.
+
+## Decisoes e merge (2026-12-05)
+
+- O utilizador aceitou os dois pontos: item 1 com a correcao recomendada, item 2 como esta.
+- Item 1: `add_aug_opcode` (`compiler_expressions.cpp`) emite `OP_ADD` quando o lado direito do `+=` e um literal de tuplo
+  com elementos, nos seis sitios. Teste `tests/119_tuple_literal_iadd.py` (igual ao CPython; a versao anterior da outra
+  saida). `bugs.md` 58, `docs/zenpy_python_compat.md` e `CHANGELOG.md` actualizados.
+- Corrido com tecto de memoria: release 147/147; ASAN+UBSan 147/147; `test_embedding` com stress GC 308/308; testes 117,
+  118 e 119 com stress GC iguais ao release; 119 igual via `.zbc`; corpus `tests/diff` same 1219, diff 113.
+- O speed gate nao voltou a correr: a correccao so muda o opcode escolhido ao compilar.
+

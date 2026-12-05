@@ -1385,7 +1385,7 @@ dentro do `#ifdef ZEN_COMPUTED_GOTO` e o ramo do `switch` também a usa. Já é 
 `libzen`). Numa cópia com o bloco da macro movido para antes do `#ifdef`, o `vm_dispatch.cpp` compila e os testes 38,
 117 e 118 dão a mesma saída.
 
-### 58. `t += (x,)` num tuplo muda o tuplo no lugar (consequência do 27, para decidir)
+### 58. `t += u` num tuplo muda o tuplo no lugar (consequência do 27, menor) — literal corrigido, resto por design
 Os tuplos são listas, por isso o `+=` do 27 também vale para eles; antes (`78e5215`) e no CPython `t` passava a ser um
 tuplo novo.
 ```python
@@ -1396,8 +1396,11 @@ print(f(1), f(2))            # antes e CPython: [1] [2]      agora: [1, 2] [1, 2
 BASE = ("a",); names = BASE; names += ("b",)
 print(BASE)                  # antes e CPython: ['a']        agora: ['a', 'b']
 ```
-Para os separar é preciso a VM saber que a lista nasceu de um tuplo (uma marca no objecto) ou o compilador tratar à
-parte o `+=` de um literal `(...)`.
+Decidido (2026-12-05): o compilador emite `OP_ADD` simples quando o lado direito é um literal de tuplo (com pelo menos
+um elemento), nos seis sítios do `+=`; custo zero a correr. Os dois exemplos acima voltam a dar o valor do CPython
+(teste `tests/119_tuple_literal_iadd.py`). Fica de fora, por decisão: `t += u` entre duas variáveis e `t += (x,) * n`
+continuam a mudar o tuplo no lugar (separá-los pedia uma marca no objecto, mudança na VM); e `xs += (a, b)` numa lista
+passa a construir uma lista nova (os outros nomes de `xs` não a vêem).
 Aparece no corpus diferencial: `tests/diff/10_misc_semantics.py:16` (`c = (1, 2); dd = c; c += (3,)`) dava o valor certo
 (só escrito como lista) e agora o `dd` muda. Um `grep` por `+= (a,` no `scriptlib/` e `examples/` do animator e nos
 packs não encontrou nada; um `t += u` entre duas variáveis não se encontra por `grep`.

@@ -1291,6 +1291,53 @@ Já era assim em `2b68ca5`. Local provável: `comparison` guarda o registo do li
 (`last_cmp_`, `compiler_expressions.cpp` ~1029) e `cond_false_jump` -> `emit_cond_jump` (`compiler.cpp`) só liberta o
 do resultado; o `free_reg` só liberta o do topo. O `return` do literal não foi seguido no código.
 
+### 52. `/`, `//` e `**` sobre o que não é número dão `0.0`, mesmo em strict (GRAVE) — por corrigir
+```python
+def f(x, y):
+    print(x / y)
+f(None, 2)          # zen: 0.0     CPython: TypeError
+```
+Nos dois modos: `x / 2`, `x // 2` e `x ** 2` com `x` `None`, string, lista, dict ou instância dão `0.0`; `x % 2` dá
+`0.0` com `None` ou uma instância; `2 ** "3"` dá `1.0`. Com o operando errado à direita, `2 / "ab"` diz
+`division by zero` (CPython: `TypeError`). `-`, `*` e `+` entre duas variáveis dão o erro certo.
+**Os nomes do Python para os operadores não contam:** uma classe com `__truediv__`, `__floordiv__` ou `__pow__` dá
+`0.0 0.0 0.0` em `V(6) / 2, V(7) // 2, V(3) ** 2`, sem erro (CPython chama os métodos). Só `__div__` é reconhecido
+(`name_tables.h`, `kOperatorNames`); `//` e `**` não têm nome nenhum. É o que faz falhar `tests/38_operators.py` no
+CPython.
+Local: os caminhos lentos de `OP_DIV`, `OP_IDIV`, `OP_POW` e o de `OP_MOD` para instâncias (`vm_execute.inl`
+~950-1140) passam o operando por `to_number`, que dá 0. Já era assim em `2b68ca5`. O caminho dos números não precisa
+de mudar.
+
+### 53. `x - 1` e `x + 1` com um literal dão um número onde `x - y` dá erro (GRAVE) — por corrigir
+```python
+print([1] + 1, {} + 1, "10" - 1)    # zen: 1.0 1.0 -1.0    CPython: TypeError
+y = 1
+print("10" - y)                     # zen: TypeError (certo)
+```
+Nos dois modos. `x - 1` e `x -= 1` com `x` string, lista, dict ou instância sem `__sub__`; `x + 1` e `x += 1` com
+`x` lista ou dict (a string e a instância seguem o strict, como está documentado). `None` dá o erro certo.
+Local: `OP_ADDI` e `OP_SUBI` (`vm_execute.inl` ~1420-1530): o último ramo é `val_float(to_number(vb) ± imm)`, ao
+contrário do que o comentário do próprio opcode pede (o mesmo resultado que `OP_ADD`/`OP_SUB`). São ramos lentos.
+Já era assim em `2b68ca5`.
+
+### Os scripts de `tests/` que são só Python, no diferencial
+`tools/diff_cpython.py` sobre uma cópia de `tests/`, com o `zen` release por omissão; de fora ficam `*_net`,
+`*_http`, `signal` e `bench*` (os `bench*` só diferem nos tempos).
+- Ficheiros inteiros (`--whole`): 119; 65 iguais, 0 diferentes, 54 em que o CPython falha.
+- Por bocados, nos 44 desses 54 que o CPython consegue ler: nenhum `DIFF`, nenhum erro do zen. Totais contados só nos
+  últimos 9 (de `80_vec_values.py` em diante): 151 bocados iguais, 274 em que o CPython falha; os outros 35 tinham
+  corrido na passagem anterior, sem totais guardados.
+- Como os testes passam no zen, o que o CPython recusa é o que sobra para ver. A maior parte são nomes só do zen
+  (`push`, `json.parse`, `io.read`, `Vec2`, buffers, `await` no topo do ficheiro) e os bocados que dependem deles.
+  Os `assert` e erros de tipo que são diferenças de comportamento: `38_operators.py` é o achado 52; `59_fused_branches.py`
+  compara `None < 1` (45); `106`, `114`, `115`, `49` (`type(x)` é uma string), `54` (`"n=" + 5` fora do strict),
+  `78` (int64), `96`, `97`, `98` (`json`, mensagens de módulo e `dir` próprios), `105` (mensagens de ficheiro) estão
+  documentados; ficaram escritos agora em `zenpy_python_compat.md`: `struct` sem alinhamento (`25`), métodos ligados
+  comparados por identidade (`80_bound_methods.py`), `split("")` (`40`), chaves que são listas ou dicts (`94`, a das
+  listas já estava).
+- Os achados 52 e 53 não vieram destes ficheiros por um `DIFF`: apareceram ao confirmar o `38_operators.py`. O corpus
+  de `tests/diff/` não tinha operadores sobre tipos errados além dos de bits, `-` unário e comparações.
+
 ### Os itens da secção 17
 1. **`with open(p) as f: d = json.parse(f.read())` deixava `d` como `bool`: era um bug, já corrigido pela J19
    (`21f5267`).** Só dentro de uma função:

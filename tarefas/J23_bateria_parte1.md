@@ -97,7 +97,41 @@ order.
 
 ## Onde ficou
 
-### Handoff 7 (2026-12-05 ~07:55; written at 65% context). Read this one first.
+### Handoff 8 (2026-12-05 ~08:08; written at 66% context). Read this one first.
+
+**The user's order stays that of Handoff 5**: no new fixes; timing work only when the 1-minute load is below 4. Load was
+5.5 at 08:01 and 22 at 08:06 (`record.py`, `animator`, `ffmpeg` of other sessions): nothing was timed.
+
+**Done (committed and pushed on `j23-bateria`)**
+- Task section 3, plain Python scripts of `tests/`: finished. `--whole`: 119 files (without `*_net`, `*_http`,
+  `signal`, `bench*`), 65 same, 0 diff, 54 py-error. Chunk mode on the 44 parseable ones: 0 DIFF, 0 ZEN-*. The CPython
+  `assert`/type errors were classified in `bugs.md` Round 13 ("Os scripts de `tests/` que são só Python");
+  new deviations written in `docs/zenpy_python_compat.md` (struct alignment, bound method identity, `split("")`, dict
+  as key, `type(x)`, `dir`).
+- Two new findings, both GRAVE, not fixed: **52** (`/`, `//`, `**`, partly `%`, on non-numbers give `0.0` even in
+  strict; `__truediv__`, `__floordiv__`, `__pow__` are silently ignored) and **53** (`x - 1`, `x + 1` with a literal
+  give a number where `x - y` raises). Both already so on `2b68ca5`. Findings 18 to 53: 36, of which 28 GRAVE and
+  8 menor; GRAVE fixed: 18, 19, 20, 21 (cost still to measure), 24, 40.
+
+**To tell the user** (if not yet said): 52 and 53; 51 (menor by the rule, but ~250 `if a == 5:` in one file or
+function do not compile).
+
+**To do, in this order**
+1. Step 5: `build-stress-asan/` (Handoff 5, item 4), rebuild `build-asan/` and `build-stress/`, and `test_embedding`
+   under stress (failed one check, see Handoff 2). `/media/projectos` has 6.5 GB free.
+2. Speed gate for 15, 18, 19, 24, 40 and the bug 21 cost (Handoff 4, "To do" 1 and 2), only with load below 4.
+3. Final `cmake --build build && ./run_tests.sh`, the `speed_report.sh` item of "Falhas encontradas", fill
+   "Falhas encontradas" / "Onde ficou" with the numbers asked for (tests run, failures in each mode, differential cases
+   and differences, GRAVE/menor), push.
+
+**Tools** (scratchpad, may be gone): strict runner `/tmp/claude-1000/s/284090326346/scratchpad/strict/zen_strict`
+(07:26, has fixes 18 to 21, not 40; recipe in Handoff 2); release `zen` from before fix 15
+`/tmp/claude-1000/s/369491656445/scratchpad/zen_before`.
+
+**Read first**: this section; Handoff 5 item 4 and Handoff 2 ("How to run the suite against another build");
+`bugs.md` Round 13 from line 998.
+
+### Handoff 7 (2026-12-05 ~07:55; written at 65% context).
 
 **The user's order stays that of Handoff 5**: no new fixes; timing work only when the 1-minute load is below 4. Load was
 14 to 17 in this window, nothing was timed.

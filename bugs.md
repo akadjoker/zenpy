@@ -2014,3 +2014,15 @@ puser algo, `ValueError: list modified during sort`, como no CPython. Teste: `te
 ### 117. `reverse=True` trocava a ordem dos elementos iguais (GRAVE; CORRIGIDO na J30)
 `list.sort(key=..., reverse=True)` e `sorted(...)` invertiam o resultado no fim. E depois de um `__lt__` levantar,
 `sort`/`sorted`/`min`/`max` voltavam a chamar o script. Teste: `tests/132_sort_keys_and_reverse.py`.
+
+### 118. Ordenar tipos sem relação dava um valor em vez de `TypeError` (GRAVE; CORRIGIDO na J30)
+`1 < "a"` -> `False`, `None > 0` -> `False`, `sorted([None, 1])` -> `[None, 1]`, `sorted([P(), P()])` sem `__lt__`
+passava. Os conjuntos não comparavam como subconjuntos (`{1} < {1, 2}` -> `False`), `if [2] <= [1]:` entrava, e listas
+com instâncias ignoravam o `__lt__`. Teste: `tests/133_ordering_types.py`.
+O `sort`/`sorted`/`min`/`max` levantam desde o commit anterior; os operadores ficam num commit à parte, que um
+`git revert` desfaz sozinho (um script que compare `None` com um número passa a levantar). O `tests/59_fused_branches.py`
+fixava os resultados antigos de `None < 2` e `"a" < 2` e passou a esperar o `TypeError`.
+
+### 119. Um método de um tipo nativo não se pode ler como valor (menor; por corrigir)
+`f = xs.append` -> `'list' object has no attribute 'append'`. Falta a funcionalidade (método ligado de um builtin); o erro
+é claro. Também ficam por fazer `del obj.x` (usar `delattr`) e o `split("")`, que no zen dá os caracteres.

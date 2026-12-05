@@ -222,13 +222,6 @@
         ERROR_EXIT();                           \
     } while (0)
 
-/* Ordering is not defined for vectors; the comparison opcodes' last
-** branch coerces with to_number, so refuse a vector before it gets there. */
-#define VEC_CMP_GUARD(OPSTR)                                                  \
-    if (__builtin_expect(is_vec(vb) || is_vec(vc), 0))                        \
-    RT_ERROR("unsupported operand type(s) for %s: '%s' and '%s'", OPSTR,          \
-             zen_type_name_of(vb), zen_type_name_of(vc))
-
         /* =================================================================
         **  DISPATCH SETUP
         ** ================================================================= */
@@ -1625,34 +1618,18 @@
         {
             uint32_t i = *ip;
             Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
-            if (__builtin_expect(is_instance(vb) || is_instance(vc), 0))
-            {
-                Value result;
-                SAVE_IP();
-                if (try_binary_operator(this, vb, vc, SLOT_LT, SLOT_GT, &result))
-                {
-                    if (had_error_)
-                        ERROR_EXIT();
-                    LOAD_STATE();
-                    R[ZEN_A(i)] = val_bool(is_truthy_full(result));
-                }
-                else
-                {
-                    LOAD_STATE();
-                    VEC_CMP_GUARD("<");
-                    R[ZEN_A(i)] = val_bool(to_number(vb) < to_number(vc));
-                }
-            }
-            else if (is_string(vb) && is_string(vc))
-                R[ZEN_A(i)] = val_bool(strcmp(safe_string_chars(vb), safe_string_chars(vc)) < 0);
-            else if (is_array(vb) && is_array(vc))
-                R[ZEN_A(i)] = val_bool(values_compare(vb, vc) < 0);
-            else if (vb.type == VAL_INT && vc.type == VAL_INT)
+            if (vb.type == VAL_INT && vc.type == VAL_INT)
                 R[ZEN_A(i)] = val_bool(vb.as.integer < vc.as.integer);
+            else if (is_numeric_like(vb) && is_numeric_like(vc))
+                R[ZEN_A(i)] = val_bool(to_number(vb) < to_number(vc));
             else
             {
-                VEC_CMP_GUARD("<");
-                R[ZEN_A(i)] = val_bool(to_number(vb) < to_number(vc));
+                SAVE_IP();
+                const int held = zen_order(this, vb, vc, false);
+                if (held < 0)
+                    ERROR_EXIT();
+                LOAD_STATE();
+                R[ZEN_A(i)] = val_bool(held != 0);
             }
             NEXT();
         }
@@ -1660,34 +1637,18 @@
         {
             uint32_t i = *ip;
             Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
-            if (__builtin_expect(is_instance(vb) || is_instance(vc), 0))
-            {
-                Value result;
-                SAVE_IP();
-                if (try_binary_operator(this, vb, vc, SLOT_LE, SLOT_GE, &result))
-                {
-                    if (had_error_)
-                        ERROR_EXIT();
-                    LOAD_STATE();
-                    R[ZEN_A(i)] = val_bool(is_truthy_full(result));
-                }
-                else
-                {
-                    LOAD_STATE();
-                    VEC_CMP_GUARD("<=");
-                    R[ZEN_A(i)] = val_bool(to_number(vb) <= to_number(vc));
-                }
-            }
-            else if (is_string(vb) && is_string(vc))
-                R[ZEN_A(i)] = val_bool(strcmp(safe_string_chars(vb), safe_string_chars(vc)) <= 0);
-            else if (is_array(vb) && is_array(vc))
-                R[ZEN_A(i)] = val_bool(values_compare(vb, vc) <= 0);
-            else if (vb.type == VAL_INT && vc.type == VAL_INT)
+            if (vb.type == VAL_INT && vc.type == VAL_INT)
                 R[ZEN_A(i)] = val_bool(vb.as.integer <= vc.as.integer);
+            else if (is_numeric_like(vb) && is_numeric_like(vc))
+                R[ZEN_A(i)] = val_bool(to_number(vb) <= to_number(vc));
             else
             {
-                VEC_CMP_GUARD("<=");
-                R[ZEN_A(i)] = val_bool(to_number(vb) <= to_number(vc));
+                SAVE_IP();
+                const int held = zen_order(this, vb, vc, true);
+                if (held < 0)
+                    ERROR_EXIT();
+                LOAD_STATE();
+                R[ZEN_A(i)] = val_bool(held != 0);
             }
             NEXT();
         }
@@ -5468,38 +5429,22 @@
             Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
             bool less;
             bool at_jump_offset = false;
-            if (__builtin_expect(is_instance(vb) || is_instance(vc), 0))
+            if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))
+                less = vb.as.integer < vc.as.integer;
+            else if (is_numeric_like(vb) && is_numeric_like(vc))
+                less = to_number(vb) < to_number(vc);
+            else
             {
                 /* If an overloaded comparison enters script, resume after
                 ** this fused instruction, at its jump-offset word. */
                 ++ip;
                 at_jump_offset = true;
-                Value result;
                 SAVE_IP();
-                if (try_binary_operator(this, vb, vc, SLOT_LT, SLOT_GT, &result))
-                {
-                    if (had_error_)
-                        ERROR_EXIT();
-                    LOAD_STATE();
-                    less = is_truthy_full(result);
-                }
-                else
-                {
-                    LOAD_STATE();
-                    VEC_CMP_GUARD("<");
-                    less = to_number(vb) < to_number(vc);
-                }
-            }
-            else if (is_string(vb) && is_string(vc))
-                less = strcmp(safe_string_chars(vb), safe_string_chars(vc)) < 0;
-            else if (is_array(vb) && is_array(vc))
-                less = values_compare(vb, vc) < 0;
-            else if (vb.type == VAL_INT && vc.type == VAL_INT)
-                less = vb.as.integer < vc.as.integer;
-            else
-            {
-                VEC_CMP_GUARD("<");
-                less = to_number(vb) < to_number(vc);
+                const int held = zen_order(this, vb, vc, false);
+                if (held < 0)
+                    ERROR_EXIT();
+                LOAD_STATE();
+                less = held != 0;
             }
             if (!at_jump_offset)
                 ++ip; /* normal path: advance to the sBx word */
@@ -5555,37 +5500,25 @@
             Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
             bool le;
             bool at_jump_offset = false;
-            if (__builtin_expect(is_instance(vb) || is_instance(vc), 0))
-            {
-                ++ip;
-                at_jump_offset = true;
-                Value result;
-                SAVE_IP();
-                if (try_binary_operator(this, vb, vc, SLOT_LE, SLOT_GE, &result))
-                {
-                    if (had_error_)
-                        ERROR_EXIT();
-                    LOAD_STATE();
-                    le = is_truthy_full(result);
-                }
-                else
-                {
-                    LOAD_STATE();
-                    VEC_CMP_GUARD("<=");
-                    le = to_number(vb) <= to_number(vc);
-                }
-            }
-            else if (is_string(vb) && is_string(vc))
-                le = strcmp(safe_string_chars(vb), safe_string_chars(vc)) <= 0;
-            else if (vb.type == VAL_INT && vc.type == VAL_INT)
+            if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))
                 le = vb.as.integer <= vc.as.integer;
+            else if (is_numeric_like(vb) && is_numeric_like(vc))
+                le = to_number(vb) <= to_number(vc);
             else
             {
-                VEC_CMP_GUARD("<=");
-                le = to_number(vb) <= to_number(vc);
+                /* If an overloaded comparison enters script, resume after
+                ** this fused instruction, at its jump-offset word. */
+                ++ip;
+                at_jump_offset = true;
+                SAVE_IP();
+                const int held = zen_order(this, vb, vc, true);
+                if (held < 0)
+                    ERROR_EXIT();
+                LOAD_STATE();
+                le = held != 0;
             }
             if (!at_jump_offset)
-                ++ip;
+                ++ip; /* normal path: advance to the sBx word */
             if (!le)
                 ip += ZEN_SBX(*ip);
             NEXT();
@@ -5605,38 +5538,20 @@
             else if (vx.type == VAL_FLOAT)                                                       \
                 hold = (IMM_LEFT) ? ((LE) ? (double)imm <= vx.as.number : (double)imm < vx.as.number) \
                                   : ((LE) ? vx.as.number <= (double)imm : vx.as.number < (double)imm); \
-            else                                                                                 \
-            {                                                                                    \
-                /* Exactly what LT/LE do with the literal in a register. */                       \
-                Value vi = val_int(imm);                                                         \
-                Value vb = (IMM_LEFT) ? vi : vx;                                                 \
-                Value vc = (IMM_LEFT) ? vx : vi;                                                 \
-                if (is_instance(vx))                                                             \
-                {                                                                                \
-                    ++ip;                                                                        \
-                    at_jump_offset = true;                                                       \
-                    Value result;                                                                \
-                    SAVE_IP();                                                                   \
-                    if (try_binary_operator(this, vb, vc, (LE) ? SLOT_LE : SLOT_LT,              \
-                                            (LE) ? SLOT_GE : SLOT_GT, &result))                  \
-                    {                                                                            \
-                        if (had_error_)                                                          \
-                            ERROR_EXIT();                                                              \
-                        LOAD_STATE();                                                            \
-                        hold = is_truthy_full(result);                                           \
-                    }                                                                            \
-                    else                                                                         \
-                    {                                                                            \
-                        LOAD_STATE();                                                            \
-                        hold = (LE) ? to_number(vb) <= to_number(vc) : to_number(vb) < to_number(vc); \
-                    }                                                                            \
-                }                                                                                \
-                else                                                                             \
-                {                                                                                \
-                    VEC_CMP_GUARD((LE) ? "<=" : "<");                                            \
-                    hold = (LE) ? to_number(vb) <= to_number(vc) : to_number(vb) < to_number(vc); \
-                }                                                                                \
-            }                                                                                    \
+            else                                                                             \
+            {                                                                                \
+                Value vi = val_int(imm);                                                     \
+                Value vb = (IMM_LEFT) ? vi : vx;                                             \
+                Value vc = (IMM_LEFT) ? vx : vi;                                             \
+                ++ip;                                                                        \
+                at_jump_offset = true;                                                       \
+                SAVE_IP();                                                                   \
+                const int held = zen_order(this, vb, vc, (LE));                              \
+                if (held < 0)                                                                \
+                    ERROR_EXIT();                                                            \
+                LOAD_STATE();                                                                \
+                hold = held != 0;                                                            \
+            }                                                                                \
             if (!at_jump_offset)                                                                 \
                 ++ip;                                                                            \
             if (!hold)                                                                           \

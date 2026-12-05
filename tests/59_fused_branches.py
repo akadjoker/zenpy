@@ -136,7 +136,13 @@ def as_value(x):
     c = x is None
     return [a, b, c]
 assert as_value(1) == [True, False, False]
-assert as_value(None) == [False, True, True] or as_value(None)[1] == True
+def raises(fn, x):
+    try:
+        fn(x)
+    except TypeError:
+        return True
+    return False
+assert raises(as_value, None)
 
 # a local named like the literal's temporary cannot be confused
 def shadow(x):
@@ -155,11 +161,11 @@ def big_loop():
     return i
 assert big_loop() == 1000
 
-# strings against an int literal behave as before (no crash, numeric coercion)
+# a string against an int literal is a TypeError in the fused form too
 def str_cmp(s):
     if s < 2:
         return "lt"
     return "ge"
-assert str_cmp("a") == str_cmp("a")
+assert raises(str_cmp, "a")
 
 print("OK")

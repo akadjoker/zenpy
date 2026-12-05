@@ -1030,7 +1030,10 @@ não suportam dão `TypeError: unsupported operand type(s) for |: 'dict' and 'di
 acrescentada (é uma função nova; ver "Em falta"). Teste `tests/114_bit_operands.py`.
 
 ### 21. Acrescentar chaves a um dict enquanto se itera nunca acabava (GRAVE) — por corrigir, precisa de um desenho mais barato
-CPython: `RuntimeError: dictionary changed size during iteration`. zen: o ciclo não acaba. A correcção `7cf9e26`
+CPython: `RuntimeError: dictionary changed size during iteration`. zen: o ciclo não acaba **e a memória cresce sem
+limite**: em 2026-12-05 09:16 o bloco `mutate()` de `tests/diff/25_dicts_sets.py`, corrido pelo diferencial, chegou a
+11,7 GB (registo do kernel), o OOM killer matou-o e o VS Code caiu com ele. `tools/diff_cpython.py` passou a limitar
+cada processo a 1 GB. A correcção `7cf9e26`
 (uma comparação do tamanho por passo em `iter_step_table`) foi **revertida** (`65599e7`): custa no
 `tests/manual/microbench/foreach_dict.py`, `ea59cd5` -> `7cf9e26`, melhor de 15: 0,1426 -> 0,1655 s (+16,0%, mediana
 +18,1%, carga 3,15 a 3,86); melhor de 31: 0,1406 -> 0,1667 s (+18,6%, mediana +16,1%, carga 3,87 a 4,20).
@@ -1320,6 +1323,41 @@ Nos dois modos. `x - 1` e `x -= 1` com `x` string, lista, dict ou instância sem
 Local: `OP_ADDI` e `OP_SUBI` (`vm_execute.inl` ~1420-1530): o último ramo é `val_float(to_number(vb) ± imm)`, ao
 contrário do que o comentário do próprio opcode pede (o mesmo resultado que `OP_ADD`/`OP_SUB`). São ramos lentos.
 Já era assim em `2b68ca5`.
+
+### 54. `tools/speed_report.sh` mede um comando que não existe como se fosse rápido (menor, ferramentas) — por corrigir
+O relatório corre `build_release/bin/zen` com a saída deitada fora e `wall()` não olha para o código de saída. Com um
+`ZEN` que não existe, `wall` dá `0,002` e `best3` `0,003` (as duas funções do script, corridas sozinhas em `bash`).
+No `speed_gate.sh` isso conta como muito mais rápido do que a base e passa; no `algo_bench` as fases ficam vazias e
+não são comparadas. Acontece quando o `build_release` foi configurado com outro `ZEN_BIN_DIR` (aconteceu nesta
+tarefa). Depois de correr o gate, confirmar que `build_release/bin/zen` existe e é o de agora.
+
+### 55. A função que `Compiler::compile` devolve não está presa ao GC: o host pode ficar com um ponteiro libertado (GRAVE) — por corrigir
+```cpp
+VM vm; vm.open_lib_globals(&zen_lib_base);
+Compiler c1, c2;
+ObjFunc *a = c1.compile(&vm.get_gc(), &vm, "i = 0\nwhile i < 600000:\n    t = [i, i]\n    i += 1\nprint(i)\n", "<a>");
+ObjFunc *b = c2.compile(&vm.get_gc(), &vm, "print(\"b\")\n", "<b>");
+vm.run(a);   // 600000; uma colecta durante este run liberta o b
+vm.run(b);   // SIGSEGV (biblioteca Release, `65599e7`, código de saída 139)
+```
+`compile` só pára o GC enquanto compila; o `ObjFunc` que devolve não é raiz de nada até `run`, e nada em
+`libzen/include/zen/compiler.h` (~296) o diz. Qualquer alocação entre o `compile` e o `run` pode libertá-lo. Confirmado
+também com stress GC: depois de um só `zen_alloc` a função já não está em `GC::objects`; com `pause_depth++` continua.
+O `zen` da linha de comandos não é apanhado (compila e corre logo), nem o `eval` (guarda a função num registo) nem o
+`import` (só faz `malloc` antes de parar o GC); vistos no código. `VM::run(ObjFunc*)` pára o GC pela mesma razão
+(`vm.cpp` ~295). Não verificado: `load_bytecode_buffer` e os hosts (animator, motor).
+É o que faz falhar o `test_embedding` com stress GC (296 passam, 1 falha, "BC_VEC2 / BC_VEC3 constants round-trip",
+`tests/cpp/test_embedding.cpp` ~2164, com mensagem variável): o teste chama `zen_alloc` antes de gravar a função.
+**O ASAN não vê isto:** os blocos até 640 bytes vêm das listas livres da arena (`zen_arena.h`, `kArenaMaxBlockSize`) e
+nunca passam por `free`, e a arena não os marca com `ASAN_POISON_MEMORY_REGION`. Com stress GC + ASAN o
+`test_embedding` passa (300 de 300). Um uso depois de libertado de um objecto pequeno passa em todas as corridas com
+ASAN desta tarefa.
+
+### 56. `tests/81_gc_tuning.py` falha às vezes num build com stress GC (menor, testes) — por corrigir
+O teste descobre o stress GC pelo tempo (`FULL = probe() < 0.05`). No `build-stress/` (Debug sem ASAN) o `probe` dá
+0,040 a 0,060 s: quando fica abaixo de 0,05 o teste exige menos colectas com o limiar grande e falha com
+`AssertionError: large threshold should collect less often`. Em 5 corridas seguidas: 2 falharam (carga 3,8). Não é um
+erro do GC.
 
 ### Os scripts de `tests/` que são só Python, no diferencial
 `tools/diff_cpython.py` sobre uma cópia de `tests/`, com o `zen` release por omissão; de fora ficam `*_net`,

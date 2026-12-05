@@ -85,18 +85,57 @@ order.
 
 ## Falhas encontradas
 
-(in progress, see "Onde ficou")
+Suites on `65599e7` (libzen unchanged since):
+- `bin/zen` from `build/` (Debug, ASAN+UBSan): 143 run, 143 passed. Release: 143/143. `build-asan/`: 143/143.
+- `build-stress/` (stress GC): 143 run, 141 passed, 2 failed: `test_embedding` (finding 55, GRAVE) and
+  `81_gc_tuning.py` (finding 56, flaky test).
+- `build-stress-asan/` (stress GC + ASAN): **not finished**. The editor was killed (see below) inside
+  `92_in_instance_gc.py`; the 105 lines before it were OK, no FAIL and no ASan report. `test_embedding` run alone in
+  that build: 300/300 (ASAN cannot see arena blocks, finding 55).
+
+Machine failure caused by this task (09:16:24): the strict differential ran the `mutate()` chunk of
+`tests/diff/25_dicts_sets.py` (bug 21, reverted) with no memory limit; `zen_strict` reached 11.7 GB, the kernel OOM
+killer took it and the VS Code scope. `tools/diff_cpython.py` now caps every child at 1 GB (`RLIMIT_AS`; on that file:
+peak 694 MB, 5.8 s). The cap does not work with an ASAN `--zen` (ASan reserves far more address space).
 
 - Bug 15 confirmed before the fix, on `bin/zen` (Debug, ASAN+UBSan): `tests/110_file_gc_dtor.py` and
   `tests/111_io_file_gc_dtor.py` both ended in SIGSEGV, in `base_file_dtor` (`builtin_base.cpp`) and `file_dtor`
   (`builtin_io.cpp`), called from `free_obj` <- `gc_sweep` <- `gc_collect`. Fixed; both pass in Debug and Release.
-- To check and, if confirmed, add to Round 13 (menor, tooling): `tools/speed_report.sh` runs
-  `build_release/bin/zen` with the output thrown away. When that binary does not exist (it did not here:
-  `build_release` was configured with `ZEN_BIN_DIR=bin/`) the benchmarks would time a missing command and
-  `speed_gate.sh` could pass without measuring anything. Seen only by reading the script, not run that way.
+- `tools/speed_report.sh` times a missing binary as 0.002 s, so `speed_gate.sh` passes without measuring: confirmed,
+  finding 54 (menor, tooling).
 
 ## Onde ficou
 
+### Handoff 10 (2026-12-05 ~09:25; written at 65% context). Read this one first.
+
+The user's order is still that of Handoff 9. **After the OOM crash the user complained, strongly: do not run anything
+that can eat the machine's memory.** Ask before relaunching the two runs below.
+
+**Done**
+- Findings 54 (speed report, menor), 55 (`Compiler::compile` result not rooted: a release host segfaults, GRAVE; this is
+  the `test_embedding` stress failure) and 56 (`81_gc_tuning` flaky under stress, menor) in `bugs.md` Round 13.
+- Removed the stale line of `docs/zenpy_python_compat.md` saying a dict raises on growth (bug 21 is reverted).
+- Memory cap in `tools/diff_cpython.py`; bug 21 text says memory grows without limit.
+- Suites: see "Falhas encontradas".
+
+**Numbers**
+- Findings 18 to 56: 39, of which **29 GRAVE and 10 menor**. Fixed: 15, 18, 19, 20, 24, 40. GRAVE not fixed: 24
+  (21, 25 to 36, 41 to 48, 52, 53, 55).
+- Differential, whole corpus (31 files), default `zen` of `65599e7`: same 1213, diff 117, zen-compile 49,
+  zen-runtime 69, cascade 23, py-error 1 (before the cap; `mutate()` counted as zen-runtime, timeout). Strict, last
+  complete run (before the bug 40 fix): 1218 / 108 / 49 / 73 / 23 / 1. Corpus 01-19 as the task found it:
+  590 / 44 / 14 / 16 / 8 / 0.
+- Speed gate and bug 21 cost: Handoff 9.
+
+**To do, only if the user agrees to the runs**
+1. Strict differential on the final code (now capped): `tools/diff_cpython.py --zen <zen_strict>`; recipe in Handoff 2
+   (this window's binary: `/tmp/claude-1000/s/715645222446/scratchpad/tmp.binvNYI633/zen_strict`).
+2. Stress+ASAN suite with a hard memory limit: prefix the command of Handoff 2 (`B=$PWD/build-stress-asan/bin`) with
+   `systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0`, so it cannot take the editor with it.
+   `92_in_instance_gc.py` takes many minutes there.
+3. Write both results in "Falhas encontradas", commit, push, no merge.
+
+**Read first**: this section and "Falhas encontradas"; `bugs.md` findings 21 and 54 to 56.
 ### Handoff 9 (2026-12-05 ~08:58; written at 66% context). Read this one first.
 
 **The user's order for this window** (pasted prompt): (1) speed gate and bug 21 cost with load below 4, load next to

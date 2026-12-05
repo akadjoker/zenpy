@@ -293,7 +293,8 @@ namespace zen
         Compiler(const Compiler &) = delete;
         Compiler &operator=(const Compiler &) = delete;
 
-        /* The function stays alive as long as the VM (VM::keep_function). */
+        /* The host owns one keep of the returned function: it lives until the VM
+        ** dies or the host calls VM::release_function, after it is done running it. */
         ObjFunc *compile(GC *gc, VM *vm, const char *source, const char *filename);
         /* Each file's top-level variables its own. A name assigned at module
         ** level (in an if, a loop or not) or declared global in one of its

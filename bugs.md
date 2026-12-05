@@ -1736,7 +1736,8 @@ constantes e chama as funções sem argumentos obrigatórios: 420 módulos, 2343
 7 linhas diferentes em 5 ficheiros, nenhuma um bug novo:
 - `gui_font.py` (2 cópias): o `repr` não escapa `\` nem plicas (35).
 - `iron-verdict/vantek.py`, `j_idle`, `j_fly`, `j_shoot`: o CPython dá `KeyError: 'cx'` e o zen devolve valores (uma
-  chave em falta é `None` fora do strict: By design). No animator, que corre em strict, o pack falharia.
+  chave em falta é `None` fora do strict: By design). Em strict, como no animator, essa leitura deve dar `KeyError`
+  (não corrido: a linha de comandos não tem modo strict).
 - `topdown-hero` `preview.py` / `pvlight.py`: `json["parse"](...)` sobre um módulo; o CPython dá `TypeError` e o zen
   aceita (os módulos são dicts: By design, escrito agora em `zenpy_python_compat.md`).
 

@@ -1,5 +1,19 @@
 # J30 log
 
+## Quinta janela (2026-12-05): bugs fechados, a seguir a seccao 1
+- `9fd4e3f`: ASAN+UBSan com `--bytecode` 197/197.
+- `6eaa74a`: 105, 106, 108, 110, 111, 113 e as duas suspeitas do sort, ambas confirmadas no binario anterior (116: chaves
+  sem raiz, lista mal ordenada; 117: reverse trocava iguais). `list.sort` passou a `VM::sort_list` (`vm_dispatch.cpp`).
+- `fd61bba` (reverte-se sozinho): ordenar tipos sem relacao da TypeError (118), via `zen_order`. O teste 59 fixava o
+  comportamento antigo e foi mudado. **Dizer ao utilizador: um script que compare None com um numero passa a levantar.**
+- Campo em falta numa instancia: marca `val_missing_field()` (VAL_PTR). Um nil magico nao serve: `val_nil()` nao escreve
+  o payload e em release um None normal parecia em falta (apanhado pelo teste 42).
+- Estado final: release 201/201 e ASAN 201/201 (`--bytecode`), diff_cpython 0 em 132-135 e 59, stress GC+ASAN nos testes
+  125-135, 42, 59. `perf stat` contra o binario `9fd4e3f`: instrucoes iguais ou menores em todo o bench e micros
+  (tables -13%). O speed gate corrido com load a subir marcou call_f0 +17.6% (ciclos medidos depois: -3.8%): repetir.
+- Em aberto: 119 (metodo de builtin como valor), `del obj.x`.
+- Load: esperar < 4 com um ciclo em background (`while awk '{exit !($1 >= 4)}' /proc/loadavg`), outra sessao compila zenc.
+
 ## Passagem (2026-12-05, quarta janela): ler isto primeiro
 Pedido do utilizador nesta janela: corrigir primeiro os bugs abertos desta tarefa (109, depois 105, 106, 108, 110,
 111, 113), cada um com um teste comparado com o CPython ("a bug found is fixed, not listed"); depois a secção 1.

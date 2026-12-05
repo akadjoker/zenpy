@@ -109,7 +109,7 @@ attribute on a module, argument passing to a native) and fix what pays.
 
 ## Falhas encontradas
 
-Em `bugs.md`, Round 16: 104, 107 e 112 corrigidas; 105, 106, 108 a 111 e 113 por corrigir (ja vinham da base).
+Em `bugs.md`, Round 16: 104 a 118 corrigidas; 119 por corrigir (metodo de builtin como valor).
 
 ## Onde ficou
 

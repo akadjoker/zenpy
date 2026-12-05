@@ -273,16 +273,22 @@ namespace zen
         if (is_map(it))
         {
             int64_t pos = idx->as.integer;
-            if (!iter_step_table(as_map(it), pos, *out))
-                return 0;
+            const int step = iter_step_table(as_map(it), pos, *out);
+            if (step < 0)
+                runtime_error("RuntimeError: dictionary changed size during iteration");
+            if (step <= 0)
+                return step;
             *idx = val_int(pos);
             return 1;
         }
         if (is_set(it))
         {
             int64_t pos = idx->as.integer;
-            if (!iter_step_table(as_set(it), pos, *out))
-                return 0;
+            const int step = iter_step_table(as_set(it), pos, *out);
+            if (step < 0)
+                runtime_error("RuntimeError: set changed size during iteration");
+            if (step <= 0)
+                return step;
             *idx = val_int(pos);
             return 1;
         }

@@ -1556,13 +1556,13 @@ namespace zen
         }
         if (is_map(v))
         {
-            while (out.size() < limit && iter_step_table(as_map(v), pos, item))
+            while (out.size() < limit && iter_step_table(as_map(v), pos, item) > 0)
                 out.push_back(item);
             return true;
         }
         if (is_set(v))
         {
-            while (out.size() < limit && iter_step_table(as_set(v), pos, item))
+            while (out.size() < limit && iter_step_table(as_set(v), pos, item) > 0)
                 out.push_back(item);
             return true;
         }

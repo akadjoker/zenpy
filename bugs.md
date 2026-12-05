@@ -2035,3 +2035,9 @@ Teste: `tests/136_constant_operands.py`.
 Com `-DZEN_DISPATCH_MODE=1` (a que o MSVC e o WebAssembly usam) dava `use of undeclared identifier 'ZEN_METER_TICK'`:
 a macro estava definida só no ramo do computed goto (desde `c6475af`, antes da J30). Agora compila e passa 202/202
 (`run_tests.sh --bytecode`, testes de C++ incluídos).
+
+### 122. O que uma instância persistente nova guardava podia ser libertado (GRAVE; CORRIGIDO na J30)
+Uma instância de uma classe `persistent(true)` fica fora da lista do GC e nascia preta: na primeira coleta o marcador
+saltava-a e os objectos que só ela guardava eram libertados. Teste em `test_embedding` (falha antes: 311/1; depois
+312/0, também em ASAN e em stress de GC). Visto no código e não testado: uma instância persistente que não é alcançada
+numa coleta também não segura os seus campos (não é raiz).

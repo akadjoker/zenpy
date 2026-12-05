@@ -1315,7 +1315,7 @@ namespace zen
         }
         ObjStruct *s = (ObjStruct *)zen_alloc_now(&gc_, sizeof(ObjStruct));
         s->obj.type = OBJ_STRUCT;
-        s->obj.color = gc_.white_val;
+        s->obj.color = gc_.born_val;
         s->obj.interned = 0;
         s->obj.flags = 0;
         s->obj.hash = 0;
@@ -1334,7 +1334,7 @@ namespace zen
         NativeStructDef *def = as_native_struct_def(callee);
         ObjNativeStruct *ns = (ObjNativeStruct *)zen_alloc_now(&gc_, sizeof(ObjNativeStruct));
         ns->obj.type = OBJ_NATIVE_STRUCT;
-        ns->obj.color = gc_.white_val;
+        ns->obj.color = gc_.born_val;
         ns->obj.hash = 0;
         ns->obj.interned = 0;
         ns->obj.flags = 0;

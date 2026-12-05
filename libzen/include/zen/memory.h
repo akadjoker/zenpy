@@ -16,7 +16,7 @@ namespace zen
     **   2. SWEEP — varre a linked list de objectos:
     **              WHITE → free; sobreviventes ficam com black_val e a troca
     **              de época (white_val <-> black_val) no fim do ciclo torna-os
-    **              brancos para o seguinte, sem repintar (ver GC::first_old)
+    **              brancos para o seguinte, sem repintar (ver GC::born_val)
     **
     ** Tri-color invariant:
     **   "Um objecto BLACK nunca aponta directamente para WHITE"
@@ -50,17 +50,12 @@ namespace zen
         /* Tri-color epoch flip: the numeric values meaning "white" and
         ** "black" swap after every collection, so all survivors become
         ** white for the next cycle with zero repainting work. GRAY is
-        ** fixed. Always paint new objects with black_val (or white_val
-        ** where deliberately white) — never the GC_BLACK/GC_WHITE
-        ** constants directly. */
+        ** fixed. Never use the GC_BLACK/GC_WHITE constants directly. */
         GCColor white_val;
         GCColor black_val;
-        /* Head of the object list at the end of the last collection.
-        ** Objects prepended since then (the "newborn prefix") are the only
-        ** ones that still carry black and must be whitened before marking.
-        ** Only compared by address before the sweep and refreshed right
-        ** after it, so it can never dangle. */
-        Obj *first_old;
+        /* Colour of a new object: white_val between collections, so the next one traces it with no
+        ** repainting; black_val while one runs, so what is born then survives it. */
+        GCColor born_val;
 
         /* String interning table (open addressing) */
         ObjString **strings;

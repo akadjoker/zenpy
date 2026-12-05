@@ -81,7 +81,7 @@ namespace zen
         gc->objects = nullptr;
         gc->white_val = GC_WHITE;
         gc->black_val = GC_BLACK;
-        gc->first_old = nullptr;
+        gc->born_val = GC_WHITE;
         gc->gray_list = nullptr;
         gc->gray_count = 0;
         gc->gray_capacity = 0;
@@ -116,13 +116,12 @@ namespace zen
     static Obj *alloc_obj(GC *gc, size_t size, ObjType type)
     {
         /* Use zen_alloc_now to avoid triggering GC during object construction.
-           Objects are born BLACK and added to the GC list, but they are not yet
-           reachable from any root — a GC cycle here would reset them to WHITE
-           and sweep them immediately. The GC will naturally run at the next
+           Objects are added to the GC list before they are reachable from any
+           root — a GC cycle here would sweep them immediately. The GC will naturally run at the next
            zen_alloc/zen_realloc call after the object is rooted. */
         Obj *obj = (Obj *)zen_alloc_now(gc, size);
         obj->type = type;
-        obj->color = gc->black_val; /* born black: survives current GC cycle */
+        obj->color = gc->born_val;
         obj->interned = 0;
         /* The arena recycles blocks without zeroing — a stale OBJ_FLAG_SHARED
         ** here would silently pessimize string appends forever. */
@@ -1617,7 +1616,7 @@ namespace zen
             ** C++ é dono da memória. Chama vm.destroy_instance() para libertar. */
             inst = (ObjInstance *)zen_alloc_now(gc, total_size);
             inst->obj.type = OBJ_INSTANCE;
-            inst->obj.color = gc->black_val;
+            inst->obj.color = gc->born_val;
             inst->obj.interned = 0;
             inst->obj.hash = 0;
             inst->obj.gc_next = nullptr; /* not in any list */
@@ -2296,7 +2295,6 @@ namespace zen
             obj = next;
         }
         gc->objects = nullptr;
-        gc->first_old = nullptr;
     }
 
     /* gc_collect — chamado pelo VM quando bytes_allocated > next_gc */
@@ -2316,13 +2314,7 @@ namespace zen
         /* Reset gray list */
         gc->gray_count = 0; 
 
-        /* Whiten ONLY the newborn prefix: every object allocated since the
-        ** last collection sits before first_old in the list (allocation
-        ** always prepends) and was born black. It must be whitened so the
-        ** mark phase traces through it. Survivors behind first_old are
-        ** already white thanks to the epoch flip below. */
-        for (Obj *obj = gc->objects; obj && obj != gc->first_old; obj = obj->gc_next)
-            obj->color = gc->white_val;
+        gc->born_val = gc->black_val;
 
         /* Mark roots */
         vm->gc_mark_roots();
@@ -2335,15 +2327,14 @@ namespace zen
         /* Sweep dead objects */
         gc_sweep(gc);
 
-        /* Epoch flip: survivors (black_val) and this cycle's newborns read
-        ** as white next cycle; the next allocations get the new black_val.
-        ** Equivalent to repainting every object white, in O(1). */
+        /* Epoch flip: survivors and what was born during this cycle (black_val) read
+        ** as white next cycle. Equivalent to repainting every object white, in O(1). */
         {
             GCColor tmp = gc->white_val;
             gc->white_val = gc->black_val;
             gc->black_val = tmp;
         }
-        gc->first_old = gc->objects; /* everything left is now "old" */
+        gc->born_val = gc->white_val;
 
         /* Adjust next threshold */
         gc->next_gc = (size_t)((double)gc->bytes_allocated * (double)gc->grow_factor);

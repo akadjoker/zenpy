@@ -2777,6 +2777,29 @@ static void test_native_properties()
         Value po = vm2.make_instance(as_class(vm2.get_global("PThing")));
         vm2.destroy_instance(po);
         CHECK(flagged && g_thing_dtors == d1 + 1, "destroy_instance: borrowed must skip the dtor, owned must run it");
+
+        TEST("what a new persistent instance holds survives the first collection");
+        VM vm3;
+        vm3.open_lib_globals(&zen_lib_base);
+        vm3.def_class("PBag").field("items").persistent(true).end();
+        run_source(vm3, R"(
+bag = None
+def fill():
+    bag.items = ["kept " + str(41 + 1)]
+def check():
+    junk = []
+    for i in range(2000):
+        junk.append(["junk " + str(i)])
+    return bag.items[0] == "kept 42"
+)");
+        Value bag = vm3.make_instance(as_class(vm3.get_global("PBag")));
+        vm3.set_global("bag", bag);
+        vm3.call_global("fill", nullptr, 0);
+        vm3.collect();
+        Value kept = vm3.call_global("check", nullptr, 0);
+        CHECK(!vm3.had_error() && is_bool(kept) && kept.as.boolean, "the field's list was freed");
+        vm3.set_global("bag", val_nil());
+        vm3.destroy_instance(bag);
     }
 }
 

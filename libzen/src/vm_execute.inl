@@ -2792,7 +2792,7 @@
             int nuv = fn->upvalue_count;
             ObjClosure *cl = (ObjClosure *)zen_alloc_now(&gc_, sizeof(ObjClosure));
             cl->obj.type = OBJ_CLOSURE;
-            cl->obj.color = gc_.black_val;
+            cl->obj.color = gc_.born_val;
             cl->obj.interned = 0;
             cl->obj.hash = 0;
             cl->obj.gc_next = gc_.objects;
@@ -5945,7 +5945,7 @@
             /* Wrap fn in a no-upvalue closure */
             ObjClosure *cl = (ObjClosure *)zen_alloc_now(&gc_, sizeof(ObjClosure));
             cl->obj.type = OBJ_CLOSURE;
-            cl->obj.color = gc_.black_val;
+            cl->obj.color = gc_.born_val;
             cl->obj.interned = 0;
             cl->obj.hash = 0;
             cl->obj.gc_next = gc_.objects;

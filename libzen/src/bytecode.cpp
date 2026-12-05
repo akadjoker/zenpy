@@ -931,7 +931,7 @@ namespace
             GC *gc = &vm->get_gc();
             ObjClosure *cl = (ObjClosure *)zen_alloc(gc, sizeof(ObjClosure));
             cl->obj.type = OBJ_CLOSURE;
-            cl->obj.color = gc->black_val;
+            cl->obj.color = gc->born_val;
             cl->obj.interned = 0;
             cl->obj.flags = 0;
             cl->obj.hash = 0;

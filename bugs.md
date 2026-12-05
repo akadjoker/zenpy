@@ -1251,6 +1251,24 @@ Atributos (`instance of 'E' has no field 'foo'`, `'E' has no method 'bar'`, `cla
 `divmod(): division by zero`, `for` sobre um int (`'for' requires an iterable ...`), atribuição a um índice fora
 (`list index out of range`, falta `assignment`).
 
+### Os itens da secção 17
+1. **`with open(p) as f: d = json.parse(f.read())` deixava `d` como `bool`: era um bug, já corrigido pela J19
+   (`21f5267`).** Só dentro de uma função:
+   ```python
+   import json
+   def g():
+       with open("d.json") as f:
+           d = json.parse(f.read())
+       return d
+   print(g())          # zenpy de 99838a5 (antes da J19): True    CPython e zen de agora: o dict
+   ```
+   O `d` ficava num registo que a chamada do `__exit__` usava. Reproduzido num release de `99838a5`; certo em
+   `2b68ca5` e no ramo. O animator da J20 ainda usava o zenpy anterior à J19. Coberto por
+   `tests/109_block_locals_registers.py` (que falha em `99838a5`).
+2. **Ler ou escrever num ficheiro fechado dá `RuntimeError` (CPython: `ValueError`): By design**, já escrito em
+   `docs/zenpy_python_compat.md`. `f.read()` -> `File.read: file is closed`; `f.write("a")` -> `File.write: closed`.
+3. **Fecho sobre uma local declarada num `try`: era um bug GRAVE, é o achado 24, corrigido (`a06ab6e`).**
+
 ### Os scripts dos jogos que não compilam (`zen --check`, depois dos bugs 20 e 21)
 1460 ficheiros `.py` em `kinetix2d-games`: 1409 compilam, 51 não. São os 49 de antes mais 2 que apareceram entretanto
 em `vendas/_ferramentas` (escritos por outra sessão). O binário de antes das correcções (`2b68ca5`) falha nos mesmos 51

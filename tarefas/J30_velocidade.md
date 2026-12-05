@@ -110,3 +110,6 @@ attribute on a module, argument passing to a native) and fix what pays.
 ## Falhas encontradas
 
 ## Onde ficou
+
+2026-12-05, first window: branch created, baseline measured, section 1 analysed and designed. No code changed yet.
+**The next window reads `tarefas/J30/log.md`** (baseline table, design, files and lines, next steps in order).

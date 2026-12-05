@@ -1977,3 +1977,9 @@ specifier`.
 ### 112. Um nome declarado dentro de uma f-string apontava para a pilha do compilador (GRAVE; CORRIGIDO na J30)
 `f"{[x for x in xs]}"` ou `f"{(y := 1)}"`: os nomes ficavam a apontar para o buffer da expressão (ASAN:
 stack-use-after-return em `store_locvars`). Teste: `tests/129_fstring_declares_names.py`.
+
+### 113. Casos de texto que diferem do CPython, vistos na J30 (menor; por corrigir)
+- `"\0" in "a"` -> zen `True` (o `in` pára no byte NUL).
+- `"a".replace("", "-")` -> zen `a`; CPython `-a-`.
+- `s.split(sep, 1)` (maxsplit) não é aceite.
+- O `repr` de uma lista com uma string com NUL imprime o byte em bruto em vez de `\x00`.

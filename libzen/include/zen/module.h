@@ -21,6 +21,11 @@ namespace zen
         ZEN_NATIVE_GC_SAFE = 1,
     };
 
+    /* The flags above the low byte hold the most positional arguments a native takes, plus one; zero means it is not
+    ** checked. A call with more is a TypeError. Registered by the builtin functions (module "base") only: a fixed arity
+    ** is its own maximum, a variadic one says its own with ZEN_NATIVE_MAX(n). */
+    #define ZEN_NATIVE_MAX(n) (((n) + 1) << 8)
+
     struct NativeReg
     {
         const char *name;

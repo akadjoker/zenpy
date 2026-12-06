@@ -114,7 +114,7 @@ def compare(cp, z, with_line=False):
         return "zen-raises"
     if cp.kind == "exc" and z.kind == "ok":
         return "zen-silent"
-    if cp.out != z.out:
+    if cp.out != z.out and " at 0x" not in cp.out:
         return "stdout"
     if cp.kind == "exc" and z.kind == "exc":
         if cp.cls != z.cls:

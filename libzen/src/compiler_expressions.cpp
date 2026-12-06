@@ -696,6 +696,11 @@ namespace zen
                 /* A name declared inside the expression (:=, a comprehension) points into this text until
                 ** the compile ends: it goes to the GC heap, which the compiler holds paused. */
                 lexer_.init(intern_string(gc_, expr_buf, expr_len + 1)->chars, current_file_);
+                {
+                    LexerState at_line = lexer_.save_state();
+                    at_line.line = line;
+                    lexer_.restore_state(at_line);
+                }
                 advance(); /* prime current_ */
 
                 int expr_reg = expression(-1);

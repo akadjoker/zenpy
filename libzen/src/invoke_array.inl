@@ -24,9 +24,10 @@ case ARR_PUSH:
 case ARR_APPEND:
 {
     /* arr.push(val) → append, returns new length */
-    if (arg_count < 1)
+    if (arg_count < 1 || (vm_method == ARR_APPEND && arg_count != 1))
     {
-        RT_ERROR("push() expects at least 1 argument");
+        RT_ERROR(vm_method == ARR_APPEND ? "TypeError: list.append() takes exactly one argument (%d given)" : "push() expects at least 1 argument",
+                 arg_count);
     }
     for (int ai = 0; ai < arg_count; ai++)
         array_push(&gc_, arr, args[ai]);

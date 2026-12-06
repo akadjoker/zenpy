@@ -1233,8 +1233,10 @@ namespace zen
                 return base;
             int idx = num_globals_++;
             ObjString *s = intern_string(&gc_, global_name, nlen, hash_string(global_name, nlen));
-            ObjNative *nat = new_native(&gc_, lib->functions[i].fn, lib->functions[i].arity, s,
-                                        lib->functions[i].flags);
+            int nat_flags = lib->functions[i].flags;
+            if (is_base && (nat_flags >> 8) == 0 && lib->functions[i].arity >= 0)
+                nat_flags |= ZEN_NATIVE_MAX(lib->functions[i].arity);
+            ObjNative *nat = new_native(&gc_, lib->functions[i].fn, lib->functions[i].arity, s, nat_flags);
             global_names_[idx] = s;
             globals_[idx] = val_obj((Obj *)nat);
         }

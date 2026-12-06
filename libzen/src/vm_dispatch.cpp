@@ -189,6 +189,13 @@ namespace zen
                                nat->name ? nat->name->chars : "?");
             return -1;
         }
+        const int cap = nat->flags >> 8;
+        if (__builtin_expect(cap != 0 && nargs >= cap, 0))
+        {
+            vm->runtime_error("TypeError: %s() takes at most %d argument%s (%d given)", nat->name ? nat->name->chars : "?",
+                              cap - 1, cap == 2 ? "" : "s", nargs);
+            return -1;
+        }
         ObjFiber *fiber = vm->current_fiber();
         Value *saved_top = fiber->stack_top;
         const bool paused = !(nat->flags & ZEN_NATIVE_GC_SAFE);

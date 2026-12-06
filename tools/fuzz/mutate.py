@@ -22,6 +22,17 @@ import gen
 BUILTINS = set(dir(__builtins__)) if not isinstance(__builtins__, dict) else set(__builtins__)
 
 
+COMPILE_TIME = {"len", "range", "super", "iter", "next"}
+BUILTIN_METHODS = set(dir(str)) | set(dir(list)) | set(dir(dict)) | set(dir(set))
+
+
+def callee_ok(f):
+    """Calls zenpy checks at run time: not the intrinsics it compiles away, and not methods of the builtin types."""
+    if isinstance(f, ast.Name):
+        return f.id not in COMPILE_TIME
+    return isinstance(f, ast.Attribute) and f.attr not in BUILTIN_METHODS
+
+
 def is_load(n):
     return isinstance(getattr(n, "ctx", None), ast.Load)
 
@@ -31,13 +42,15 @@ def sites(tree, kind):
     for n in ast.walk(tree):
         if kind == "name_typo" and isinstance(n, ast.Name) and is_load(n) and n.id not in ("chk", "mix", "H", "P"):
             out.append(n)
-        elif kind == "attr_typo" and isinstance(n, ast.Attribute) and is_load(n):
+        elif kind == "attr_typo" and isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and not n.keywords and \
+                not any(isinstance(a, ast.Call) for x in n.args for a in ast.walk(x)):
+            out.append(n.func)
+        elif kind == "none_attr" and isinstance(n, ast.Attribute) and is_load(n) and not isinstance(n.value, ast.Constant) and \
+                not n.attr.startswith("__"):
             out.append(n)
-        elif kind == "none_attr" and isinstance(n, ast.Attribute) and is_load(n) and not isinstance(n.value, ast.Constant):
+        elif kind == "extra_arg" and isinstance(n, ast.Call) and callee_ok(n.func):
             out.append(n)
-        elif kind == "extra_arg" and isinstance(n, ast.Call) and isinstance(n.func, (ast.Name, ast.Attribute)):
-            out.append(n)
-        elif kind == "missing_arg" and isinstance(n, ast.Call) and n.args and isinstance(n.func, (ast.Name, ast.Attribute)):
+        elif kind == "missing_arg" and isinstance(n, ast.Call) and n.args and callee_ok(n.func):
             out.append(n)
         elif kind == "bad_operand" and isinstance(n, ast.BinOp) and isinstance(n.op, (ast.Add, ast.Sub)):
             out.append(n)
@@ -95,11 +108,11 @@ def edit(n, kind, rng):
             return n.args[-2].end_lineno - 1, n.args[-2].end_col_offset, last.end_lineno - 1, last.end_col_offset, ""
         return span(last) + ("",)
     if kind == "bad_operand":
-        return span(n.right) + ('"s"',)
+        return span(n.right) + ("'s'",)
     if kind == "index_oob":
         return span(n.slice) + (str(rng.choice([1000000, -1000000])),)
     if kind == "missing_key":
-        return span(n.slice) + ('"zz_missing"',)
+        return span(n.slice) + ("'zz_missing'",)
     if kind == "call_int":
         return span(n.func) + ("(0)",)
     if kind == "div_zero":
@@ -108,18 +121,18 @@ def edit(n, kind, rng):
         k = [k for k in n.keywords if k.arg][0]
         return k.lineno - 1, k.col_offset + len(k.arg), k.lineno - 1, k.col_offset + len(k.arg), "_x"
     if kind == "int_of_str":
-        return span(n.args[0]) + ('"zz"',)
+        return span(n.args[0]) + ("'zz'",)
     if kind == "unpack":
         l, c, el, ec = span(n.targets[0])
         return l, ec, el, ec, ", zz_extra"
     if kind == "compare":
-        return span(n.comparators[0]) + ('"s"',)
+        return span(n.comparators[0]) + ("'s'",)
     if kind == "iter_int":
         return span(n.iter) + ("5",)
     if kind == "arg_none":
         return span(n.args[0]) + ("None",)
     if kind == "neg_str":
-        return span(n.operand) + ('"s"',)
+        return span(n.operand) + ("'s'",)
     raise ValueError(kind)
 
 

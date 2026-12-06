@@ -208,6 +208,14 @@ namespace zen
             return VM::EXC_RUNTIME;
         }
 
+        const char *kind_name(VM::ExcKind kind)
+        {
+            for (const ExcSpec &spec : kSpecs)
+                if (spec.kind == kind)
+                    return spec.name;
+            return "RuntimeError";
+        }
+
         void trace_text(VM *vm, ct::String &out)
         {
             ObjFiber *fiber = vm->current_fiber();
@@ -530,7 +538,9 @@ namespace zen
         }
 
         char header[1100];
-        int hlen = snprintf(header, sizeof(header), "[zen runtime error] %s\n", msg);
+        const char *shown;
+        const ExcKind shown_kind = classify(msg, &shown);
+        int hlen = snprintf(header, sizeof(header), "[zen runtime error] %s: %s\n", kind_name(shown_kind), shown);
         emit_error_text(header, hlen);
 
         if (current_fiber_)

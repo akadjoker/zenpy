@@ -1,4 +1,4 @@
-# J32 — relatório (parcial: secção 0 fechada, secção 1 a meio)
+# J32 — relatório (parcial: secção 0 fechada, secção 1 avançada; `pack_field` ainda acima do Lua)
 
 Ramo `j32-velocidade` a partir de `origin/main` (J33 fundida em 00c84b2). Medições: `perf stat` (`cycles:u`, `instructions:u`),
 melhor de 5 em A/B intercalado; o load vem escrito ao lado de cada tabela (o outro agente mantém-no entre 2 e 5, por isso
@@ -39,7 +39,47 @@ Tabela contra Lua 5.4 (load 2,1; ciclos `cycles:u`, melhor de 5, intercalado):
 
 (antes da J32: calls 1,06, pack_field 1,36, pack_tiles 1,32.)
 
+### Segunda sessão
+
+**`foreach_dict` com g++ (+2,63%).** A instrução a mais não estava no ciclo de procura: com g++ (e também com clang) o
+`iter_step_table<ObjMap/ObjSet>` ficava fora de linha dentro do `OP_FOR_NEXT`. Achado com `perf annotate` de um binário híbrido
+(`vm_dispatch.o` compilado com g++, resto com clang). `ZEN_ALWAYS_INLINE` (novo em `common.h`) resolve: `foreach_dict` -12,7% em
+instruções com g++ e -10,2% com clang, nenhum programa acima de +0,35% (ruído de layout).
+
+| mudança | efeito (instruções, mesmo binário antes/depois) |
+|---|---|
+| `-literal` dobrado em compilação; `x = True/False/None` direto no local | `-1` em listas e comparações: menos 1 despacho cada |
+| cadeia `a <= b < c` como condição: dois `LEJMPIFNOT`/`LTJMPIFNOT` fundidos (reescrita no sítio) | pack_field -6,6% despachos |
+| `OP_CALLMOD` (bytecode 2.22): `math.f(x)` chama o nativo sem o prólogo do INVOKE (cache de nó por nome, validada a cada uso) | `math.sqrt` 296 → 188 instr/chamada, `math.floor` 307 → 206 |
+| `max`/`min` de números sem lista; `abs`/`int`/`float` sem `gc_pause` | `max(x, y)` 504 → 217 instr/chamada, `int(x)` 151 → 134, `abs` 135 → 118 |
+| `OP_LTKJMPIFNOT/LEK/GTK/GEK`: `d < 0.5`, `n > 1000` sem carregar a constante | pack_field -5,4% (com o CALLMOD num local novo) |
+
+Resultado agregado das duas sessões contra o binário de 743b385 e do início (instruções): game_frame -13,2% e depois -15,6%, pack_tiles -5,2%
+e -5,4%, pack_field -1,8% e -5,4%, calls 0,00%.
+
+Um bug meu apanhado pelo `run_tests.sh --bytecode`: os membros novos do `Compiler` (`cmp_chain_`, `imported_global_count_`) não tinham
+inicializador; o `compile_eval` (o `eval()` em tempo de execução) lia lixo e `tests/97` caía só a partir do `.zbc`. Corrigido com inicializadores.
+
+Tabela contra Lua 5.4 (`cycles:u`, melhor de 5; **load 4 a 11, fora do limite de 4**: o outro agente manteve a máquina ocupada, e o Lua de `pack_tiles`
+foi de 1643 a 2003 Mcic entre corridas, por isso as razões abaixo são indicativas e a tabela final de `run_vs.sh` fica por fazer):
+
+| programa | zen/lua ciclos (início da J32) | zen/lua ciclos (agora) |
+|---|---:|---:|
+| calls | 1,10 | 1,06 |
+| pack_field | 1,25 | 1,16 a 1,29 |
+| pack_tiles | 1,26 | 0,89 a 1,10 |
+| game_frame | — | 0,36 a 0,43 |
+
+`pack_field` por partes (ciclos, corrida única): sem `levels` 1498 Mcic, sem a segunda passagem de `levels` 1686, completo 2458. Ou seja `disc`/`seg` são ~61%,
+a primeira passagem de `levels` ~8%, a vizinhança 3×3 ~31%. O que sobra aí: `(ox != 0 or oy != 0) and ...` entre parênteses compila como valor
+(LOADI/EQ/NOT/JMPIF), `for oy in [-1, 0, 1]` aloca uma lista por volta, `0 <= e < w` ainda carrega o 0, e `int()`/`max()`/`min()` custam CALLGLOBAL + MOVE dos argumentos.
+
+### Gates desta sessão
+- Release 232/232, `--bytecode` 232/232, ASAN 232/232; diferencial CPython: same 1272, diff 90, compile 38, runtime 61, cascade 10 (igual ao início).
+- Testes novos: 158 (literal dobrado, bool/None no local, cadeias), 159 (max/min de números), 160 (comparações com constante).
+- `tools/speed_gate.sh` passou a escrever os relatórios em `build/speed_gate/` (`SPEED_REPORT_DIR`), já não suja `tests/manual/baseline/`.
+
 ## Falta
-`pack_field` (1,33 em ciclos mas 1,10 em instruções: o IPC do zen é mais baixo, ver desvios do despacho), saltos "se verdadeiro"
-fundidos para cadeias `or`, chamada directa de `math.f()` com guarda, `.x/.y/.z` de Vec3, `Vec3(...)` sem frame, `%`/`//` por potências de 2;
-tabela final de `bench/run_vs.sh` com load < 4 e `bench/vs_python_lua.md`.
+`pack_field` (valor entre parênteses com `or`, listas literais em `for`, `CALLGLOBAL` de `int`/`max`/`min`), constantes nas operações de bits (`SHR`/`BAND` em `hash3`),
+`.x/.y/.z` de Vec3, `Vec3(...)` sem frame, `%`/`//` por potências de 2; GC stress do estado final; `tools/speed_gate.sh` contra `j33-base.md` e a tabela final de
+`bench/run_vs.sh` + `bench/vs_python_lua.md` com load < 4.

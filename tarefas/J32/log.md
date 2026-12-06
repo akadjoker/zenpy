@@ -62,7 +62,17 @@
 - Ciclos (melhor de 5, load ~4,3, instrucoes e ciclos nao tem o mesmo ruido): calls 1,06, pack_field 1,29, pack_tiles 1,10, game_frame 0,43 (zen/Lua).
 - Gates deste bloco: 230/230 release, diferencial same 1272 diff 90 compile 38 runtime 61 cascade 10.
 
+- Commit 0dd4179: `OP_LTKJMPIFNOT/LEK/GTK/GEK` (compare com constante numerica fora do int8, K <= 255, `imm_kind` 3; o while com literal grande ja nao hoista, funde),
+  `OP_CALLMOD` tambem com o receptor num local novo (C = registo do receptor). Instrucoes contra o binario do commit 743b385: game_frame -15,6%, pack_field -5,4%,
+  pack_tiles -5,4%, calls 0,00%. `tests/160`. Bug apanhado pelo `--bytecode`: membros novos do Compiler (`cmp_chain_`, `imported_global_count_`) sem
+  inicializador; o `compile_eval` (eval em tempo de execucao) lia lixo e `tests/97` caia so a partir do .zbc. Agora com inicializadores no .h (commit 09dff7e).
+- Gates do estado final: 232/232 release, `--bytecode`, ASAN; diferencial same 1272 diff 90 compile 38 runtime 61 cascade 10 (iguais ao inicio da sessao).
+- Tentei e larguei: `base` do INVOKE no registo do local novo (`d = math.sqrt(x)` sem MOVE) so pega na primeira atribuicao e nao em `d = math.sqrt(..) / r`; nao ficou.
+- Ciclos com load 4-11 (outro agente; ver o ruido: o Lua de pack_tiles foi de 1643 a 2003 Mcic entre corridas): pack_tiles 0,89-1,10, pack_field 1,16-1,29, calls 1,06, game_frame 0,36-0,43.
+
 ## Falta (atualizado)
-- pack_field 1,29: ver onde estao os despachos (levels: `(a != 0 or b != 0) and ...` entre parenteses vira valor: LOADI/EQ/NOT/JMPIF; `0 <= e < w` ainda carrega o 0).
+- pack_field e o que sobra: `levels` (31% do tempo) com `(a != 0 or b != 0) and ...` entre parenteses vira valor (LOADI/EQ/NOT/JMPIF), `for oy in [-1,0,1]` aloca uma lista por volta,
+  `0 <= e < w` ainda carrega o 0; `seg`/`disc` (61%): chamadas `int()`/`max()`/`min()` via CALLGLOBAL com MOVE dos argumentos.
 - Constantes nas operacoes de bits (SHR/BAND com LOADI/LOADK: 2 despachos por hash3 em pack_tiles); `x = math.f(...)` ainda faz MOVE do resultado; `.x/.y/.z` e `Vec3()` sem frame; `%`/`//` por potencia de 2.
-- Gates finais por correr: ASAN, stress GC, --bytecode, speed_gate contra j32-base, tabela final run_vs com load < 4, relatorio.
+- Gate de velocidade (`tools/speed_gate.sh tests/manual/baseline/j33-base.md`), tabela final de `bench/run_vs.sh` e `bench/vs_python_lua.md` com load < 4: o load ficou entre 4 e 11 toda a sessao.
+- GC stress do estado final (a correr no fim da sessao: ver o commit seguinte se passou).

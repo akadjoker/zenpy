@@ -1205,7 +1205,7 @@ J33: `%(nome)s` com um dict funciona (`tests/155_percent_mapping.py`); o `KeyErr
 dentro das plicas, e `'back\s'`. CPython: `"it's" 'a\nb' 'back\\s'`. O mesmo dentro de listas e dicts.
 `py_append_value` (`builtin_base.cpp` ~1722).
 
-### 36. O `KeyError` que a VM levanta leva as plicas no texto e em `args` (GRAVE, só em strict) — por corrigir só no modo strict (`{}[k]` leva as plicas no texto e em `args`); `d.pop` e `del` estão certos (J34)
+### 36. O `KeyError` que a VM levanta leva as plicas no texto e em `args` (GRAVE, só em strict) — CORRIGIDO na J34 (o modo strict usa `raise_key_error`: `'b'` e `5`, `args[0]` é a chave; teste em `test_embedding`)
 ```python
 try:
     {}["falta"]
@@ -1355,7 +1355,7 @@ Local: `OP_ADDI` e `OP_SUBI` (`vm_execute.inl` ~1420-1530): o último ramo é `v
 contrário do que o comentário do próprio opcode pede (o mesmo resultado que `OP_ADD`/`OP_SUB`). São ramos lentos.
 Já era assim em `2b68ca5`.
 
-### 54. `tools/speed_report.sh` mede um comando que não existe como se fosse rápido (menor, ferramentas) — por corrigir (ferramenta): `wall()` ignora o estado de saída e nada verifica o `$ZEN`
+### 54. `tools/speed_report.sh` mede um comando que não existe como se fosse rápido (menor, ferramentas) — CORRIGIDO na J34 (`wall` dá 999 se o comando falha ou não existe, e o relatório pára se o `zen` não existe)
 O relatório corre `build_release/bin/zen` com a saída deitada fora e `wall()` não olha para o código de saída. Com um
 `ZEN` que não existe, `wall` dá `0,002` e `best3` `0,003` (as duas funções do script, corridas sozinhas em `bash`).
 No `speed_gate.sh` isso conta como muito mais rápido do que a base e passa; no `algo_bench` as fases ficam vazias e
@@ -1719,17 +1719,17 @@ J33: um `__init__` com `super().__init__(...)` (`ObjFunc::calls_super_init`, byt
 call; sem a chamada, corre cedo como antes. Sem `__init__` acima nem base nativa, `super().__init__()` nao faz nada
 (`TypeError` com argumentos). Testes: `tests/147_super_native_base.py`, `test_embedding` (Test 10).
 
-### 79. `json`: diferenças no texto e no que aceita (menor) — por corrigir só o texto dos floats (`1e+02`); o resto FORA (NaN/Infinity, 1e-400, 64 níveis)
+### 79. `json`: diferenças no texto e no que aceita (menor) — CORRIGIDO na J34 o texto dos floats (`100.0`, `1e+16`); o resto FORA (NaN/Infinity, 1e-400, 64 níveis)
 `json.dumps([100.0])` -> `[1e+02]` (CPython `[100.0]`); `json.loads("1e-400")` é erro (CPython `0.0`);
 `NaN` e `Infinity` não são aceites; `dumps` pára a 64 níveis. Um erro de um nativo que ninguém apanha escreve uma
 segunda linha, `native function 'loads' returned error`. (`json` dar `RuntimeError` é o 49.)
 `builtin_json.cpp` ~300 (`%.*g`), ~711, ~81.
 
-### 80. `struct`: formatos que o CPython aceita (menor) — por corrigir: repetição acima de 128 (`<200f`) e espaços no formato
+### 80. `struct`: formatos que o CPython aceita (menor) — CORRIGIDO na J34 os espaços no formato; repetição acima de 128 (`<200f`) FORA: erro claro, limite de 128 itens
 `struct.calcsize("i i")` e formatos com mais de 128 itens (`"b" * 130`) dão `invalid format string`; `unpack` aceita
 um buffer maior do que o formato (CPython: `struct.error`). `builtin_struct.cpp` ~65-110.
 
-### 81. Ficheiros e `os`: outras diferenças (menor) — por corrigir só `os.listdir()` sem argumento; o resto FORA
+### 81. Ficheiros e `os`: outras diferenças (menor) — CORRIGIDO na J34 `os.listdir()` sem argumento; o resto FORA
 `with f:` sobre um ficheiro já fechado entra no bloco (CPython `ValueError`); `open(".")` abre e o `read()` diz
 `File.read: too large` (CPython `IsADirectoryError` no `open`); `os.listdir()` sem argumento é
 `expected string path`.
@@ -1963,7 +1963,7 @@ J33: uma cadeia com um alvo `x[i]` ou `o.f` guarda o valor da esquerda para a di
 - `(x[1]) = 3` (alvo entre parênteses).
 - `match = 3` (`match` é palavra reservada no zen).
 
-### 103. Um tuplo sem parênteses à direita de `=` não existe (menor; por corrigir) — por corrigir: `a.p = x, y` e `t = x, y` no topo compilam e dão `too many values to unpack`; usar parênteses
+### 103. Um tuplo sem parênteses à direita de `=` não existe (menor) — CORRIGIDO na J34 (`t = x, y`, `a.p = x, y` e `a[i] = x, y` dão o erro de compilação `A tuple needs parentheses here`)
 `t = 1, 2` -> erro de compilação (antes `Expected expression.`, desde a J29 `A tuple needs parentheses here`); CPython
 `(1, 2)`. Quando o primeiro valor é um nome (`t = x, y`) compila e dá `ValueError: too many values to unpack
 (expected 1)` ao correr.

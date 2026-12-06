@@ -65,4 +65,6 @@ assert json.dumps([100.0, 1e16, 0.5, 2.0, 1e-05]) == "[100.0, 1e+16, 0.5, 2.0, 1
 assert json.dumps({"a": 100.0}) == '{"a": 100.0}'
 assert json.loads(json.dumps([100.0]))[0] == 100.0
 assert sorted(os.listdir()) == sorted(os.listdir("."))
+assert struct.calcsize("<i i") == 8 and struct.calcsize("i i ") == 8
+assert struct.unpack("< h b", struct.pack("<hb", 7, -2)) == [7, -2]
 print("ok")

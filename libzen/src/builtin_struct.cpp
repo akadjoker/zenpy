@@ -82,6 +82,10 @@ namespace zen
         int count = 0;
         while (*p)
         {
+            while (*p == ' ' || *p == '\t' || *p == '\n')
+                ++p;
+            if (!*p)
+                break;
             /* optional repeat count */
             int repeat = 0;
             while (*p >= '0' && *p <= '9')

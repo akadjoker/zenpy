@@ -95,7 +95,7 @@
 #define COPY_NATIVE_RESULTS(dst_, src_, nret_, nresults_)                                    \
     do                                                                                       \
     {                                                                                        \
-        if (__builtin_expect((nresults_) > 1 && (nret_) != (nresults_), 0))                  \
+        if (__builtin_expect((nresults_) > 1 && (nret_) != (nresults_), 0))             \
         {                                                                                    \
             SAVE_IP();                                                                       \
             if (!native_results_slow(this, dst_, src_, nret_, nresults_))                    \
@@ -182,6 +182,7 @@
         {                                                                      \
             SAVE_IP();                                                         \
             gc_collect(this);                                                  \
+            ip = frame->ip;                                                    \
             if (__builtin_expect(had_error_, 0))                               \
                 ERROR_EXIT();                                                  \
         }                                                                      \
@@ -190,11 +191,11 @@
 #define ZEN_GC_SAFEPOINT()                                                     \
     do                                                                         \
     {                                                                          \
-        if (__builtin_expect(gc_.bytes_allocated > gc_.next_gc, 0) &&          \
-            gc_.pause_depth == 0)                                              \
+        if (__builtin_expect(gc_.bytes_allocated > gc_.next_gc, 0))            \
         {                                                                      \
             SAVE_IP();                                                         \
-            gc_collect(this);                                                  \
+            gc_poll();                                                         \
+            ip = frame->ip;                                                    \
             if (__builtin_expect(had_error_, 0))                               \
                 ERROR_EXIT();                                                  \
         }                                                                      \
@@ -419,7 +420,7 @@
             &&lbl_OP_INVOKE_N,
             &&lbl_OP_ITER,
             &&lbl_OP_ADD, /* OP_ADD_AUG */
-            &&lbl_OP_MULI, &&lbl_OP_MODI, &&lbl_OP_IDIVI, &&lbl_OP_ADDK, &&lbl_OP_SUBK, &&lbl_OP_MULK, &&lbl_OP_MODK, &&lbl_OP_IDIVK, &&lbl_OP_DIVK, &&lbl_OP_RSUBK, &&lbl_OP_DELFIELD,
+            &&lbl_OP_MULI, &&lbl_OP_MODI, &&lbl_OP_IDIVI, &&lbl_OP_ADDK, &&lbl_OP_SUBK, &&lbl_OP_MULK, &&lbl_OP_MODK, &&lbl_OP_IDIVK, &&lbl_OP_DIVK, &&lbl_OP_RSUBK, &&lbl_OP_DELFIELD, &&lbl_OP_CALLMOD, &&lbl_OP_LTKJMPIFNOT, &&lbl_OP_LEKJMPIFNOT, &&lbl_OP_GTKJMPIFNOT, &&lbl_OP_GEKJMPIFNOT,
         };
 
         /* Same rule as s_opnames in debug.cpp, and worse when it breaks: a
@@ -4172,6 +4173,52 @@
             NEXT();
         }
 
+        CASE(OP_CALLMOD)
+        {
+            /* `math.sqrt(x)`: the receiver is already in R[A], the OP_INVOKE it would run sits right after
+            ** this word. A module's native function with plain arguments is called from here, with none of
+            ** OP_INVOKE's prologue; anything else falls into that OP_INVOKE unchanged. */
+            const uint32_t i = *ip;
+            const Value mod = R[ZEN_C(i)];
+            if (__builtin_expect(is_map(mod), 1) && as_map(mod)->is_module && !as_map(mod)->slots)
+            {
+                const int cm_args = ZEN_B(i);
+                if (__builtin_expect(!(cm_args & 0xC0), 1))
+                {
+                    const uint32_t word2 = ip[2];
+                    ObjString *cm_key = as_string(K[word2 & 0xFFFF]);
+                    const ObjMap *cm_map = as_map(mod);
+                    ModCallSlot &cm_slot = modcall_cache_[((uintptr_t)cm_key >> 4) & 63];
+                    if (__builtin_expect(cm_slot.map != cm_map || (uint32_t)cm_slot.node >= (uint32_t)cm_map->capacity ||
+                                         cm_map->nodes[cm_slot.node].key.as.obj != (Obj *)cm_key, 0))
+                    {
+                        cm_slot.map = cm_map;
+                        cm_slot.node = map_find_string(cm_map, cm_key);
+                    }
+                    const MapNode *cm_node = cm_slot.node >= 0 ? &cm_map->nodes[cm_slot.node] : nullptr;
+                    if (__builtin_expect(cm_node && cm_node->hash != 0xFFFFFFFFu && is_native(cm_node->value) &&
+                                         as_native(cm_node->value)->generic_arity == 0, 1))
+                    {
+                        const Value cm_callee = cm_node->value;
+                        Value *cm_base = &R[ZEN_A(i)];
+                        for (int ai = 1; ai <= cm_args; ai++)
+                            if (__builtin_expect(is_string(cm_base[ai]), 0))
+                                cm_base[ai].as.obj->flags |= OBJ_FLAG_SHARED;
+                        ip += 2;
+                        SAVE_IP();
+                        const int nret = call_native(this, as_native(cm_callee), cm_base + 1, cm_args);
+                        if (__builtin_expect(nret < 0, 0))
+                        {
+                            RT_ERROR("native function '%s' returned error", cm_key->chars);
+                        }
+                        copy_native_results(&gc_, cm_base, cm_base + 1, nret, 1);
+                        NEXT();
+                    }
+                }
+            }
+            NEXT();
+        }
+
         CASE(OP_DELFIELD)
         {
             const uint32_t i = *ip;
@@ -5792,6 +5839,48 @@
                 ip += ZEN_SBX(*ip);                                                              \
             NEXT();                                                                              \
         }
+        /* The same against a number constant: R[B] against K[C]. */
+#define ZEN_CMPK_JMPIFNOT(K_LEFT, LE)                                                            \
+        {                                                                                        \
+            uint32_t i = *ip;                                                                    \
+            Value vx = R[ZEN_B(i)];                                                              \
+            const Value vk = K[ZEN_C(i)];                                                        \
+            bool hold;                                                                           \
+            bool at_jump_offset = false;                                                         \
+            if (__builtin_expect(vx.type == VAL_FLOAT && vk.type == VAL_FLOAT, 1))               \
+                hold = (K_LEFT) ? ((LE) ? vk.as.number <= vx.as.number : vk.as.number < vx.as.number) \
+                                : ((LE) ? vx.as.number <= vk.as.number : vx.as.number < vk.as.number); \
+            else if (vx.type == VAL_INT && vk.type == VAL_INT)                                   \
+                hold = (K_LEFT) ? ((LE) ? vk.as.integer <= vx.as.integer : vk.as.integer < vx.as.integer) \
+                                : ((LE) ? vx.as.integer <= vk.as.integer : vx.as.integer < vk.as.integer); \
+            else if (is_numeric_like(vx))                                                        \
+                hold = (K_LEFT) ? ((LE) ? to_number(vk) <= to_number(vx) : to_number(vk) < to_number(vx)) \
+                                : ((LE) ? to_number(vx) <= to_number(vk) : to_number(vx) < to_number(vk)); \
+            else                                                                                 \
+            {                                                                                    \
+                Value vb = (K_LEFT) ? vk : vx;                                                   \
+                Value vc = (K_LEFT) ? vx : vk;                                                   \
+                ++ip;                                                                            \
+                at_jump_offset = true;                                                           \
+                SAVE_IP();                                                                       \
+                const int held = zen_order(this, vb, vc, (LE));                                  \
+                if (held < 0)                                                                    \
+                    ERROR_EXIT();                                                                \
+                LOAD_STATE();                                                                    \
+                hold = held != 0;                                                                \
+            }                                                                                    \
+            if (!at_jump_offset)                                                                 \
+                ++ip;                                                                            \
+            if (!hold)                                                                           \
+                ip += ZEN_SBX(*ip);                                                              \
+            NEXT();                                                                              \
+        }
+        CASE(OP_LTKJMPIFNOT) ZEN_CMPK_JMPIFNOT(false, false)
+        CASE(OP_LEKJMPIFNOT) ZEN_CMPK_JMPIFNOT(false, true)
+        CASE(OP_GTKJMPIFNOT) ZEN_CMPK_JMPIFNOT(true, false)
+        CASE(OP_GEKJMPIFNOT) ZEN_CMPK_JMPIFNOT(true, true)
+#undef ZEN_CMPK_JMPIFNOT
+
         CASE(OP_LTIJMPIFNOT) ZEN_CMPI_JMPIFNOT(false, false)
         CASE(OP_LEIJMPIFNOT) ZEN_CMPI_JMPIFNOT(false, true)
         CASE(OP_GTIJMPIFNOT) ZEN_CMPI_JMPIFNOT(true, false)

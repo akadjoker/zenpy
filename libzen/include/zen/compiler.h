@@ -457,6 +457,7 @@ namespace zen
         ** compiled left to right from the source text again, with the
         ** value already sitting in a register (see inject_reg_). */
         bool assignment_ahead();
+        int fresh_local_reg_ = -1; /* the register of a new local whose first value is being compiled: a call may use it as its base */
         int chain_assign_kind(int *equals_out);
         void chain_assignment(int equals);
         Token peek_token();
@@ -935,6 +936,22 @@ namespace zen
         ** short-circuit jump lands there expecting the boolean already in
         ** its register, so no branch fusion may replace the last compare. */
         int cmp_chain_end_;
+        /* The last two-link chain (`a <= b < c`): the offset of its first compare (the JMPIFNOT follows),
+        ** the offset after it, and its boolean's register. */
+        struct CmpChain
+        {
+            bool valid;
+            int first;
+            int end;
+            int reg;
+        };
+        CmpChain cmp_chain_ = {false, 0, 0, 0};
+        /* Globals that `import name` bound in this unit: a call through one is a module call (OP_CALLMOD). */
+        static const int kMaxImportedGlobals = 32;
+        int imported_globals_[kMaxImportedGlobals] = {};
+        int imported_global_count_ = 0;
+        bool is_imported_global(int gidx) const;
+        bool chain_cond_jumps(int reg, CondJump *jumps, int &n);
         /* Set by call_expr() when the expression just parsed was exactly a
         ** `ClassName(...)` constructor call; cleared by every other rule. */
         bool last_expr_ctor_valid_;

@@ -113,6 +113,8 @@ namespace zen
         tuple_lit_start_ = tuple_lit_end_ = -1;
         inject_end_ = nullptr;
         cmp_chain_end_ = -1;
+        cmp_chain_.valid = false;
+        imported_global_count_ = 0;
         fn_written_global_count_ = 0;
         fn_written_globals_full_ = false;
         last_cmp_.valid = false;
@@ -226,6 +228,7 @@ namespace zen
         tuple_lit_start_ = tuple_lit_end_ = -1;
         inject_end_ = nullptr;
         cmp_chain_end_ = -1;
+        cmp_chain_.valid = false;
         fn_written_global_count_ = 0;
         fn_written_globals_full_ = false;
         last_cmp_.valid = false;
@@ -272,7 +275,9 @@ namespace zen
         {
             /* Reserve R[0] as the result register so sub-expressions don't stomp on it */
             state_->next_reg = 1;
-            expression(0); /* result in R[0] */
+            const int value = expression(0);
+            if (value != 0)
+                emit_move(0, value);
 
             /* Consume any trailing newline then expect EOF */
             while (match(TOK_NEWLINE)) {}
@@ -663,7 +668,7 @@ namespace zen
         switch (ZEN_OP(ins))
         {
         /* Every one of these reads its operands, then stores R[A] once. */
-        case OP_MOVE: case OP_LOADK: case OP_LOADI:
+        case OP_MOVE: case OP_LOADK: case OP_LOADI: case OP_LOADBOOL: case OP_LOADNIL:
         case OP_GETGLOBAL: case OP_GETUPVAL:
         case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: case OP_IDIV: case OP_MOD: case OP_POW:
         case OP_ADDI: case OP_SUBI: case OP_NEG:
@@ -734,6 +739,56 @@ namespace zen
         return j;
     }
 
+    /* A two-link chain (`0 <= x < w`) that was the whole operand: each compare becomes its own
+    ** compare-and-branch to the false target, instead of two booleans and a jump. The first compare and
+    ** its JMPIFNOT are two words, as is the fused form: rewritten in place. */
+    bool Compiler::is_imported_global(int gidx) const
+    {
+        for (int i = 0; i < imported_global_count_; i++)
+            if (imported_globals_[i] == gidx)
+                return true;
+        return false;
+    }
+
+    bool Compiler::chain_cond_jumps(int reg, CondJump *jumps, int &n)
+    {
+        Emitter &e = state_->emitter;
+        if (!cmp_chain_.valid || cmp_chain_.reg != reg || cmp_chain_.end != e.current_offset() ||
+            is_local_reg(reg) || n + 2 > kMaxCondJumps)
+            return false;
+        cmp_chain_.valid = false;
+        const int first = cmp_chain_.first;
+        const int last = e.current_offset() - 1;
+        if (first < 0 || last <= first + 1 || e.last_op_start() != last)
+            return false;
+        const Instruction c1 = e.instruction_at(first);
+        const Instruction jmp = e.instruction_at(first + 1);
+        const Instruction c2 = e.instruction_at(last);
+        const OpCode o1 = (OpCode)ZEN_OP(c1);
+        const OpCode o2 = (OpCode)ZEN_OP(c2);
+        if ((o1 != OP_LT && o1 != OP_LE && o1 != OP_EQ) || (o2 != OP_LT && o2 != OP_LE && o2 != OP_EQ) ||
+            ZEN_A(c1) != reg || ZEN_A(c2) != reg || ZEN_OP(jmp) != OP_JMPIFNOT || ZEN_A(jmp) != reg)
+            return false;
+        const OpCode f1 = o1 == OP_EQ ? OP_EQJMPIFNOT : o1 == OP_LE ? OP_LEJMPIFNOT : OP_LTJMPIFNOT;
+        e.rewrite_word_at(first, ZEN_ENCODE(f1, 0, ZEN_B(c1), ZEN_C(c1)));
+        e.rewrite_word_at(first + 1, ZEN_ENCODE_SBX(OP_JMP, 0, 0));
+        const int line2 = e.line_at(last);
+        e.shrink_to(last);
+        int second;
+        if (o2 == OP_EQ)
+            second = e.emit_cmpi_jmpifnot(OP_EQJMPIFNOT, ZEN_B(c2), ZEN_C(c2), line2);
+        else
+            second = o2 == OP_LE ? e.emit_le_jmpifnot(ZEN_B(c2), ZEN_C(c2), line2) : e.emit_lt_jmpifnot(ZEN_B(c2), ZEN_C(c2), line2);
+        jumps[n].offset = first + 1;
+        jumps[n].fused = true;
+        n++;
+        jumps[n].offset = second;
+        jumps[n].fused = true;
+        n++;
+        free_reg(reg);
+        return true;
+    }
+
     int Compiler::condition(CondJump *jumps, int &n)
     {
         n = 0;
@@ -749,6 +804,8 @@ namespace zen
                 advance();
                 reg = infix_rule(previous_, reg, -1, nullptr); /* no snapshot on this path */
             }
+            else if (chain_cond_jumps(reg, jumps, n))
+                return -1;
             return reg;
         }
 
@@ -761,10 +818,13 @@ namespace zen
                 error("Condition has too many and/or operands.");
                 return -1;
             }
-            bool fused = false;
-            jumps[n].offset = cond_false_jump(reg, fused);
-            jumps[n].fused = fused;
-            n++;
+            if (!chain_cond_jumps(reg, jumps, n))
+            {
+                bool fused = false;
+                jumps[n].offset = cond_false_jump(reg, fused);
+                jumps[n].fused = fused;
+                n++;
+            }
             if (match(TOK_AND))
             {
                 reg = parse_precedence(PREC_AND + 1, -1);
@@ -826,6 +886,25 @@ namespace zen
                 case TOK_GTEQ: op = OP_GEIJMPIFNOT; break;
                 case TOK_EQEQ: op = OP_EQIJMPIFNOT; break;
                 case TOK_BANGEQ: op = OP_NEIJMPIFNOT; break;
+                default: ok = false; break;
+                }
+                if (ok)
+                {
+                    e.shrink_to(c.load_offset);
+                    fused = true;
+                    return e.emit_cmpi_jmpifnot(op, c.lhs, c.imm, line);
+                }
+            }
+            else if (c.imm_kind == 3)
+            {
+                OpCode op = OP_LTKJMPIFNOT;
+                bool ok = true;
+                switch (c.op)
+                {
+                case TOK_LT:   op = OP_LTKJMPIFNOT; break;
+                case TOK_LTEQ: op = OP_LEKJMPIFNOT; break;
+                case TOK_GT:   op = OP_GTKJMPIFNOT; break;
+                case TOK_GTEQ: op = OP_GEKJMPIFNOT; break;
                 default: ok = false; break;
                 }
                 if (ok)

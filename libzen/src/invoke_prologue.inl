@@ -24,19 +24,19 @@
                 const int slots = arg_count & 0x3F;
                 kwmap = as_map(args[slots - 1]);
                 arg_count = (arg_count & 0x80) | (slots - 1);
-            }
 
-            /* A method of a builtin type with keywords: bound to positions or refused,
-            ** unless the method reads the map itself (split, format, sort). */
-            if (__builtin_expect(kwmap != nullptr, 0) && !is_instance(receiver) && !is_class(receiver) &&
-                (!is_map(receiver) || (!as_map(receiver)->is_module && map_method(sel_slot) != MAP_NONE)))
-            {
-                SAVE_IP();
-                int kst = bind_method_keywords(receiver, mname, args, &arg_count, kwmap, fiber->stack_end);
-                if (kst == 0)
-                    ERROR_EXIT();
-                if (kst == 1)
-                    kwmap = nullptr;
+                /* A method of a builtin type with keywords: bound to positions or refused,
+                ** unless the method reads the map itself (split, format, sort). */
+                if (!is_instance(receiver) && !is_class(receiver) &&
+                    (!is_map(receiver) || (!as_map(receiver)->is_module && map_method(sel_slot) != MAP_NONE)))
+                {
+                    SAVE_IP();
+                    int kst = bind_method_keywords(receiver, mname, args, &arg_count, kwmap, fiber->stack_end);
+                    if (kst == 0)
+                        ERROR_EXIT();
+                    if (kst == 1)
+                        kwmap = nullptr;
+                }
             }
 
             /* `obj.m(a, *xs)`: B has bit 7 set and counts the spread list

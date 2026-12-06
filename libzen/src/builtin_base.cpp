@@ -1927,6 +1927,34 @@ namespace zen
 
     static int nat_minmax(VM *vm, Value *args, int nargs, bool want_max)
     {
+        /* max(a, b, ...) of plain numbers, no keywords: no list, no calls. Ints beyond 2^53 are
+        ** not exact as doubles, so those take the general path. */
+        if (nargs >= 2 && !vm->kwargs())
+        {
+            bool plain = true;
+            for (int i = 0; i < nargs && plain; i++)
+            {
+                if (is_float(args[i]))
+                    continue;
+                plain = is_int(args[i]) && (uint64_t)(args[i].as.integer + (1LL << 53)) <= (uint64_t)(1LL << 54);
+            }
+            if (plain)
+            {
+                double best = is_float(args[0]) ? args[0].as.number : (double)args[0].as.integer;
+                int best_at = 0;
+                for (int i = 1; i < nargs; i++)
+                {
+                    const double k = is_float(args[i]) ? args[i].as.number : (double)args[i].as.integer;
+                    if (want_max ? best < k : k < best)
+                    {
+                        best = k;
+                        best_at = i;
+                    }
+                }
+                args[0] = args[best_at];
+                return 1;
+            }
+        }
         ct::Vector<Value> items;
         if (nargs == 1)
         {
@@ -2452,7 +2480,7 @@ namespace zen
         {"Vec3", nat_Vec3, -1},
         {"str", nat_str, 1},
         {"repr", nat_repr, 1},
-        {"abs", nat_abs, 1},
+        {"abs", nat_abs, 1, ZEN_NATIVE_GC_SAFE},
         {"min", nat_min, -1},
         {"max", nat_max, -1},
         {"round", nat_round, -1},
@@ -2479,8 +2507,8 @@ namespace zen
         {"setattr", nat_setattr, 3},
         {"delattr", nat_delattr, 2},
         {"issubclass", nat_issubclass, 2},
-        {"int", nat_int, 1},
-        {"float", nat_float, 1},
+        {"int", nat_int, 1, ZEN_NATIVE_GC_SAFE},
+        {"float", nat_float, 1, ZEN_NATIVE_GC_SAFE},
         {"char", nat_char, 1},
         {"ord", nat_ord, 1},
         {"typeof", nat_typeof, 1},

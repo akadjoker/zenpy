@@ -147,8 +147,13 @@ namespace zen
         return false;
     }
 
-    static inline void copy_native_results(GC *gc, Value *dst, Value *src, int nret, int nresults)
+    static ZEN_NOINLINE void copy_native_results(GC *gc, Value *dst, Value *src, int nret, int nresults)
     {
+        if (__builtin_expect(nresults == 1 && nret == 1, 1))
+        {
+            dst[0] = src[0];
+            return;
+        }
         if (__builtin_expect(nresults == 1 && nret > 1, 0))
         {
             dst[0] = pack_results(gc, src, nret);
@@ -223,6 +228,12 @@ namespace zen
             return -1;
         }
         return nret;
+    }
+
+    ZEN_COLD_CALL void VM::gc_poll()
+    {
+        if (gc_.pause_depth == 0)
+            gc_collect(this);
     }
 
     /* Native property access (ClassBuilder::property), reached from OP_GETFIELD /

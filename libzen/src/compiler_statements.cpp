@@ -1537,6 +1537,8 @@ namespace zen
             }
             int gidx = find_or_add_global(alias_start, alias_len);
             state_->emitter.emit_abx(OP_SETGLOBAL, reg, gidx, line);
+            if (gidx >= 0 && imported_global_count_ < kMaxImportedGlobals && !is_imported_global(gidx))
+                imported_globals_[imported_global_count_++] = gidx;
             free_reg(reg);
         } while (match(TOK_COMMA));
     }
@@ -1939,7 +1941,10 @@ namespace zen
                         ** survive after the block ends. */
                         int local_reg = add_function_local(name_tok);
                         const int local = state_->local_count - 1;
+                        const int saved_fresh = fresh_local_reg_;
+                        fresh_local_reg_ = local_reg;
                         int val = chain_expression(local_reg);
+                        fresh_local_reg_ = saved_fresh;
                         if (val != local_reg) emit_move(local_reg, val);
                         start_local(local);
                         infer_assigned_class_local(local_reg);
@@ -2315,6 +2320,9 @@ namespace zen
                 ** branch (no register at all): leave that to emit_cond_jump. */
                 bool small_imm = lop == OP_LOADI && ZEN_SBX(ld) >= -128 && ZEN_SBX(ld) <= 127 &&
                                  (cop == OP_LT || cop == OP_LE);
+                /* the same for a number constant: compare-with-constant branch */
+                if (last_cmp_.valid && last_cmp_.imm_kind == 3 && last_cmp_.end_offset == e.current_offset())
+                    small_imm = true;
                 if (left_ok && !small_imm && (cop == OP_LT || cop == OP_LE || cop == OP_EQ) && ZEN_A(cmp) == cond &&
                     (lop == OP_LOADK || lop == OP_LOADI) &&
                     ZEN_A(ld) == ZEN_C(cmp) && ZEN_B(cmp) != ZEN_C(cmp) && !is_local_reg(ZEN_C(cmp)))

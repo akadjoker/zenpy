@@ -84,12 +84,28 @@ namespace zen
 /* Keep a cold path out of its caller's body — used for the rare branches of
 ** the interpreter's big handlers, which otherwise inflate execute() and cost
 ** every opcode register pressure. */
+#if defined(__clang__) && (defined(__x86_64__) || defined(__aarch64__))
+#define ZEN_COLD_CALL __attribute__((noinline, preserve_most))
+#elif defined(__GNUC__) || defined(__clang__)
+#define ZEN_COLD_CALL __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define ZEN_COLD_CALL __declspec(noinline)
+#else
+#define ZEN_COLD_CALL
+#endif
 #if defined(__GNUC__) || defined(__clang__)
 #define ZEN_NOINLINE __attribute__((noinline))
 #elif defined(_MSC_VER)
 #define ZEN_NOINLINE __declspec(noinline)
 #else
 #define ZEN_NOINLINE
+#endif
+#if defined(__GNUC__) || defined(__clang__)
+#define ZEN_ALWAYS_INLINE inline __attribute__((always_inline))
+#elif defined(_MSC_VER)
+#define ZEN_ALWAYS_INLINE __forceinline
+#else
+#define ZEN_ALWAYS_INLINE inline
 #endif
 
 #endif /* ZEN_COMMON_H */

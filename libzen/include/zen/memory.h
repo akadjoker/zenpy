@@ -130,6 +130,10 @@ namespace zen
     /* Map operations */
     bool map_set(GC *gc, ObjMap *map, Value key, Value val);
     Value map_get(ObjMap *map, Value key, bool *found);
+    /* map_get for a string key whose hash is already computed (a selector's own string): no hash_value, no values_equal call */
+    Value map_get_string(ObjMap *map, ObjString *key, bool *found);
+    /* The node index of a string key (hash already set), or -1 */
+    int32_t map_find_string(const ObjMap *map, const ObjString *key);
     bool map_delete(ObjMap *map, Value key);
     bool map_contains(ObjMap *map, Value key);
     int32_t map_count(ObjMap *map);

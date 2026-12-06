@@ -33,7 +33,7 @@ namespace zen
     ** step, then holds that end above the next node to look at. 1: `out` set; 0:
     ** the end; -1: the end, and the table has grown since the walk began. */
     template <class Table>
-    static inline int iter_step_table(const Table *t, int64_t &pos, Value &out)
+    static ZEN_ALWAYS_INLINE int iter_step_table(const Table *t, int64_t &pos, Value &out)
     {
         for (;;)
         {

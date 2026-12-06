@@ -1,0 +1,37 @@
+diff --git a/libzen/src/compiler_expressions.cpp b/libzen/src/compiler_expressions.cpp
+index d07b2bb..f0c614f 100644
+--- a/libzen/src/compiler_expressions.cpp
++++ b/libzen/src/compiler_expressions.cpp
+@@ -1479,7 +1479,22 @@ namespace zen
+         }
+         bool callee_is_top = (callee == state_->next_reg - 1);
+         int base = (!callee_is_local && callee_is_top) ? callee : alloc_reg();
+-        if (base != callee)
++
++        /* `b = int(x)`: the name was loaded straight into b's register, the assignment's destination.
++        ** Load it into the call's own base instead of copying it there. */
++        int global_at_callee = -1;
++        if (base != callee && state_->emitter.current_offset() > 0)
++        {
++            const int prev_off = state_->emitter.current_offset() - 1;
++            const Instruction prev = state_->emitter.instruction_at(prev_off);
++            if (ZEN_OP(prev) == OP_GETGLOBAL && (int)ZEN_A(prev) == callee &&
++                state_->emitter.last_op_start() == prev_off && state_->emitter.last_label() < prev_off + 1)
++            {
++                global_at_callee = (int)ZEN_BX(prev);
++                state_->emitter.shrink_to(prev_off);
++            }
++        }
++        if (base != callee && global_at_callee < 0)
+             emit_move(base, callee);
+ 
+         /* A direct call to a global name — `fib(n)`, `helper(x)`, any
+@@ -1487,7 +1502,7 @@ namespace zen
+         ** `GETGLOBAL base` immediately followed by this call. Fold the pair
+         ** into OP_CALLGLOBAL: the VM reads the global into R[base] itself
+         ** and continues on OP_CALL's path, one dispatch fewer per call. */
+-        int fused_global_idx = -1;
++        int fused_global_idx = global_at_callee;
+         if (base == callee && state_->emitter.current_offset() > 0)
+         {
+             int prev_off = state_->emitter.current_offset() - 1;

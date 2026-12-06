@@ -205,6 +205,17 @@ ambos. Baixá-lo a sério pede um GC geracional (marcar só os novos), que a tar
 
 Melhor de 5, load 1,1; Lua 5.4.8, Python 3.12.3.
 
+## Secção 3 e começo da 4
+
+- **Secção 3**: já feita nas strings (`str(int)` sem `printf`, `acc +=` em tempo amortizado). No perfil atual de
+  `strings`, `pack_field` e `pack_tiles` já não há `printf` nem formatação de float: nada a fazer.
+- **Secção 4, `b = int(x)`: o nome da função era carregado no registo de `b` e copiado para a base da chamada**
+  (um `MOVE` a mais por chamada de global com destino local; no `max(0, min(4, i))` a de fora também não fundia em
+  `CALLGLOBAL`). Carregar na base e fundir tira 2 instruções de 27 no exemplo. Contra `9817e8c`, load 2 a 3:
+  `pack_tiles` −2,7% instruções, −1,5% ciclos; nenhum programa ganha 3%, e `strings` +3,2% e `alloc` +6,7% (load 3,3)
+  são ruído de disposição e de carga. **Não ficou** (regra dos 3%): `tarefas/J30/call_base.patch`. O teste
+  `tests/138_call_dest.py` ficou (igual ao CPython: destinos locais, exceções que deixam o valor antigo, fechos).
+
 ## `list.sort` (`0849a37`)
 
 A correcção do 116 tinha deixado `tables` 47% mais caro em ciclos. Números e strings sem `key` passaram a ordenar no

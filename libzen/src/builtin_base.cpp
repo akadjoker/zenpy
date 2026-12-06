@@ -223,7 +223,7 @@ namespace zen
     ** ========================================================= */
     static void py_append_value(VM *vm, ct::String &out, Value v, bool repr);
     static bool kwarg_get(VM *vm, const char *name, Value *out);
-    static bool py_truthy(Value v);
+    static bool py_truthy(VM *vm, Value v);
     static bool py_collect(VM *vm, Value v, ct::Vector<Value> &out, const char *who, size_t limit = (size_t)-1);
     static Value py_array_from(VM *vm, const ct::Vector<Value> &items);
 
@@ -1365,7 +1365,7 @@ namespace zen
         if (min_len == SIZE_MAX) min_len = 0;
 
         Value strict;
-        if (kwarg_get(vm, "strict", &strict) && py_truthy(strict))
+        if (kwarg_get(vm, "strict", &strict) && py_truthy(vm, strict))
         {
             for (int a = 1; a < nargs; a++)
             {
@@ -1465,7 +1465,7 @@ namespace zen
                 Value r = vm->call_fn(fn, call_arg, 1);
                 if (vm->had_error())
                     return -1;
-                if (py_truthy(r))
+                if (py_truthy(vm, r))
                     array_push(gc, result, item);
             }
             args[0] = val_obj((Obj *)result);
@@ -1484,7 +1484,7 @@ namespace zen
             Value r = vm->call_fn(fn, call_arg, 1);
             if (vm->had_error())
                 return -1;
-            if (py_truthy(r))
+            if (py_truthy(vm, r))
                 array_push(gc, result, item);
         }
 
@@ -1564,8 +1564,10 @@ namespace zen
             v[j - 1] = t;
         }
     }
-    static bool py_truthy(Value v)
+    static bool py_truthy(VM *vm, Value v)
     {
+        if (is_instance(v) && VM::instance_has_truth_method(v))
+            return vm->instance_truth(v);
         if (is_array(v)) return arr_count(as_array(v)) > 0;
         if (is_string(v)) return as_string(v)->length > 0;
         if (is_map(v)) return as_map(v)->count > 0;
@@ -2023,7 +2025,7 @@ namespace zen
         ct::Vector<Value> items;
         if (!py_collect(vm, args[0], items, "sorted")) return -1;
         Value kv;
-        bool reverse = (nargs >= 2 && py_truthy(args[1])) || (kwarg_get(vm, "reverse", &kv) && py_truthy(kv));
+        bool reverse = (nargs >= 2 && py_truthy(vm, args[1])) || (kwarg_get(vm, "reverse", &kv) && py_truthy(vm, kv));
         Value keyfn;
         bool has_key = kwarg_get(vm, "key", &keyfn) && !is_nil(keyfn);
         ct::Vector<KeyedValue> keyed;
@@ -2066,7 +2068,7 @@ namespace zen
     {
         ct::Vector<Value> items;
         if (nargs < 1 || !py_collect(vm, args[0], items, "any")) return -1;
-        for (const Value &x : items) if (py_truthy(x)) { args[0] = val_bool(true); return 1; }
+        for (const Value &x : items) if (py_truthy(vm, x)) { args[0] = val_bool(true); return 1; }
         args[0] = val_bool(false);
         return 1;
     }
@@ -2074,7 +2076,7 @@ namespace zen
     {
         ct::Vector<Value> items;
         if (nargs < 1 || !py_collect(vm, args[0], items, "all")) return -1;
-        for (const Value &x : items) if (!py_truthy(x)) { args[0] = val_bool(false); return 1; }
+        for (const Value &x : items) if (!py_truthy(vm, x)) { args[0] = val_bool(false); return 1; }
         args[0] = val_bool(true);
         return 1;
     }
@@ -2134,7 +2136,14 @@ namespace zen
         args[0] = val_obj((Obj *)m);
         return 1;
     }
-    static int nat_bool(VM *, Value *args, int nargs) { args[0] = val_bool(nargs >= 1 && py_truthy(args[0])); return 1; }
+    static int nat_bool(VM *vm, Value *args, int nargs)
+    {
+        const bool truth = nargs >= 1 && py_truthy(vm, args[0]);
+        if (vm->had_error())
+            return -1;
+        args[0] = val_bool(truth);
+        return 1;
+    }
 
     static int nat_basefmt(VM *vm, Value *args, int nargs, const char *prefix, int base)
     {

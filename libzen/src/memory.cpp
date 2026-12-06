@@ -973,6 +973,9 @@ namespace zen
                     h = string_hash_slow((ObjString *)v.as.obj);
                 else if (__builtin_expect(v.as.obj->type == OBJ_ARRAY, 0))
                     h = array_key_hash((ObjArray *)v.as.obj, 0); /* a list key is a tuple: by value */
+                else if (__builtin_expect(v.as.obj->type == OBJ_INSTANCE, 0) &&
+                         !is_nil(((ObjInstance *)v.as.obj)->klass->operator_slots[kSlotHash]))
+                    h = instance_key_hash((ObjInstance *)v.as.obj); /* the class has __hash__ */
                 break;
             case VAL_VEC2:
             case VAL_VEC3:
@@ -1045,8 +1048,13 @@ namespace zen
     {
         if (values_equal(a, b))
             return true;
-        return a.type == VAL_OBJ && b.type == VAL_OBJ && a.as.obj->type == OBJ_ARRAY &&
-               b.as.obj->type == OBJ_ARRAY && array_key_equal((ObjArray *)a.as.obj, (ObjArray *)b.as.obj, 0);
+        if (a.type != VAL_OBJ || b.type != VAL_OBJ)
+            return false;
+        if (a.as.obj->type == OBJ_ARRAY)
+            return b.as.obj->type == OBJ_ARRAY && array_key_equal((ObjArray *)a.as.obj, (ObjArray *)b.as.obj, 0);
+        return a.as.obj->type == OBJ_INSTANCE && b.as.obj->type == OBJ_INSTANCE &&
+               !is_nil(((ObjInstance *)a.as.obj)->klass->operator_slots[kSlotEq]) &&
+               instance_key_equal((ObjInstance *)a.as.obj, (ObjInstance *)b.as.obj); /* the class has __eq__ */
     }
 
     /* ===== MAP (chained hash table with node pool) ===== */

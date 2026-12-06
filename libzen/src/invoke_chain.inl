@@ -14,10 +14,12 @@
             else if (is_map(receiver))
             {
 #include "invoke_map.inl"
+                ZEN_KEY_CHECK();
             }
             else if (is_set(receiver))
             {
 #include "invoke_set.inl"
+                ZEN_KEY_CHECK();
             }
             else if (is_buffer(receiver))
             {

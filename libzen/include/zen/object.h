@@ -728,6 +728,10 @@ namespace zen
     inline bool is_range(Value v) { return is_obj_type(v, OBJ_RANGE); }
     inline ObjRange *as_range(Value v) { return (ObjRange *)v.as.obj; }
 
+    /* A dict key or set member that is an instance whose class has __hash__ / __eq__ (vm_dispatch.cpp). */
+    uint32_t instance_key_hash(ObjInstance *inst);
+    bool instance_key_equal(ObjInstance *a, ObjInstance *b);
+
     /* Full truthiness: 0, 0.0, nil, false, "", [], {} are falsy */
     inline bool is_truthy_full(Value v)
     {

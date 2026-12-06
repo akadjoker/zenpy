@@ -1051,6 +1051,35 @@ namespace zen
         return "unknown";
     }
 
+    bool VM::instance_truth(Value v)
+    {
+        const ObjClass *k = as_instance(v)->klass;
+        const int slot = !is_nil(k->operator_slots[SLOT_BOOL]) ? SLOT_BOOL : SLOT_LEN;
+        Value r = invoke_operator(v, slot, nullptr, 0);
+        if (had_error_)
+            return false;
+        if (slot == SLOT_BOOL)
+        {
+            if (!is_bool(r))
+            {
+                runtime_error("TypeError: __bool__ should return bool, returned %s", zen_type_name_of(r));
+                return false;
+            }
+            return r.as.boolean;
+        }
+        if (!is_int(r))
+        {
+            runtime_error("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name_of(r));
+            return false;
+        }
+        if (r.as.integer < 0)
+        {
+            runtime_error("ValueError: __len__() should return >= 0");
+            return false;
+        }
+        return r.as.integer != 0;
+    }
+
     static bool instance_has_method_slot(Value receiver, int slot)
     {
         if (!is_instance(receiver) || slot < 0)
@@ -1600,8 +1629,49 @@ namespace zen
 #undef ZEN_METERED
 #undef ZEN_EXECUTE_NAME
 
+    static_assert(VM::SLOT_EQ == kSlotEq && VM::SLOT_HASH == kSlotHash, "operator slot indices used by memory.cpp");
+
+    /* The VM that is running on this thread: the dict and set code has no VM to call __hash__ and __eq__ with. */
+    static thread_local VM *active_vm = nullptr;
+
+    uint32_t instance_key_hash(ObjInstance *inst)
+    {
+        VM *vm = active_vm;
+        if (!vm)
+            return 0;
+        Value r = vm->invoke_operator(val_obj((Obj *)inst), VM::SLOT_HASH, nullptr, 0);
+        if (vm->had_error())
+        {
+            vm->key_error_ = true;
+            return 0;
+        }
+        if (!is_int(r))
+        {
+            vm->runtime_error("TypeError: __hash__ method should return an integer");
+            vm->key_error_ = true;
+            return 0;
+        }
+        return (uint32_t)((uint64_t)r.as.integer * 2654435761u);
+    }
+
+    bool instance_key_equal(ObjInstance *a, ObjInstance *b)
+    {
+        VM *vm = active_vm;
+        if (!vm)
+            return false;
+        Value other = val_obj((Obj *)b);
+        Value r = vm->invoke_operator(val_obj((Obj *)a), VM::SLOT_EQ, &other, 1);
+        if (vm->had_error())
+        {
+            vm->key_error_ = true;
+            return false;
+        }
+        return is_truthy_full(r);
+    }
+
     void VM::execute(ObjFiber *fiber)
     {
+        active_vm = this;
         if (__builtin_expect(metered_, 0))
             execute_metered(fiber);
         else

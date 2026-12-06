@@ -35,6 +35,8 @@ namespace zen
         {"__ge__", 6, VM::SLOT_GE},
         {"__str__", 7, VM::SLOT_STR},
         {"__len__", 7, VM::SLOT_LEN},
+        {"__bool__", 8, VM::SLOT_BOOL},
+        {"__hash__", 8, VM::SLOT_HASH},
     };
 
     static inline int operator_slot_for_name(const char *name, int len)

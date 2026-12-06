@@ -128,6 +128,35 @@
         RT_ERROR("NameError: name '%s' is not defined", colon_ ? colon_ + 1 : gname_);      \
     } while (0)
 
+/* `if obj:` with an instance whose class has __bool__ or __len__ runs it; everything else is is_truthy_full. */
+#define ZEN_TRUTH(var_, value_)                                                              \
+    do                                                                                       \
+    {                                                                                        \
+        const Value tv_ = (value_);                                                          \
+        if (__builtin_expect(is_instance(tv_), 0) && instance_has_truth_method(tv_))         \
+        {                                                                                    \
+            SAVE_IP();                                                                       \
+            (var_) = instance_truth(tv_);                                                    \
+            if (had_error_)                                                                  \
+                ERROR_EXIT();                                                                \
+            LOAD_STATE();                                                                    \
+        }                                                                                    \
+        else                                                                                 \
+            (var_) = is_truthy_full(tv_);                                                    \
+    } while (0)
+
+/* A __hash__ or __eq__ that failed inside a dict or set operation raises where the operation is. */
+#define ZEN_KEY_CHECK()                       \
+    do                                        \
+    {                                         \
+        if (__builtin_expect(key_error_, 0))  \
+        {                                     \
+            key_error_ = false;               \
+            SAVE_IP();                        \
+            ERROR_EXIT();                     \
+        }                                     \
+    } while (0)
+
 #define RT_ERROR(...)               \
     do                              \
     {                               \
@@ -1776,7 +1805,9 @@
         CASE(OP_NOT)
         {
             uint32_t i = *ip;
-            R[ZEN_A(i)] = val_bool(!is_truthy_full(R[ZEN_B(i)]));
+            bool truth_;
+            ZEN_TRUTH(truth_, R[ZEN_B(i)]);
+            R[ZEN_A(i)] = val_bool(!truth_);
             NEXT();
         }
 
@@ -1796,11 +1827,13 @@
             else if (is_set(haystack))
             {
                 found = set_contains(as_set(haystack), needle);
+                ZEN_KEY_CHECK();
             }
             else if (is_map(haystack))
             {
                 bool ok;
                 map_get(as_map(haystack), needle, &ok);
+                ZEN_KEY_CHECK();
                 found = ok;
             }
             else if (is_string(haystack))
@@ -1976,14 +2009,18 @@
         CASE(OP_JMPIF)
         {
             uint32_t i = *ip;
-            if (is_truthy_full(R[ZEN_A(i)]))
+            bool truth_;
+            ZEN_TRUTH(truth_, R[ZEN_A(i)]);
+            if (truth_)
                 ip += ZEN_SBX(i);
             NEXT();
         }
         CASE(OP_JMPIFNOT)
         {
             uint32_t i = *ip;
-            if (!is_truthy_full(R[ZEN_A(i)]))
+            bool truth_;
+            ZEN_TRUTH(truth_, R[ZEN_A(i)]);
+            if (!truth_)
                 ip += ZEN_SBX(i);
             NEXT();
         }
@@ -3406,6 +3443,7 @@
             if (__builtin_expect(is_string(v), 0))
                 v.as.obj->flags |= OBJ_FLAG_SHARED;
             set_add(&gc_, set, v);
+            ZEN_KEY_CHECK();
             NEXT();
         }
 
@@ -3901,6 +3939,7 @@
             {
                 bool found;
                 R[ZEN_A(i)] = map_get(as_map(container), key, &found);
+                ZEN_KEY_CHECK();
                 if (!found)
                 {
                     if (__builtin_expect(strict(), 0))
@@ -4095,6 +4134,7 @@
             {
                 if (is_string(key) && is_obj(key)) key.as.obj->flags |= OBJ_FLAG_SHARED;
                 map_set(&gc_, as_map(container), key, val);
+                ZEN_KEY_CHECK();
             }
             else if (is_buffer(container))
             {
@@ -4160,7 +4200,9 @@
             }
             else if (is_map(container))
             {
-                if (__builtin_expect(!map_delete(as_map(container), key), 0))
+                const bool deleted = map_delete(as_map(container), key);
+                ZEN_KEY_CHECK();
+                if (__builtin_expect(!deleted, 0))
                 {
                     SAVE_IP();
                     raise_key_error(key);
@@ -6058,7 +6100,9 @@
         CASE(OP_ASSERT)
         {
             uint32_t i = *ip;
-            if (!is_truthy_full(R[ZEN_A(i)]))
+            bool truth_;
+            ZEN_TRUTH(truth_, R[ZEN_A(i)]);
+            if (!truth_)
             {
                 Value msg = R[ZEN_B(i)];
                 if (is_string(msg))

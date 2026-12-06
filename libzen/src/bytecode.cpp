@@ -1385,7 +1385,7 @@ namespace
 
         if (minor >= 3)
         {
-            const int32_t written = minor >= 16 ? kOperatorSlotCount : kOperatorSlotCountV3;
+            const int32_t written = minor >= 21 ? kOperatorSlotCount : minor >= 16 ? kOperatorSlotCountV16 : kOperatorSlotCountV3;
             for (int32_t i = 0; i < written; i++)
             {
                 if (!read_value(vm, r, minor, &klass->operator_slots[i], err, err_len))

@@ -317,6 +317,15 @@ namespace zen
         bool iter_of(Value x, Value *out);
         /* The method `name` of the instance, if it has one. */
         bool find_instance_method(Value instance, const char *name, Value *out);
+        /* An instance in `if obj:`: __bool__, else __len__ != 0, else true. False with the error set when
+        ** the method fails. Only for a class that has one of the two (instance_has_truth_method). */
+        static bool instance_has_truth_method(Value v)
+        {
+            const ObjClass *k = as_instance(v)->klass;
+            return !is_nil(k->operator_slots[SLOT_BOOL]) || !is_nil(k->operator_slots[SLOT_LEN]);
+        }
+        bool instance_truth(Value v);
+        bool key_error_ = false; /* a __hash__ or __eq__ failed inside a dict or set operation: the opcode raises it */
         /* fn called with `self` as its first argument (no bound method made). */
         Value call_method(Value self, Value fn, Value *args, int nargs);
 
@@ -342,6 +351,8 @@ namespace zen
             SLOT_LEN,
             SLOT_IDIV,
             SLOT_POW,
+            SLOT_BOOL,
+            SLOT_HASH,
             SLOT_OPERATOR_COUNT = kOperatorSlotCount
         };
 

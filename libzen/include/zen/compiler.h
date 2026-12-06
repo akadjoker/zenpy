@@ -553,6 +553,7 @@ namespace zen
         int safe_dot_expr(int obj, int dest);
         int null_coalesce(int left, int dest);
         int subscript_expr(int obj, int dest, AssignLevel can_assign);
+        int subscript_tuple_tail(int index);
         int slice_expr(int obj, int dest, int start_reg);
         int array_literal(int dest);
         int map_literal(int dest);

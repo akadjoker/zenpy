@@ -2702,6 +2702,31 @@ namespace zen
     ** Subscript: obj[index] or obj[index] = val
     ** ========================================================= */
 
+    /* a[x, y] is a[(x, y)]: with a comma after the first index, the index becomes a tuple. */
+    int Compiler::subscript_tuple_tail(int index)
+    {
+        if (!check(TOK_COMMA))
+            return index;
+        int tup = alloc_reg();
+        state_->emitter.emit_abc(OP_NEWARRAY, tup, 0, 0, previous_.line);
+        state_->emitter.emit_abc(OP_APPEND, tup, index, 0, previous_.line);
+        while (match(TOK_COMMA))
+        {
+            if (check(TOK_RBRACKET))
+                break;
+            int elem = expression(-1);
+            state_->emitter.emit_abc(OP_APPEND, tup, elem, 0, previous_.line);
+            free_reg(elem);
+        }
+        if (index == tup - 1 && !is_local_reg(index))
+        {
+            emit_move(index, tup);
+            free_reg(tup);
+            return index;
+        }
+        return tup;
+    }
+
     int Compiler::subscript_expr(int obj, int dest, AssignLevel can_assign)
     {
         /* Slice: a[start:stop:step] — starts with ':' (no start) */
@@ -2713,6 +2738,8 @@ namespace zen
         /* Slice after parsing start expr: a[start:...] */
         if (check(TOK_COLON))
             return slice_expr(obj, dest, index);
+
+        index = subscript_tuple_tail(index);
 
         consume(TOK_RBRACKET, "Expected ']' after subscript.");
 

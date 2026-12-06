@@ -3313,7 +3313,7 @@ namespace zen
         int container = parse_precedence(PREC_CALL + 1, -1);
 
         consume(TOK_LBRACKET, "Expected '[' after 'del' target.");
-        int key = expression(-1);
+        int key = subscript_tuple_tail(expression(-1));
         consume(TOK_RBRACKET, "Expected ']' after index.");
         state_->emitter.emit_abc(OP_DELINDEX, container, key, 0, previous_.line);
         free_reg(key);

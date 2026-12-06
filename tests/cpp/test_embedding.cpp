@@ -3425,6 +3425,11 @@ static void test_strict_mode()
         CHECK(m == "5", m.c_str());
         m = strict_probe(vm, "    d = {'a': 1}\n    try:\n        x1 = d['b']\n    except KeyError as k:\n        assert k.args[0] == 'b' and len(k.args) == 1");
         CHECK(m.empty(), m.c_str());
+        TEST("a None from dict.get is not taken for an undefined global (the payload of val_nil)");
+        run_source(vm, "tr = {'idle': {0: 0, None: 0, 'rest': 0}, 0: 0}\nst = 'idle'\nfor step in range(40):\n"
+                       "    nx = tr[st].get('')\n    if nx is None:\n        continue\n    assert False\n");
+        CHECK(!vm.had_error(), "None was read back as an undefined name");
+        vm.clear_error();
         TEST("set_strict: d.get(k) still gives nil");
         m = strict_probe(vm, "    d = {'a': 1}\n    x1 = d.get('b')");
         CHECK(m.empty(), m.c_str());

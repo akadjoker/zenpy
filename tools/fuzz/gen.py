@@ -572,7 +572,8 @@ class Gen:
         elif k == 4: self.emit("%s.sort()" % v)
         elif k == 5: self.emit("%s.reverse()" % v)
         elif k == 6:
-            x = e()
+            x = self.fresh("rm")
+            self.emit("%s = %s" % (x, e()))
             self.emit("if %s in %s:" % (x, v)); self.ind += 1; self.emit("%s.remove(%s)" % (v, x)); self.ind -= 1
         elif k == 7:
             ix = self.fresh("ix")

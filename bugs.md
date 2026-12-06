@@ -2166,3 +2166,10 @@ imprimir o que vem antes. O erro acontece mais cedo e é claro; o mutador evita 
 
 ### 138. Iterar uma lista que o ciclo muda (`zip(a, b)` com `b` alterada no corpo; menor; ABERTO)
 `zip` constrói os pares no início; o CPython lê as listas ao vivo. O gerador copia as listas que usa (`list(v)`).
+
+### 139. `val_nil()` deixava o payload sem inicializar: um `None` podia passar por nome por definir (GRAVE; CORRIGIDO na J35)
+`is_undefined_global()` e `is_missing_field()` lêem o payload de um nil. `val_nil()` só escrevia o tipo, por isso um `None`
+construído sobre um sítio da pilha que antes tivera um desses valores era lido de volta como `NameError: name 'x' is not
+defined` (ou como campo em falta). Apareceu como 10 programas "máquina de estados" que só falhavam no binário de stress
+(`-O0`, `nxt = tabela[estado].get(ev)` seguido de `if nxt is None`); o release tinha a mesma probabilidade de colisão, só não
+a mostrava. `val_nil()` limpa o payload. Teste: `tests/cpp/test_embedding.cpp` (corre sob o binário de stress e o ASAN).

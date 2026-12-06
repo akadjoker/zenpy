@@ -71,10 +71,13 @@ namespace zen
     };
 
     /* Constructores inline — sem overhead */
+    /* The payload is cleared: is_undefined_global() and is_missing_field() read it, and a None built over a stack
+    ** slot that held one of those would otherwise be taken for it (a spurious NameError in a debug build). */
     inline Value val_nil()
     {
         Value v;
         v.type = VAL_NIL;
+        v.as.integer = 0;
         return v;
     }
     /* What a compile with set_strict(true) (or set_sandbox(true)) puts in a global's slot before anything is assigned to it: a

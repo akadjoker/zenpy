@@ -7,8 +7,9 @@
 - Pico de memoria do alloc = fase do GC (77-118 MB com o primeiro limiar deslocado ate 2000 KB). Fechado.
 - Numeros e perfil no `report.md`, seccao 2. `gc_tune` a baixar nao mexe no limiar pendente: para medir um minimo
   menor, mudar `kGCDefaultMinThreshold`.
-- A seguir: seccoes 3 e 4, gates finais (stress-gc completo no estado final, test_embedding em stress, strings e
-  tables na forma switch), tabela final.
+- Depois: seccao 3 sem nada a fazer; seccao 4 so `call_base.patch` (nao ficou, <3%). Stress de GC completo 204/204
+  em `6269e33`. Falta: strings e tables na forma switch, tabela final em report e bench/vs_python_lua.md, e, se
+  houver tempo, o caminho `INVOKE_R` de modulos (`invoke_map.inl`: switch de metodos de dict, depois `module_global`).
 
 ## Setima janela (2026-12-05, "avanca proxima task")
 - Cadeias de `+`: feitas, medidas e **nao ficaram** (strings -8%, objects +3%, loops +1.5%, pack_field +1.2% com menos

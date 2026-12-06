@@ -245,7 +245,8 @@ sítio e com `key` os pares ficam juntos. `tables`, entre as medições nos comm
   load a subir marcaram dezenas de falsos positivos.
 - Forma com `switch` (`-DZEN_DISPATCH_MODE=1`, release, no estado `18281a0`): **não compilava** (121, desde antes da
   J30; corrigido). Depois: 202/202 com `--bytecode`, testes de C++ incluídos.
-- Por correr no fim da tarefa: `run_tests.sh --stress-gc` completo, `test_embedding` em stress de GC.
+- Stress de GC completo (build à parte, ASAN, `ZEN_DEBUG_STRESS_GC`) no estado `6269e33`: 204/204, testes de C++
+  incluídos (`test_embedding` 312/0). Por correr: `strings` e `tables` na forma com `switch`, tabela final.
 
 ### `switch` contra computed goto (melhor de 5, load 2,2)
 

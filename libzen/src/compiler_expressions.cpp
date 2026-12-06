@@ -84,7 +84,9 @@ namespace zen
         ** the local into `dest` first would only add a MOVE (and lose the
         ** local's static type on the way). */
         int prefix_dest = dest;
-        if (dest >= 0 && token.type == TOK_IDENTIFIER && local_operand_reads_in_place(token))
+        if (dest >= 0 && token.type == TOK_IDENTIFIER &&
+            (local_operand_reads_in_place(token) ||
+             (current_.type == TOK_LPAREN && dest != fresh_local_reg_ && resolve_local(state_, token) == -1)))
             prefix_dest = -1;
         const AssignLevel can_assign = prec <= PREC_STATEMENT    ? kStatementAssign
                                        : prec == PREC_ASSIGNMENT ? kChainAssign
@@ -1537,7 +1539,7 @@ namespace zen
         bool callee_is_local = false;
         for (int i = 0; i < state_->local_count; i++)
         {
-            if (state_->locals[i].reg == callee)
+            if (state_->locals[i].reg == callee && callee != fresh_local_reg_)
             {
                 callee_is_local = true;
                 break;

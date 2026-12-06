@@ -272,7 +272,9 @@ namespace zen
         {
             /* Reserve R[0] as the result register so sub-expressions don't stomp on it */
             state_->next_reg = 1;
-            expression(0); /* result in R[0] */
+            const int value = expression(0);
+            if (value != 0)
+                emit_move(0, value);
 
             /* Consume any trailing newline then expect EOF */
             while (match(TOK_NEWLINE)) {}

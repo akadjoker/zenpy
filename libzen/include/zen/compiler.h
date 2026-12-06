@@ -457,6 +457,7 @@ namespace zen
         ** compiled left to right from the source text again, with the
         ** value already sitting in a register (see inject_reg_). */
         bool assignment_ahead();
+        int fresh_local_reg_ = -1; /* the register of a new local whose first value is being compiled: a call may use it as its base */
         int chain_assign_kind(int *equals_out);
         void chain_assignment(int equals);
         Token peek_token();

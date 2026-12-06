@@ -1939,7 +1939,10 @@ namespace zen
                         ** survive after the block ends. */
                         int local_reg = add_function_local(name_tok);
                         const int local = state_->local_count - 1;
+                        const int saved_fresh = fresh_local_reg_;
+                        fresh_local_reg_ = local_reg;
                         int val = chain_expression(local_reg);
+                        fresh_local_reg_ = saved_fresh;
                         if (val != local_reg) emit_move(local_reg, val);
                         start_local(local);
                         infer_assigned_class_local(local_reg);

@@ -28,3 +28,12 @@
 ## Falta
 - Medir a tabela de run_vs com load < 4; perf annotate de `game_frame` para ver o que pesa (INVOKE, GETFIELD, Vec3(), str(round())) antes dos opcodes novos.
 - Secao 1 (game_frame, opcodes de comparacao com constante, math.f() directo, .x/.y/.z, Vec3 sem frame, %/ // por potencia de 2) e secao 2/3 (calls, pack_field, pack_tiles).
+
+## Secao 1 (continuacao)
+- Perfil de opcodes (clang -DZEN_OPCODE_PROFILE so em vm_dispatch.cpp, ligado aos .o de libzen.a no scratchpad, nada no repo): em `pack_tiles` MOVE e 17,6% dos
+  despachos (23M); em `pack_field` MOVE 7,4%, LOADI 7,4%, MUL/ADD 9% cada. Raiz em `x = f(...)` com f global: GETGLOBAL ia para o registo do
+  local, o chamador via "callee e local" e copiava (`GETGLOBAL; MOVE; args; CALL; MOVE`).
+- Mudanca 1 (compiler_expressions/statements): o callee global nao vai para o `dest` (prefixo com dest=-1) e, num local novo, a chamada usa o proprio
+  registo do local como base (`fresh_local_reg_`). `CALLGLOBAL` passa a fundir-se nestas chamadas. Corrige tambem um bug latente: o modo eval ignorava o registo
+  devolvido por `expression(0)` (agora faz MOVE) — `tests/156_call_into_new_local.py`.
+  A/B (interleaved, melhor de 5, load 3,4): pack_tiles -9,3% ciclos / -4,1% instrucoes; nenhum programa perde >1% em instrucoes (game_frame +1,1% e vec_math +1,4% em ciclos com as mesmas instrucoes: ruido).

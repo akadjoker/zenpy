@@ -82,6 +82,11 @@ def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after i
 - `a, *rest = seq`, `*init, last = seq`, `a, *mid, z = seq`, also with attributes and indices as targets.
 - `xs += ys` on a list extends the list itself (`ys` a list or a string), so every name that holds it sees the new
   items; also `obj.items += ys` and `d[k] += ys`. Tuples are lists, so `t += (x,)` changes `t` in place too (see below).
+- `s |= t`, `s &= t`, `s -= t` and `s ^= t` on a set change the set itself, as in Python: another name for it, or the caller of a
+  function that got it as a parameter, sees the change. `xs.insert(i, v)` clips `i` to `[0, len]` (a negative one counts from
+  the end). `xs.append(a, b)` is a `TypeError` (`xs.push(a, b)` takes several), and so is an extra argument to a builtin function
+  (`abs(x, 0)`, `round(x, 1, 0)`); the methods of `str`, `list` and `dict` and the module functions still ignore extra ones.
+  `del a.b[k]` and `del a[i][j]` work.
 - `/ // % **`, `+`, `-` and unary minus on operands they do not take are a `TypeError`. A class can define
   `__truediv__` (or `__div__`), `__floordiv__`, `__mod__` and `__pow__`; there is no `__rtruediv__`, `__rfloordiv__`
   or `__rpow__`.

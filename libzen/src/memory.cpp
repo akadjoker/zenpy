@@ -1001,6 +1001,11 @@ namespace zen
         return h + (h == 0xFFFFFFFFu);
     }
 
+    uint32_t value_key_hash(Value v)
+    {
+        return hash_value(v);
+    }
+
     /* Zen has no tuple: (x, y) is a list. As a dict key or set member a list hashes and compares by
     ** value, element by element (nested lists too), as a Python tuple does; any other object keeps
     ** identity. Mutating a list after using it as a key is the script's problem (Python forbids it).

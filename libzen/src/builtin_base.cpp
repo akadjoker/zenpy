@@ -2302,6 +2302,60 @@ namespace zen
         return 1;
     }
 
+    static bool unhashable_value(Value v, int depth, Value *bad)
+    {
+        if (is_map(v) || is_set(v) || is_buffer(v))
+        {
+            *bad = v;
+            return true;
+        }
+        if (is_instance(v))
+        {
+            ObjClass *k = as_instance(v)->klass;
+            if (is_nil(k->operator_slots[VM::SLOT_HASH]) && !is_nil(k->operator_slots[VM::SLOT_EQ]))
+            {
+                *bad = v;
+                return true;
+            }
+        }
+        else if (is_array(v) && depth < 32)
+        {
+            ObjArray *a = as_array(v);
+            for (int i = 0; i < arr_count(a); i++)
+                if (unhashable_value(a->data[i], depth + 1, bad))
+                    return true;
+        }
+        return false;
+    }
+
+    /* hash(x): equal values hash equal (1, 1.0 and True alike). A list is the tuple it stands for, so it hashes by value. */
+    static int nat_hash(VM *vm, Value *args, int nargs)
+    {
+        Value v = nargs >= 1 ? args[0] : val_nil();
+        Value bad;
+        if (unhashable_value(v, 0, &bad))
+        {
+            vm->runtime_error("TypeError: unhashable type: '%s'", zen_type_name(bad));
+            return -1;
+        }
+        uint32_t h;
+        bool identity = is_obj(v) && !is_string(v) && !is_array(v) &&
+                        !(is_instance(v) && !is_nil(as_instance(v)->klass->operator_slots[VM::SLOT_HASH]));
+        if (identity)
+            h = (uint32_t)((uintptr_t)v.as.obj >> 4) * 2654435761u;
+        else
+        {
+            h = value_key_hash(v);
+            if (vm->key_error_)
+            {
+                vm->key_error_ = false;
+                return -1;
+            }
+        }
+        args[0] = val_int((int64_t)(h & 0x3fffffffu));
+        return 1;
+    }
+
     /* "fmt" % rhs for OP_MOD: rhs is one value or a tuple (array) of them. */
     Value zen_percent_format(VM *vm, Value fmt, Value rhs)
     {
@@ -2502,6 +2556,7 @@ namespace zen
         {"pow", nat_pow, -1},
         {"callable", nat_callable, 1},
         {"len", nat_len, 1},
+        {"hash", nat_hash, 1},
         {"getattr", nat_getattr, -1},
         {"hasattr", nat_hasattr, 2},
         {"setattr", nat_setattr, 3},

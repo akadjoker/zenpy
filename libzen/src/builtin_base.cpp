@@ -297,6 +297,11 @@ namespace zen
             return 1;
         }
         Value v = args[0];
+        if (nargs >= 2 && !is_string(v))
+        {
+            vm->runtime_error("TypeError: int() can't convert non-string with explicit base");
+            return -1;
+        }
         if (is_int(v))
         {
             args[0] = v;

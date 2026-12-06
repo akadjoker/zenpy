@@ -241,11 +241,11 @@ class Gen:
         if d <= 0 or self.chance(0.18):
             vs = self.visible(t)
             if vs and self.chance(0.7):
-                return self.pick(vs)
+                return "list(%s)" % self.pick(vs) if t == "ilist" else self.pick(vs)
             if t in ("int", "float", "str", "ilist"):
                 fs = self.obj_of(t)
                 if fs and self.chance(0.5):
-                    return self.pick(fs)
+                    return "list(%s)" % self.pick(fs) if t == "ilist" else self.pick(fs)
             return self.lit(t)
         fn = getattr(self, "e_" + t)
         s = fn(d)
@@ -457,7 +457,8 @@ class Gen:
         if vs and self.chance(0.4):
             v = self.pick(vs)
             if v not in self.readonly:
-                self.emit("%s = %s" % (v, self.expr(t, 3)))
+                cap = {"str": "[-60:]", "ilist": "[-30:]"}.get(t, "")
+                self.emit("%s = (%s)%s" % (v, self.expr(t, 3), cap) if cap else "%s = %s" % (v, self.expr(t, 3)))
                 return
         self.new_var(t)
 
@@ -531,7 +532,7 @@ class Gen:
         saved = set(self.readonly)
         for n, _ in self.sym().vars[mark:]:
             self.readonly.add(n)
-        self.readonly |= set(re.findall(r"[A-Za-z_]\w*", self.out[head]))
+        self.readonly |= set(re.findall(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", self.out[head]))
         self.block(d)
         self.readonly = saved
         self.loop_depth -= 1

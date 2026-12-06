@@ -43,7 +43,7 @@ def sites(tree, kind):
         if kind == "name_typo" and isinstance(n, ast.Name) and is_load(n) and n.id not in ("chk", "mix", "H", "P"):
             out.append(n)
         elif kind == "attr_typo" and isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and not n.keywords and \
-                not any(isinstance(a, ast.Call) for x in n.args for a in ast.walk(x)):
+                not (isinstance(n.func.value, ast.Name) and n.func.value.id == "self") and not any(isinstance(a, ast.Call) for x in n.args for a in ast.walk(x)):
             out.append(n.func)
         elif kind == "none_attr" and isinstance(n, ast.Attribute) and is_load(n) and not isinstance(n.value, ast.Constant) and \
                 not n.attr.startswith("__"):

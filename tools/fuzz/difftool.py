@@ -1,6 +1,7 @@
 """Shared by run.py, mutate.py and reduce.py: run a program through CPython and zenpy and compare."""
 import os
 import re
+import resource
 import subprocess
 import sys
 
@@ -29,9 +30,13 @@ class Res:
         return self.kind
 
 
+def _limit():
+    resource.setrlimit(resource.RLIMIT_AS, (1536 * 1024 * 1024, 1536 * 1024 * 1024))
+
+
 def _run(cmd, timeout):
     try:
-        p = subprocess.run(cmd, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL, cwd=TMP)
+        p = subprocess.run(cmd, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL, cwd=TMP, preexec_fn=_limit)
         return Res(p.stdout.decode("utf-8", "replace"), p.returncode, p.stderr.decode("utf-8", "replace"))
     except subprocess.TimeoutExpired as e:
         return Res((e.stdout or b"").decode("utf-8", "replace"), None, "", True)

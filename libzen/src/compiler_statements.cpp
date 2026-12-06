@@ -1971,6 +1971,7 @@ namespace zen
         if (cond >= 0)
         {
             then_jumps[0].offset = cond_false_jump(cond, then_jumps[0].fused);
+            free_reg(cond);
             n_then = 1;
         }
 
@@ -2000,6 +2001,7 @@ namespace zen
             if (elif_cond >= 0)
             {
                 elif_jumps[0].offset = cond_false_jump(elif_cond, elif_jumps[0].fused);
+                free_reg(elif_cond);
                 n_elif = 1;
             }
 
@@ -2776,6 +2778,7 @@ namespace zen
                 close_captured_locals();
                 if (!placed && reg != 0) emit_move(0, reg);
                 state_->emitter.emit_abc(OP_RETURN, 0, 1, 0, previous_.line);
+                free_reg(reg);
             }
         }
     }

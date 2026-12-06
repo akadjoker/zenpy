@@ -891,6 +891,32 @@ namespace zen
     ** Binary operators
     ** ========================================================= */
 
+    /* A binary operator's result register when none was asked for: the left operand's own when that is
+    ** a temporary on top of the stack, else a fresh one. */
+    int Compiler::result_reg(int dest, int left)
+    {
+        if (dest >= 0)
+            return dest;
+        if (left == state_->next_reg - 1 && !is_local_reg(left))
+        {
+            if (left == typed_subscript_reg_)
+                typed_subscript_reg_ = -1;
+            if (left == typed_call_reg_)
+                typed_call_reg_ = -1;
+            return left;
+        }
+        return alloc_reg();
+    }
+
+    /* The same once the right operand has been compiled: its temporary is released first (it is read
+    ** by the instruction before the result is written, so the result may land on it). */
+    int Compiler::result_reg_after(int dest, int left, int right)
+    {
+        if (dest < 0)
+            free_reg(right);
+        return result_reg(dest, left);
+    }
+
     int Compiler::binary(Token op, int left, int dest)
     {
         int prec = get_precedence(op.type);
@@ -915,7 +941,8 @@ namespace zen
 
         if (left_form != OP_HALT)
         {
-            const int reg = (dest >= 0) ? dest : alloc_reg();
+            /* the constant's load is gone: its register holds the result */
+            const int reg = (dest >= 0) ? dest : (is_local_reg(left) ? alloc_reg() : left);
             emit_constant_arith(left_form, left_operand, left_op, reg, right, left, true, op.line);
             if (right != reg)
                 free_reg(right);
@@ -944,7 +971,7 @@ namespace zen
                 {
                     state_->emitter.shrink_to(right_start);
                     free_reg(right); /* the literal's temporary no longer exists */
-                    int ireg = (dest >= 0) ? dest : alloc_reg();
+                    int ireg = result_reg(dest, left);
                     state_->emitter.emit_abc(op.type == TOK_PLUS ? OP_ADDI : OP_SUBI,
                                              ireg, left, (uint8_t)(int8_t)imm, op.line);
                     if (left != ireg)
@@ -954,7 +981,9 @@ namespace zen
             }
         }
 
-        int reg = (dest >= 0) ? dest : alloc_reg();
+        /* The result goes where the left operand is when that is a temporary, or where the right
+        ** one was: a long chain of operators then needs two registers, not two per term. */
+        int reg = (dest >= 0 || right == left) ? (dest >= 0 ? dest : alloc_reg()) : result_reg_after(dest, left, right);
 
         OpCode opcode;
         switch (op.type)
@@ -1052,7 +1081,7 @@ namespace zen
                 return left;
             }
             int right = parse_precedence(PREC_COMPARISON + 1, -1);
-            int reg = (dest >= 0) ? dest : alloc_reg();
+            int reg = right == left ? (dest >= 0 ? dest : alloc_reg()) : result_reg_after(dest, left, right);
             state_->emitter.emit_abc(OP_CONTAINS, reg, left, right, op.line);
             state_->emitter.emit_abc(OP_NOT, reg, reg, 0, op.line);
             if (right != reg)
@@ -1068,7 +1097,6 @@ namespace zen
 
         int right_start = state_->emitter.current_offset();
         int right = parse_precedence(get_precedence(op.type) + 1, -1);
-        int reg = (dest >= 0) ? dest : alloc_reg();
 
         /* A literal right operand — a small int or None — loaded by exactly
         ** one instruction into its own temporary. Remembered for
@@ -1089,6 +1117,32 @@ namespace zen
                 else if (ZEN_OP(li) == OP_LOADNIL)
                     lit_kind = 2;
             }
+        }
+
+        /* The boolean lands on a temporary operand when it sits on top of the stack (the right one first: a
+        ** literal's load is gone when the comparison is fused into a jump), so a long chain of comparisons
+        ** does not use a register per term. A chained comparison reads its right operand again. */
+        int reg;
+        {
+            const TokenType nt = current_.type;
+            const bool chained = nt == TOK_LT || nt == TOK_GT || nt == TOK_LTEQ || nt == TOK_GTEQ || nt == TOK_EQEQ ||
+                                 nt == TOK_BANGEQ;
+            int reuse = -1;
+            if (dest < 0 && !chained && right != left)
+            {
+                if (right == state_->next_reg - 1 && !is_local_reg(right))
+                    reuse = right;
+                else if (lit_kind == 0 && left == state_->next_reg - 1 && !is_local_reg(left))
+                    reuse = left;
+            }
+            if (reuse >= 0)
+            {
+                if (reuse == typed_subscript_reg_)
+                    typed_subscript_reg_ = -1;
+                if (reuse == typed_call_reg_)
+                    typed_call_reg_ = -1;
+            }
+            reg = dest >= 0 ? dest : (reuse >= 0 ? reuse : alloc_reg());
         }
 
         /* Helper: emit a single comparison op into reg */
@@ -1276,6 +1330,16 @@ namespace zen
             Token cond_prev = previous_, cond_curr = current_;
 
             state_->emitter.shrink_to(snap->code_offset);
+            /* the value's code is gone: its temporary, just under `reg`, becomes the result */
+            if (dest < 0 && true_val == reg - 1 && reg == state_->next_reg - 1 && !is_local_reg(true_val))
+            {
+                free_reg(reg);
+                reg = true_val;
+                if (reg == typed_subscript_reg_)
+                    typed_subscript_reg_ = -1;
+                if (reg == typed_call_reg_)
+                    typed_call_reg_ = -1;
+            }
             if (true_val != reg)
                 free_reg(true_val);
 

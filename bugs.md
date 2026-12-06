@@ -907,7 +907,7 @@ Também `modb.CONST = 3`. Usado para configurar um módulo de fora (o pack lit-p
 ("module 'json' has no attribute 'dumps'"). Faltam `loads`/`dumps` (com `indent`) como nomes do mesmo,
 ou pelo menos a mensagem a dizer `parse`/`stringify`. O SCRIPTS.md do animator dá a entender o contrário.
 
-### 12. "Too many registers needed" numa expressão comprida
+### 12. "Too many registers needed" numa expressão comprida — CORRIGIDO na J33
 
 Uma soma de 200 parcelas, ou uma lista literal de 150 elementos, não compila:
 ```python
@@ -1064,7 +1064,10 @@ Sem a global dá `None` (em strict `NameError`); com uma local `e = "antes"` aci
 `except` sai do âmbito no fim do bloco e a leitura seguinte vai ao nome de fora. Só difere onde o CPython dá erro.
 O mesmo acontece a ler uma local antes de a atribuir quando há uma global com o mesmo nome (strict: dá a global).
 
-### 23. O bug 12 só está corrigido em parte (menor) — por corrigir
+### 23. O bug 12 só está corrigido em parte (menor) — CORRIGIDO na J33
+J33: o resultado de um operador binario, de uma comparacao ou de um ternario fica no registo de um operando temporario
+(`result_reg`), o `return` e o `if`/`elif` libertam o seu registo: 300 termos, 300 `and`/`or`, 300 `elif` compilam.
+Teste `tests/150_long_formulas.py`; `tests/errors/too_many_registers.py` usa agora listas aninhadas.
 ```python
 def f(a):
     return (a * 0 - 1) + (a * 1 - 1) + ... + (a * 41 - 1)     # com `- b * (c + i)`, 42 termos já não compilam

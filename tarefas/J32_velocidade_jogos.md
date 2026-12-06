@@ -1,6 +1,6 @@
 # J32 (zenpy): speed where games run, and the interpreter core where zen loses to Lua (calls, pack_field, pack_tiles)
 
-Branch `j32-velocidade` from `origin/main` after J33 (the bugs new game code hits) is merged. Work in `/media/projectos/projects/cpp/zenpy`. One agent.
+Branch `j32-velocidade` from `origin/main` after J33 is merged (it is, 00c84b2). Work in `/media/projectos/projects/cpp/zenpy`. One agent.
 Claude reviews and merges.
 
 **Why.** J30's final table (`tarefas/J30/report.md`, "Fecho da J30"): zen/Lua is 1.10 on `calls`, 1.25 on
@@ -10,14 +10,21 @@ the natives weigh 2-3% each, so the gap is in the bytecode and in the dispatch, 
 **The goal.** zen/Lua <= 1.0 on `calls`, `pack_field` and `pack_tiles`, with the same results on every test. `alloc`
 is not in this task (what is left there needs a generational GC).
 
-## 0. Games first
+## 0. First: give back what J33 cost
+J33 (merged at 00c84b2) left up to +1.8% in instructions: `call_m_dyn` +1.8%, `call_base` +1.7%, `for_loop_local` +1.1%
+(counted against a binary of the commit before J33). The cause found: one extra instruction per iteration in the
+`OP_ADDI` handler, appearing between `dae2e80` and `66fdf80` (keyword arguments to natives, 65), a register allocation
+shift in `execute()`, not a new check. Compare the `OP_ADDI` (and call) assembly of the two commits, find what moved it,
+and bring every program back under +1% against the pre-J33 base before any other change. Keep J33's behaviour.
+
+## 1. Games first
 Read `tarefas/J31_jogos.md` (what the 187 prisma3d game scripts run per frame). Build `bench/py/game_frame.py` and
 its Lua twin first, add them to `run_vs.sh` and the speed gate; `game_frame` is the first target, next to `calls`.
 Then, in order: compare-with-constant opcodes and `and`/`or` targeting, `math.f()` as a guarded direct native call,
 `.x/.y/.z` on vector values, `Vec3(...)` without a call frame. Power-of-two `%`/`//` last (8 uses in all the games).
 Also: comparison with a constant outside int8, if the profile shows it.
 
-## 1. Look before changing
+## 2. Look before changing
 - For `calls`, `pack_field` and `pack_tiles`: the hot loops in `zen --dis-only` next to `luac -l` of the Lua version
   (`bench/lua/`). Count the instructions per iteration on each side and write the table in the report.
 - `perf annotate` of `execute_plain` on each: which handlers take the time, and whether it is the work, the dispatch, the
@@ -27,7 +34,7 @@ Also: comparison with a constant outside int8, if the profile shows it.
   slot layout), `GETFIELD`/`SETFIELD` + arithmetic fusions, `for range` loops, tuple/list indexing with an int,
   global and module lookups.
 
-## 2. Change, measure, keep or drop
+## 3. Change, measure, keep or drop
 - One change at a time, A/B against the binary before it: interleaved runs, best of 11, by cycles and instructions
   (`perf stat`), load < 3 (wait for it; do not measure above it).
 - **Keeps** if it gains 3% or more in cycles on a target program and no program loses more than 1% in instructions or

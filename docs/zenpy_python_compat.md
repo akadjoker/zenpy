@@ -180,7 +180,6 @@ shows the file, the line, the function, the line of source and a caret under the
   no `<`, `>`, `=` or `!`); see `zenpy_struct.md`.
 - Each read of `obj.method` makes a new bound method and `==` is identity: `c.get == c.get` is `False`, and
   `c.get in callbacks` does not find a `c.get` stored before. Keep the value you stored and compare with it.
-- `"abc".split("")` returns the characters (`ValueError: empty separator` in Python).
 - A dict can be a dict key or set member, by identity (Python rejects it).
 - `type(x)` of a value that is not an instance is the type name as a string (`type([1]) == "list"`).
 - `dir(x)` lists the names the script gave (no dunders) and works only for modules, classes and instances.

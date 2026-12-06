@@ -101,6 +101,8 @@ namespace zen
         /* Infix — keep parsing while the next operator binds tighter */
         for (;;)
         {
+            if (del_stop_dot_ && current_.start == del_stop_dot_)
+                break;
             /* Generic call: fn<Type>(args).  Only treat '<' as generic syntax
             ** when (a) its complete shape is <Identifier[, Identifier]*>( and
             ** (b) `fn` is a name the compiler already knows is a def/method —
@@ -3051,6 +3053,9 @@ namespace zen
         lexer_.restore_state(body_lex);
         current_ = body_cur;
         previous_ = body_prev;
+        /* One scope per element: a closure's default (`lambda i=i: ...`) lives in a hidden local that is closed when
+        ** the element is done, so each closure keeps its own value. */
+        begin_scope();
         if (kind == 2)
         {
             int k = expression(-1);
@@ -3066,6 +3071,7 @@ namespace zen
             state_->emitter.emit_abc(kind == 1 ? OP_SETADD : OP_APPEND, reg, body, 0, line);
             free_reg(body);
         }
+        end_scope();
         lexer_.restore_state(lex_after);
         current_ = cur_after;
         previous_ = prev_after;
@@ -3380,7 +3386,7 @@ namespace zen
                 if (match(TOK_DSTAR))
                 {
                     consume(TOK_IDENTIFIER, "Expected parameter name after '**'.");
-                    params.kw_reg = add_local(previous_);
+                    params.kw_reg = declare_param(previous_);
                     params.has_kwargs = true;
                     break;
                 }
@@ -3389,7 +3395,7 @@ namespace zen
                     if (params.is_vararg)
                         error("* argument may appear only once.");
                     consume(TOK_IDENTIFIER, "Expected parameter name after '*'.");
-                    add_local(previous_);
+                    declare_param(previous_);
                     params.arity++;
                     params.is_vararg = true;
                     continue;
@@ -3397,7 +3403,7 @@ namespace zen
                 if (params.is_vararg)
                     error("Only **kw may follow *args.");
                 consume(TOK_IDENTIFIER, "Expected parameter name.");
-                const int param_reg = add_local(previous_);
+                const int param_reg = declare_param(previous_);
                 if (params.name_count < kMaxLocals)
                     params.names[params.name_count++] = intern_string(gc_, previous_.start, previous_.length);
                 params.arity++;

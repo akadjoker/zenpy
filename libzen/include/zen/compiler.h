@@ -217,6 +217,7 @@ namespace zen
         Reserved reserved[kMaxReserved];
         int reserved_count = 0;
         int reserve_depth = 0; /* loops, trys and withs around the code now compiled */
+        int try_body_depth = 0; /* try bodies around the code now compiled */
 
         /* Upvalues */
         Upvalue upvalues[kMaxUpvalues];
@@ -445,6 +446,7 @@ namespace zen
         void pass_statement();
         void assert_statement();
         void del_statement();
+        const char *del_stop_dot_ = nullptr; /* `del a.b`: the parse of `a` stops at this `.` */
         void print_statement();
         void expression_statement();
         void assignment_or_expr();
@@ -815,6 +817,7 @@ namespace zen
         {
             int field_index;
             int const_index; /* slot in the enclosing function's constant pool */
+            int reg;         /* >= 0: the value was computed into this register by the class body */
         };
         ClassFieldDefault class_field_defaults_[kMaxClassFields];
         int class_field_default_count_;
@@ -940,6 +943,7 @@ namespace zen
         /* Reads one literal as the value of a class body field and puts it in
         ** the constant pool. False if what follows is not a literal. */
         bool class_field_literal(int &out_const_index);
+        int declare_param(const Token &name);
         bool is_current_class_instance(int reg) const; /* true if reg is self or typed param */
         void save_class_fields(Token class_name);
         bool inherit_class_fields(Token parent_name);

@@ -1,2 +1,3 @@
 # Keep every checkout LF — the Windows CI job runs run_tests.sh under bash.
 * text=auto eol=lf
+tests/145_crlf_source.py -text

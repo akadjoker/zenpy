@@ -920,7 +920,7 @@ são libertados. A mensagem aponta para um token do meio e não diz a função. 
 função de desenho grande, com o erro numa linha inocente; partir a função resolveu. Ao lado: mais de ~200
 variáveis locais dá "Too many local variables" (o CPython não tem limite).
 
-### 13. Um nome que não existe vale `None` em vez de `NameError`
+### 13. Um nome que não existe vale `None` em vez de `NameError` (GRAVE; CORRIGIDO na J31)
 
 ```python
 def f():
@@ -929,6 +929,12 @@ print(f())   # zen: "unsupported operand type(s) for +: 'NoneType' and 'int'"   
 ```
 O erro aparece longe da causa e não diz o nome. Caso real (pack lit-props): um módulo usava `json["parse"]`
 sem `import json` e deu "'NoneType' object is not subscriptable".
+**Correcção (J31):** a ranhura de uma global que o compilador cria nasce "por definir" (um nil com uma marca, a que o
+modo strict já usava) e `OP_GETGLOBAL`, `OP_GETGLOBAL_AUG` e a chamada de uma global (`CALLGLOBAL`) levantam
+`NameError: name 'x' is not defined`; o teste está na leitura (um `type == NIL`, só então a marca), sem instrução
+nova (o `OP_CHKDEF` do strict deixou de ser emitido). Um .zbc carrega as globais por definir também. Ao ligar isto
+apareceram testes que liam `nil`, `true` e `false` sem erro (`30_json.py`, `42_gc_torture3.py`) e um erro real do
+compilador (123). Teste: `tests/143_name_error.py`.
 
 ### 14. `os` não é o módulo do Python: não há `os.path`
 
@@ -1237,7 +1243,7 @@ o `try` da própria função ser encontrado. O mesmo `return;` depois de `call_m
 foi trocado (visto no código; o teste não passa por esses dois). Só mudam ramos de erro.
 Teste `tests/116_kwarg_error_in_try.py` (antes: código 1 sem mensagem; depois passa).
 
-### 41. `lambda i=i:` dentro de uma compreensão não guarda o valor (GRAVE)
+### 41. `lambda i=i:` dentro de uma compreensão não guarda o valor (GRAVE; CORRIGIDO na J31)
 ```python
 def mk():
     return [lambda x, i=i: x + i for i in range(3)]
@@ -1245,6 +1251,9 @@ print([f(10) for f in mk()])     # zen: [12, 12, 12]   CPython: [10, 11, 12]
 ```
 Também `[lambda k=i * 2: k for i in range(3)]` -> `[4, 4, 4]`, e no topo do módulo. Num ciclo `for` normal está
 certo (`zenpy_python_compat.md` diz que cada `lambda` guarda o seu `i`).
+**Correcção (J31):** o valor por omissão de uma `lambda` vive num local escondido que só se fecha no fim do bloco; o
+elemento de uma compreensão não tinha bloco, por isso era um só para todas. Agora cada elemento tem o seu âmbito.
+Teste: `tests/146_lambda_default_comprehension.py`.
 
 ### 42. `del d["no"]` de uma chave que não existe não dá erro, mesmo em strict (GRAVE) — CORRIGIDO (`2222b6a`)
 CPython: `KeyError: 'no'`.
@@ -1892,8 +1901,10 @@ O mesmo com `def f(*, *x)` e `lambda *x, *y: 0`. O `continue` a seguir ao `*` sa
 Uma função com 140 parâmetros chamada por nome dava `TypeError: f() was compiled without parameter names, keyword
 arguments cannot be matched`. CPython aceita. Os nomes cabem agora todos (o limite é o dos locais, 200).
 
-### 95. Um nome de parâmetro repetido é aceite (GRAVE; por corrigir)
+### 95. Um nome de parâmetro repetido é aceite (GRAVE; CORRIGIDO na J31)
 `def f(a, a): return a` e `f(1, 2)` -> zen `2`; CPython `SyntaxError: duplicate argument 'a' in function definition`.
+Agora é um erro de compilação com essa mensagem, em `def`, método e `lambda`. Testes: `tests/errors/dup_parameter.py`,
+`tests/errors/dup_parameter_lambda.py`.
 
 ### 96. Um `*` sozinho sem parâmetros a seguir é aceite (menor; por corrigir)
 `def f(a, *): pass` -> aceite; CPython `SyntaxError: named arguments must follow bare *`.
@@ -1919,8 +1930,10 @@ l = [0, 0]; m = l[0] = 8     # zen: m = [8, 0]  CPython: 8
 `f"{x x}"` -> zen: o valor de `x`; `f"{x = 1}"` atribuía. CPython: `SyntaxError`. Também `f"{a, b}"`, que o CPython
 aceita (um tuplo) e o zen imprimia só como `a`: agora é erro de compilação.
 
-### 100. Um ficheiro fonte com fins de linha CRLF não compila (GRAVE; por corrigir)
+### 100. Um ficheiro fonte com fins de linha CRLF não compila (GRAVE; CORRIGIDO na J31)
 `printf 'if True:\r\n    print(1)\r\n' > a.py; zen a.py` -> `[line 1] Error: Unexpected character.` CPython: `1`.
+Agora `Compiler::compile` troca CR LF (e CR) por LF antes de ler o texto; os números de linha não mudam. Teste:
+`tests/145_crlf_source.py` (o `.gitattributes` mantém-lhe os CR LF).
 
 ### 101. Atribuições encadeadas são feitas da direita para a esquerda (menor; por corrigir)
 `x = 0; d = [5, 5]; x = d[x] = 1` -> CPython faz `x = 1` e depois `d[1] = 1`; o zen faz primeiro `d[x]` com o `x`
@@ -1958,8 +1971,8 @@ print(hasattr(b, "z"), getattr(b, "z", "x"))   # zen: True None     CPython: Fal
 `delattr(a, "x")` -> `'NoneType' object is not callable`.
 Corrigidas as duas: um campo criado em execução fica "por definir" nas outras instâncias (`AttributeError`,
 `hasattr` False, fora do `dir`). O `delattr` apaga esses campos; num campo declarado pela classe (atribuído como
-`self.x` ou no corpo) dá um `TypeError` claro, porque as leituras por índice não o veriam. `del obj.x` continua a não
-compilar. Um campo declarado e ainda não atribuído continua a ler `None`. Teste: `tests/134_instance_own_fields.py`.
+`self.x` ou no corpo) dá um `TypeError` claro, porque as leituras por índice não o veriam (na J31 deixou de dar, ver 119).
+Um campo declarado e ainda não atribuído continua a ler `None`. Teste: `tests/134_instance_own_fields.py`.
 
 ### 107. Um `str` ou `repr` do utilizador muda todas as f-strings (GRAVE; CORRIGIDO na J30)
 `def str(x): return "SHADOW"` e `print(f"a{5}b")` -> zen: `aSHADOWb`; CPython: `a5b`.
@@ -1994,7 +2007,7 @@ stack-use-after-return em `store_locvars`). Teste: `tests/129_fstring_declares_n
 - `s.split(sep, 1)` (maxsplit) não é aceite.
 - O `repr` de uma lista com uma string com NUL imprime o byte em bruto em vez de `\x00`.
 - Ao corrigir: o `repr` não escapava nada (`\n`, `\\`, aspas), o `rsplit()` sem separador era um erro e a comparação de
-  strings parava no byte NUL. O `split("")` do zen (dá os caracteres; o CPython levanta) fica como está.
+  strings parava no byte NUL. O `split("")` foi corrigido na J31 (ver 119).
 Teste: `tests/135_text_cases.py`.
 
 ### 114. Um erro dentro de `str.format` ou de `list.sort` saltava o `try/except` (GRAVE; CORRIGIDO na J30)
@@ -2023,9 +2036,21 @@ O `sort`/`sorted`/`min`/`max` levantam desde o commit anterior; os operadores fi
 `git revert` desfaz sozinho (um script que compare `None` com um número passa a levantar). O `tests/59_fused_branches.py`
 fixava os resultados antigos de `None < 2` e `"a" < 2` e passou a esperar o `TypeError`.
 
-### 119. Um método de um tipo nativo não se pode ler como valor (menor; por corrigir)
-`f = xs.append` -> `'list' object has no attribute 'append'`. Falta a funcionalidade (método ligado de um builtin); o erro
-é claro. Também ficam por fazer `del obj.x` (usar `delattr`) e o `split("")`, que no zen dá os caracteres.
+### 119. Um método de um tipo nativo não se pode ler como valor (menor; CORRIGIDO na J31)
+`f = xs.append` -> `'list' object has no attribute 'append'`. Agora `f = xs.append; f(1)` funciona para list, str, dict,
+set e buffer (um método ligado sintético que faz o mesmo `OP_INVOKE`; só o caminho lento). Um nome que não existe
+continua a dar `AttributeError`. Teste: `tests/139_builtin_method_values.py`.
+Na mesma tarefa:
+- `del obj.x` compila (`OP_DELFIELD`, bytecode 2.19) e faz o que o CPython faz, incluindo `AttributeError` quando o
+  atributo não existe. Num campo declarado pela classe já não dá `TypeError`: a leitura por nome, `hasattr` e `getattr`
+  levantam `AttributeError` (ou dão o valor da classe, se a classe o tem). Limitação: `self.x` num método e `obj.x` de um
+  objecto de classe conhecida são leituras por índice sem teste e, depois do `del`, dão `None` em vez de levantar. Pôr o
+  teste no `OP_GETFIELD_IDXC` custou 13% de ciclos no `objects` com as mesmas instruções (medido; layout do interpretador),
+  por isso ficou de fora. Teste: `tests/140_del_attribute.py`.
+- `"abc".split("")` e `split("", n)` levantam `ValueError: empty separator`, como o `rsplit`. Teste: `tests/141_split_empty.py`.
+- Um campo no corpo de uma classe aceita qualquer expressão (`gold_tint = Vec3(1.0, 0.82, 0.18)`, `2 * 3`, `[]`), avaliada
+  uma vez quando a classe é criada; era um erro de compilação e o `power_up.py` do prisma-fight não compilava. Teste:
+  `tests/142_class_field_expression.py`; `tools/game_corpus.sh` compila os 201 scripts e entra no `run_tests.sh`.
 
 ### 120. Um resto de vírgula flutuante igual a zero não levava o sinal do divisor (menor; CORRIGIDO na J30)
 `-2.5 % 2.5` -> `-0.0` (CPython `0.0`), `0.0 % -7` -> `0.0` (CPython `-0.0`); também no `divmod`.
@@ -2041,3 +2066,18 @@ Uma instância de uma classe `persistent(true)` fica fora da lista do GC e nasci
 saltava-a e os objectos que só ela guardava eram libertados. Teste em `test_embedding` (falha antes: 311/1; depois
 312/0, também em ASAN e em stress de GC). Visto no código e não testado: uma instância persistente que não é alcançada
 numa coleta também não segura os seus campos (não é raiz).
+
+### 123. A variável de um `for` desaparecia com o ciclo (GRAVE; CORRIGIDO na J31)
+```python
+def last_index(items, target):
+    for i in range(len(items)):
+        if items[i] == target:
+            break
+    return i                 # zen: None (era um nome por definir)   CPython: o índice
+```
+Também `for item in items: pass` seguido de `item`, e a variável lida num `except` do mesmo `try`. Era `None` em silêncio;
+com o 13 passou a `NameError`. Agora a variável é um local da função (o ciclo escreve-lhe directamente) ou, num
+`for ... in range(...)`, recebe uma cópia à saída (a cada volta, no topo do módulo e dentro de um `try`); um ciclo que não
+chega a correr deixa o valor que o nome já tinha. No topo do módulo é uma global.
+Fica por fazer: o alvo de um `for a, b in ...` (desempacotado) continua a morrer com o ciclo.
+Teste: `tests/144_loop_variable_after.py`.

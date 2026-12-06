@@ -120,6 +120,14 @@
     } while (0)
 
 /* Save IP before runtime errors so stack traces report correct lines */
+#define UNDEFINED_GLOBAL_ERROR(gi_)                                                         \
+    do                                                                                      \
+    {                                                                                       \
+        const char *gname_ = global_names_[gi_] ? global_names_[gi_]->chars : "?";          \
+        const char *colon_ = strrchr(gname_, ':');                                          \
+        RT_ERROR("NameError: name '%s' is not defined", colon_ ? colon_ + 1 : gname_);      \
+    } while (0)
+
 #define RT_ERROR(...)               \
     do                              \
     {                               \
@@ -380,7 +388,7 @@
             &&lbl_OP_INVOKE_N,
             &&lbl_OP_ITER,
             &&lbl_OP_ADD, /* OP_ADD_AUG */
-            &&lbl_OP_MULI, &&lbl_OP_MODI, &&lbl_OP_IDIVI, &&lbl_OP_ADDK, &&lbl_OP_SUBK, &&lbl_OP_MULK, &&lbl_OP_MODK, &&lbl_OP_IDIVK, &&lbl_OP_DIVK, &&lbl_OP_RSUBK,
+            &&lbl_OP_MULI, &&lbl_OP_MODI, &&lbl_OP_IDIVI, &&lbl_OP_ADDK, &&lbl_OP_SUBK, &&lbl_OP_MULK, &&lbl_OP_MODK, &&lbl_OP_IDIVK, &&lbl_OP_DIVK, &&lbl_OP_RSUBK, &&lbl_OP_DELFIELD,
         };
 
         /* Same rule as s_opnames in debug.cpp, and worse when it breaks: a
@@ -534,6 +542,8 @@
             ** below is the one read that legitimately skips this. */
             if (__builtin_expect(is_obj(v) && is_string(v), 0))
                 v.as.obj->flags |= OBJ_FLAG_SHARED;
+            else if (__builtin_expect(v.type == VAL_NIL && is_undefined_global(v), 0))
+                UNDEFINED_GLOBAL_ERROR(ZEN_BX(i));
             R[ZEN_A(i)] = v;
             NEXT();
         }
@@ -555,7 +565,10 @@
         CASE(OP_GETGLOBAL_AUG)
         {
             uint32_t i = *ip;
-            R[ZEN_A(i)] = globals_[ZEN_BX(i)];
+            const Value v = globals_[ZEN_BX(i)];
+            if (__builtin_expect(v.type == VAL_NIL && is_undefined_global(v), 0))
+                UNDEFINED_GLOBAL_ERROR(ZEN_BX(i));
+            R[ZEN_A(i)] = v;
             NEXT();
         }
 
@@ -2360,6 +2373,13 @@
                 UNPACK_SINGLE_RESULT(a, nresults);
                 DISPATCH();
             }
+            if (is_undefined_global(R[a]))
+            {
+                R[a] = val_nil();
+                R[a].as.integer = 0;
+                if (ZEN_OP(ip[-2]) == OP_CALLGLOBAL && (int)ZEN_A(ip[-2]) == a)
+                    UNDEFINED_GLOBAL_ERROR(ZEN_BX(ip[-1]));
+            }
             RT_ERROR("'%s' object is not callable", zen_type_name_of(R[a]));
         }
 
@@ -3479,7 +3499,7 @@
                         goto getfield_done;
                     }
                 }
-                RT_ERROR("instance of '%s' has no field '%s'", klass->name->chars, name->chars);
+                RT_ERROR("AttributeError: '%s' object has no attribute '%s'", klass->name->chars, name->chars);
             }
             if (is_vec(receiver))
             {
@@ -3511,6 +3531,14 @@
                         char text[900];
                         module_missing_attr_text(as_map(receiver), name->chars, text, (int)sizeof(text));
                         RT_ERROR("%s", text);
+                    }
+                    {
+                        Value bm;
+                        if (builtin_method_value(receiver, name, &bm))
+                        {
+                            R[ZEN_A(i)] = bm;
+                            goto getfield_done;
+                        }
                     }
                     RT_ERROR("'dict' object has no attribute '%s'", name->chars);
                 }
@@ -3549,6 +3577,14 @@
                     goto getfield_done;
                 }
                 RT_ERROR("class '%s' has no attribute '%s'", klass->name->chars, name->chars);
+            }
+            {
+                Value bm;
+                if (builtin_method_value(receiver, name, &bm))
+                {
+                    R[ZEN_A(i)] = bm;
+                    goto getfield_done;
+                }
             }
             RT_ERROR("'%s' object has no attribute '%s'", zen_type_name_of(receiver), name->chars);
         getfield_done:
@@ -4089,6 +4125,15 @@
             {
                 RT_ERROR("cannot index value (container type: %s)", val_type_str(container));
             }
+            NEXT();
+        }
+
+        CASE(OP_DELFIELD)
+        {
+            const uint32_t i = *ip;
+            SAVE_IP();
+            if (!delete_field(R[ZEN_A(i)], as_string(K[ZEN_BX(i)])))
+                ERROR_EXIT();
             NEXT();
         }
 
@@ -6134,11 +6179,7 @@
         {
             uint32_t i = *ip;
             if (__builtin_expect(is_undefined_global(R[ZEN_A(i)]), 0))
-            {
-                const char *gname = global_names_[ZEN_BX(i)] ? global_names_[ZEN_BX(i)]->chars : "?";
-                const char *colon = strrchr(gname, ':');
-                RT_ERROR("NameError: name '%s' is not defined", colon ? colon + 1 : gname);
-            }
+                UNDEFINED_GLOBAL_ERROR(ZEN_BX(i));
             NEXT();
         }
 
@@ -6208,5 +6249,6 @@
 
 #undef ERROR_EXIT
 #undef RT_ERROR
+#undef UNDEFINED_GLOBAL_ERROR
 #undef FILL_VARARG_DEFAULTS
 #undef ZEN_METER_TICK

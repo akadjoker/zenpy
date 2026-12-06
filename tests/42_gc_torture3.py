@@ -288,20 +288,20 @@ def test_ultimate_stress():
     class TreeNode:
         def __init__(self, val):
             self.val = val
-            self.left = nil
-            self.right = nil
+            self.left = None
+            self.right = None
             self.tag = "node_" + str(val)
 
     def build_tree(depth, base):
         if depth == 0:
-            return nil
+            return None
         node = TreeNode(base)
         node.left = build_tree(depth - 1, base * 2)
         node.right = build_tree(depth - 1, base * 2 + 1)
         return node
 
     def tree_to_list(node):
-        if node == nil:
+        if node == None:
             yield_hack = []
             return yield_hack
         result = [{"val": node.val, "tag": node.tag}]

@@ -155,3 +155,21 @@ máquina, Lua 5.4.8, Python 3.12.3, melhor de 5, load 3 no fim (alta: o `alloc` 
 
 Início da J30 (`1a680b2`): `alloc` 1,262 s e 84,8 MB, `strings` 1,086 s, `loops` 0,834 s. Forma com `switch`
 (MSVC, WebAssembly): +7% a +50% de ciclos, no `report.md` da J30.
+
+## J31 (2026-12-06): fim da tarefa (so correcoes)
+
+`bench/run_vs.sh` no commit `0f79586`, mesma máquina, Lua 5.4.8, Python 3.12.3, melhor de 5, load 1,3 no fim. A J31 só corrigiu
+bugs (a velocidade passou para a J32); a diferença para a J30 são os testes novos na leitura de globais e a
+variação de layout do interpretador.
+
+| program | zen s | python s | lua s | zen/python | zen/lua | zen MB | python MB | lua MB | check |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| alloc | 1.071 | 1.533 | 0.889 | 0.70 | 1.20 | 80.9 | 29.0 | 42.4 | same |
+| calls | 0.475 | 1.808 | 0.410 | 0.26 | 1.16 | 4.7 | 9.0 | 2.2 | same |
+| closures | 0.327 | 0.874 | 0.344 | 0.37 | 0.95 | 12.3 | 9.1 | 2.2 | same |
+| loops | 0.668 | 3.319 | 0.673 | 0.20 | 0.99 | 4.7 | 8.9 | 2.3 | same |
+| objects | 0.293 | 1.209 | 0.667 | 0.24 | 0.44 | 5.0 | 9.1 | 2.5 | same |
+| pack_field | 0.613 | 1.329 | 0.477 | 0.46 | 1.29 | 9.0 | 9.8 | 2.7 | same |
+| pack_tiles | 0.541 | 1.819 | 0.404 | 0.30 | 1.34 | 8.4 | 9.4 | 2.4 | same |
+| strings | 0.353 | 0.437 | 0.688 | 0.81 | 0.51 | 29.4 | 22.5 | 10.1 | same |
+| tables | 0.374 | 1.269 | 1.020 | 0.29 | 0.37 | 26.1 | 19.2 | 11.5 | same |

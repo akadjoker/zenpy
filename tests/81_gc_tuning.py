@@ -17,14 +17,14 @@ def probe():
     live = []
     for k in range(2000):
         live.append(P(k, k))
-    t0 = time.perf_counter()
+    before = gc_stats()["collections"]
     k = 0
     while k < 300:
         P(k, k)
         k = k + 1
-    return time.perf_counter() - t0
+    return gc_stats()["collections"] - before
 
-FULL = probe() < 0.05
+FULL = probe() < 100
 CHUNK = 20000 if FULL else 100
 
 def churn(n):

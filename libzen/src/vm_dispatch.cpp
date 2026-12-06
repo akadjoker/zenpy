@@ -1444,7 +1444,10 @@ namespace zen
                 continue;
             if (fi >= inst->num_fields || is_missing_field(inst->fields[fi]))
                 break;
-            inst->fields[fi] = val_missing_field();
+            /* The class's own value shows through, as a class attribute does in Python; with none, the
+            ** field reads as undefined by name (an unchecked index read still gives None). */
+            const Value dflt = fi < klass->num_field_defaults ? klass->field_defaults[fi] : val_nil();
+            inst->fields[fi] = is_nil(dflt) ? val_missing_field() : dflt;
             return 1;
         }
         return 0;

@@ -3785,8 +3785,7 @@
                 ObjClass *k = inst->klass;
                 const int idx = ZEN_C(i);
                 ObjString *name = as_string(K[ZEN_C(ip[1])]);
-                if (__builtin_expect(idx < inst->num_fields && idx < k->num_fields && k->field_names[idx] == name, 1) &&
-                    __builtin_expect(!is_missing_field(inst->fields[idx]), 1))
+                if (__builtin_expect(idx < inst->num_fields && idx < k->num_fields && k->field_names[idx] == name, 1))
                 {
                     R[ZEN_A(i)] = inst->fields[idx];
                     ip += 2;

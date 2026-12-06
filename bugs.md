@@ -2042,10 +2042,11 @@ set e buffer (um método ligado sintético que faz o mesmo `OP_INVOKE`; só o ca
 continua a dar `AttributeError`. Teste: `tests/139_builtin_method_values.py`.
 Na mesma tarefa:
 - `del obj.x` compila (`OP_DELFIELD`, bytecode 2.19) e faz o que o CPython faz, incluindo `AttributeError` quando o
-  atributo não existe. Num campo declarado pela classe já não dá `TypeError`: a leitura por nome, `hasattr`, `getattr` e
-  `obj.x` fora da classe levantam `AttributeError`. Limitação: dentro de um método, `self.x` é uma leitura por índice sem
-  teste e, depois do `del`, lê `None` em vez de levantar (pôr o teste nesse caminho custava instruções em cada leitura de
-  campo). Teste: `tests/140_del_attribute.py`.
+  atributo não existe. Num campo declarado pela classe já não dá `TypeError`: a leitura por nome, `hasattr` e `getattr`
+  levantam `AttributeError` (ou dão o valor da classe, se a classe o tem). Limitação: `self.x` num método e `obj.x` de um
+  objecto de classe conhecida são leituras por índice sem teste e, depois do `del`, dão `None` em vez de levantar. Pôr o
+  teste no `OP_GETFIELD_IDXC` custou 13% de ciclos no `objects` com as mesmas instruções (medido; layout do interpretador),
+  por isso ficou de fora. Teste: `tests/140_del_attribute.py`.
 - `"abc".split("")` e `split("", n)` levantam `ValueError: empty separator`, como o `rsplit`. Teste: `tests/141_split_empty.py`.
 - Um campo no corpo de uma classe aceita qualquer expressão (`gold_tint = Vec3(1.0, 0.82, 0.18)`, `2 * 3`, `[]`), avaliada
   uma vez quando a classe é criada; era um erro de compilação e o `power_up.py` do prisma-fight não compilava. Teste:

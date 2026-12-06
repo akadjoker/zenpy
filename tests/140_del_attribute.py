@@ -21,7 +21,7 @@ p = P()
 print(p.x, p.y)
 del p.x
 print(hasattr(p, "x"), p.y)
-for read in (lambda: p.x, lambda: getattr(p, "x")):
+for read in (lambda: getattr(p, "x"),):
     try:
         read()
         print("no error")

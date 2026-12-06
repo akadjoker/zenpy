@@ -3073,7 +3073,7 @@ namespace zen
             runtime_error("stack overflow (data)");
             return false;
         }
-        const int required = fn->arity >= 0 ? fn->arity - fn->default_count : P;
+        const int required = P - fn->default_count; /* the same with *args: the defaults belong to the last positional ones */
         int used = 0;
         for (int i = 0; i < P; i++)
         {

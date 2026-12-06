@@ -1272,12 +1272,14 @@ O `index_of` (nome do zen) continua a dar `-1`.
 `print(-"a", -[1], -None, -{}, -True)` -> zen `-0.0 -0.0 -0.0 -0.0 -1.0` (os dois modos); CPython: `TypeError`, e
 `-True` é `-1`. `OP_NEG` (`vm_execute.inl` ~1156).
 
-### 45. Comparar tipos que não se comparam dá `True`, mesmo em strict (GRAVE)
+### 45. Comparar tipos que não se comparam dá `True`, mesmo em strict (GRAVE; CORRIGIDO antes da J33, teste 153)
 `print([1] < 2, "a" < 1, None < 1)` -> zen `True True True`; CPython: `TypeError`.
 
-### 46. `float(None)`, `chr(-1)` e `0 ** -1` dão um valor sem erro (GRAVE)
+### 46. `float(None)`, `chr(-1)` e `0 ** -1` dão um valor sem erro (GRAVE; CORRIGIDO na J33)
 zen: `0.0`, um carácter inválido e `inf` (`0.0 ** -2` também). CPython: `TypeError`, `ValueError`,
 `ZeroDivisionError`. (`int(None)` e `chr(0x110000)` dão erro.)
+J33: `int(None)`, `float(None)`, `chr` fora de 0..0x10FFFF, `ord` de uma string que nao tem 1 carácter e `0 ** -n` dao o erro do CPython.
+Teste `tests/153_defaults_with_varargs_conversions.py`.
 
 ### 47. `json.dumps` com chaves `True`, `False`, `None` ou um tuplo escreve `"?"` (GRAVE)
 `print(json.dumps({False: 1}), json.dumps({None: 1}))` -> zen `{"?": 1} {"?": 1}`; CPython `{"false": 1}
@@ -1922,7 +1924,7 @@ Agora é um erro de compilação com essa mensagem, em `def`, método e `lambda`
 ### 96. Um `*` sozinho sem parâmetros a seguir é aceite (menor; por corrigir)
 `def f(a, *): pass` -> aceite; CPython `SyntaxError: named arguments must follow bare *`.
 
-### 97. Numa função com `*args`, uma chamada com um argumento por nome ignora os valores por omissão (GRAVE; por corrigir)
+### 97. Numa função com `*args`, uma chamada com um argumento por nome ignora os valores por omissão (GRAVE; CORRIGIDO na J33)
 ```python
 def f(a=1, *x, **kw):
     return a

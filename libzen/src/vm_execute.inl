@@ -1207,6 +1207,8 @@
             double base_value, exp_value;
             if (__builtin_expect(!arith_number(vb, &base_value) || !arith_number(vc, &exp_value), 0))
                 BAD_OPERANDS("** or pow()");
+            if (__builtin_expect(base_value == 0.0 && exp_value < 0.0, 0))
+                RT_ERROR("ZeroDivisionError: 0.0 cannot be raised to a negative power");
             R[ZEN_A(i)] = val_float(pow(base_value, exp_value));
             NEXT();
         }

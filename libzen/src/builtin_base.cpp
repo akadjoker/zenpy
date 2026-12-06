@@ -308,12 +308,7 @@ namespace zen
             args[0] = val_int(n);
             return 1;
         }
-        if (is_nil(v))
-        {
-            args[0] = val_int(0);
-            return 1;
-        }
-        vm->runtime_error("int(): unsupported type.");
+        vm->runtime_error("TypeError: int() argument must be a string or a real number, not '%s'", zen_type_name(v));
         return -1;
     }
 
@@ -356,12 +351,7 @@ namespace zen
             args[0] = val_float(d);
             return 1;
         }
-        if (is_nil(v))
-        {
-            args[0] = val_float(0.0);
-            return 1;
-        }
-        vm->runtime_error("float(): unsupported type.");
+        vm->runtime_error("TypeError: float() argument must be a string or a real number, not '%s'", zen_type_name(v));
         return -1;
     }
 
@@ -379,11 +369,14 @@ namespace zen
         int64_t cp;
         if (is_int(v))
             cp = v.as.integer;
-        else if (is_float(v))
-            cp = (int64_t)v.as.number;
         else
         {
-            vm->runtime_error("char() expects an integer codepoint.");
+            vm->runtime_error("TypeError: an integer is required for chr(), not '%s'", zen_type_name(v));
+            return -1;
+        }
+        if (cp < 0 || cp >= 0x110000)
+        {
+            vm->runtime_error("ValueError: chr() arg not in range(0x110000)");
             return -1;
         }
 
@@ -433,13 +426,17 @@ namespace zen
     {
         if (nargs < 1 || !is_string(args[0]))
         {
-            vm->runtime_error("ord() expects a string argument.");
+            vm->runtime_error("TypeError: ord() expected string of length 1, but %s found",
+                              nargs < 1 ? "nothing" : zen_type_name(args[0]));
             return -1;
         }
         ObjString *s = as_string(args[0]);
-        if (s->length == 0)
+        int chars = 0;
+        for (int k = 0; k < s->length; k++)
+            chars += ((uint8_t)s->chars[k] & 0xC0) != 0x80;
+        if (chars != 1)
         {
-            vm->runtime_error("ord(): empty string.");
+            vm->runtime_error("TypeError: ord() expected a character, but string of length %d found", chars);
             return -1;
         }
         /* Decode first UTF-8 char */

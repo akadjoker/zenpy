@@ -3213,6 +3213,8 @@ namespace zen
 
     bool VM::module_global(ObjMap *module, Value key, Value *out)
     {
+        if (!module->slots)
+            return false;
         bool found;
         const Value slot = map_get(module->slots, key, &found);
         if (!found || slot.as.integer < 0 || slot.as.integer >= num_globals_)

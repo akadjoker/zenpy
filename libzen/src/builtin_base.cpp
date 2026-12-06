@@ -26,6 +26,7 @@
 #include "platform_time.h"
 #include <cstdio>
 #include <cstdlib>
+#include <cerrno>
 #include <cstring>
 #include <ctime>
 
@@ -35,7 +36,13 @@ namespace zen
     {
         ZenFile handle;
         bool closed;
+        bool readable;
+        bool writable;
     };
+
+    /* open() may collect and try again when the descriptors are used up; see nat_open */
+    static bool g_open_defer_emfile = false;
+    static bool g_open_emfile_hit = false;
 
     static void *base_file_ctor(VM *vm, int argc, Value *args)
     {
@@ -51,14 +58,25 @@ namespace zen
 
         const ZenCallbacks &cb = vm->callbacks();
         ZenFile h = cb.io.open(path, mode, cb.userdata);
+        const int open_errno = errno;
+        if (!h && g_open_defer_emfile && (open_errno == EMFILE || open_errno == ENFILE))
+        {
+            g_open_emfile_hit = true;
+            return nullptr;
+        }
         if (!h)
         {
-            vm->runtime_error("%s: File: cannot open '%s' (mode '%s')", mode[0] == 'r' ? "FileNotFoundError" : "OSError", path, mode);
+            vm->runtime_error("%s: File: cannot open '%s' (mode '%s')%s%s",
+                              mode[0] == 'r' && open_errno != EMFILE && open_errno != ENFILE ? "FileNotFoundError" : "OSError", path, mode,
+                              open_errno == EMFILE || open_errno == ENFILE ? ": " : "",
+                              open_errno == EMFILE || open_errno == ENFILE ? strerror(open_errno) : "");
             return nullptr;
         }
         BaseFileData *fd = (BaseFileData *)malloc(sizeof(BaseFileData));
         fd->handle = h;
         fd->closed = false;
+        fd->readable = strchr(mode, 'r') || strchr(mode, '+');
+        fd->writable = strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, 'x') || strchr(mode, '+');
         return fd;
     }
 
@@ -77,6 +95,7 @@ namespace zen
     {
         BaseFileData *fd = zen_instance_data<BaseFileData>(args[-1]);
         if (!fd || fd->closed) { vm->runtime_error("File.read: file is closed"); return -1; }
+        if (!fd->readable) { vm->runtime_error("OSError: File.read: file not open for reading"); return -1; }
         const ZenCallbacks &cb = vm->callbacks();
         long size = -1;
         if (nargs >= 1 && is_int(args[0]))
@@ -107,6 +126,7 @@ namespace zen
     {
         BaseFileData *fd = zen_instance_data<BaseFileData>(args[-1]);
         if (!fd || fd->closed) { vm->runtime_error("File.readlines: file is closed"); return -1; }
+        if (!fd->readable) { vm->runtime_error("OSError: File.readlines: file not open for reading"); return -1; }
         const ZenCallbacks &cb = vm->callbacks();
 
         long cur = cb.io.seek(fd->handle, 0, 1, cb.userdata);
@@ -146,6 +166,7 @@ namespace zen
     {
         BaseFileData *fd = zen_instance_data<BaseFileData>(args[-1]);
         if (!fd || fd->closed) { vm->runtime_error("File.write: closed"); return -1; }
+        if (!fd->writable) { vm->runtime_error("OSError: File.write: file not open for writing"); return -1; }
         if (nargs < 1 || !is_string(args[0]))
         {
             vm->runtime_error("File.write: expected string");
@@ -210,7 +231,20 @@ namespace zen
         if (ctor_src && ctor_src->native_ctor)
         {
             int argc = nargs >= 2 ? 2 : 1;
+            g_open_defer_emfile = ctor_src->native_ctor == base_file_ctor;
+            g_open_emfile_hit = false;
             inst->native_data = ctor_src->native_ctor(vm, argc, args);
+            if (g_open_emfile_hit && !vm->had_error())
+            {
+                /* files nobody closed hold their descriptors until the GC runs: collect (the instance
+                ** above is garbage now), then make it again; a second failure raises as usual */
+                g_open_emfile_hit = false;
+                g_open_defer_emfile = false;
+                gc_collect(vm);
+                inst = new_instance(&vm->get_gc(), klass);
+                inst->native_data = ctor_src->native_ctor(vm, argc, args);
+            }
+            g_open_defer_emfile = false;
             if (vm->had_error()) return -1;
         }
         args[0] = val_obj((Obj *)inst);

@@ -232,9 +232,20 @@ namespace zen
                     int kl = snprintf(buf, sizeof(buf), "\"%.17g\"", n->key.as.number);
                     sb_puts(sb, buf, kl);
                 }
+                else if (is_bool(n->key))
+                {
+                    sb_puts(sb, n->key.as.boolean ? "\"true\"" : "\"false\"", n->key.as.boolean ? 6 : 7);
+                }
+                else if (is_nil(n->key))
+                {
+                    sb_puts(sb, "\"null\"", 6);
+                }
                 else
                 {
-                    sb_puts(sb, "\"?\"", 3);
+                    snprintf(ctx->error, sizeof(ctx->error), "key of type '%s' is not JSON serializable (keys must be str, int, float, bool or None)",
+                             zen_type_name(n->key));
+                    ctx_pop(ctx);
+                    return false;
                 }
 
                 sb_putc(sb, ':');

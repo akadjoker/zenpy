@@ -31,6 +31,7 @@
 #include "vm.h"
 #include "memory.h"
 #include <cstdio>
+#include <cerrno>
 #include <cstring>
 #include <cstdlib>
 
@@ -44,6 +45,8 @@ namespace zen
     {
         ZenFile handle;
         bool    closed;
+        bool    readable;
+        bool    writable;
     };
 
     /* File(path, mode?) — constructor */
@@ -61,14 +64,20 @@ namespace zen
 
         const ZenCallbacks &cb = vm->callbacks();
         ZenFile h = cb.io.open(path, mode, cb.userdata);
+        const int open_errno = errno;
         if (!h)
         {
-            vm->runtime_error("%s: File: cannot open '%s' (mode '%s')", mode[0] == 'r' ? "FileNotFoundError" : "OSError", path, mode);
+            vm->runtime_error("%s: File: cannot open '%s' (mode '%s')%s%s",
+                              mode[0] == 'r' && open_errno != EMFILE && open_errno != ENFILE ? "FileNotFoundError" : "OSError", path, mode,
+                              open_errno == EMFILE || open_errno == ENFILE ? ": " : "",
+                              open_errno == EMFILE || open_errno == ENFILE ? strerror(open_errno) : "");
             return nullptr;
         }
         FileData *fd = (FileData *)malloc(sizeof(FileData));
         fd->handle = h;
         fd->closed = false;
+        fd->readable = strchr(mode, 'r') || strchr(mode, '+');
+        fd->writable = strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, 'x') || strchr(mode, '+');
         return fd;
     }
 
@@ -89,6 +98,7 @@ namespace zen
     {
         FileData *fd = zen_instance_data<FileData>(args[-1]);
         if (!fd || fd->closed) { vm->runtime_error("File.read: file is closed"); return -1; }
+        if (!fd->readable) { vm->runtime_error("OSError: File.read: file not open for reading"); return -1; }
         const ZenCallbacks &cb = vm->callbacks();
         long size = -1;
         if (nargs >= 1 && is_int(args[0]))
@@ -120,6 +130,7 @@ namespace zen
     {
         FileData *fd = zen_instance_data<FileData>(args[-1]);
         if (!fd || fd->closed) { vm->runtime_error("File.readlines: file is closed"); return -1; }
+        if (!fd->readable) { vm->runtime_error("OSError: File.readlines: file not open for reading"); return -1; }
         const ZenCallbacks &cb = vm->callbacks();
 
         long cur = cb.io.seek(fd->handle, 0, 1, cb.userdata);
@@ -160,6 +171,7 @@ namespace zen
     {
         FileData *fd = zen_instance_data<FileData>(args[-1]);
         if (!fd || fd->closed) { vm->runtime_error("File.write: closed"); return -1; }
+        if (!fd->writable) { vm->runtime_error("OSError: File.write: file not open for writing"); return -1; }
         if (nargs < 1 || !is_string(args[0]))
         { vm->runtime_error("File.write: expected string"); return -1; }
         ObjString *data = as_string(args[0]);
@@ -226,6 +238,7 @@ namespace zen
     {
         FileData *fd = zen_instance_data<FileData>(args[-1]);
         if (!fd || fd->closed) { vm->runtime_error("File.readbytes: closed"); return -1; }
+        if (!fd->readable) { vm->runtime_error("OSError: File.readbytes: file not open for reading"); return -1; }
         const ZenCallbacks &cb = vm->callbacks();
         long size = -1;
         if (nargs >= 1 && is_int(args[0]))
@@ -253,6 +266,7 @@ namespace zen
     {
         FileData *fd = zen_instance_data<FileData>(args[-1]);
         if (!fd || fd->closed) { vm->runtime_error("File.writebytes: closed"); return -1; }
+        if (!fd->writable) { vm->runtime_error("OSError: File.writebytes: file not open for writing"); return -1; }
         if (nargs < 1 || !is_buffer(args[0]))
         { vm->runtime_error("File.writebytes: expected buffer"); return -1; }
         ObjBuffer *b = as_buffer(args[0]);

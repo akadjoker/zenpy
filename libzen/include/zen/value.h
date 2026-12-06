@@ -126,15 +126,17 @@ namespace zen
         return v;
     }
 
-    /* In an instance field the instance does not have; never reaches a script. A pointer of its
-    ** own: val_nil() leaves the payload unwritten, so no nil can serve as the mark. */
-    inline void *missing_field_mark()
+    /* In an instance field the instance does not have (added to another instance, or deleted). A nil with a
+    ** magic payload, like val_undefined_global(): the unchecked field reads (OP_GETFIELD_IDX, `self.x` in a
+    ** method) copy it without a test and a script sees None; every read by name tests for it. */
+    inline Value val_missing_field()
     {
-        static char mark;
-        return &mark;
+        Value v;
+        v.type = VAL_NIL;
+        v.as.integer = (int64_t)0x5A454E4D49535346LL;
+        return v;
     }
-    inline Value val_missing_field() { return val_ptr(missing_field_mark()); }
-    inline bool is_missing_field(Value v) { return v.type == VAL_PTR && v.as.pointer == missing_field_mark(); }
+    inline bool is_missing_field(Value v) { return v.type == VAL_NIL && v.as.integer == (int64_t)0x5A454E4D49535346LL; }
 
     inline Value val_vec2(float x, float y)
     {

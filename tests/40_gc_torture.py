@@ -176,9 +176,12 @@ def test_split_edges():
         # Whitespace split
         r5 = "  one  two   three  ".split()
         assert r5 == ["one", "two", "three"]
-        # Empty string per-char split
-        r6 = "abc".split("")
-        assert r6 == ["a", "b", "c"]
+        # An empty separator is an error
+        try:
+            "abc".split("")
+            assert False
+        except ValueError:
+            pass
         i = i + 1
 
 test_split_edges()

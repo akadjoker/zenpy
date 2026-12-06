@@ -445,6 +445,7 @@ namespace zen
         void pass_statement();
         void assert_statement();
         void del_statement();
+        const char *del_stop_dot_ = nullptr; /* `del a.b`: the parse of `a` stops at this `.` */
         void print_statement();
         void expression_statement();
         void assignment_or_expr();
@@ -815,6 +816,7 @@ namespace zen
         {
             int field_index;
             int const_index; /* slot in the enclosing function's constant pool */
+            int reg;         /* >= 0: the value was computed into this register by the class body */
         };
         ClassFieldDefault class_field_defaults_[kMaxClassFields];
         int class_field_default_count_;

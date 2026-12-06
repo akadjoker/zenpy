@@ -146,7 +146,7 @@ namespace zen
         "INVOKE_N",
         "ITER",
         "ADD_AUG",
-        "MULI", "MODI", "IDIVI", "ADDK", "SUBK", "MULK", "MODK", "IDIVK", "DIVK", "RSUBK",
+        "MULI", "MODI", "IDIVI", "ADDK", "SUBK", "MULK", "MODK", "IDIVK", "DIVK", "RSUBK", "DELFIELD",
     };
 
     /* Indexed by OpCode: opcode_name() reads it as s_opnames[(int)op], so an
@@ -695,6 +695,10 @@ namespace zen
             break;
         case OP_DELINDEX:
             printf("del R[%d][R[%d]]", a, b);
+            break;
+        case OP_DELFIELD:
+            printf("del R[%d].%s", a, ZEN_BX(instr) < (unsigned)func->const_count && is_string(func->constants[ZEN_BX(instr)])
+                                          ? as_string(func->constants[ZEN_BX(instr)])->chars : "?");
             break;
         case OP_GETSLICE:
             printf("R[%d] = R[%d][R[%d]:R[%d]:R[%d]]", a, b, c, c + 1, c + 2);

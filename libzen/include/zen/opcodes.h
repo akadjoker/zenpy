@@ -339,7 +339,8 @@ namespace zen
         OP_IDIVK,
         OP_DIVK,
         OP_RSUBK, /* R[A] = K[C] - R[B] */
-        OP_LAST = OP_RSUBK, /* s_opnames (debug.cpp) and dispatch_table (vm_execute.inl) are sized
+        OP_DELFIELD, /* del R[A].K[Bx] */
+        OP_LAST = OP_DELFIELD, /* s_opnames (debug.cpp) and dispatch_table (vm_execute.inl) are sized
                             ** against this one and static_assert on it. Add new opcodes above,
                             ** and their entry to both tables. */
     };

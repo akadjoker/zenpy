@@ -1958,8 +1958,8 @@ print(hasattr(b, "z"), getattr(b, "z", "x"))   # zen: True None     CPython: Fal
 `delattr(a, "x")` -> `'NoneType' object is not callable`.
 Corrigidas as duas: um campo criado em execução fica "por definir" nas outras instâncias (`AttributeError`,
 `hasattr` False, fora do `dir`). O `delattr` apaga esses campos; num campo declarado pela classe (atribuído como
-`self.x` ou no corpo) dá um `TypeError` claro, porque as leituras por índice não o veriam. `del obj.x` continua a não
-compilar. Um campo declarado e ainda não atribuído continua a ler `None`. Teste: `tests/134_instance_own_fields.py`.
+`self.x` ou no corpo) dá um `TypeError` claro, porque as leituras por índice não o veriam (na J31 deixou de dar, ver 119).
+Um campo declarado e ainda não atribuído continua a ler `None`. Teste: `tests/134_instance_own_fields.py`.
 
 ### 107. Um `str` ou `repr` do utilizador muda todas as f-strings (GRAVE; CORRIGIDO na J30)
 `def str(x): return "SHADOW"` e `print(f"a{5}b")` -> zen: `aSHADOWb`; CPython: `a5b`.
@@ -1994,7 +1994,7 @@ stack-use-after-return em `store_locvars`). Teste: `tests/129_fstring_declares_n
 - `s.split(sep, 1)` (maxsplit) não é aceite.
 - O `repr` de uma lista com uma string com NUL imprime o byte em bruto em vez de `\x00`.
 - Ao corrigir: o `repr` não escapava nada (`\n`, `\\`, aspas), o `rsplit()` sem separador era um erro e a comparação de
-  strings parava no byte NUL. O `split("")` do zen (dá os caracteres; o CPython levanta) fica como está.
+  strings parava no byte NUL. O `split("")` foi corrigido na J31 (ver 119).
 Teste: `tests/135_text_cases.py`.
 
 ### 114. Um erro dentro de `str.format` ou de `list.sort` saltava o `try/except` (GRAVE; CORRIGIDO na J30)
@@ -2023,9 +2023,20 @@ O `sort`/`sorted`/`min`/`max` levantam desde o commit anterior; os operadores fi
 `git revert` desfaz sozinho (um script que compare `None` com um número passa a levantar). O `tests/59_fused_branches.py`
 fixava os resultados antigos de `None < 2` e `"a" < 2` e passou a esperar o `TypeError`.
 
-### 119. Um método de um tipo nativo não se pode ler como valor (menor; por corrigir)
-`f = xs.append` -> `'list' object has no attribute 'append'`. Falta a funcionalidade (método ligado de um builtin); o erro
-é claro. Também ficam por fazer `del obj.x` (usar `delattr`) e o `split("")`, que no zen dá os caracteres.
+### 119. Um método de um tipo nativo não se pode ler como valor (menor; CORRIGIDO na J31)
+`f = xs.append` -> `'list' object has no attribute 'append'`. Agora `f = xs.append; f(1)` funciona para list, str, dict,
+set e buffer (um método ligado sintético que faz o mesmo `OP_INVOKE`; só o caminho lento). Um nome que não existe
+continua a dar `AttributeError`. Teste: `tests/139_builtin_method_values.py`.
+Na mesma tarefa:
+- `del obj.x` compila (`OP_DELFIELD`, bytecode 2.19) e faz o que o CPython faz, incluindo `AttributeError` quando o
+  atributo não existe. Num campo declarado pela classe já não dá `TypeError`: a leitura por nome, `hasattr`, `getattr` e
+  `obj.x` fora da classe levantam `AttributeError`. Limitação: dentro de um método, `self.x` é uma leitura por índice sem
+  teste e, depois do `del`, lê `None` em vez de levantar (pôr o teste nesse caminho custava instruções em cada leitura de
+  campo). Teste: `tests/140_del_attribute.py`.
+- `"abc".split("")` e `split("", n)` levantam `ValueError: empty separator`, como o `rsplit`. Teste: `tests/141_split_empty.py`.
+- Um campo no corpo de uma classe aceita qualquer expressão (`gold_tint = Vec3(1.0, 0.82, 0.18)`, `2 * 3`, `[]`), avaliada
+  uma vez quando a classe é criada; era um erro de compilação e o `power_up.py` do prisma-fight não compilava. Teste:
+  `tests/142_class_field_expression.py`; `tools/game_corpus.sh` compila os 201 scripts e entra no `run_tests.sh`.
 
 ### 120. Um resto de vírgula flutuante igual a zero não levava o sinal do divisor (menor; CORRIGIDO na J30)
 `-2.5 % 2.5` -> `-0.0` (CPython `0.0`), `0.0 % -7` -> `0.0` (CPython `-0.0`); também no `divmod`.

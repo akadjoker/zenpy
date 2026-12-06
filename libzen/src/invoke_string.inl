@@ -101,14 +101,12 @@ case STR_RSPLIT:
     SAVE_IP();
     if (!split_arguments(this, mname, args, arg_count, kwmap, &sep, &maxsplit))
         ERROR_EXIT();
+    if (sep && sep->length == 0)
+        RT_ERROR("ValueError: empty separator");
     if (vm_method == STR_SPLIT)
         R[base] = val_obj((Obj *)string_split(&gc_, str, sep, maxsplit));
     else
-    {
-        if (sep && sep->length == 0)
-            RT_ERROR("ValueError: empty separator");
         R[base] = val_obj((Obj *)string_rsplit(&gc_, str, sep, maxsplit));
-    }
     break;
 }
 case STR_TRIM:

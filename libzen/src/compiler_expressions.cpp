@@ -101,6 +101,8 @@ namespace zen
         /* Infix — keep parsing while the next operator binds tighter */
         for (;;)
         {
+            if (del_stop_dot_ && current_.start == del_stop_dot_)
+                break;
             /* Generic call: fn<Type>(args).  Only treat '<' as generic syntax
             ** when (a) its complete shape is <Identifier[, Identifier]*>( and
             ** (b) `fn` is a name the compiler already knows is a def/method —

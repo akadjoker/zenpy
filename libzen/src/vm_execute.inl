@@ -380,7 +380,7 @@
             &&lbl_OP_INVOKE_N,
             &&lbl_OP_ITER,
             &&lbl_OP_ADD, /* OP_ADD_AUG */
-            &&lbl_OP_MULI, &&lbl_OP_MODI, &&lbl_OP_IDIVI, &&lbl_OP_ADDK, &&lbl_OP_SUBK, &&lbl_OP_MULK, &&lbl_OP_MODK, &&lbl_OP_IDIVK, &&lbl_OP_DIVK, &&lbl_OP_RSUBK,
+            &&lbl_OP_MULI, &&lbl_OP_MODI, &&lbl_OP_IDIVI, &&lbl_OP_ADDK, &&lbl_OP_SUBK, &&lbl_OP_MULK, &&lbl_OP_MODK, &&lbl_OP_IDIVK, &&lbl_OP_DIVK, &&lbl_OP_RSUBK, &&lbl_OP_DELFIELD,
         };
 
         /* Same rule as s_opnames in debug.cpp, and worse when it breaks: a
@@ -3479,7 +3479,7 @@
                         goto getfield_done;
                     }
                 }
-                RT_ERROR("instance of '%s' has no field '%s'", klass->name->chars, name->chars);
+                RT_ERROR("AttributeError: '%s' object has no attribute '%s'", klass->name->chars, name->chars);
             }
             if (is_vec(receiver))
             {
@@ -3511,6 +3511,14 @@
                         char text[900];
                         module_missing_attr_text(as_map(receiver), name->chars, text, (int)sizeof(text));
                         RT_ERROR("%s", text);
+                    }
+                    {
+                        Value bm;
+                        if (builtin_method_value(receiver, name, &bm))
+                        {
+                            R[ZEN_A(i)] = bm;
+                            goto getfield_done;
+                        }
                     }
                     RT_ERROR("'dict' object has no attribute '%s'", name->chars);
                 }
@@ -3549,6 +3557,14 @@
                     goto getfield_done;
                 }
                 RT_ERROR("class '%s' has no attribute '%s'", klass->name->chars, name->chars);
+            }
+            {
+                Value bm;
+                if (builtin_method_value(receiver, name, &bm))
+                {
+                    R[ZEN_A(i)] = bm;
+                    goto getfield_done;
+                }
             }
             RT_ERROR("'%s' object has no attribute '%s'", zen_type_name_of(receiver), name->chars);
         getfield_done:
@@ -3749,7 +3765,8 @@
                 ObjClass *k = inst->klass;
                 const int idx = ZEN_C(i);
                 ObjString *name = as_string(K[ZEN_C(ip[1])]);
-                if (__builtin_expect(idx < inst->num_fields && idx < k->num_fields && k->field_names[idx] == name, 1))
+                if (__builtin_expect(idx < inst->num_fields && idx < k->num_fields && k->field_names[idx] == name, 1) &&
+                    __builtin_expect(!is_missing_field(inst->fields[idx]), 1))
                 {
                     R[ZEN_A(i)] = inst->fields[idx];
                     ip += 2;
@@ -4089,6 +4106,15 @@
             {
                 RT_ERROR("cannot index value (container type: %s)", val_type_str(container));
             }
+            NEXT();
+        }
+
+        CASE(OP_DELFIELD)
+        {
+            const uint32_t i = *ip;
+            SAVE_IP();
+            if (!delete_field(R[ZEN_A(i)], as_string(K[ZEN_BX(i)])))
+                ERROR_EXIT();
             NEXT();
         }
 

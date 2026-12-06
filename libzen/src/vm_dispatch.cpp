@@ -1444,17 +1444,20 @@ namespace zen
                 continue;
             if (fi >= inst->num_fields || is_missing_field(inst->fields[fi]))
                 break;
-            /* self.field reads of a declared field go by index and could not tell. */
-            if (fi < klass->first_dynamic_field)
-            {
-                runtime_error("TypeError: cannot delete '%s', a field declared by class '%s'",
-                              name->chars, klass->name->chars);
-                return -1;
-            }
             inst->fields[fi] = val_missing_field();
             return 1;
         }
         return 0;
+    }
+
+    bool VM::delete_field(Value receiver, ObjString *name)
+    {
+        const int deleted = instance_delete_attr(receiver, name);
+        if (deleted > 0)
+            return true;
+        if (deleted == 0)
+            runtime_error("AttributeError: '%s' object has no attribute '%s'", zen_type_name_of(receiver), name->chars);
+        return false;
     }
 
     int VM::instance_set_attr(Value receiver, ObjString *name, Value val)

@@ -348,6 +348,21 @@ if have_hostout; then
     fi
 fi
 
+# --- Game script corpus: every script compiles (skipped when the folder is absent) ---
+if [[ -z "$ZEN_RUNNER" && -d "${ZEN_GAME_CORPUS:-/media/projectos/projects/cpp/prisma3d-games}" ]]; then
+    printf "  %-40s" "game corpus (compile)"
+    output=$("$ROOT/tools/game_corpus.sh" "$ZEN" 2>&1) && ret=0 || ret=$?
+    if [[ $ret -eq 0 ]]; then
+        echo -e "${GREEN}OK${NC}"
+        passed=$((passed + 1))
+    else
+        echo -e "${RED}FAIL${NC}"
+        failed=$((failed + 1))
+        failures+=("game_corpus")
+        echo "$output" | tail -12 | sed 's/^/    /'
+    fi
+fi
+
 # --- Summary ---
 total=$((passed + failed))
 echo ""

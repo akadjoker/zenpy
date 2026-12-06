@@ -2513,6 +2513,55 @@ namespace zen
         zen::destroy_instance(&gc_, inst);
     }
 
+    bool VM::builtin_method_value(Value receiver, ObjString *name, Value *out)
+    {
+        const int sel = find_selector(name->chars, name->length);
+        uint8_t known = 0;
+        if (sel >= 0)
+        {
+            if (is_array(receiver)) known = arr_method(sel);
+            else if (is_string(receiver)) known = str_method(sel);
+            else if (is_map(receiver)) known = map_method(sel);
+            else if (is_set(receiver)) known = set_method(sel);
+            else if (is_buffer(receiver)) known = buf_method(sel);
+        }
+        if (!known)
+            return false;
+
+        gc_pause(&gc_);
+        ObjFunc *fn = new_func(&gc_);
+        fn->arity = -1; /* (self, *args) */
+        fn->num_regs = 8;
+        fn->name = name;
+        fn->code_count = 4;
+        fn->code = (Instruction *)zen_alloc_now(&gc_, sizeof(Instruction) * 4);
+        fn->code[0] = ZEN_ENCODE(OP_INVOKE, 0, 0x81, 1);
+        fn->code[1] = ((uint32_t)sel << 16);
+        fn->code[2] = ZEN_ENCODE(OP_RETURN, 0, 1, 0);
+        fn->code[3] = ZEN_ENCODE(OP_HALT, 0, 0, 0);
+        fn->lines = (int32_t *)zen_alloc_now(&gc_, sizeof(int32_t) * 4);
+        for (int k = 0; k < 4; k++)
+            fn->lines[k] = 0;
+        fn->const_count = 1;
+        fn->constants = (Value *)zen_alloc_now(&gc_, sizeof(Value));
+        fn->constants[0] = val_obj((Obj *)name);
+
+        ObjClosure *cl = (ObjClosure *)zen_alloc_now(&gc_, sizeof(ObjClosure));
+        cl->obj.type = OBJ_CLOSURE;
+        cl->obj.color = gc_.born_val;
+        cl->obj.interned = 0;
+        cl->obj.flags = 0;
+        cl->obj.hash = 0;
+        cl->obj.gc_next = gc_.objects;
+        gc_.objects = (Obj *)cl;
+        cl->func = fn;
+        cl->upvalues = nullptr;
+        cl->upvalue_count = 0;
+        *out = val_obj((Obj *)new_bound_method(&gc_, receiver, val_obj((Obj *)cl)));
+        gc_resume(&gc_);
+        return true;
+    }
+
     Value VM::invoke(Value instance, const char *method_name, Value *args, int nargs)
     {
         had_error_ = false;

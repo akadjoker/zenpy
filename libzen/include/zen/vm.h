@@ -284,6 +284,9 @@ namespace zen
         /* Create a native struct instance from C++ (e.g. inside a NativeFn). */
         Value invoke(Value instance, const char *method, Value *args, int nargs);
         Value invoke(Value instance, int slot, Value *args, int nargs); /* vtable slot, O(1) */
+        /* `xs.append` read as a value: a bound method over a small function that makes the same OP_INVOKE.
+        ** False when the receiver's type has no builtin method of that name. */
+        bool builtin_method_value(Value receiver, ObjString *name, Value *out);
         Value invoke_operator(Value instance, int slot, Value *args, int nargs);
 
         /* --- Script instances as iterables: __iter__, __next__, __getitem__ --- */
@@ -798,6 +801,7 @@ namespace zen
         ** runtime error (read-only property, setter failure). */
         /* delattr(): 1 deleted, 0 the instance has no such field, -1 with the error set. */
         int instance_delete_attr(Value receiver, ObjString *name);
+        bool delete_field(Value receiver, ObjString *name); /* `del obj.name`: raises as CPython */
         int instance_set_attr(Value receiver, ObjString *name, Value val);
 
         /* Intern a method name → slot index (0..255). Same name → same slot. */

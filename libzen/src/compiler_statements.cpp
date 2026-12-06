@@ -1137,16 +1137,40 @@ namespace zen
                 }
 
                 int literal_ki = -1;
+                int value_reg = -1;
                 bool has_default = false;
                 if (match(TOK_EQ))
                 {
-                    if (!class_field_literal(literal_ki))
+                    const LexerState before = lexer_.save_state();
+                    const Token before_cur = current_, before_prev = previous_;
+                    bool literal = class_field_literal(literal_ki);
+                    if (literal && !check(TOK_NEWLINE) && !check(TOK_DEDENT) && !check(TOK_EOF) &&
+                        !check(TOK_SEMICOLON))
                     {
-                        error("A class body field must be a number, string, True, False or None.");
-                        while (!check(TOK_NEWLINE) && !check(TOK_DEDENT) && !check(TOK_EOF))
-                            advance();
-                        match(TOK_NEWLINE);
-                        continue;
+                        lexer_.restore_state(before);
+                        current_ = before_cur;
+                        previous_ = before_prev;
+                        literal = false;
+                    }
+                    else if (!literal && (previous_.start != before_prev.start || current_.start != before_cur.start))
+                    {
+                        lexer_.restore_state(before);
+                        current_ = before_cur;
+                        previous_ = before_prev;
+                    }
+                    if (!literal)
+                    {
+                        value_reg = alloc_reg();
+                        const int r = expression(value_reg);
+                        if (r != value_reg)
+                            state_->emitter.emit_abc(OP_MOVE, value_reg, r, 0, previous_.line);
+                        if (had_error_)
+                        {
+                            while (!check(TOK_NEWLINE) && !check(TOK_DEDENT) && !check(TOK_EOF))
+                                advance();
+                            match(TOK_NEWLINE);
+                            continue;
+                        }
                     }
                     has_default = true;
                 }
@@ -1168,7 +1192,14 @@ namespace zen
                     {
                         class_field_defaults_[class_field_default_count_].field_index = field_idx;
                         class_field_defaults_[class_field_default_count_].const_index = literal_ki;
+                        class_field_defaults_[class_field_default_count_].reg = value_reg;
                         class_field_default_count_++;
+                        value_reg = -1;
+                    }
+                    if (value_reg >= 0)
+                    {
+                        free_reg(value_reg);
+                        value_reg = -1;
                     }
                     if (has_field_class)
                     {
@@ -1214,7 +1245,9 @@ namespace zen
         {
             const ClassFieldDefault &def = class_field_defaults_[di];
             if (def.field_index > 255) continue;
-            if (def.const_index <= 255)
+            if (def.reg >= 0)
+                state_->emitter.emit_abc(OP_CLASSFIELDDEF_R, class_reg, def.field_index, def.reg, previous_.line);
+            else if (def.const_index <= 255)
                 state_->emitter.emit_abc(OP_CLASSFIELDDEF, class_reg, def.field_index,
                                          def.const_index, previous_.line);
             else
@@ -1226,6 +1259,9 @@ namespace zen
                 free_reg(tmp);
             }
         }
+        for (int di = class_field_default_count_ - 1; di >= prev_field_default_count; di--)
+            if (class_field_defaults_[di].reg >= 0)
+                free_reg(class_field_defaults_[di].reg);
         class_field_default_count_ = prev_field_default_count;
 
         /* Flatten the parent's vtable into this class's now-complete vtable
@@ -3181,6 +3217,50 @@ namespace zen
 
     void Compiler::del_statement()
     {
+        /* `del obj.name`: the target ends in `. identifier`, found by a scan ahead. */
+        const char *last_dot = nullptr;
+        {
+            const LexerState saved_lex = lexer_.save_state();
+            const Token saved_cur = current_;
+            const Token saved_prev = previous_;
+            int depth = 0;
+            TokenType t1 = TOK_EOF, t2 = TOK_EOF;
+            const char *dot_at = nullptr;
+            for (Token t = current_; t.type != TOK_EOF; t = lexer_.next_token())
+            {
+                if (depth == 0 && (t.type == TOK_NEWLINE || t.type == TOK_SEMICOLON))
+                    break;
+                if (t.type == TOK_LPAREN || t.type == TOK_LBRACKET || t.type == TOK_LBRACE)
+                    depth++;
+                else if (t.type == TOK_RPAREN || t.type == TOK_RBRACKET || t.type == TOK_RBRACE)
+                    depth--;
+                t2 = t1;
+                t1 = t.type;
+                if (depth == 0 && t.type == TOK_DOT)
+                    dot_at = t.start;
+            }
+            if (t2 == TOK_DOT && t1 == TOK_IDENTIFIER)
+                last_dot = dot_at;
+            lexer_.restore_state(saved_lex);
+            current_ = saved_cur;
+            previous_ = saved_prev;
+        }
+        if (last_dot)
+        {
+            del_stop_dot_ = last_dot;
+            int obj = parse_precedence(PREC_CALL, -1);
+            del_stop_dot_ = nullptr;
+            consume(TOK_DOT, "Expected '.' in 'del' target.");
+            consume(TOK_IDENTIFIER, "Expected attribute name after '.'.");
+            const int name_ki = state_->emitter.add_string_constant(previous_.start, previous_.length);
+            if (name_ki > 0xFFFF)
+                error("Too many constants.");
+            else
+                state_->emitter.emit_abx(OP_DELFIELD, obj, name_ki, previous_.line);
+            free_reg(obj);
+            return;
+        }
+
         /* del name[key] — parse only the container (stop before '[') */
         int container = parse_precedence(PREC_CALL + 1, -1);
 

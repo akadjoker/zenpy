@@ -672,9 +672,15 @@ namespace zen
     ** to one instance at run time is undefined (is_missing_field) for the others. */
     inline Value instance_field(const ObjInstance *inst, int32_t fi)
     {
-        if (fi < inst->num_fields && !is_missing_field(inst->fields[fi]))
-            return inst->fields[fi];
         const ObjClass *k = inst->klass;
+        if (fi < inst->num_fields)
+        {
+            if (!is_missing_field(inst->fields[fi]))
+                return inst->fields[fi];
+            /* undefined on this instance (added to another, or deleted): the class's own value if it has one */
+            const Value d = fi < k->num_field_defaults ? k->field_defaults[fi] : val_missing_field();
+            return is_nil(d) ? val_missing_field() : d;
+        }
         return fi < k->num_field_defaults ? k->field_defaults[fi] : val_nil();
     }
 

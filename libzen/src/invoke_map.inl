@@ -204,7 +204,7 @@ default:
         ObjNative *nat = as_native(callable);
         /* Module functions don't take receiver (no self) */
         SAVE_IP();
-        int nret = kwmap ? call_native_kw(this, nat, args, arg_count, kwmap, fiber->stack_end)
+        int nret = __builtin_expect(kwmap != nullptr, 0) ? call_native_kw(this, nat, args, arg_count, kwmap, fiber->stack_end)
                          : call_native(this, nat, args, arg_count);
         if (nret >= 0)
         {

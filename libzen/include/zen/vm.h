@@ -139,7 +139,6 @@ namespace zen
         ** map, the VM parks it here around the call. */
         ObjMap *kwargs() const { kwargs_taken_ = true; return kwargs_; }
         ObjMap *kwargs_ = nullptr;
-        mutable bool kwargs_taken_ = false; /* a native looked at kwargs(): the keywords were not ignored */
         /* native_keywords.cpp: 1 = keywords moved into args, 2 = the callee reads kwargs() itself, 0 = error set */
         int bind_native_keywords(const char *qname, Value *args, int *nargs, ObjMap *kw, const Value *stack_end);
         int bind_method_keywords(Value receiver, const char *mname, Value *args, int *nargs, ObjMap *kw,
@@ -325,7 +324,7 @@ namespace zen
             return !is_nil(k->operator_slots[SLOT_BOOL]) || !is_nil(k->operator_slots[SLOT_LEN]);
         }
         bool instance_truth(Value v);
-        bool key_error_ = false; /* a __hash__ or __eq__ failed inside a dict or set operation: the opcode raises it */
+
         /* fn called with `self` as its first argument (no bound method made). */
         Value call_method(Value self, Value fn, Value *args, int nargs);
 
@@ -829,6 +828,10 @@ namespace zen
         /* The interned ObjString behind a selector slot, hash already
         ** computed — module dispatch needs the key, not just the chars. */
         ObjString *selector_obj(int idx) const { return (idx >= 0 && idx < num_selectors_) ? selectors_[idx] : nullptr; }
+
+        /* Last in the class, so the offsets of the fields the interpreter loop reads do not move. */
+        mutable bool kwargs_taken_ = false; /* a native looked at kwargs(): the keywords were not ignored */
+        bool key_error_ = false;            /* a __hash__ or __eq__ failed inside a dict or set operation: the opcode raises it */
     };
 
     /* =========================================================

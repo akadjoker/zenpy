@@ -133,7 +133,9 @@
     do                                                                                       \
     {                                                                                        \
         const Value tv_ = (value_);                                                          \
-        if (__builtin_expect(is_instance(tv_), 0) && instance_has_truth_method(tv_))         \
+        if (__builtin_expect(tv_.type == VAL_BOOL, 1))                                       \
+            (var_) = tv_.as.boolean;                                                         \
+        else if (__builtin_expect(is_instance(tv_), 0) && instance_has_truth_method(tv_))    \
         {                                                                                    \
             SAVE_IP();                                                                       \
             (var_) = instance_truth(tv_);                                                    \
@@ -2120,7 +2122,7 @@
                     /* ClassBuilder convention: args[-1] = self. */
                     ObjNative *nat = as_native(callee);
                     SAVE_IP();
-                    int nret = kwmap ? call_native_kw(this, nat, &R[a + 1], nargs, kwmap, fiber->stack_end)
+                    int nret = __builtin_expect(kwmap != nullptr, 0) ? call_native_kw(this, nat, &R[a + 1], nargs, kwmap, fiber->stack_end)
                                      : call_native(this, nat, &R[a + 1], nargs);
                     if (had_error_)
                         ERROR_EXIT();
@@ -2242,7 +2244,7 @@
             {
                 ObjNative *nat = as_native(callee);
                 SAVE_IP();
-                int nret = kwmap ? call_native_kw(this, nat, &R[a + 1], nargs, kwmap, fiber->stack_end)
+                int nret = __builtin_expect(kwmap != nullptr, 0) ? call_native_kw(this, nat, &R[a + 1], nargs, kwmap, fiber->stack_end)
                                  : call_native(this, nat, &R[a + 1], nargs);
                 if (had_error_)
                     ERROR_EXIT();
@@ -4531,7 +4533,7 @@
                     ObjNative *nat = as_native(mval);
                     /* ClassBuilder convention: args[-1]=self, args[0..n-1]=arguments */
                     SAVE_IP();
-                    int nret = kwmap ? call_native_kw(this, nat, &R[base + 1], arg_count, kwmap, fiber->stack_end)
+                    int nret = __builtin_expect(kwmap != nullptr, 0) ? call_native_kw(this, nat, &R[base + 1], arg_count, kwmap, fiber->stack_end)
                                      : call_native(this, nat, &R[base + 1], arg_count);
                     if (nret >= 0)
                     {

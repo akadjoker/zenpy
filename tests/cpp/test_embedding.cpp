@@ -3259,6 +3259,40 @@ static std::string strict_probe(VM &vm, const char *body)
     return global_text(vm, "msg");
 }
 
+static void test_signal_damaged()
+{
+    printf("\n--- Signal with a missing or replaced listeners list ---\n");
+    VM vm;
+    vm.open_lib_globals(&zen_lib_base);
+    TEST("a subclass that skips Signal.__init__ raises, no crash");
+    std::string m = strict_probe(vm, "    class A(Signal):\n        def __init__(self):\n            pass\n    A().count()");
+    CHECK(m.find("listeners") != std::string::npos, m.c_str());
+    TEST("s._listeners = 5 then count() raises, no crash");
+    m = strict_probe(vm, "    s = Signal()\n    s._listeners = 5\n    s.count()");
+    CHECK(m.find("listeners") != std::string::npos, m.c_str());
+    TEST("a replaced list on connect and emit raises, no crash");
+    m = strict_probe(vm, "    s = Signal()\n    s._listeners = 'abc'\n    s.connect(print)");
+    CHECK(m.find("listeners") != std::string::npos, m.c_str());
+    m = strict_probe(vm, "    s = Signal()\n    s._listeners = 'abc'\n    s.emit()");
+    CHECK(m.find("listeners") != std::string::npos, m.c_str());
+    TEST("a listener that disconnects itself during emit");
+    run_source(vm, R"(
+calls = []
+sig2 = Signal()
+def once():
+    calls.append(1)
+    sig2.disconnect(once)
+def other():
+    calls.append(2)
+sig2.connect(once)
+sig2.connect(other)
+sig2.emit()
+sig2.emit()
+)");
+    Value calls = vm.get_global("calls");
+    CHECK(is_array(calls) && arr_count(as_array(calls)) == 3, "expected the three calls 1, 2, 2");
+}
+
 static void test_strict_mode()
 {
     printf("\n--- set_strict: errors instead of silent mistakes ---\n");
@@ -3402,6 +3436,7 @@ int main()
     test_forget_script_modules();
     test_source_with_length();
     test_add_module_source();
+    test_signal_damaged();
     test_strict_mode();
     test_sleep_stop();
 

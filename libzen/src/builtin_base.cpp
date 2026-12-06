@@ -2483,9 +2483,16 @@ namespace zen
         return 0;
     }
 
-    static ObjArray *signal_get_listeners(Value self)
+    /* The listeners array of a Signal, or null (with the error raised) when the script left field 0 unset or
+    ** replaced it: a subclass whose __init__ does not call Signal's, `s._listeners = 5`. */
+    static ObjArray *signal_get_listeners(VM *vm, Value self)
     {
         ObjInstance *inst = as_instance(self);
+        if (inst->num_fields < 1 || !is_array(inst->fields[0]))
+        {
+            vm->runtime_error("Signal: the listeners list is missing (does a subclass __init__ skip Signal.__init__?)");
+            return nullptr;
+        }
         return as_array(inst->fields[0]);
     }
 
@@ -2494,7 +2501,8 @@ namespace zen
     {
         if (nargs < 1 || (!is_closure(args[0]) && !is_native(args[0]) && !is_bound_method(args[0])))
         { vm->runtime_error("Signal.connect: expected callable"); return -1; }
-        ObjArray *listeners = signal_get_listeners(args[-1]);
+        ObjArray *listeners = signal_get_listeners(vm, args[-1]);
+        if (!listeners) return -1;
         array_push(&vm->get_gc(), listeners, args[0]);
         return 0;
     }
@@ -2503,7 +2511,8 @@ namespace zen
     static int signal_disconnect(VM *vm, Value *args, int nargs)
     {
         if (nargs < 1) { vm->runtime_error("Signal.disconnect: expected callable"); return -1; }
-        ObjArray *listeners = signal_get_listeners(args[-1]);
+        ObjArray *listeners = signal_get_listeners(vm, args[-1]);
+        if (!listeners) return -1;
         Value target = args[0];
         int count = arr_count(listeners);
         for (int i = 0; i < count; i++)
@@ -2534,28 +2543,36 @@ namespace zen
     /* signal.emit(args...) — calls all listeners with forwarded args */
     static int signal_emit(VM *vm, Value *args, int nargs)
     {
-        ObjArray *listeners = signal_get_listeners(args[-1]);
-        int count = arr_count(listeners);
-        for (int i = 0; i < count; i++)
+        ObjArray *listeners = signal_get_listeners(vm, args[-1]);
+        if (!listeners) return -1;
+        /* A listener may disconnect itself or another one: the count is read again each time. */
+        for (int i = 0; i < arr_count(listeners); i++)
         {
+            const int before = arr_count(listeners);
             vm->call_fn(listeners->data[i], args, nargs);
             if (vm->had_error()) return -1;
+            if (arr_count(listeners) < before)
+                i -= before - arr_count(listeners); /* the ones after it moved down */
+            if (i < -1)
+                i = -1;
         }
         return 0;
     }
 
     /* signal.count() → int */
-    static int signal_count(VM * /*vm*/, Value *args, int /*nargs*/)
+    static int signal_count(VM *vm, Value *args, int /*nargs*/)
     {
-        ObjArray *listeners = signal_get_listeners(args[-1]);
+        ObjArray *listeners = signal_get_listeners(vm, args[-1]);
+        if (!listeners) return -1;
         args[0] = val_int(arr_count(listeners));
         return 1;
     }
 
     /* signal.clear() */
-    static int signal_clear(VM * /*vm*/, Value *args, int /*nargs*/)
+    static int signal_clear(VM *vm, Value *args, int /*nargs*/)
     {
-        ObjArray *listeners = signal_get_listeners(args[-1]);
+        ObjArray *listeners = signal_get_listeners(vm, args[-1]);
+        if (!listeners) return -1;
         listeners->end = listeners->data;
         return 0;
     }

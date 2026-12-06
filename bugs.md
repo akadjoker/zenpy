@@ -1585,7 +1585,7 @@ print(json.loads("1" + "0" * 80 + ".5"))     # zen: 1e+62    CPython: 1e+80
 `json.dumps({2.0: 2, 0.1: 3})` -> zen `{"2": 2, "0.10000000000000001": 3}`; CPython `{"2.0": 2, "0.1": 3}`. Quem ler
 o JSON procura `"2.0"` e `"0.1"` e não encontra. `json_stringify_map` (`builtin_json.cpp` ~185-240), `"%.17g"`.
 
-### 65. Funções nativas e métodos dos tipos de base ignoram os argumentos por nome, sem erro (GRAVE)
+### 65. Funções nativas e métodos dos tipos de base ignoram os argumentos por nome, sem erro (GRAVE) — CORRIGIDO na J33
 ```python
 f = open("x.txt", mode="w")       # zen: abre em leitura
 print(f.write("novo"))            # zen: 0 e nada é escrito          CPython: 4
@@ -1600,6 +1600,11 @@ Um nome que não existe também é aceite (`abs(-1, foo=1)`, `math.floor`, `rand
 ~1618) e só `dict`, `print`, `image`, `json.dumps`, `math`, `subprocess` e `random` lêem `vm->kwargs()`; os outros
 nativos (`call_native`, `vm_dispatch.cpp` ~79) nem dão por eles. A Round 13 ("Em falta") diz que `split(sep, maxsplit)`
 dá um erro claro: por nome não dá. Uso nos scripts dos packs (fora das ferramentas): 0.
+J33: `native_keywords.cpp` tem a tabela de nomes (`int`, `round`, `sum`, `str`, `pow`, `open`, `str.splitlines`, `str.replace`...): os
+valores vao para a posicao antes da chamada, e um nome que ninguem toma e `TypeError: f() got an unexpected keyword
+argument 'x'`. Um nativo que nao esta na tabela e nao le `vm->kwargs()` da o mesmo erro depois da chamada
+(`kwargs_taken_`). Tambem: `dict.update(a=1)`, `splitlines(keepends)`, `zip(strict=True)`. Testes: `tests/148_native_keywords.py`,
+`tests/errors/native_kw_*.py`.
 
 ### 66. Escrever num ficheiro aberto em leitura dá `0` e segue; ler num aberto em escrita dá `''` (GRAVE)
 `open("x.txt").write("zzz")` -> zen `0`; `open("y.txt", "w").read()` -> `''`. CPython: `io.UnsupportedOperation`.

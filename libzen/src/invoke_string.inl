@@ -574,6 +574,9 @@ case STR_ZFILL:
 }
 case STR_SPLITLINES:
 {
+    if (arg_count > 1)
+        RT_ERROR("TypeError: splitlines() takes at most 1 argument (%d given)", arg_count);
+    const bool keepends = arg_count == 1 && is_truthy_full(args[0]);
     gc_pause(&gc_);
     ObjArray *result = new_array(&gc_);
     R[base] = val_obj((Obj *)result);
@@ -582,8 +585,10 @@ case STR_SPLITLINES:
     {
         if (str->chars[k] == '\n' || str->chars[k] == '\r')
         {
-            array_push(&gc_, result, val_obj((Obj *)create_string(&gc_, str->chars + startp, k - startp)));
+            const int line_end = k;
             if (str->chars[k] == '\r' && k + 1 < str->length && str->chars[k + 1] == '\n') k++;
+            array_push(&gc_, result,
+                       val_obj((Obj *)create_string(&gc_, str->chars + startp, (keepends ? k + 1 : line_end) - startp)));
             startp = k + 1;
         }
     }

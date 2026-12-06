@@ -2083,9 +2083,8 @@
                     /* ClassBuilder convention: args[-1] = self. */
                     ObjNative *nat = as_native(callee);
                     SAVE_IP();
-                    kwargs_ = kwmap;
-                    int nret = call_native(this, nat, &R[a + 1], nargs);
-                    kwargs_ = nullptr;
+                    int nret = kwmap ? call_native_kw(this, nat, &R[a + 1], nargs, kwmap, fiber->stack_end)
+                                     : call_native(this, nat, &R[a + 1], nargs);
                     if (had_error_)
                         ERROR_EXIT();
                     COPY_NATIVE_RESULTS(&R[a], &R[a + 1], nret, nresults);
@@ -2206,9 +2205,8 @@
             {
                 ObjNative *nat = as_native(callee);
                 SAVE_IP();
-                kwargs_ = kwmap;
-                int nret = call_native(this, nat, &R[a + 1], nargs);
-                kwargs_ = nullptr;
+                int nret = kwmap ? call_native_kw(this, nat, &R[a + 1], nargs, kwmap, fiber->stack_end)
+                                 : call_native(this, nat, &R[a + 1], nargs);
                 if (had_error_)
                     ERROR_EXIT();
                 COPY_NATIVE_RESULTS(&R[a], &R[a + 1], nret, nresults);
@@ -4491,9 +4489,8 @@
                     ObjNative *nat = as_native(mval);
                     /* ClassBuilder convention: args[-1]=self, args[0..n-1]=arguments */
                     SAVE_IP();
-                    kwargs_ = kwmap;
-                    int nret = call_native(this, nat, &R[base + 1], arg_count);
-                    kwargs_ = nullptr;
+                    int nret = kwmap ? call_native_kw(this, nat, &R[base + 1], arg_count, kwmap, fiber->stack_end)
+                                     : call_native(this, nat, &R[base + 1], arg_count);
                     if (nret >= 0)
                     {
                         COPY_NATIVE_RESULTS(&R[base], &R[base + 1], nret, nresults);

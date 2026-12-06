@@ -196,6 +196,35 @@ namespace zen
         return ret;
     }
 
+    /* A native called with keyword arguments (the cold path of call_native): the table in
+    ** native_keywords.cpp moves them to their positions, or the native reads vm->kwargs() itself;
+    ** a native that does neither does not get to ignore them. -1 with the error set. */
+    static ZEN_NOINLINE int call_native_kw(VM *vm, ObjNative *nat, Value *args, int nargs, ObjMap *kw,
+                                           const Value *stack_end)
+    {
+        int count = nargs;
+        const char *qname = nat->name ? nat->name->chars : "?";
+        int status = vm->bind_native_keywords(qname, args, &count, kw, stack_end);
+        if (status == 0)
+            return -1;
+        vm->kwargs_ = status == 2 ? kw : nullptr;
+        vm->kwargs_taken_ = false;
+        int nret = call_native(vm, nat, args, count);
+        vm->kwargs_ = nullptr;
+        if (status == 2 && nret >= 0 && !vm->had_error() && !vm->kwargs_taken_)
+        {
+            const char *shown = strrchr(qname, '.');
+            ObjString *first = nullptr;
+            for (int32_t mi = 0; mi < kw->capacity && !first; mi++)
+                if (kw->nodes[mi].hash != 0xFFFFFFFFu && is_string(kw->nodes[mi].key))
+                    first = as_string(kw->nodes[mi].key);
+            vm->runtime_error("TypeError: %s() got an unexpected keyword argument '%s'", shown ? shown + 1 : qname,
+                              first ? first->chars : "?");
+            return -1;
+        }
+        return nret;
+    }
+
     /* Native property access (ClassBuilder::property), reached from OP_GETFIELD /
     ** OP_SETFIELD only after the instance field lookup failed. Out of line so
     ** the dispatch loop's frame and register allocation stay as they were. The

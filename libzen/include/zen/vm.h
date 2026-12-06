@@ -137,8 +137,14 @@ namespace zen
         /* Keyword arguments of the native call in progress (nullptr when
         ** none): the compiler passes `f(x, key=v)` to a native as a trailing
         ** map, the VM parks it here around the call. */
-        ObjMap *kwargs() const { return kwargs_; }
+        ObjMap *kwargs() const { kwargs_taken_ = true; return kwargs_; }
         ObjMap *kwargs_ = nullptr;
+        mutable bool kwargs_taken_ = false; /* a native looked at kwargs(): the keywords were not ignored */
+        /* native_keywords.cpp: 1 = keywords moved into args, 2 = the callee reads kwargs() itself, 0 = error set */
+        int bind_native_keywords(const char *qname, Value *args, int *nargs, ObjMap *kw, const Value *stack_end);
+        int bind_method_keywords(Value receiver, const char *mname, Value *args, int *nargs, ObjMap *kw,
+                                 const Value *stack_end);
+        static const char *builtin_type_prefix(Value receiver);
 
         /* --- Module registry --- */
         void register_lib(const NativeLib *lib);  /* make available for import */

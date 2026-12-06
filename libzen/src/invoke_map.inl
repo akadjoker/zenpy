@@ -121,12 +121,18 @@ case MAP_DUMP:
     /* ---- Python dict methods ---- */
     case MAP_UPDATE:
     {
-        if (arg_count != 1 || !is_map(args[0])) RT_ERROR("update() expects a dict");
-        ObjMap *src = as_map(args[0]);
+        if (arg_count > 1 || (arg_count == 1 && !is_map(args[0])) || (arg_count == 0 && !kwmap))
+            RT_ERROR("update() expects a dict");
         gc_pause(&gc_);
-        for (int32_t mi = 0; mi < src->capacity; mi++)
-            if (src->nodes[mi].hash != 0xFFFFFFFFu)
-                map_set(&gc_, map, src->nodes[mi].key, src->nodes[mi].value);
+        for (int part = 0; part < 2; part++)
+        {
+            ObjMap *src = part == 0 ? (arg_count == 1 ? as_map(args[0]) : nullptr) : kwmap; /* update(d, a=1) */
+            if (!src)
+                continue;
+            for (int32_t mi = 0; mi < src->capacity; mi++)
+                if (src->nodes[mi].hash != 0xFFFFFFFFu)
+                    map_set(&gc_, map, src->nodes[mi].key, src->nodes[mi].value);
+        }
         gc_resume(&gc_);
         R[base] = val_nil();
         break;
@@ -198,9 +204,8 @@ default:
         ObjNative *nat = as_native(callable);
         /* Module functions don't take receiver (no self) */
         SAVE_IP();
-        kwargs_ = kwmap;
-        int nret = call_native(this, nat, args, arg_count);
-        kwargs_ = nullptr;
+        int nret = kwmap ? call_native_kw(this, nat, args, arg_count, kwmap, fiber->stack_end)
+                         : call_native(this, nat, args, arg_count);
         if (nret >= 0)
         {
             COPY_NATIVE_RESULTS(&R[base], args, nret, nresults);

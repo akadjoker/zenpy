@@ -1364,6 +1364,24 @@ namespace zen
         }
         if (min_len == SIZE_MAX) min_len = 0;
 
+        Value strict;
+        if (kwarg_get(vm, "strict", &strict) && py_truthy(strict))
+        {
+            for (int a = 1; a < nargs; a++)
+            {
+                if (cols[a].size() != cols[0].size())
+                {
+                    const bool shorter = cols[a].size() < cols[0].size();
+                    if (a == 1)
+                        vm->runtime_error("ValueError: zip() argument 2 is %s than argument 1", shorter ? "shorter" : "longer");
+                    else
+                        vm->runtime_error("ValueError: zip() argument %d is %s than arguments 1-%d", a + 1,
+                                          shorter ? "shorter" : "longer", a);
+                    return -1;
+                }
+            }
+        }
+
         ObjArray *result = new_array(gc);
         for (size_t i = 0; i < min_len; i++)
         {

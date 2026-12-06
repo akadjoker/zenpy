@@ -934,7 +934,7 @@ modo strict já usava) e `OP_GETGLOBAL`, `OP_GETGLOBAL_AUG` e a chamada de uma g
 `NameError: name 'x' is not defined`; o teste está na leitura (um `type == NIL`, só então a marca), sem instrução
 nova (o `OP_CHKDEF` do strict deixou de ser emitido). Um .zbc carrega as globais por definir também. Ao ligar isto
 apareceram testes que liam `nil`, `true` e `false` sem erro (`30_json.py`, `42_gc_torture3.py`) e um erro real do
-compilador (122). Teste: `tests/143_name_error.py`.
+compilador (123). Teste: `tests/143_name_error.py`.
 
 ### 14. `os` não é o módulo do Python: não há `os.path`
 
@@ -2066,7 +2066,7 @@ saltava-a e os objectos que só ela guardava eram libertados. Teste em `test_emb
 312/0, também em ASAN e em stress de GC). Visto no código e não testado: uma instância persistente que não é alcançada
 numa coleta também não segura os seus campos (não é raiz).
 
-### 122. A variável de um `for` desaparecia com o ciclo (GRAVE; CORRIGIDO na J31)
+### 123. A variável de um `for` desaparecia com o ciclo (GRAVE; CORRIGIDO na J31)
 ```python
 def last_index(items, target):
     for i in range(len(items)):

@@ -162,7 +162,9 @@ def mutate(base_src, rng):
             continue
         n = rng.choice(ss)
         if kind == "pop_empty":
-            stmts = [x for x in ast.walk(tree) if isinstance(x, ast.stmt) and x.lineno == x.end_lineno and not isinstance(x, (ast.FunctionDef, ast.ClassDef))]
+            in_class = {id(c) for k in ast.walk(tree) if isinstance(k, ast.ClassDef) for c in k.body}
+            stmts = [x for x in ast.walk(tree) if isinstance(x, ast.stmt) and x.lineno == x.end_lineno and
+                     not isinstance(x, (ast.FunctionDef, ast.ClassDef)) and id(x) not in in_class]
             st = rng.choice(stmts)
             lines.insert(st.lineno - 1, " " * st.col_offset + "[].pop()")
             return kind, "\n".join(lines)

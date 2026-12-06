@@ -78,7 +78,7 @@ def H(x):
         for i in range(len(x)):
             t = (t * 33 + ord(x[i]) + i) % 1000003
         return t
-    if isinstance(x, list):
+    if isinstance(x, (list, tuple)):
         t = 11
         for e in x:
             t = (t * 31 + H(e)) % 1000003

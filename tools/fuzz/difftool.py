@@ -34,9 +34,10 @@ def _limit():
     resource.setrlimit(resource.RLIMIT_AS, (1536 * 1024 * 1024, 1536 * 1024 * 1024))
 
 
-def _run(cmd, timeout):
+def _run(cmd, timeout, limit=True):
     try:
-        p = subprocess.run(cmd, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL, cwd=TMP, preexec_fn=_limit)
+        p = subprocess.run(cmd, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL, cwd=TMP,
+                           preexec_fn=_limit if limit else None)
         return Res(p.stdout.decode("utf-8", "replace"), p.returncode, p.stderr.decode("utf-8", "replace"))
     except subprocess.TimeoutExpired as e:
         return Res((e.stdout or b"").decode("utf-8", "replace"), None, "", True)
@@ -88,7 +89,7 @@ def classify_zen(r):
 
 def run_zen(path, binary=None, strict=True, timeout=20):
     cmd = [binary or ZEN] + (["--strict"] if strict else []) + [path]
-    return classify_zen(_run(cmd, timeout))
+    return classify_zen(_run(cmd, timeout, limit=binary is None))
 
 
 def run_zen_bytecode(path, binary=None, strict=True, timeout=20):

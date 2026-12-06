@@ -46,3 +46,4 @@
 - Tabela atual (vs.sh, load 1,9, ver acima): game_frame 0,55; calls 1,06; pack_field 1,36; pack_tiles 1,32 (antes das mudancas 1 e 2).
 - Proximos candidatos medidos: (a) saltos `JMPIF` fundidos (LTI/LE/EQ... "jump if true") para cadeias `or` — `if a < 0 or b < 0: return` gasta LTIJMPIFNOT+JMP por operando; (b) `GETGLOBAL math; INVOKE` -> chamada directa guardada;
   (c) `MOVE` de argumentos (`pack_tiles` ainda 17% MOVE); (d) `.x/.y/.z` em Vec3 e `Vec3(...)` sem frame (so contam no game_frame).
+- Gates do estado commitado (mudancas 1 e 2): 229/229 em ASAN, stress GC e --bytecode; diferencial same 1272 diff 90 compile 38 runtime 61 cascade 10; corpora 201/201 e 710/710 (mudanca 1).

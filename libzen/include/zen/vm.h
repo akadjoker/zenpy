@@ -832,6 +832,8 @@ namespace zen
         /* Last in the class, so the offsets of the fields the interpreter loop reads do not move. */
         mutable bool kwargs_taken_ = false; /* a native looked at kwargs(): the keywords were not ignored */
         bool key_error_ = false;            /* a __hash__ or __eq__ failed inside a dict or set operation: the opcode raises it */
+
+        ZEN_COLD_CALL void gc_poll();
     };
 
     /* =========================================================

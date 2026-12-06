@@ -182,6 +182,7 @@
         {                                                                      \
             SAVE_IP();                                                         \
             gc_collect(this);                                                  \
+            ip = frame->ip;                                                    \
             if (__builtin_expect(had_error_, 0))                               \
                 ERROR_EXIT();                                                  \
         }                                                                      \
@@ -190,11 +191,11 @@
 #define ZEN_GC_SAFEPOINT()                                                     \
     do                                                                         \
     {                                                                          \
-        if (__builtin_expect(gc_.bytes_allocated > gc_.next_gc, 0) &&          \
-            gc_.pause_depth == 0)                                              \
+        if (__builtin_expect(gc_.bytes_allocated > gc_.next_gc, 0))            \
         {                                                                      \
             SAVE_IP();                                                         \
-            gc_collect(this);                                                  \
+            gc_poll();                                                         \
+            ip = frame->ip;                                                    \
             if (__builtin_expect(had_error_, 0))                               \
                 ERROR_EXIT();                                                  \
         }                                                                      \

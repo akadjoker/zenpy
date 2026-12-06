@@ -225,6 +225,12 @@ namespace zen
         return nret;
     }
 
+    ZEN_COLD_CALL void VM::gc_poll()
+    {
+        if (gc_.pause_depth == 0)
+            gc_collect(this);
+    }
+
     /* Native property access (ClassBuilder::property), reached from OP_GETFIELD /
     ** OP_SETFIELD only after the instance field lookup failed. Out of line so
     ** the dispatch loop's frame and register allocation stay as they were. The

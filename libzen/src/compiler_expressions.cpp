@@ -1976,7 +1976,7 @@ namespace zen
                 ** left above it are dead. */
                 state_->next_reg = arg_reg + 1;
                 nargs++;
-            } while (match(TOK_COMMA));
+            } while (match(TOK_COMMA) && !check(TOK_RPAREN));
         }
 
         if (!fill_gaps())

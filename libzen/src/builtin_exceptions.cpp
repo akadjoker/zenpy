@@ -161,7 +161,14 @@ namespace zen
             for (const ExcSpec &spec : kSpecs)
             {
                 const size_t n = strlen(spec.name);
-                if (strncmp(msg, spec.name, n) == 0 && msg[n] == ':' && (msg[n + 1] == ' ' || msg[n + 1] == 0))
+                if (strncmp(msg, spec.name, n) != 0)
+                    continue;
+                if (msg[n] == 0)
+                {
+                    *text = msg + n;
+                    return spec.kind;
+                }
+                if (msg[n] == ':' && (msg[n + 1] == ' ' || msg[n + 1] == 0))
                 {
                     *text = msg[n + 1] ? msg + n + 2 : msg + n + 1;
                     return spec.kind;

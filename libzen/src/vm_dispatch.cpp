@@ -760,11 +760,10 @@ namespace zen
         return out;
     }
 
-    /* The operands | & ^ take as numbers. to_integer() gives 0 for anything else,
-    ** which would be a wrong value with no error. */
+    /* The operands | & ^ take: an int or a bool, as << and >> do. */
     static inline bool is_bit_operand(Value v)
     {
-        return v.type != VAL_OBJ && v.type != VAL_VEC2 && v.type != VAL_VEC3;
+        return v.type == VAL_INT || v.type == VAL_BOOL;
     }
 
     /* | & ^ when the operands are not two ints. kind as in set_binop: 0 |, 1 &, 3 ^.
@@ -1429,6 +1428,19 @@ namespace zen
 
     int VM::instance_attr(Value receiver, ObjString *name, Value *out)
     {
+        if (is_map(receiver) && as_map(receiver)->is_module)
+        {
+            ObjMap *mod = as_map(receiver);
+            const Value key = val_obj((Obj *)name);
+            if (mod->slots && module_global(mod, key, out))
+                return 1;
+            bool found;
+            const Value v = map_get(mod, key, &found);
+            if (!found)
+                return 0;
+            *out = v;
+            return 1;
+        }
         if (!is_instance(receiver))
             return 0;
         name = interned_name(&gc_, name);
@@ -1467,6 +1479,11 @@ namespace zen
 
     bool VM::instance_has_attr(Value receiver, ObjString *name)
     {
+        if (is_map(receiver) && as_map(receiver)->is_module)
+        {
+            Value unused;
+            return instance_attr(receiver, name, &unused) == 1;
+        }
         if (!is_instance(receiver))
             return false;
         name = interned_name(&gc_, name);
@@ -1534,6 +1551,14 @@ namespace zen
 
     int VM::instance_set_attr(Value receiver, ObjString *name, Value val)
     {
+        if (is_map(receiver) && as_map(receiver)->is_module && as_map(receiver)->slots)
+        {
+            ObjMap *mod = as_map(receiver);
+            const Value key = val_obj((Obj *)intern_string(&gc_, name->chars, name->length));
+            if (!module_set_global(mod, key, val))
+                map_set(&gc_, mod, key, val);
+            return 1;
+        }
         if (!is_instance(receiver))
             return 0;
         if (!name->obj.interned) /* field names are compared by pointer */

@@ -41,9 +41,11 @@ case ARR_POP:
     {
         RT_ERROR("pop from empty list");
     }
-    if (arg_count >= 1 && is_int(args[0]))
+    if (arg_count >= 1)
     {
-        int64_t pi = args[0].as.integer;
+        if (args[0].type != VAL_INT && args[0].type != VAL_BOOL)
+            RT_ERROR("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name_of(args[0]));
+        int64_t pi = args[0].type == VAL_BOOL ? (int64_t)args[0].as.boolean : args[0].as.integer;
         if (pi < 0) pi += arr_count(arr);
         if (pi < 0 || pi >= arr_count(arr))
             RT_ERROR("pop index out of range");
@@ -150,6 +152,7 @@ case ARR_CONTAINS:
         RT_ERROR("contains() expects 1 argument");
     }
     R[base] = val_bool(array_contains(arr, args[0]));
+    ZEN_KEY_CHECK();
     break;
 }
 case ARR_JOIN:
@@ -269,6 +272,7 @@ case ARR_INDEX:
         RT_ERROR("index_of() expects 1 argument");
     }
     const auto found = array_find(arr, args[0]);
+    ZEN_KEY_CHECK();
     if (__builtin_expect(found < 0 && vm_method == ARR_INDEX, 0))
     {
         SAVE_IP();
@@ -296,6 +300,7 @@ case ARR_COUNT:
     int32_t n = 0;
     for (int32_t k = 0; k < arr_count(arr); k++)
         if (values_deep_equal(arr->data[k], args[0])) n++;
+    ZEN_KEY_CHECK();
     R[base] = val_int(n);
     break;
 }

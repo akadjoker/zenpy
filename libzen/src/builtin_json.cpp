@@ -232,9 +232,20 @@ namespace zen
                     int kl = snprintf(buf, sizeof(buf), "\"%.17g\"", n->key.as.number);
                     sb_puts(sb, buf, kl);
                 }
+                else if (is_bool(n->key))
+                {
+                    sb_puts(sb, n->key.as.boolean ? "\"true\"" : "\"false\"", n->key.as.boolean ? 6 : 7);
+                }
+                else if (is_nil(n->key))
+                {
+                    sb_puts(sb, "\"null\"", 6);
+                }
                 else
                 {
-                    sb_puts(sb, "\"?\"", 3);
+                    snprintf(ctx->error, sizeof(ctx->error), "key of type '%s' is not JSON serializable (keys must be str, int, float, bool or None)",
+                             zen_type_name(n->key));
+                    ctx_pop(ctx);
+                    return false;
                 }
 
                 sb_putc(sb, ':');
@@ -293,17 +304,7 @@ namespace zen
             char buf[64];
             int n = 0;
             if (ctx->python_style)
-            {
-                /* the shortest digits that read back as the same double, and ".0" for a whole number */
-                for (int prec = 1; prec <= 17; prec++)
-                {
-                    n = snprintf(buf, sizeof(buf), "%.*g", prec, d);
-                    if (strtod(buf, nullptr) == d)
-                        break;
-                }
-                if (!strpbrk(buf, ".eEn"))
-                    n += snprintf(buf + n, sizeof(buf) - (size_t)n, ".0");
-            }
+                n = format_float_py(d, buf, sizeof(buf));
             else
                 n = snprintf(buf, sizeof(buf), "%.17g", d);
             sb_puts(sb, buf, n);
@@ -330,12 +331,15 @@ namespace zen
                     sb_puts(sb, ctx->pretty ? ", " : ",", ctx->pretty ? 2 : 1);
                 char buf[32];
                 int n = 0;
-                for (int prec = 1; prec <= 9; prec++)
-                {
-                    n = snprintf(buf, sizeof(buf), "%.*g", prec, (double)c[k]);
-                    if (strtof(buf, nullptr) == c[k])
-                        break;
-                }
+                if (ctx->python_style)
+                    n = format_float32_py(c[k], buf, sizeof(buf));
+                else
+                    for (int prec = 1; prec <= 9; prec++)
+                    {
+                        n = snprintf(buf, sizeof(buf), "%.*g", prec, (double)c[k]);
+                        if (strtof(buf, nullptr) == c[k])
+                            break;
+                    }
                 sb_puts(sb, buf, n);
             }
             sb_putc(sb, ']');
@@ -878,7 +882,7 @@ namespace zen
         Value result;
         if (!jp_parse_value(&p, &result))
         {
-            vm->runtime_error("json.%s: %s", fname, p.error);
+            vm->runtime_error("ValueError: json.%s: %s", fname, p.error);
             return -1;
         }
 
@@ -886,7 +890,7 @@ namespace zen
         jp_skip_ws(&p);
         if (p.pos != p.len)
         {
-            vm->runtime_error("json.%s: unexpected trailing characters at pos %d", fname, p.pos);
+            vm->runtime_error("ValueError: json.%s: unexpected trailing characters at pos %d", fname, p.pos);
             return -1;
         }
 
@@ -951,7 +955,7 @@ namespace zen
         if (!json_stringify_value(&ctx, &sb, args[0], 0))
         {
             sb_free(&sb);
-            vm->runtime_error("json.stringify: %s", ctx.error);
+            vm->runtime_error("%s: json.stringify: %s", strstr(ctx.error, "serializable") ? "TypeError" : "ValueError", ctx.error);
             return -1;
         }
 
@@ -1026,7 +1030,7 @@ namespace zen
         if (!json_stringify_value(&ctx, &sb, args[0], 0))
         {
             sb_free(&sb);
-            vm->runtime_error("json.dumps: %s", ctx.error);
+            vm->runtime_error("%s: json.dumps: %s", strstr(ctx.error, "serializable") ? "TypeError" : "ValueError", ctx.error);
             return -1;
         }
         args[0] = val_obj((Obj *)vm->make_string(sb.data(), (int)sb.size()));

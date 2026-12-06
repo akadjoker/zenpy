@@ -26,6 +26,7 @@
 #include "platform_time.h"
 #include <cstdio>
 #include <cstdlib>
+#include <cerrno>
 #include <cstring>
 #include <ctime>
 
@@ -35,7 +36,13 @@ namespace zen
     {
         ZenFile handle;
         bool closed;
+        bool readable;
+        bool writable;
     };
+
+    /* open() may collect and try again when the descriptors are used up; see nat_open */
+    static bool g_open_defer_emfile = false;
+    static bool g_open_emfile_hit = false;
 
     static void *base_file_ctor(VM *vm, int argc, Value *args)
     {
@@ -51,14 +58,25 @@ namespace zen
 
         const ZenCallbacks &cb = vm->callbacks();
         ZenFile h = cb.io.open(path, mode, cb.userdata);
+        const int open_errno = errno;
+        if (!h && g_open_defer_emfile && (open_errno == EMFILE || open_errno == ENFILE))
+        {
+            g_open_emfile_hit = true;
+            return nullptr;
+        }
         if (!h)
         {
-            vm->runtime_error("%s: File: cannot open '%s' (mode '%s')", mode[0] == 'r' ? "FileNotFoundError" : "OSError", path, mode);
+            vm->runtime_error("%s: File: cannot open '%s' (mode '%s')%s%s",
+                              mode[0] == 'r' && open_errno != EMFILE && open_errno != ENFILE ? "FileNotFoundError" : "OSError", path, mode,
+                              open_errno == EMFILE || open_errno == ENFILE ? ": " : "",
+                              open_errno == EMFILE || open_errno == ENFILE ? strerror(open_errno) : "");
             return nullptr;
         }
         BaseFileData *fd = (BaseFileData *)malloc(sizeof(BaseFileData));
         fd->handle = h;
         fd->closed = false;
+        fd->readable = strchr(mode, 'r') || strchr(mode, '+');
+        fd->writable = strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, 'x') || strchr(mode, '+');
         return fd;
     }
 
@@ -77,6 +95,7 @@ namespace zen
     {
         BaseFileData *fd = zen_instance_data<BaseFileData>(args[-1]);
         if (!fd || fd->closed) { vm->runtime_error("File.read: file is closed"); return -1; }
+        if (!fd->readable) { vm->runtime_error("OSError: File.read: file not open for reading"); return -1; }
         const ZenCallbacks &cb = vm->callbacks();
         long size = -1;
         if (nargs >= 1 && is_int(args[0]))
@@ -107,6 +126,7 @@ namespace zen
     {
         BaseFileData *fd = zen_instance_data<BaseFileData>(args[-1]);
         if (!fd || fd->closed) { vm->runtime_error("File.readlines: file is closed"); return -1; }
+        if (!fd->readable) { vm->runtime_error("OSError: File.readlines: file not open for reading"); return -1; }
         const ZenCallbacks &cb = vm->callbacks();
 
         long cur = cb.io.seek(fd->handle, 0, 1, cb.userdata);
@@ -146,6 +166,7 @@ namespace zen
     {
         BaseFileData *fd = zen_instance_data<BaseFileData>(args[-1]);
         if (!fd || fd->closed) { vm->runtime_error("File.write: closed"); return -1; }
+        if (!fd->writable) { vm->runtime_error("OSError: File.write: file not open for writing"); return -1; }
         if (nargs < 1 || !is_string(args[0]))
         {
             vm->runtime_error("File.write: expected string");
@@ -210,7 +231,20 @@ namespace zen
         if (ctor_src && ctor_src->native_ctor)
         {
             int argc = nargs >= 2 ? 2 : 1;
+            g_open_defer_emfile = ctor_src->native_ctor == base_file_ctor;
+            g_open_emfile_hit = false;
             inst->native_data = ctor_src->native_ctor(vm, argc, args);
+            if (g_open_emfile_hit && !vm->had_error())
+            {
+                /* files nobody closed hold their descriptors until the GC runs: collect (the instance
+                ** above is garbage now), then make it again; a second failure raises as usual */
+                g_open_emfile_hit = false;
+                g_open_defer_emfile = false;
+                gc_collect(vm);
+                inst = new_instance(&vm->get_gc(), klass);
+                inst->native_data = ctor_src->native_ctor(vm, argc, args);
+            }
+            g_open_defer_emfile = false;
             if (vm->had_error()) return -1;
         }
         args[0] = val_obj((Obj *)inst);
@@ -270,7 +304,19 @@ namespace zen
         }
         if (is_float(v))
         {
-            args[0] = val_int((int64_t)v.as.number);
+            const double d = v.as.number;
+            if (d != d)
+            {
+                vm->runtime_error("ValueError: cannot convert float NaN to integer");
+                return -1;
+            }
+            if (!(d > -9223372036854775808.0 && d < 9223372036854775808.0))
+            {
+                vm->runtime_error("OverflowError: cannot convert float %s to a 64-bit integer",
+                                  zen_isinf(d) ? "infinity" : "value");
+                return -1;
+            }
+            args[0] = val_int((int64_t)d);
             return 1;
         }
         if (is_bool(v))
@@ -645,6 +691,12 @@ namespace zen
     {
         int64_t start = 0, stop = 0, step = 1;
 
+        for (int k = 0; k < nargs && k < 3; k++)
+            if (args[k].type != VAL_INT && args[k].type != VAL_BOOL)
+            {
+                vm->runtime_error("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name(args[k]));
+                return -1;
+            }
         if (nargs == 1)
         {
             stop = to_integer(args[0]);
@@ -931,8 +983,10 @@ namespace zen
         return 1;
     }
 
-    static int nat_format(VM *vm, Value *args, int nargs)
+    /* consumed: how many of args the printf-style form used, nargs when it is not that form */
+    static int format_impl(VM *vm, Value *args, int nargs, int *consumed)
     {
+        *consumed = nargs;
         /* format(value, spec) as in Python; a leading string holding '%' is
         ** the printf-style form below. */
         if (nargs >= 1 && nargs <= 2 &&
@@ -1165,9 +1219,16 @@ namespace zen
             }
         }
 
+        *consumed = arg_idx;
         args[0] = val_obj((Obj *)vm->make_string(out, len));
         free(out);
         return 1;
+    }
+
+    static int nat_format(VM *vm, Value *args, int nargs)
+    {
+        int consumed;
+        return format_impl(vm, args, nargs, &consumed);
     }
 
     /* =========================================================
@@ -2302,6 +2363,60 @@ namespace zen
         return 1;
     }
 
+    static bool unhashable_value(Value v, int depth, Value *bad)
+    {
+        if (is_map(v) || is_set(v) || is_buffer(v))
+        {
+            *bad = v;
+            return true;
+        }
+        if (is_instance(v))
+        {
+            ObjClass *k = as_instance(v)->klass;
+            if (is_nil(k->operator_slots[VM::SLOT_HASH]) && !is_nil(k->operator_slots[VM::SLOT_EQ]))
+            {
+                *bad = v;
+                return true;
+            }
+        }
+        else if (is_array(v) && depth < 32)
+        {
+            ObjArray *a = as_array(v);
+            for (int i = 0; i < arr_count(a); i++)
+                if (unhashable_value(a->data[i], depth + 1, bad))
+                    return true;
+        }
+        return false;
+    }
+
+    /* hash(x): equal values hash equal (1, 1.0 and True alike). A list is the tuple it stands for, so it hashes by value. */
+    static int nat_hash(VM *vm, Value *args, int nargs)
+    {
+        Value v = nargs >= 1 ? args[0] : val_nil();
+        Value bad;
+        if (unhashable_value(v, 0, &bad))
+        {
+            vm->runtime_error("TypeError: unhashable type: '%s'", zen_type_name(bad));
+            return -1;
+        }
+        uint32_t h;
+        bool identity = is_obj(v) && !is_string(v) && !is_array(v) &&
+                        !(is_instance(v) && !is_nil(as_instance(v)->klass->operator_slots[VM::SLOT_HASH]));
+        if (identity)
+            h = (uint32_t)((uintptr_t)v.as.obj >> 4) * 2654435761u;
+        else
+        {
+            h = value_key_hash(v);
+            if (vm->key_error_)
+            {
+                vm->key_error_ = false;
+                return -1;
+            }
+        }
+        args[0] = val_int((int64_t)(h & 0x3fffffffu));
+        return 1;
+    }
+
     /* "fmt" % rhs for OP_MOD: rhs is one value or a tuple (array) of them. */
     Value zen_percent_format(VM *vm, Value fmt, Value rhs)
     {
@@ -2357,7 +2472,13 @@ namespace zen
         }
         else
             a.push_back(rhs);
-        int n = nat_format(vm, a.data(), (int)a.size());
+        int consumed;
+        int n = format_impl(vm, a.data(), (int)a.size(), &consumed);
+        if (n > 0 && consumed < (int)a.size())
+        {
+            vm->runtime_error("TypeError: not all arguments converted during string formatting");
+            return val_nil();
+        }
         return n > 0 ? a[0] : val_nil();
     }
 
@@ -2502,6 +2623,7 @@ namespace zen
         {"pow", nat_pow, -1},
         {"callable", nat_callable, 1},
         {"len", nat_len, 1},
+        {"hash", nat_hash, 1},
         {"getattr", nat_getattr, -1},
         {"hasattr", nat_hasattr, 2},
         {"setattr", nat_setattr, 3},

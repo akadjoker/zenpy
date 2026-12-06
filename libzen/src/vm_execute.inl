@@ -1431,6 +1431,7 @@
             {
                 LOAD_STATE();
                 R[dst] = val_bool(values_deep_equal(R[ZEN_B(i)], R[ZEN_C(i)]));
+                ZEN_KEY_CHECK();
                 NEXT();
             }
             if (had_error_)
@@ -1711,14 +1712,20 @@
         CASE(OP_BNOT)
         {
             uint32_t i = *ip;
-            R[ZEN_A(i)] = val_int(~to_integer(R[ZEN_B(i)]));
+            const Value vb = R[ZEN_B(i)];
+            if (__builtin_expect(vb.type != VAL_INT && vb.type != VAL_BOOL, 0))
+                RT_ERROR("TypeError: bad operand type for unary ~: '%s'", zen_type_name(vb));
+            R[ZEN_A(i)] = val_int(~to_integer(vb));
             NEXT();
         }
         CASE(OP_SHL)
         {
             uint32_t i = *ip;
-            int64_t val = to_integer(R[ZEN_B(i)]);
-            int64_t raw = to_integer(R[ZEN_C(i)]);
+            const Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
+            if (__builtin_expect((vb.type != VAL_INT && vb.type != VAL_BOOL) || (vc.type != VAL_INT && vc.type != VAL_BOOL), 0))
+                RT_ERROR("TypeError: unsupported operand type(s) for <<: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
+            int64_t val = to_integer(vb);
+            int64_t raw = to_integer(vc);
             if (raw < 0 || raw >= 64)
             {
                 RT_ERROR("shift amount out of range (%lld)", (long long)raw);
@@ -1729,8 +1736,11 @@
         CASE(OP_SHR)
         {
             uint32_t i = *ip;
-            int64_t val = to_integer(R[ZEN_B(i)]);
-            int64_t raw = to_integer(R[ZEN_C(i)]);
+            const Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
+            if (__builtin_expect((vb.type != VAL_INT && vb.type != VAL_BOOL) || (vc.type != VAL_INT && vc.type != VAL_BOOL), 0))
+                RT_ERROR("TypeError: unsupported operand type(s) for >>: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
+            int64_t val = to_integer(vb);
+            int64_t raw = to_integer(vc);
             if (raw < 0 || raw >= 64)
             {
                 RT_ERROR("shift amount out of range (%lld)", (long long)raw);
@@ -1766,6 +1776,7 @@
             else
             {
                 R[ZEN_A(i)] = val_bool(values_deep_equal(vb, vc));
+                ZEN_KEY_CHECK();
             }
             NEXT();
         }
@@ -1828,6 +1839,7 @@
             if (is_array(haystack))
             {
                 found = array_find(as_array(haystack), needle) >= 0;
+                ZEN_KEY_CHECK();
             }
             else if (is_set(haystack))
             {
@@ -2211,7 +2223,7 @@
                 {
                     int min_args = (-fn->arity) - 1;
                     if (nargs < min_args - fn->default_count)
-                        RT_ERROR("expected at least %d args but got %d", min_args - fn->default_count, nargs);
+                        RT_ERROR("TypeError: expected at least %d args but got %d", min_args - fn->default_count, nargs);
                     FILL_VARARG_DEFAULTS(fn, new_frame->base + so, nargs, min_args);
                     int extra = nargs - min_args;
                     gc_pause(&gc_);
@@ -2226,9 +2238,9 @@
                     /* Apply defaults for missing trailing args */
                     int required = fn->arity - fn->default_count;
                     if (nargs < required)
-                        RT_ERROR("expected at least %d args but got %d", required, nargs);
+                        RT_ERROR("TypeError: expected at least %d args but got %d", required, nargs);
                     if (nargs > fn->arity)
-                        RT_ERROR("expected at most %d args but got %d", fn->arity, nargs);
+                        RT_ERROR("TypeError: expected at most %d args but got %d", fn->arity, nargs);
                     /* Extend stack first so writes are within bounds */
                     fiber->stack_top = new_frame->base + fn->num_regs;
                     for (int di = nargs; di < fn->arity; di++)
@@ -2497,7 +2509,7 @@
             {
                 int min_args = (-fn->arity) - 1;
                 if (nvalue < min_args - fn->default_count)
-                    RT_ERROR("expected at least %d args but got %d", min_args - fn->default_count, nvalue);
+                    RT_ERROR("TypeError: expected at least %d args but got %d", min_args - fn->default_count, nvalue);
                 FILL_VARARG_DEFAULTS(fn, new_frame->base + ngeneric, nvalue, min_args);
                 int extra = nvalue - min_args;
                 gc_pause(&gc_);
@@ -2511,9 +2523,9 @@
             {
                 int required = fn->arity - fn->default_count;
                 if (nvalue < required)
-                    RT_ERROR("expected at least %d args but got %d", required, nvalue);
+                    RT_ERROR("TypeError: expected at least %d args but got %d", required, nvalue);
                 if (nvalue > fn->arity)
-                    RT_ERROR("expected at most %d args but got %d", fn->arity, nvalue);
+                    RT_ERROR("TypeError: expected at most %d args but got %d", fn->arity, nvalue);
                 fiber->stack_top = new_frame->base + fn->num_regs;
                 for (int di = nvalue; di < fn->arity; di++)
                     new_frame->base[ngeneric + di] = fn->defaults[di - required];
@@ -3717,15 +3729,24 @@
                         if (ndef->fields[fi].read_only)
                             RT_ERROR("field '%s' of native struct '%s' is read-only", name->chars, ndef->name->chars);
                         uint8_t *base = (uint8_t *)ns->data + ndef->fields[fi].offset;
-                        switch (ndef->fields[fi].type)
+                        const uint8_t ftype = ndef->fields[fi].type;
+                        const bool int_field = ftype == FIELD_BYTE || ftype == FIELD_INT || ftype == FIELD_UINT;
+                        const bool num_field = ftype == FIELD_FLOAT || ftype == FIELD_DOUBLE || ftype == FIELD_BOOL;
+                        if ((int_field && val.type != VAL_INT && val.type != VAL_BOOL) ||
+                            (num_field && !is_numeric_like(val)) ||
+                            (ftype == FIELD_POINTER && val.type != VAL_PTR && val.type != VAL_NIL))
+                            RT_ERROR("TypeError: field '%s' of native struct '%s' cannot take a %s", name->chars,
+                                     ndef->name->chars, zen_type_name_of(val));
+                        const int64_t ival = val.type == VAL_BOOL ? (int64_t)val.as.boolean : val.as.integer;
+                        switch (ftype)
                         {
-                        case FIELD_BYTE:    *(uint8_t *)base  = (uint8_t)val.as.integer; break;
-                        case FIELD_INT:     *(int32_t *)base  = (int32_t)val.as.integer; break;
-                        case FIELD_UINT:    *(uint32_t *)base = (uint32_t)val.as.integer; break;
-                        case FIELD_FLOAT:   *(float *)base    = (val.type == VAL_FLOAT) ? (float)val.as.number : (float)val.as.integer; break;
-                        case FIELD_DOUBLE:  *(double *)base   = (val.type == VAL_FLOAT) ? val.as.number : (double)val.as.integer; break;
-                        case FIELD_BOOL:    *(bool *)base     = val.as.boolean; break;
-                        case FIELD_POINTER: *(void **)base    = val.as.pointer; break;
+                        case FIELD_BYTE:    *(uint8_t *)base  = (uint8_t)ival; break;
+                        case FIELD_INT:     *(int32_t *)base  = (int32_t)ival; break;
+                        case FIELD_UINT:    *(uint32_t *)base = (uint32_t)ival; break;
+                        case FIELD_FLOAT:   *(float *)base    = (float)to_number(val); break;
+                        case FIELD_DOUBLE:  *(double *)base   = to_number(val); break;
+                        case FIELD_BOOL:    *(bool *)base     = to_number(val) != 0.0; break;
+                        case FIELD_POINTER: *(void **)base    = val.type == VAL_PTR ? val.as.pointer : nullptr; break;
                         }
                         goto setfield_done;
                     }
@@ -3949,11 +3970,9 @@
                 {
                     if (__builtin_expect(strict(), 0))
                     {
-                        if (is_string(key))
-                            RT_ERROR("KeyError: '%s'", as_string(key)->chars);
-                        if (is_int(key))
-                            RT_ERROR("KeyError: %lld", (long long)key.as.integer);
-                        RT_ERROR("KeyError: %s", zen_type_name_of(key));
+                        SAVE_IP();
+                        raise_key_error(key);
+                        ERROR_EXIT();
                     }
                     R[ZEN_A(i)] = val_nil();
                 }
@@ -4209,7 +4228,9 @@
                         const int nret = call_native(this, as_native(cm_callee), cm_base + 1, cm_args);
                         if (__builtin_expect(nret < 0, 0))
                         {
-                            RT_ERROR("native function '%s' returned error", cm_key->chars);
+                            if (!had_error_)
+                                RT_ERROR("native function '%s' returned error", cm_key->chars);
+                            ERROR_EXIT();
                         }
                         copy_native_results(&gc_, cm_base, cm_base + 1, nret, 1);
                         NEXT();
@@ -4279,6 +4300,8 @@
             Value vstop = R[base + 1];
             Value vstep = R[base + 2];
 
+            if (__builtin_expect(!((is_int(vstart) || is_nil(vstart)) && (is_int(vstop) || is_nil(vstop)) && (is_int(vstep) || is_nil(vstep))), 0))
+                RT_ERROR("TypeError: slice indices must be integers or None");
             if (is_int(vstep) && vstep.as.integer == 0)
             {
                 RT_ERROR("slice step cannot be zero");
@@ -5764,7 +5787,10 @@
             else if (vb.type == VAL_INT && vc.type == VAL_INT)                        \
                 eq = vb.as.integer == vc.as.integer;                                  \
             else                                                                      \
+            {                                                                         \
                 eq = values_deep_equal(vb, vc);                                       \
+                ZEN_KEY_CHECK();                                                      \
+            }                                                                         \
             if (!at_jump_offset)                                                      \
                 ++ip;                                                                 \
             if (eq != (WANT_EQUAL))                                                   \
@@ -5999,6 +6025,10 @@
             }
             else
             {
+                const Value *rv[3] = {&vs, &vl, &vst};
+                for (int k = 0; k < 3; k++)
+                    if (rv[k]->type != VAL_INT && rv[k]->type != VAL_BOOL)
+                        RT_ERROR("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name_of(*rv[k]));
                 start = to_integer(vs);
                 stop = to_integer(vl);
                 step = to_integer(vst);

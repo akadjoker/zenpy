@@ -11,7 +11,7 @@ OUT=$REPORT_DIR/$LABEL.md
 mkdir -p "$REPORT_DIR"
 ZEN=$ROOT/build_release/bin/zen
 TIMEFORMAT=%3R
-wall() { { time "$@" >/dev/null 2>&1; } 2>&1 | tail -1; }
+wall() { local t; t=$( { time "$@" >/dev/null 2>&1; echo "rc=$?" >&2; } 2>&1 | tail -2 ); case "$t" in *rc=0*) echo "${t%%$'\n'*}" ;; *) echo 999 ;; esac; }
 best3() { local b=999; for i in 1 2 3; do t=$(wall "$@"); b=$(echo "$t $b" | awk '{print ($1<$2)?$1:$2}'); done; echo $b; }
 
 {
@@ -31,6 +31,7 @@ for f in build_release/bin/zen build_release/libzen/libzen.a build/libzen/libzen
   [ -f $f ] && echo "- $f: $(stat -c %s $f)"
 done
 echo
+[ -x "$ZEN" ] || { echo "speed_report: $ZEN is missing after the build" >&2; exit 1; }
 echo "## Test suite (release, wall seconds)"
 echo "- run_tests.sh: $(wall sh -c "ZEN=$ZEN ./run_tests.sh >/dev/null 2>&1")"
 echo

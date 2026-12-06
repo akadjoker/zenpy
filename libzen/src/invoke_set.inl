@@ -72,7 +72,12 @@ case SET_REMOVE:
 {
     if (arg_count != 1) RT_ERROR("%s() expects 1 argument", mname);
     bool was = set_remove(set, args[0]);
-    if (!was && vm_method == SET_REMOVE) RT_ERROR("remove(): element not in set");
+    if (!was && vm_method == SET_REMOVE)
+    {
+        SAVE_IP();
+        raise_key_error(args[0]);
+        ERROR_EXIT();
+    }
     R[base] = val_nil();
     break;
 }

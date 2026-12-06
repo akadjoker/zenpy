@@ -82,6 +82,10 @@ namespace zen
         int count = 0;
         while (*p)
         {
+            while (*p == ' ' || *p == '\t' || *p == '\n')
+                ++p;
+            if (!*p)
+                break;
             /* optional repeat count */
             int repeat = 0;
             while (*p >= '0' && *p <= '9')
@@ -149,6 +153,7 @@ namespace zen
         case 'b':
         {
             if (!is_int(val)) { vm->runtime_error("struct.pack: expected int for 'b'"); return false; }
+            if (val.as.integer < -128 || val.as.integer > 127) { vm->runtime_error("ValueError: struct.pack: value does not fit the format 'b'"); return false; }
             int8_t v = (int8_t)val.as.integer;
             memcpy(dst, &v, 1);
             break;
@@ -156,6 +161,7 @@ namespace zen
         case 'B':
         {
             if (!is_int(val)) { vm->runtime_error("struct.pack: expected int for 'B'"); return false; }
+            if (val.as.integer < 0 || val.as.integer > 255) { vm->runtime_error("ValueError: struct.pack: value does not fit the format 'B'"); return false; }
             uint8_t v = (uint8_t)val.as.integer;
             memcpy(dst, &v, 1);
             break;
@@ -163,6 +169,7 @@ namespace zen
         case 'h':
         {
             if (!is_int(val)) { vm->runtime_error("struct.pack: expected int for 'h'"); return false; }
+            if (val.as.integer < -32768 || val.as.integer > 32767) { vm->runtime_error("ValueError: struct.pack: value does not fit the format 'h'"); return false; }
             int16_t v = (int16_t)val.as.integer;
             memcpy(dst, &v, 2);
             if (need_swap) swap2(dst);
@@ -171,6 +178,7 @@ namespace zen
         case 'H':
         {
             if (!is_int(val)) { vm->runtime_error("struct.pack: expected int for 'H'"); return false; }
+            if (val.as.integer < 0 || val.as.integer > 65535) { vm->runtime_error("ValueError: struct.pack: value does not fit the format 'H'"); return false; }
             uint16_t v = (uint16_t)val.as.integer;
             memcpy(dst, &v, 2);
             if (need_swap) swap2(dst);
@@ -179,6 +187,7 @@ namespace zen
         case 'i':
         {
             if (!is_int(val)) { vm->runtime_error("struct.pack: expected int for 'i'"); return false; }
+            if (val.as.integer < -2147483648LL || val.as.integer > 2147483647LL) { vm->runtime_error("ValueError: struct.pack: value does not fit the format 'i'"); return false; }
             int32_t v = (int32_t)val.as.integer;
             memcpy(dst, &v, 4);
             if (need_swap) swap4(dst);
@@ -187,6 +196,7 @@ namespace zen
         case 'I':
         {
             if (!is_int(val)) { vm->runtime_error("struct.pack: expected int for 'I'"); return false; }
+            if (val.as.integer < 0 || val.as.integer > 4294967295LL) { vm->runtime_error("ValueError: struct.pack: value does not fit the format 'I'"); return false; }
             uint32_t v = (uint32_t)val.as.integer;
             memcpy(dst, &v, 4);
             if (need_swap) swap4(dst);
@@ -203,7 +213,8 @@ namespace zen
         case 'Q':
         {
             if (!is_int(val)) { vm->runtime_error("struct.pack: expected int for 'Q'"); return false; }
-            uint64_t v = (uint64_t)(unsigned)val.as.integer;
+            if (val.as.integer < 0) { vm->runtime_error("ValueError: struct.pack: value does not fit the format 'Q'"); return false; }
+            uint64_t v = (uint64_t)val.as.integer;
             memcpy(dst, &v, 8);
             if (need_swap) swap8(dst);
             break;

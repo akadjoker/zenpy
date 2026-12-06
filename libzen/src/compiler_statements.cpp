@@ -534,6 +534,7 @@ namespace zen
                     consume(TOK_IDENTIFIER, "Expected type name.");
                     while (match(TOK_DOT)) consume(TOK_IDENTIFIER, "Expected type name.");
                 }
+                match(TOK_COMMA);
                 break; /* **kw must be last */
             }
             if (match(TOK_STAR))
@@ -581,7 +582,7 @@ namespace zen
                 error("Non-default parameter cannot follow a default parameter.");
             }
             p.arity++;
-        } while (match(TOK_COMMA));
+        } while (match(TOK_COMMA) && !check(TOK_RPAREN));
         if (default_start_idx >= 0)
             p.default_count = (p.is_vararg ? p.arity - 1 : p.arity) - default_start_idx;
     }
@@ -2520,7 +2521,7 @@ namespace zen
                         break;
                     }
                     args[nargs++] = expression(-1);
-                } while (match(TOK_COMMA));
+                } while (match(TOK_COMMA) && !check(TOK_RPAREN));
             }
             consume(TOK_RPAREN, "Expected ')' after range() arguments.");
             if (nargs == 0)
@@ -3446,7 +3447,7 @@ namespace zen
                 return;
             }
             vals[nvals++] = expression(-1);
-        } while (match(TOK_COMMA));
+        } while (match(TOK_COMMA) && !check(TOK_RPAREN));
         consume(TOK_RPAREN, "Expected ')' after print arguments.");
 
         if (sep_reg < 0 && end_reg < 0)
@@ -4034,6 +4035,8 @@ namespace zen
             }
             else if (check(TOK_COMMA))
             {
+                if (lhs_count == 1)
+                    error_at_current("A tuple needs parentheses here: write (a, b).");
                 /* Tuple RHS */
                 if (r0 != rhs_base) emit_move(rhs_base, r0);
                 int rhs_count = 1;

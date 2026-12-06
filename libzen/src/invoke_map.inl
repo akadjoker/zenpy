@@ -165,7 +165,11 @@ case MAP_DUMP:
         else if (arg_count >= 2)
             R[base] = args[1];
         else
-            RT_ERROR("pop(): key not found");
+        {
+            SAVE_IP();
+            raise_key_error(args[0]);
+            ERROR_EXIT();
+        }
         break;
     }
     case MAP_COPY:
@@ -210,6 +214,8 @@ default:
         {
             COPY_NATIVE_RESULTS(&R[base], args, nret, nresults);
         }
+        else if (had_error_)
+            ERROR_EXIT();
         else
             RT_ERROR("native function '%s' returned error", mname);
         NEXT();

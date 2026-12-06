@@ -127,6 +127,9 @@ namespace zen
     void array_push_n(GC *gc, ObjArray *arr, const Value *vals, int32_t n);
     void array_append(GC *gc, ObjArray *dst, ObjArray *src);
 
+    /* The hash a dict or set uses for a key (the hash() builtin returns it) */
+    uint32_t value_key_hash(Value v);
+
     /* Map operations */
     bool map_set(GC *gc, ObjMap *map, Value key, Value val);
     Value map_get(ObjMap *map, Value key, bool *found);

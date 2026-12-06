@@ -25,12 +25,12 @@ namespace zen
         if (nargs != 1)                                                       \
         {                                                                     \
             vm->runtime_error(#name "() expected 1 argument, got %d", nargs); \
-            return 0;                                                         \
+            return -1;                                                         \
         }                                                                     \
         if (is_vec(args[0]))                                                  \
         {                                                                     \
             vm->runtime_error(#name "() expects a number, got a vector");     \
-            return 0;                                                         \
+            return -1;                                                         \
         }                                                                     \
         args[0] = val_float(fn(to_number(args[0])));                          \
         return 1;                                                             \
@@ -42,12 +42,12 @@ namespace zen
         if (nargs != 2)                                                        \
         {                                                                      \
             vm->runtime_error(#name "() expected 2 arguments, got %d", nargs); \
-            return 0;                                                          \
+            return -1;                                                          \
         }                                                                      \
         if (is_vec(args[0]) || is_vec(args[1]))                                \
         {                                                                      \
             vm->runtime_error(#name "() expects numbers, got a vector");       \
-            return 0;                                                          \
+            return -1;                                                          \
         }                                                                      \
         args[0] = val_float(fn(to_number(args[0]),                             \
                                to_number(args[1])));                           \
@@ -69,12 +69,12 @@ namespace zen
         if (nargs < 1 || nargs > 2)
         {
             vm->runtime_error("log expected 1 or 2 arguments, got %d", nargs);
-            return 0;
+            return -1;
         }
         if (is_vec(args[0]) || (nargs == 2 && is_vec(args[1])))
         {
             vm->runtime_error("log() expects numbers, got a vector");
-            return 0;
+            return -1;
         }
         double r = ::log(to_number(args[0]));
         if (nargs == 2)
@@ -90,21 +90,21 @@ namespace zen
         if (nargs != 1)                                                       \
         {                                                                     \
             vm->runtime_error(#name "() expected 1 argument, got %d", nargs); \
-            return 0;                                                         \
+            return -1;                                                         \
         }                                                                     \
         if (is_int(args[0]))                                                  \
             return 1;                                                         \
         if (is_vec(args[0]))                                                  \
         {                                                                     \
             vm->runtime_error(#name "() expects a number, got a vector");     \
-            return 0;                                                         \
+            return -1;                                                         \
         }                                                                     \
         const double r = fn(to_number(args[0]));                              \
         if (!std::isfinite(r) || r >= 9223372036854775808.0 ||                \
             r < -9223372036854775808.0)                                       \
         {                                                                     \
             vm->runtime_error(#name "() cannot convert %g to an integer", r); \
-            return 0;                                                         \
+            return -1;                                                         \
         }                                                                     \
         args[0] = val_int((int64_t)r);                                        \
         return 1;                                                             \
@@ -371,7 +371,7 @@ namespace zen
         if (!is_int(args[1]))
         {
             vm->runtime_error("ldexp() expects an integer exponent");
-            return 0;
+            return -1;
         }
         const int64_t e = args[1].as.integer;
         const int clamped = e > 100000 ? 100000 : (e < -100000 ? -100000 : (int)e);
@@ -426,7 +426,7 @@ namespace zen
         if (nargs != 2)
         {
             vm->runtime_error("isclose() takes exactly 2 positional arguments (%d given)", nargs);
-            return 0;
+            return -1;
         }
         double rel_tol = 1e-09, abs_tol = 0.0;
         if (ObjMap *kw = vm->kwargs())
@@ -442,7 +442,7 @@ namespace zen
         if (rel_tol < 0.0 || abs_tol < 0.0)
         {
             vm->runtime_error("tolerances must be non-negative");
-            return 0;
+            return -1;
         }
         const double a = to_number(args[0]), b = to_number(args[1]);
         bool close;
@@ -495,7 +495,7 @@ namespace zen
         if (g > (uint64_t)INT64_MAX)
         {
             vm->runtime_error("OverflowError: gcd() result does not fit in 64 bits");
-            return 0;
+            return -1;
         }
         args[0] = val_int((int64_t)g);
         return 1;
@@ -519,7 +519,7 @@ namespace zen
             if (q > (uint64_t)INT64_MAX / v)
             {
                 vm->runtime_error("OverflowError: lcm() result does not fit in 64 bits");
-                return 0;
+                return -1;
             }
             l = q * v;
         }
@@ -536,7 +536,7 @@ namespace zen
         if (n < 0)
         {
             vm->runtime_error("ValueError: isqrt() argument must be nonnegative");
-            return 0;
+            return -1;
         }
         uint64_t r = (uint64_t)::sqrt((double)n);
         while (r * r > (uint64_t)n)
@@ -564,7 +564,7 @@ namespace zen
         if (n < 0)
         {
             vm->runtime_error("ValueError: factorial() not defined for negative values");
-            return 0;
+            return -1;
         }
         uint64_t r = 1;
         for (int64_t i = 2; i <= n; i++)
@@ -572,7 +572,7 @@ namespace zen
             if (!math_mul_checked(r, (uint64_t)i, &r))
             {
                 vm->runtime_error("OverflowError: factorial() result does not fit in 64 bits");
-                return 0;
+                return -1;
             }
         }
         args[0] = val_int((int64_t)r);
@@ -636,7 +636,7 @@ namespace zen
         if (nargs < 1 || nargs > 2)
         {
             vm->runtime_error("perm expected 1 or 2 arguments, got %d", nargs);
-            return 0;
+            return -1;
         }
         if (nargs == 1)
             return nat_math_factorial(vm, args, 1);
@@ -735,7 +735,7 @@ namespace zen
                 if (__builtin_mul_overflow(acc.as.integer, items[i].as.integer, &r))
                 {
                     vm->runtime_error("OverflowError: prod() result does not fit in 64 bits");
-                    return 0;
+                    return -1;
                 }
                 acc = val_int(r);
             }
@@ -757,7 +757,7 @@ namespace zen
         if (np != nq)
         {
             vm->runtime_error("ValueError: both points must have the same number of dimensions");
-            return 0;
+            return -1;
         }
         double maxv = 0.0;
         for (int i = 0; i < np; i++)

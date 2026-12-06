@@ -2173,3 +2173,12 @@ construído sobre um sítio da pilha que antes tivera um desses valores era lido
 defined` (ou como campo em falta). Apareceu como 10 programas "máquina de estados" que só falhavam no binário de stress
 (`-O0`, `nxt = tabela[estado].get(ev)` seguido de `if nxt is None`); o release tinha a mesma probabilidade de colisão, só não
 a mostrava. `val_nil()` limpa o payload. Teste: `tests/cpp/test_embedding.cpp` (corre sob o binário de stress e o ASAN).
+
+Custo medido (instruções, `tools/speed_gate.sh`): limpar o payload em todos os `val_nil()` custou até +12% em chamadas (o laço
+`*p = val_nil()` de `clear_new_regs` passou a ser um `memset`) e, depois de repor esse, +3,7% em chamadas de método (a
+alocação de registos de `execute` muda com cada `val_nil()` do ciclo). Ficou assim: `val_nil()` limpo em tudo o que fica
+fora do ciclo (nativos, métodos de `dict`/`list`/`set`/`str`, API de embedding, `LOADNIL`, valores por omissão de campos
+de classe) e `val_nil_bare()` (só o tipo, como antes) no preenchimento de registos de uma chamada (`clear_new_regs`), nos
+retornos, nos valores por omissão de instâncias e nas tabelas de métodos. Sobra um risco pequeno (ABERTO): um registo que
+copiou um campo em falta e é depois reutilizado por um desses `None` do ciclo pode levar o payload e passar por campo em
+falta ou nome por definir. Mais 3 sítios limpos no ciclo chegaram a +1,3% (limite 1%).

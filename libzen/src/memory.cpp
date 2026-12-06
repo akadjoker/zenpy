@@ -2561,6 +2561,14 @@ namespace zen
                     return true;
                 }
 
+                case OBJ_INSTANCE:
+                {
+                    ObjInstance *ia = (ObjInstance *)a.as.obj;
+                    if (is_nil(ia->klass->operator_slots[kSlotEq]))
+                        return false;
+                    return instance_key_equal(ia, (ObjInstance *)b.as.obj); /* the class has __eq__ */
+                }
+
                 default:
                     return false; /* other object types: reference equality */
                 }

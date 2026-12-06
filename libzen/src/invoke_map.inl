@@ -165,7 +165,11 @@ case MAP_DUMP:
         else if (arg_count >= 2)
             R[base] = args[1];
         else
-            RT_ERROR("pop(): key not found");
+        {
+            SAVE_IP();
+            raise_key_error(args[0]);
+            ERROR_EXIT();
+        }
         break;
     }
     case MAP_COPY:
@@ -206,6 +210,8 @@ default:
         SAVE_IP();
         int nret = __builtin_expect(kwmap != nullptr, 0) ? call_native_kw(this, nat, args, arg_count, kwmap, fiber->stack_end)
                          : call_native(this, nat, args, arg_count);
+        if (__builtin_expect(had_error_, 0))
+            ERROR_EXIT();
         if (nret >= 0)
         {
             COPY_NATIVE_RESULTS(&R[base], args, nret, nresults);

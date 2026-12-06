@@ -878,7 +878,7 @@ namespace zen
         Value result;
         if (!jp_parse_value(&p, &result))
         {
-            vm->runtime_error("json.%s: %s", fname, p.error);
+            vm->runtime_error("ValueError: json.%s: %s", fname, p.error);
             return -1;
         }
 
@@ -886,7 +886,7 @@ namespace zen
         jp_skip_ws(&p);
         if (p.pos != p.len)
         {
-            vm->runtime_error("json.%s: unexpected trailing characters at pos %d", fname, p.pos);
+            vm->runtime_error("ValueError: json.%s: unexpected trailing characters at pos %d", fname, p.pos);
             return -1;
         }
 
@@ -951,7 +951,7 @@ namespace zen
         if (!json_stringify_value(&ctx, &sb, args[0], 0))
         {
             sb_free(&sb);
-            vm->runtime_error("json.stringify: %s", ctx.error);
+            vm->runtime_error("%s: json.stringify: %s", strstr(ctx.error, "serializable") ? "TypeError" : "ValueError", ctx.error);
             return -1;
         }
 
@@ -1026,7 +1026,7 @@ namespace zen
         if (!json_stringify_value(&ctx, &sb, args[0], 0))
         {
             sb_free(&sb);
-            vm->runtime_error("json.dumps: %s", ctx.error);
+            vm->runtime_error("%s: json.dumps: %s", strstr(ctx.error, "serializable") ? "TypeError" : "ValueError", ctx.error);
             return -1;
         }
         args[0] = val_obj((Obj *)vm->make_string(sb.data(), (int)sb.size()));

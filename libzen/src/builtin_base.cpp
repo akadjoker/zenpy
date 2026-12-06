@@ -931,8 +931,10 @@ namespace zen
         return 1;
     }
 
-    static int nat_format(VM *vm, Value *args, int nargs)
+    /* consumed: how many of args the printf-style form used, nargs when it is not that form */
+    static int format_impl(VM *vm, Value *args, int nargs, int *consumed)
     {
+        *consumed = nargs;
         /* format(value, spec) as in Python; a leading string holding '%' is
         ** the printf-style form below. */
         if (nargs >= 1 && nargs <= 2 &&
@@ -1165,9 +1167,16 @@ namespace zen
             }
         }
 
+        *consumed = arg_idx;
         args[0] = val_obj((Obj *)vm->make_string(out, len));
         free(out);
         return 1;
+    }
+
+    static int nat_format(VM *vm, Value *args, int nargs)
+    {
+        int consumed;
+        return format_impl(vm, args, nargs, &consumed);
     }
 
     /* =========================================================
@@ -2411,7 +2420,13 @@ namespace zen
         }
         else
             a.push_back(rhs);
-        int n = nat_format(vm, a.data(), (int)a.size());
+        int consumed;
+        int n = format_impl(vm, a.data(), (int)a.size(), &consumed);
+        if (n > 0 && consumed < (int)a.size())
+        {
+            vm->runtime_error("TypeError: not all arguments converted during string formatting");
+            return val_nil();
+        }
         return n > 0 ? a[0] : val_nil();
     }
 

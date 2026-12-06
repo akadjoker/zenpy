@@ -150,6 +150,7 @@ case ARR_CONTAINS:
         RT_ERROR("contains() expects 1 argument");
     }
     R[base] = val_bool(array_contains(arr, args[0]));
+    ZEN_KEY_CHECK();
     break;
 }
 case ARR_JOIN:
@@ -269,6 +270,7 @@ case ARR_INDEX:
         RT_ERROR("index_of() expects 1 argument");
     }
     const auto found = array_find(arr, args[0]);
+    ZEN_KEY_CHECK();
     if (__builtin_expect(found < 0 && vm_method == ARR_INDEX, 0))
     {
         SAVE_IP();
@@ -296,6 +298,7 @@ case ARR_COUNT:
     int32_t n = 0;
     for (int32_t k = 0; k < arr_count(arr); k++)
         if (values_deep_equal(arr->data[k], args[0])) n++;
+    ZEN_KEY_CHECK();
     R[base] = val_int(n);
     break;
 }

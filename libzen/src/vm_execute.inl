@@ -1431,6 +1431,7 @@
             {
                 LOAD_STATE();
                 R[dst] = val_bool(values_deep_equal(R[ZEN_B(i)], R[ZEN_C(i)]));
+                ZEN_KEY_CHECK();
                 NEXT();
             }
             if (had_error_)
@@ -1711,14 +1712,20 @@
         CASE(OP_BNOT)
         {
             uint32_t i = *ip;
-            R[ZEN_A(i)] = val_int(~to_integer(R[ZEN_B(i)]));
+            const Value vb = R[ZEN_B(i)];
+            if (__builtin_expect(vb.type != VAL_INT && vb.type != VAL_BOOL, 0))
+                RT_ERROR("TypeError: bad operand type for unary ~: '%s'", zen_type_name(vb));
+            R[ZEN_A(i)] = val_int(~to_integer(vb));
             NEXT();
         }
         CASE(OP_SHL)
         {
             uint32_t i = *ip;
-            int64_t val = to_integer(R[ZEN_B(i)]);
-            int64_t raw = to_integer(R[ZEN_C(i)]);
+            const Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
+            if (__builtin_expect((vb.type != VAL_INT && vb.type != VAL_BOOL) || (vc.type != VAL_INT && vc.type != VAL_BOOL), 0))
+                RT_ERROR("TypeError: unsupported operand type(s) for <<: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
+            int64_t val = to_integer(vb);
+            int64_t raw = to_integer(vc);
             if (raw < 0 || raw >= 64)
             {
                 RT_ERROR("shift amount out of range (%lld)", (long long)raw);
@@ -1729,8 +1736,11 @@
         CASE(OP_SHR)
         {
             uint32_t i = *ip;
-            int64_t val = to_integer(R[ZEN_B(i)]);
-            int64_t raw = to_integer(R[ZEN_C(i)]);
+            const Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
+            if (__builtin_expect((vb.type != VAL_INT && vb.type != VAL_BOOL) || (vc.type != VAL_INT && vc.type != VAL_BOOL), 0))
+                RT_ERROR("TypeError: unsupported operand type(s) for >>: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
+            int64_t val = to_integer(vb);
+            int64_t raw = to_integer(vc);
             if (raw < 0 || raw >= 64)
             {
                 RT_ERROR("shift amount out of range (%lld)", (long long)raw);
@@ -1766,6 +1776,7 @@
             else
             {
                 R[ZEN_A(i)] = val_bool(values_deep_equal(vb, vc));
+                ZEN_KEY_CHECK();
             }
             NEXT();
         }
@@ -1828,6 +1839,7 @@
             if (is_array(haystack))
             {
                 found = array_find(as_array(haystack), needle) >= 0;
+                ZEN_KEY_CHECK();
             }
             else if (is_set(haystack))
             {
@@ -4207,9 +4219,11 @@
                         ip += 2;
                         SAVE_IP();
                         const int nret = call_native(this, as_native(cm_callee), cm_base + 1, cm_args);
-                        if (__builtin_expect(nret < 0, 0))
+                        if (__builtin_expect(nret < 0 || had_error_, 0))
                         {
-                            RT_ERROR("native function '%s' returned error", cm_key->chars);
+                            if (!had_error_)
+                                RT_ERROR("native function '%s' returned error", cm_key->chars);
+                            ERROR_EXIT();
                         }
                         copy_native_results(&gc_, cm_base, cm_base + 1, nret, 1);
                         NEXT();
@@ -4279,6 +4293,8 @@
             Value vstop = R[base + 1];
             Value vstep = R[base + 2];
 
+            if (__builtin_expect(!((is_int(vstart) || is_nil(vstart)) && (is_int(vstop) || is_nil(vstop)) && (is_int(vstep) || is_nil(vstep))), 0))
+                RT_ERROR("TypeError: slice indices must be integers or None");
             if (is_int(vstep) && vstep.as.integer == 0)
             {
                 RT_ERROR("slice step cannot be zero");
@@ -5764,7 +5780,10 @@
             else if (vb.type == VAL_INT && vc.type == VAL_INT)                        \
                 eq = vb.as.integer == vc.as.integer;                                  \
             else                                                                      \
+            {                                                                         \
                 eq = values_deep_equal(vb, vc);                                       \
+                ZEN_KEY_CHECK();                                                      \
+            }                                                                         \
             if (!at_jump_offset)                                                      \
                 ++ip;                                                                 \
             if (eq != (WANT_EQUAL))                                                   \

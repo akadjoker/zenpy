@@ -37,3 +37,12 @@
   registo do local como base (`fresh_local_reg_`). `CALLGLOBAL` passa a fundir-se nestas chamadas. Corrige tambem um bug latente: o modo eval ignorava o registo
   devolvido por `expression(0)` (agora faz MOVE) — `tests/156_call_into_new_local.py`.
   A/B (interleaved, melhor de 5, load 3,4): pack_tiles -9,3% ciclos / -4,1% instrucoes; nenhum programa perde >1% em instrucoes (game_frame +1,1% e vec_math +1,4% em ciclos com as mesmas instrucoes: ruido).
+- Mudanca 2 (module call path, medida em `math.sqrt(i)` num ciclo de 3M: 383 -> ~290 instrucoes por chamada):
+  - `copy_native_results` ficou `noinline` com saida cedo para 1 resultado/1 pedido (o corpo generico gastava ~70 instrucoes por chamada de nativo, em todos os CALL/INVOKE de nativos);
+    a versao em macro dentro do `execute()` dava mais -7% nesse ciclo mas +1,8% de instrucoes em `call_m_dyn`/`foreach` (disposicao do codigo), por isso nao ficou.
+  - `map_get_string` (hash do selector ja calculado, sem hash_value nem values_equal) no caminho `math.f()` de `invoke_map.inl`.
+  A/B contra a mudanca 1 (melhor de 5, load 2,2): game_frame -4,0% ciclos/-3,8% instr; pack_field -3,8%/-2,3%; pack_tiles -5,6%/-3,8%; strings -2,7%; nenhum programa acima de +0,1% em instrucoes
+  (`vec_math` +9% em ciclos com instrucoes iguais: ruido, o mesmo binario varia 480-557M entre corridas). `tests/157_module_calls.py`.
+- Tabela atual (vs.sh, load 1,9, ver acima): game_frame 0,55; calls 1,06; pack_field 1,36; pack_tiles 1,32 (antes das mudancas 1 e 2).
+- Proximos candidatos medidos: (a) saltos `JMPIF` fundidos (LTI/LE/EQ... "jump if true") para cadeias `or` — `if a < 0 or b < 0: return` gasta LTIJMPIFNOT+JMP por operando; (b) `GETGLOBAL math; INVOKE` -> chamada directa guardada;
+  (c) `MOVE` de argumentos (`pack_tiles` ainda 17% MOVE); (d) `.x/.y/.z` em Vec3 e `Vec3(...)` sem frame (so contam no game_frame).

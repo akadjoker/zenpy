@@ -198,7 +198,7 @@ default:
     if (map->slots && module_global(map, val_obj((Obj *)key), &callable))
         found = true;
     else
-        callable = map_get(map, val_obj((Obj *)key), &found);
+        callable = map_get_string(map, key, &found);
     if (found && is_native(callable))
     {
         ObjNative *nat = as_native(callable);

@@ -95,7 +95,7 @@
 #define COPY_NATIVE_RESULTS(dst_, src_, nret_, nresults_)                                    \
     do                                                                                       \
     {                                                                                        \
-        if (__builtin_expect((nresults_) > 1 && (nret_) != (nresults_), 0))                  \
+        if (__builtin_expect((nresults_) > 1 && (nret_) != (nresults_), 0))             \
         {                                                                                    \
             SAVE_IP();                                                                       \
             if (!native_results_slow(this, dst_, src_, nret_, nresults_))                    \

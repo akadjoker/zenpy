@@ -1200,6 +1200,31 @@ namespace zen
         return true; /* new entry */
     }
 
+    Value map_get_string(ObjMap *map, ObjString *key, bool *found)
+    {
+        const uint32_t h = key->obj.hash;
+        if (__builtin_expect(map->count == 0 || h == 0, 0))
+            return map_get(map, val_obj((Obj *)key), found);
+        const int32_t mask = map->bucket_count - 1;
+        int32_t idx = map->buckets[(int32_t)(h & (uint32_t)mask)];
+        while (idx != -1)
+        {
+            MapNode *n = &map->nodes[idx];
+            if (n->hash == h && is_string(n->key))
+            {
+                const ObjString *ks = as_string(n->key);
+                if (ks == key || (ks->length == key->length && memcmp(ks->chars, key->chars, (size_t)key->length) == 0))
+                {
+                    *found = true;
+                    return n->value;
+                }
+            }
+            idx = n->next;
+        }
+        *found = false;
+        return val_nil();
+    }
+
     Value map_get(ObjMap *map, Value key, bool *found)
     {
         if (__builtin_expect(map->count == 0, 0))

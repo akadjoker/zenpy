@@ -10,3 +10,10 @@
 
 ## Falta
 - 9/123 fecho em ciclo, 31/32 dunders, 28/101/97, 45/46, 22, resto dos ABERTO; gates finais (ASAN, stress, speed_gate vs j30-base, diferencial).
+
+## Estado (meio da tarefa)
+- Feitos tambem: 9/123 (alvos de for a, b), 31/32 (__bool__/__len__/__hash__/__eq__; slots 20/21, bytecode 2.21).
+- Velocidade: perf stat instructions:u contra 7a8f9b9 (binario base em scratchpad zen_base_rel). Resultado: -4% a +1.8% por programa,
+  mudancas de +-1 instrucao por iteracao vindas da alocacao de registos do execute() gigante (um `movq (%rsp), %r12` a mais no
+  handler ADDI desde o commit do 65), nao de codigo no caminho quente; JMPIF/JMPIFNOT com bool ficou mais barato (-25M em while True).
+- NAO usar `git add <pasta>`: apanha os baselines nao seguidos (tests/manual/baseline). Tive de reescrever o historico uma vez.

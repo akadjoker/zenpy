@@ -26,11 +26,18 @@ de topo como saltos:
 1. se a última coisa foi uma comparação com literal pequeno ou `None`
    (`last_cmp_`), funde: `LTIJMPIFNOT` etc., `JMPIFNIL`, `JMPIFEQNIL`
    (este respeita `__eq__`); `x is not None` → `JMPIFNIL`;
+   Uma constante numérica fora do int8 (`d < 0.5`, `n > 1000`, índice de K <= 255)
+   funde em `LTKJMPIFNOT`/`LEKJMPIFNOT`/`GTKJMPIFNOT`/`GEKJMPIFNOT` (`imm_kind` 3);
 2. se foi `NOT reg`: apaga o NOT e salta com o sentido invertido (`JMPIF`);
    se debaixo do NOT está um `EQ` no mesmo registo (é assim que `a != b`
    se emite), funde em `NEJMPIFNOT`;
 3. se foi `LT`/`LE`/`EQ` entre registos: `LTJMPIFNOT`/`LEJMPIFNOT`/`EQJMPIFNOT`;
 4. senão `JMPIFNOT reg`.
+
+Uma cadeia de duas comparações (`0 <= x < w`) que é o operando inteiro de uma
+condição (`chain_cond_jumps`, chamada por `condition()`): o primeiro compare e
+o seu `JMPIFNOT` (2 palavras) reescrevem-se no sítio como o salto fundido, e o
+segundo compare também; os dois saltos vão para o mesmo destino falso.
 
 Guarda: `cmp_chain_end_`. Numa comparação encadeada (`a < b < c`) o salto de
 curto-circuito aterra no fim do último compare esperando o booleano no
@@ -42,6 +49,10 @@ CPython: `a != b != c` dava o resultado errado.)
 
 ## Outros peepholes
 
+- `-1`, `-0.5`: o `LOADI`/`LOADK` do literal é negado em compilação (`unary()`).
+- `x = True/False/None`: `retarget_last_producer()` escreve o `LOADBOOL`/`LOADNIL` no local.
+- `math.sqrt(x)` com `math` de um `import`: `OP_CALLMOD` antes do `INVOKE` (`dot_expr`,
+  `is_imported_global`). Ver calling-convention.md.
 - `x + 1`, `x -= 2` → `ADDI`/`SUBI` com imediato int8 (`binary()`,
   `named_variable()`), contrato completo do ADD (strings, `__add__`).
 - `while i < N` com `N` literal: o LOADK sai do loop (`while_statement`).

@@ -17,6 +17,7 @@ vê `self` em `R[0]`. O resultado fica em `R[base]`.
 | `INVOKE A B C` + (sel<<16 \| nome) | método por nome, qualquer receptor | 2 |
 | `INVOKE_VT A B C` + idem | receptor com classe conhecida: slot da vtable primeiro | 2 |
 | `INVOKE_R` / `INVOKE_VT_R` | idem, mas o receptor está em `R[C]` e a VM copia-o para `R[A]` | 2 |
+| `CALLMOD A B C` (antes de um `INVOKE`/`INVOKE_R`) | receptor em `R[C]` ligado por `import`: se for um módulo e o nome um nativo, chama-o ali (cache de nó por nome, validada em cada uso) e salta o INVOKE; senão cai nele | 1 |
 | `INVOKE_VT_FAST A B sel` | `Array[T][i].m()`: totalmente estático | 1 |
 | `SUPER_INVOKE` | vtable do pai | 3 |
 | `CALL_GENERIC` / `INVOKE_GENERIC` | `f<T>(x)`: args de tipo antes dos de valor | 2 / 3 |

@@ -2608,6 +2608,20 @@ namespace zen
             int name_ki = state_->emitter.add_string_constant(field.start, field.length);
             bool plain_call = false;
 
+            /* `math.sqrt(x)`: the receiver was just read from a global that `import` bound */
+            bool module_receiver = false;
+            if (check(TOK_LPAREN) && base == obj && !receiver_in_c)
+            {
+                Emitter &em = state_->emitter;
+                const int last = em.current_offset() - 1;
+                if (last >= 0 && em.last_op_start() == last)
+                {
+                    const Instruction gi = em.instruction_at(last);
+                    module_receiver = ZEN_OP(gi) == OP_GETGLOBAL && (int)ZEN_A(gi) == obj &&
+                                      is_imported_global((int)ZEN_BX(gi));
+                }
+            }
+
             if (check(TOK_LPAREN))
             {
                 plain_call = true;
@@ -2649,6 +2663,8 @@ namespace zen
                 }
                 else
                 {
+                    if (module_receiver && !(nargs & 0xC0))
+                        state_->emitter.emit_abc(OP_CALLMOD, base, nargs, 0, field.line);
                     if (receiver_in_c)
                         state_->emitter.emit_abc(OP_INVOKE_R, base, nargs, obj, field.line);
                     else

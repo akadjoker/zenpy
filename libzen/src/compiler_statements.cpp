@@ -1537,6 +1537,8 @@ namespace zen
             }
             int gidx = find_or_add_global(alias_start, alias_len);
             state_->emitter.emit_abx(OP_SETGLOBAL, reg, gidx, line);
+            if (gidx >= 0 && imported_global_count_ < kMaxImportedGlobals && !is_imported_global(gidx))
+                imported_globals_[imported_global_count_++] = gidx;
             free_reg(reg);
         } while (match(TOK_COMMA));
     }

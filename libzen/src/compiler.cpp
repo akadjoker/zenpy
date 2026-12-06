@@ -114,6 +114,7 @@ namespace zen
         inject_end_ = nullptr;
         cmp_chain_end_ = -1;
         cmp_chain_.valid = false;
+        imported_global_count_ = 0;
         fn_written_global_count_ = 0;
         fn_written_globals_full_ = false;
         last_cmp_.valid = false;
@@ -741,6 +742,14 @@ namespace zen
     /* A two-link chain (`0 <= x < w`) that was the whole operand: each compare becomes its own
     ** compare-and-branch to the false target, instead of two booleans and a jump. The first compare and
     ** its JMPIFNOT are two words, as is the fused form: rewritten in place. */
+    bool Compiler::is_imported_global(int gidx) const
+    {
+        for (int i = 0; i < imported_global_count_; i++)
+            if (imported_globals_[i] == gidx)
+                return true;
+        return false;
+    }
+
     bool Compiler::chain_cond_jumps(int reg, CondJump *jumps, int &n)
     {
         Emitter &e = state_->emitter;

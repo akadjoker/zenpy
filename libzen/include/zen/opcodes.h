@@ -340,7 +340,10 @@ namespace zen
         OP_DIVK,
         OP_RSUBK, /* R[A] = K[C] - R[B] */
         OP_DELFIELD, /* del R[A].K[Bx] */
-        OP_LAST = OP_DELFIELD, /* s_opnames (debug.cpp) and dispatch_table (vm_execute.inl) are sized
+        /* Ahead of an OP_INVOKE (A, B as in it): when R[A] holds a module (`math.sqrt(x)`) and the
+        ** name is a native function, call it here and skip the OP_INVOKE; else run that OP_INVOKE. */
+        OP_CALLMOD,
+        OP_LAST = OP_CALLMOD, /* s_opnames (debug.cpp) and dispatch_table (vm_execute.inl) are sized
                             ** against this one and static_assert on it. Add new opcodes above,
                             ** and their entry to both tables. */
     };

@@ -420,7 +420,7 @@
             &&lbl_OP_INVOKE_N,
             &&lbl_OP_ITER,
             &&lbl_OP_ADD, /* OP_ADD_AUG */
-            &&lbl_OP_MULI, &&lbl_OP_MODI, &&lbl_OP_IDIVI, &&lbl_OP_ADDK, &&lbl_OP_SUBK, &&lbl_OP_MULK, &&lbl_OP_MODK, &&lbl_OP_IDIVK, &&lbl_OP_DIVK, &&lbl_OP_RSUBK, &&lbl_OP_DELFIELD,
+            &&lbl_OP_MULI, &&lbl_OP_MODI, &&lbl_OP_IDIVI, &&lbl_OP_ADDK, &&lbl_OP_SUBK, &&lbl_OP_MULK, &&lbl_OP_MODK, &&lbl_OP_IDIVK, &&lbl_OP_DIVK, &&lbl_OP_RSUBK, &&lbl_OP_DELFIELD, &&lbl_OP_CALLMOD,
         };
 
         /* Same rule as s_opnames in debug.cpp, and worse when it breaks: a
@@ -4169,6 +4169,52 @@
             else
             {
                 RT_ERROR("cannot index value (container type: %s)", val_type_str(container));
+            }
+            NEXT();
+        }
+
+        CASE(OP_CALLMOD)
+        {
+            /* `math.sqrt(x)`: the receiver is already in R[A], the OP_INVOKE it would run sits right after
+            ** this word. A module's native function with plain arguments is called from here, with none of
+            ** OP_INVOKE's prologue; anything else falls into that OP_INVOKE unchanged. */
+            const uint32_t i = *ip;
+            const Value mod = R[ZEN_A(i)];
+            if (__builtin_expect(is_map(mod), 1) && as_map(mod)->is_module && !as_map(mod)->slots)
+            {
+                const int cm_args = ZEN_B(i);
+                if (__builtin_expect(!(cm_args & 0xC0), 1))
+                {
+                    const uint32_t word2 = ip[2];
+                    ObjString *cm_key = as_string(K[word2 & 0xFFFF]);
+                    const ObjMap *cm_map = as_map(mod);
+                    ModCallSlot &cm_slot = modcall_cache_[((uintptr_t)cm_key >> 4) & 63];
+                    if (__builtin_expect(cm_slot.map != cm_map || (uint32_t)cm_slot.node >= (uint32_t)cm_map->capacity ||
+                                         cm_map->nodes[cm_slot.node].key.as.obj != (Obj *)cm_key, 0))
+                    {
+                        cm_slot.map = cm_map;
+                        cm_slot.node = map_find_string(cm_map, cm_key);
+                    }
+                    const MapNode *cm_node = cm_slot.node >= 0 ? &cm_map->nodes[cm_slot.node] : nullptr;
+                    if (__builtin_expect(cm_node && cm_node->hash != 0xFFFFFFFFu && is_native(cm_node->value) &&
+                                         as_native(cm_node->value)->generic_arity == 0, 1))
+                    {
+                        const Value cm_callee = cm_node->value;
+                        Value *cm_base = &R[ZEN_A(i)];
+                        for (int ai = 1; ai <= cm_args; ai++)
+                            if (__builtin_expect(is_string(cm_base[ai]), 0))
+                                cm_base[ai].as.obj->flags |= OBJ_FLAG_SHARED;
+                        ip += 2;
+                        SAVE_IP();
+                        const int nret = call_native(this, as_native(cm_callee), cm_base + 1, cm_args);
+                        if (__builtin_expect(nret < 0, 0))
+                        {
+                            RT_ERROR("native function '%s' returned error", cm_key->chars);
+                        }
+                        copy_native_results(&gc_, cm_base, cm_base + 1, nret, 1);
+                        NEXT();
+                    }
+                }
             }
             NEXT();
         }

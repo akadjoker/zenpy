@@ -1225,6 +1225,26 @@ namespace zen
         return val_nil();
     }
 
+    int32_t map_find_string(const ObjMap *map, const ObjString *key)
+    {
+        const uint32_t h = key->obj.hash;
+        if (map->count == 0 || h == 0)
+            return -1;
+        int32_t idx = map->buckets[(int32_t)(h & (uint32_t)(map->bucket_count - 1))];
+        while (idx != -1)
+        {
+            const MapNode *n = &map->nodes[idx];
+            if (n->hash == h && is_string(n->key))
+            {
+                const ObjString *ks = as_string(n->key);
+                if (ks == key || (ks->length == key->length && memcmp(ks->chars, key->chars, (size_t)key->length) == 0))
+                    return idx;
+            }
+            idx = n->next;
+        }
+        return -1;
+    }
+
     Value map_get(ObjMap *map, Value key, bool *found)
     {
         if (__builtin_expect(map->count == 0, 0))

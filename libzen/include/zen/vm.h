@@ -749,6 +749,14 @@ namespace zen
         ** that bound is a user-defined method name and cannot name a builtin
         ** — the bound check below is what keeps the lookup in range. */
         int num_builtin_selectors_ = 0;
+        /* OP_CALLMOD: where a module function was last found, by name. Checked against the node on
+        ** every use, so a map that changed or went away just misses. */
+        struct ModCallSlot
+        {
+            const ObjMap *map;
+            int32_t node;
+        };
+        ModCallSlot modcall_cache_[64] = {};
         uint8_t *str_method_ = nullptr;
         uint8_t *arr_method_ = nullptr;
         uint8_t *map_method_ = nullptr;

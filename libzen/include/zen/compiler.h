@@ -946,6 +946,11 @@ namespace zen
             int reg;
         };
         CmpChain cmp_chain_;
+        /* Globals that `import name` bound in this unit: a call through one is a module call (OP_CALLMOD). */
+        static const int kMaxImportedGlobals = 32;
+        int imported_globals_[kMaxImportedGlobals];
+        int imported_global_count_;
+        bool is_imported_global(int gidx) const;
         bool chain_cond_jumps(int reg, CondJump *jumps, int &n);
         /* Set by call_expr() when the expression just parsed was exactly a
         ** `ClassName(...)` constructor call; cleared by every other rule. */

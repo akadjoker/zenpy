@@ -15,6 +15,16 @@
   (a medir com load < 4 via `bench/run_vs.sh build_release/bin/zen game_frame calls pack_field pack_tiles`).
 - `run_vs.sh` apanha o `game_frame` sozinho (lista `py/*.py`). Falta: pô-lo no `tools/speed_gate.sh` (le cross_lang_bench/microbench/algo_bench).
 
+- Secao 0 com g++ 13.3 (build_release reconfigurado com `-DCMAKE_BUILD_TYPE=Release -DZEN_BIN_DIR=.../build_release/bin` e g++, o
+  pre-J33 7a8f9b9 tambem com g++, depois clang de volta na mesma pasta; atencao: mudar de compilador apaga a cache do CMake, e preciso
+  repor o tipo e o ZEN_BIN_DIR). Instrucoes (`perf stat instructions:u`) contra o 7a8f9b9 com g++: `call_m_dyn` -0,63%, `call_base` 0,00%,
+  `for_loop_local` 0,00%; nenhum outro programa acima de +0,4% excepto `foreach_dict` +2,63% (+1,5% em ciclos), so com g++: o
+  `iter_step_table` de dicts e sets sai com uma instrucao a mais no ciclo de procura, sem relacao com o GC; com clang e 0,00%.
+  O g++ ignora o `preserve_most` mas o ganho ficou (o que contava era o `gc_poll` fora de linha e o `ip` lido de `frame->ip`).
+  Tentei `cold` no gc_poll e variantes do reload do ip (so em JMP/FORLOOP, so no FOR_NEXT): todas pioram `forrange` +1,4% a +3,3% com g++, ficou como estava.
+  Avisos novos com g++: nenhum (os 370 sao antigos: NativeReg::flags, starts_with, arity, type-limits em invoke_map.inl:192, todos de commits anteriores a J33).
+- Medicao daqui para a frente: o load fica acima de 4 (outro agente), por isso instrucoes + ciclos intercalados, melhor de N, com o load escrito ao lado de cada tabela.
+
 ## Falta
 - Medir a tabela de run_vs com load < 4; perf annotate de `game_frame` para ver o que pesa (INVOKE, GETFIELD, Vec3(), str(round())) antes dos opcodes novos.
 - Secao 1 (game_frame, opcodes de comparacao com constante, math.f() directo, .x/.y/.z, Vec3 sem frame, %/ // por potencia de 2) e secao 2/3 (calls, pack_field, pack_tiles).

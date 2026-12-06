@@ -2419,6 +2419,51 @@ namespace zen
                 outer_global = find_or_add_global(var_names[0].start, var_names[0].length);
         }
 
+        /* `for a, b in ...`: the names outlive the loop too. In a function they are function locals
+        ** the unpack writes itself when their registers are consecutive (new names always are); else
+        ** a copy is made each iteration. At the top level each iteration also sets the globals. */
+        int unpack_outer[8];
+        int unpack_base = -1;
+        bool unpack_copy = false;
+        bool unpack_globals = false;
+        if (unpack && !general)
+        {
+            bool in_function = state_->parent != nullptr;
+            bool has_underscore = false;
+            for (int vi = 0; vi < var_count; vi++)
+            {
+                has_underscore = has_underscore || var_names[vi].type == TOK_UNDERSCORE;
+                in_function = in_function && (var_names[vi].type == TOK_UNDERSCORE || !is_declared_global(var_names[vi]));
+            }
+            if (in_function)
+            {
+                bool consecutive = !has_underscore;
+                bool all_resolved = true;
+                for (int vi = 0; vi < var_count; vi++)
+                {
+                    unpack_outer[vi] = -1;
+                    if (var_names[vi].type == TOK_UNDERSCORE)
+                        continue;
+                    unpack_outer[vi] = resolve_local(state_, var_names[vi]);
+                    if (unpack_outer[vi] < 0 && declare_function_local(var_names[vi]))
+                        unpack_outer[vi] = resolve_local(state_, var_names[vi]);
+                    if (unpack_outer[vi] < 0)
+                        all_resolved = false;
+                    else if (vi > 0 && unpack_outer[vi] != unpack_outer[vi - 1] + 1)
+                        consecutive = false;
+                }
+                if (all_resolved)
+                {
+                    if (consecutive)
+                        unpack_base = unpack_outer[0];
+                    else
+                        unpack_copy = true;
+                }
+            }
+            else if (state_->parent == nullptr)
+                unpack_globals = true;
+        }
+
         /* Numeric loop: `for i in range(a, b, step)`.
         **
         ** Instead of allocating a range object and stepping it through the
@@ -2560,13 +2605,14 @@ namespace zen
                 previous_ = tgt_prev;
                 bool declared = false;
                 star_index_ = -1;
-                scan_target_list(kTargetsLoopLocals, &declared);
+                if (state_->parent != nullptr) /* at the top level the names are globals, as after any other loop */
+                    scan_target_list(kTargetsLoopLocals, &declared);
                 star_index_ = -1;
                 lexer_.restore_state(after_lex);
                 current_ = after_cur;
                 previous_ = after_prev;
             }
-            else
+            else if (unpack_base < 0)
             {
                 for (int vi = 0; vi < var_count; vi++)
                     add_local(var_names[vi]);
@@ -2618,7 +2664,20 @@ namespace zen
         /* Plain names: the locals were added right after var_reg, so they
         ** are the registers OP_UNPACK writes. */
         else if (unpack)
-            state_->emitter.emit_abc(OP_UNPACK, var_reg + 1, var_reg, var_count, previous_.line);
+        {
+            const int unpack_dst = unpack_base >= 0 ? unpack_base : var_reg + 1;
+            state_->emitter.emit_abc(OP_UNPACK, unpack_dst, var_reg, var_count, previous_.line);
+            if (unpack_copy) /* registers not consecutive: unpacked to the loop's own, copied out */
+                for (int vi = 0; vi < var_count; vi++)
+                    if (unpack_outer[vi] >= 0)
+                        emit_move(unpack_outer[vi], var_reg + 1 + vi);
+            if (unpack_globals)
+                for (int vi = 0; vi < var_count; vi++)
+                    if (var_names[vi].type != TOK_UNDERSCORE)
+                        state_->emitter.emit_abx(OP_SETGLOBAL, var_reg + 1 + vi,
+                                                 find_or_add_global(var_names[vi].start, var_names[vi].length),
+                                                 previous_.line);
+        }
 
         /* Body */
         colon_block();
@@ -3607,7 +3666,11 @@ namespace zen
                     *declared = true;
                 else if (plain && declare == kTargetsLoopLocals)
                 {
-                    add_local(first);
+                    /* in a function the names outlive the loop: function locals, not the loop's own */
+                    if (state_->parent != nullptr && first.type == TOK_IDENTIFIER && !is_declared_global(first))
+                        declare_function_local(first);
+                    else
+                        add_local(first);
                     *declared = true;
                 }
                 skip_target();

@@ -879,7 +879,7 @@ moda.Fig().line(1, 2, 3, 4, z=7)     # zen: "width 7 z 0"   CPython: "width 1 z 
 Sem a classe `Pen` no ficheiro sai certo. No pack do herói desenhou barras pretas de 60 px (o `z` foi para
 a largura de `toon.Figure.line`). Os agentes contornam passando tudo por posição.
 
-### 9. Função interior apanha a variável quando é definida, não quando corre
+### 9. Função interior apanha a variável quando é definida, não quando corre — EM CICLOS CORRIGIDO NA J33
 
 ```python
 def outer():
@@ -890,6 +890,9 @@ def outer():
 print(outer())   # zen: "unsupported operand type(s) for +: 'NoneType' and 'int'"   CPython: 11
 ```
 A célula da closure tem de ser a variável de `outer`, lida no momento da chamada.
+J33: os fechos feitos num ciclo (`lambda: i`, `def g(): return i`, `for a, b in ...`) veem a variavel como o CPython (ligacao
+tardia, `[2, 2, 2]`); o caso do exemplo (a variavel atribuida depois da funcao interior) continua a ser um erro de
+compilacao claro. Teste `tests/151_loop_targets_closures.py`.
 
 ### 10. Não se troca um atributo de um módulo
 
@@ -2077,7 +2080,7 @@ saltava-a e os objectos que só ela guardava eram libertados. Teste em `test_emb
 312/0, também em ASAN e em stress de GC). Visto no código e não testado: uma instância persistente que não é alcançada
 numa coleta também não segura os seus campos (não é raiz).
 
-### 123. A variável de um `for` desaparecia com o ciclo (GRAVE; CORRIGIDO na J31)
+### 123. A variável de um `for` desaparecia com o ciclo (GRAVE; CORRIGIDO na J31; alvos `for a, b in` na J33)
 ```python
 def last_index(items, target):
     for i in range(len(items)):
@@ -2085,6 +2088,7 @@ def last_index(items, target):
             break
     return i                 # zen: None (era um nome por definir)   CPython: o índice
 ```
+J33: os alvos de `for a, b in ...` e de `for i, (a, b) in ...` tambem ficam (locais da funcao, ou globais no topo).
 Também `for item in items: pass` seguido de `item`, e a variável lida num `except` do mesmo `try`. Era `None` em silêncio;
 com o 13 passou a `NameError`. Agora a variável é um local da função (o ciclo escreve-lhe directamente) ou, num
 `for ... in range(...)`, recebe uma cópia à saída (a cada volta, no topo do módulo e dentro de um `try`); um ciclo que não

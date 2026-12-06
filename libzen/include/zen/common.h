@@ -100,5 +100,12 @@ namespace zen
 #else
 #define ZEN_NOINLINE
 #endif
+#if defined(__GNUC__) || defined(__clang__)
+#define ZEN_ALWAYS_INLINE inline __attribute__((always_inline))
+#elif defined(_MSC_VER)
+#define ZEN_ALWAYS_INLINE __forceinline
+#else
+#define ZEN_ALWAYS_INLINE inline
+#endif
 
 #endif /* ZEN_COMMON_H */

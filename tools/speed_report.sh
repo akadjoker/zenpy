@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Full speed report: clean build times, binary sizes, suite time, benchmarks.
-#   tools/speed_report.sh <label>      -> tests/manual/baseline/<label>.md
+#   tools/speed_report.sh <label>      -> $SPEED_REPORT_DIR/<label>.md (default tests/manual/baseline)
 # Run it before and after a change and diff the two files.
 set -u
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 LABEL=${1:-$(git rev-parse --short HEAD)}
-OUT=tests/manual/baseline/$LABEL.md
-mkdir -p tests/manual/baseline
+REPORT_DIR=${SPEED_REPORT_DIR:-tests/manual/baseline}
+OUT=$REPORT_DIR/$LABEL.md
+mkdir -p "$REPORT_DIR"
 ZEN=$ROOT/build_release/bin/zen
 TIMEFORMAT=%3R
 wall() { { time "$@" >/dev/null 2>&1; } 2>&1 | tail -1; }

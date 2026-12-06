@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regression gate on the speed report.
 #   tools/speed_gate.sh tests/manual/baseline/baseline-1aaa13b.md [threshold-percent]
-# Runs tools/speed_report.sh into a temporary label and fails (exit 1) if any
+# Runs tools/speed_report.sh into a temporary label under build/speed_gate and fails (exit 1) if any
 # cross-language, microbench or algo_bench number is slower than the baseline
 # by more than the threshold (default 15%). Build times and sizes are shown
 # but not gated.
@@ -9,8 +9,9 @@ set -u
 cd "$(dirname "$0")/.."
 BASE=$1; TH=${2:-15}
 LABEL=gate-$(date +%s)
+export SPEED_REPORT_DIR=build/speed_gate
 tools/speed_report.sh $LABEL >/dev/null
-NEW=tests/manual/baseline/$LABEL.md
+NEW=$SPEED_REPORT_DIR/$LABEL.md
 python3 - "$BASE" "$NEW" "$TH" <<'PY'
 import re, sys
 base, new, th = sys.argv[1], sys.argv[2], float(sys.argv[3])

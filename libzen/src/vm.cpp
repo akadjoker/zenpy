@@ -1555,7 +1555,8 @@ namespace zen
         const ObjFunc *fn = frame ? frame->func : nullptr;
         if (!fn || index < 0)
             return nullptr;
-        const long pc = frame->ip - fn->code;
+        /* a frame that is calling holds the address after its call: the call itself is one back */
+        const long pc = frame->ip - fn->code - (depth > 0 ? 1 : 0);
         for (int i = 0; i < fn->locvar_count; i++)
         {
             const LocVar &var = fn->locvars[i];

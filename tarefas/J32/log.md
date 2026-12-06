@@ -76,3 +76,9 @@
 - Constantes nas operacoes de bits (SHR/BAND com LOADI/LOADK: 2 despachos por hash3 em pack_tiles); `x = math.f(...)` ainda faz MOVE do resultado; `.x/.y/.z` e `Vec3()` sem frame; `%`/`//` por potencia de 2.
 - Gate de velocidade (`tools/speed_gate.sh tests/manual/baseline/j33-base.md`), tabela final de `bench/run_vs.sh` e `bench/vs_python_lua.md` com load < 4: o load ficou entre 4 e 11 toda a sessao.
 - GC stress do estado final (a correr no fim da sessao: ver o commit seguinte se passou).
+
+## Fecho da sessao
+- GC stress do estado final: 231/232, a unica falha era `test_debug_hook` ("caller's local hidden while it calls"): regressao da mudanca 1 desta tarefa
+  (`x = f(...)` sem MOVE: `start_pc` do local passou a coincidir com o ip guardado do chamador). Corrigido em `VM::debug_local` (frame que chama: o ip e o da
+  instrucao seguinte, recua 1). `build_release/bin/test_debug_hook` 9/9. Os gates dos `bin/test_*` do run_tests.sh vem do `bin/`, que o stress deixou antigo: reconstruir antes de repetir.
+- Nota do utilizador: estes testes so apanham o basico; os bugs reais aparecem nos consumidores (animator, Kinetix2D, prisma3d). E o que a J34 (`consumidores.md`) vai cobrir.

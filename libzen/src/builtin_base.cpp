@@ -434,7 +434,7 @@ namespace zen
         int chars = 0;
         for (int k = 0; k < s->length; k++)
             chars += ((uint8_t)s->chars[k] & 0xC0) != 0x80;
-        if (chars != 1)
+        if (chars > 1 || s->length == 0)
         {
             vm->runtime_error("TypeError: ord() expected a character, but string of length %d found", chars);
             return -1;

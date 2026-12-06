@@ -17,3 +17,11 @@
   mudancas de +-1 instrucao por iteracao vindas da alocacao de registos do execute() gigante (um `movq (%rsp), %r12` a mais no
   handler ADDI desde o commit do 65), nao de codigo no caminho quente; JMPIF/JMPIFNOT com bool ficou mais barato (-25M em while True).
 - NAO usar `git add <pasta>`: apanha os baselines nao seguidos (tests/manual/baseline). Tive de reescrever o historico uma vez.
+
+## Fim
+- Feitos: 97, 46 (45 ja estava), 28 (erro claro), 101, 34 (%(nome)s). 22 e 102 nao tocados (ver report.md).
+- Gates: 227/227 em release, ASAN, stress GC e --bytecode; corpora 201/201 e 710/710; diferencial same 1272 diff 89 compile 38 runtime 62 cascade 10.
+- Velocidade: ate +1,8% em instrucoes em ciclos de ADDI (uma instrucao por iteracao: reload de um registo no handler, efeito da alocacao de
+  registos do execute() desde o commit do 65). Tentei: caminho curto no ZEN_TRUTH, tirar ZEN_KEY_CHECK, mover membros do VM, passar o fiber
+  em vez de stack_end: nenhum o removeu. Fica documentado, nao e um check novo no caminho quente.
+- Proximo: se quiserem os <1% exactos, olhar o assembly de OP_ADDI em 66fdf80 vs dae2e80 (perf annotate) e tentar `register` pressure em call sites.

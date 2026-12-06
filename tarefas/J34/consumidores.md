@@ -40,6 +40,14 @@ prisma3d já tem compilado) e no CPython.
 | 28 | K | `a, b = f()` com um número errado de valores | `ValueError: too many values to unpack (expected 2)` / `TypeError` (`17f5567`, `befdac4`) | devolver o número certo |
 | 29 | K | mensagens de erro dos `except ... as e` e dos erros não apanhados | com as palavras do CPython 3.12 (`667a642`) | quem comparava o texto de `str(e)` actualiza |
 | 30 | K | `(x, y)` como chave de dict/set e `x in lista` comparavam por identidade (`bcefadb`, `662deeb`) | por valor | quem usava chaves de texto `f"{x},{y}"` como contorno continua a funcionar |
+| 31 | P K | ✔ chamar uma função com argumentos a mais ou a menos dava `RuntimeError` (J34) | `TypeError` como no CPython | trocar `except RuntimeError` por `except TypeError` onde se apanhava uma chamada mal feita |
+| 32 | P K | ✔ `struct.pack("<I", -1)`, `"<B"` com 256, `"<h"` com 40000 guardavam os bits de baixo em silêncio; `Q` perdia o bit mais alto (J34) | `struct.error`-equivalente: `ValueError: struct.pack: value does not fit the format 'I'` | mascarar antes: `x & 0xFFFFFFFF`; no prisma3d-games só `pack` de valores já no intervalo |
+| 33 | P K | ✔ `t = x, y`, `a.p = x, y` e `a[i] = x, y` compilavam e davam `too many values to unpack` ao correr (J34, bug 103) | erro de compilação `A tuple needs parentheses here` | `t = (x, y)` |
+| 34 | P K | ✔ ler num ficheiro aberto com `"w"` ou escrever num aberto com `"r"` funcionava ou dava lixo (J34, bug 66) | `OSError: File.read: file not open for reading` | abrir com `"r+"` / `"w+"` se se quer ler e escrever |
+| 35 | P K | ✔ escrever num campo de uma struct nativa do motor com o tipo errado (`c.r = 127.5`, `p.x = None`, `p.b = "sim"`) guardava lixo ou um `bool` inválido (J34, bug 68) | `TypeError: field 'r' of native struct 'Color' cannot take a float` | `c.r = int(127.5)`; os inteiros fora do intervalo continuam a dar a volta como em C |
+| 36 | P K | ✔ `json.dumps([100.0])` dava `[1e+02]` (J34, bug 79); `json.dumps` com chaves bool/None dava erro ou lixo | `[100.0]`; chaves `true`/`null`; outras chaves dão `TypeError` | quem comparava o texto do JSON gerado; ler com `json.loads` não muda |
+| 37 | P K | ✔ `range(n / 2)`, `range(2.9)`, `range("3")` e `for i in range(n / 2)` aceitavam o float (ou um texto, que valia 0) em silêncio; `lista.pop(1.5)` tirava o último (J34, bug 75) | `TypeError: 'float' object cannot be interpreted as an integer` | `range(n // 2)`, `range(int(n / 2))`; nos dois corpora nenhum script o faz (as 21 linhas que o `grep` acha são `np.arange` de ferramentas CPython) |
+| 38 | P K | ✔ `2.5 \| 1`, `7.9 ^ 1`, `x & None` davam um valor; `int(nan)`, `int(inf)` e `int(1e300)` davam `-9223372036854775808` (J34, bugs 73 e 74) | `TypeError`; `ValueError` (`nan`); `OverflowError` (`inf`, ou fora dos 64 bits) | `int(x) \| 1`; testar `x != x` antes de converter um float que pode ser `nan` |
 
 ## 2. Decisões que ficam como estão (o CPython faz outra coisa)
 

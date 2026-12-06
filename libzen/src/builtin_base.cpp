@@ -304,7 +304,19 @@ namespace zen
         }
         if (is_float(v))
         {
-            args[0] = val_int((int64_t)v.as.number);
+            const double d = v.as.number;
+            if (d != d)
+            {
+                vm->runtime_error("ValueError: cannot convert float NaN to integer");
+                return -1;
+            }
+            if (!(d > -9223372036854775808.0 && d < 9223372036854775808.0))
+            {
+                vm->runtime_error("OverflowError: cannot convert float %s to a 64-bit integer",
+                                  zen_isinf(d) ? "infinity" : "value");
+                return -1;
+            }
+            args[0] = val_int((int64_t)d);
             return 1;
         }
         if (is_bool(v))
@@ -679,6 +691,12 @@ namespace zen
     {
         int64_t start = 0, stop = 0, step = 1;
 
+        for (int k = 0; k < nargs && k < 3; k++)
+            if (args[k].type != VAL_INT && args[k].type != VAL_BOOL)
+            {
+                vm->runtime_error("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name(args[k]));
+                return -1;
+            }
         if (nargs == 1)
         {
             stop = to_integer(args[0]);

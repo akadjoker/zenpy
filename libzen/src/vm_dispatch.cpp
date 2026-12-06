@@ -760,11 +760,10 @@ namespace zen
         return out;
     }
 
-    /* The operands | & ^ take as numbers. to_integer() gives 0 for anything else,
-    ** which would be a wrong value with no error. */
+    /* The operands | & ^ take: an int or a bool, as << and >> do. */
     static inline bool is_bit_operand(Value v)
     {
-        return v.type != VAL_OBJ && v.type != VAL_VEC2 && v.type != VAL_VEC3;
+        return v.type == VAL_INT || v.type == VAL_BOOL;
     }
 
     /* | & ^ when the operands are not two ints. kind as in set_binop: 0 |, 1 &, 3 ^.

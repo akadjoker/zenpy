@@ -3729,15 +3729,24 @@
                         if (ndef->fields[fi].read_only)
                             RT_ERROR("field '%s' of native struct '%s' is read-only", name->chars, ndef->name->chars);
                         uint8_t *base = (uint8_t *)ns->data + ndef->fields[fi].offset;
-                        switch (ndef->fields[fi].type)
+                        const uint8_t ftype = ndef->fields[fi].type;
+                        const bool int_field = ftype == FIELD_BYTE || ftype == FIELD_INT || ftype == FIELD_UINT;
+                        const bool num_field = ftype == FIELD_FLOAT || ftype == FIELD_DOUBLE || ftype == FIELD_BOOL;
+                        if ((int_field && val.type != VAL_INT && val.type != VAL_BOOL) ||
+                            (num_field && !is_numeric_like(val)) ||
+                            (ftype == FIELD_POINTER && val.type != VAL_PTR && val.type != VAL_NIL))
+                            RT_ERROR("TypeError: field '%s' of native struct '%s' cannot take a %s", name->chars,
+                                     ndef->name->chars, zen_type_name_of(val));
+                        const int64_t ival = val.type == VAL_BOOL ? (int64_t)val.as.boolean : val.as.integer;
+                        switch (ftype)
                         {
-                        case FIELD_BYTE:    *(uint8_t *)base  = (uint8_t)val.as.integer; break;
-                        case FIELD_INT:     *(int32_t *)base  = (int32_t)val.as.integer; break;
-                        case FIELD_UINT:    *(uint32_t *)base = (uint32_t)val.as.integer; break;
-                        case FIELD_FLOAT:   *(float *)base    = (val.type == VAL_FLOAT) ? (float)val.as.number : (float)val.as.integer; break;
-                        case FIELD_DOUBLE:  *(double *)base   = (val.type == VAL_FLOAT) ? val.as.number : (double)val.as.integer; break;
-                        case FIELD_BOOL:    *(bool *)base     = val.as.boolean; break;
-                        case FIELD_POINTER: *(void **)base    = val.as.pointer; break;
+                        case FIELD_BYTE:    *(uint8_t *)base  = (uint8_t)ival; break;
+                        case FIELD_INT:     *(int32_t *)base  = (int32_t)ival; break;
+                        case FIELD_UINT:    *(uint32_t *)base = (uint32_t)ival; break;
+                        case FIELD_FLOAT:   *(float *)base    = (float)to_number(val); break;
+                        case FIELD_DOUBLE:  *(double *)base   = to_number(val); break;
+                        case FIELD_BOOL:    *(bool *)base     = to_number(val) != 0.0; break;
+                        case FIELD_POINTER: *(void **)base    = val.type == VAL_PTR ? val.as.pointer : nullptr; break;
                         }
                         goto setfield_done;
                     }
@@ -6016,6 +6025,10 @@
             }
             else
             {
+                const Value *rv[3] = {&vs, &vl, &vst};
+                for (int k = 0; k < 3; k++)
+                    if (rv[k]->type != VAL_INT && rv[k]->type != VAL_BOOL)
+                        RT_ERROR("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name_of(*rv[k]));
                 start = to_integer(vs);
                 stop = to_integer(vl);
                 step = to_integer(vst);

@@ -1052,7 +1052,7 @@ ciclo antes disso não dá erro; num **set** só há erro quando a tabela tem de
 ser visitados, e o ciclo acaba sozinho). `d.clear()` e `s.clear()` passaram a guardar a memória da tabela.
 Teste `tests/115_dict_grows_while_iterating.py`.
 
-### 22. `e` de `except ... as e` lido depois do bloco vale `None` (menor) — por corrigir (deixado de propósito: só difere onde o CPython dá erro)
+### 22. `e` de `except ... as e` lido depois do bloco vale `None` (menor) — FORA: só difere onde o CPython dá erro (`UnboundLocalError`); deixado por desenho
 ```python
 e = "global"
 def s():
@@ -1626,7 +1626,7 @@ guardam o modo e devolvem o que o `io.write` / `io.read` do host der.
 embedded null byte` (e `exists` dá `False`). Os nativos passam `as_cstring(...)` ao sistema sem comparar com o
 comprimento (`base_file_ctor`, `builtin_base.cpp` ~49; `builtin_os.cpp`).
 
-### 68. Escrever num campo de uma struct nativa não verifica o tipo (GRAVE, structs registadas pelo host) — por corrigir (precisa de host; confirmado com um host de teste)
+### 68. Escrever num campo de uma struct nativa não verifica o tipo (GRAVE, structs registadas pelo host) — CORRIGIDO na J34 (`TypeError: field 'x' of native struct 'Pt' cannot take a float`; inteiros fora do intervalo dão a volta como em C; teste em `test_embedding`)
 Com `register_native_struct("Pt", ...)` e campos `i32 x`, `f32 f`, `boolean b`, `u32 u`, `f64 d`, `byte c`:
 `p.x = 2.7` -> `-1717986918`; `p.x = 2.0` -> `0`; `p.x = "abc"` ou `None` -> lixo (`p.f`, `p.d` igual); `p.b = 5` guarda
 um `bool` inválido (UBSan); `p.c = 300` -> `44`; `p.u = -1` -> `4294967295`; um campo ponteiro aceita qualquer valor.
@@ -1677,16 +1677,16 @@ outras instruções o fim de linha é `match(TOK_NEWLINE)`, opcional: nada exige
 `SyntaxError: source code cannot contain null bytes`. `Lexer::is_at_end` (`lexer.cpp` ~376) é `*current_ == '\0'`;
 o `read_file` da linha de comandos (`cli/main.cpp` ~27) dá o tamanho, que não chega ao lexer.
 
-### 73. Os operadores de bits aceitam floats (GRAVE; o 25 é o mesmo para o que não é número)
+### 73. Os operadores de bits aceitam floats (GRAVE; o 25 é o mesmo para o que não é número) — CORRIGIDO na J34 (`|`, `&`, `^` só com int e bool, como `<<`; teste 165 e `tests/diff/34`)
 `print(2.5 | 1, 2.5 & 3, 7.9 ^ 1, 1.5 << 2, 9.9 >> 1, ~2.5)` -> zen `3 2 6 4 4 -3`; `print(1e300 | 0)` ->
 `-9223372036854775808`. CPython: `TypeError`. `bitwise_slow` (`vm_dispatch.cpp` ~668) e `to_integer`
 (`value.h` ~227: `(int64_t)v.as.number`, comportamento indefinido fora do intervalo; o fuzz apanha-o com UBSan).
 
-### 74. `int()` de um float enorme, `nan` ou `inf` dá `-9223372036854775808` (GRAVE)
+### 74. `int()` de um float enorme, `nan` ou `inf` dá `-9223372036854775808` (GRAVE) — CORRIGIDO na J34 (`ValueError` para `nan`, `OverflowError` para `inf` e para o que não cabe em 64 bits; teste 165)
 `int(1e300)`, `int(float("nan"))`, `int(float("inf"))`. CPython: o inteiro grande, `ValueError`, `OverflowError`.
 `nat_int` (`builtin_base.cpp` ~252).
 
-### 75. Um float onde se pede um inteiro é aceite (GRAVE)
+### 75. Um float onde se pede um inteiro é aceite (GRAVE) — CORRIGIDO na J34 para `range()` (builtin e `for`) e `lista.pop(i)` (`TypeError: 'float' object cannot be interpreted as an integer`); `round(x, 1.5)` fica FORA
 `range(2.9)` -> `[0, 1]`; `chr(65.7)` -> `A`; `round(2.5, 1.5)` -> `2.5`; `[1, 2, 3].pop(1.5)` -> `3`. CPython:
 `TypeError` em todos. Os nativos usam `to_integer` sobre o argumento. (Índices de fatia: é o 33.)
 

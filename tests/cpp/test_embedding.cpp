@@ -3283,6 +3283,72 @@ static std::string strict_probe(VM &vm, const char *body)
     return global_text(vm, "msg");
 }
 
+struct TypedHost
+{
+    int32_t i;
+    float f;
+    bool b;
+    uint32_t u;
+    double d;
+    uint8_t c;
+    void *p;
+};
+
+static void typed_host_ctor(VM *vm, void *buffer, int argc, Value *args)
+{
+    (void)vm;
+    (void)argc;
+    (void)args;
+    TypedHost *t = (TypedHost *)buffer;
+    t->i = 0;
+    t->f = 0.0f;
+    t->b = false;
+    t->u = 0;
+    t->d = 0.0;
+    t->c = 0;
+    t->p = nullptr;
+}
+
+static void test_native_struct_field_types()
+{
+    printf("\n--- Native struct fields check the type of what is written ---\n");
+    VM vm;
+    vm.open_lib_globals(&zen_lib_base);
+    vm.register_native_struct("Typed", sizeof(TypedHost), typed_host_ctor)
+        .i32("i", offsetof(TypedHost, i))
+        .f32("f", offsetof(TypedHost, f))
+        .boolean("b", offsetof(TypedHost, b))
+        .u32("u", offsetof(TypedHost, u))
+        .f64("d", offsetof(TypedHost, d))
+        .byte("c", offsetof(TypedHost, c))
+        .ptr("p", offsetof(TypedHost, p))
+        .end();
+    TEST("an integer field takes an int and a bool, and refuses a float, a string and None");
+    std::string m = strict_probe(vm, "    t = Typed()\n    t.i = 7\n    t.i = t.i + True\n    assert t.i == 8");
+    CHECK(m.empty(), m.c_str());
+    m = strict_probe(vm, "    t = Typed()\n    t.i = 2.7");
+    CHECK(m.find("cannot take a float") != std::string::npos, m.c_str());
+    m = strict_probe(vm, "    t = Typed()\n    t.c = 'abc'");
+    CHECK(m.find("cannot take a") != std::string::npos, m.c_str());
+    m = strict_probe(vm, "    t = Typed()\n    t.u = None");
+    CHECK(m.find("cannot take a") != std::string::npos, m.c_str());
+    TEST("a float field takes an int and a float, and refuses a string");
+    m = strict_probe(vm, "    t = Typed()\n    t.f = 3\n    t.d = 2.5\n    assert t.f == 3.0 and t.d == 2.5");
+    CHECK(m.empty(), m.c_str());
+    m = strict_probe(vm, "    t = Typed()\n    t.d = 'x'");
+    CHECK(m.find("cannot take a") != std::string::npos, m.c_str());
+    TEST("a bool field stores a valid bool and refuses a string");
+    m = strict_probe(vm, "    t = Typed()\n    t.b = 5\n    assert t.b == True\n    t.b = 0\n    assert t.b == False");
+    CHECK(m.empty(), m.c_str());
+    m = strict_probe(vm, "    t = Typed()\n    t.b = 'yes'");
+    CHECK(m.find("cannot take a") != std::string::npos, m.c_str());
+    TEST("a pointer field takes None and refuses a number");
+    m = strict_probe(vm, "    t = Typed()\n    t.p = None");
+    CHECK(m.empty(), m.c_str());
+    m = strict_probe(vm, "    t = Typed()\n    t.p = 5");
+    CHECK(m.find("cannot take a") != std::string::npos, m.c_str());
+}
+
 static void test_signal_damaged()
 {
     printf("\n--- Signal with a missing or replaced listeners list ---\n");
@@ -3440,6 +3506,7 @@ int main()
     test_native_struct();
     test_script_inherits_cpp_class();
     test_native_struct_builder();
+    test_native_struct_field_types();
     test_class_builder_native_data();
     test_run_from_inside_script();
     test_resume_fiber_error_handling();

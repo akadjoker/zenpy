@@ -447,7 +447,7 @@ namespace zen
         void pass_statement();
         void assert_statement();
         void del_statement();
-        const char *del_stop_dot_ = nullptr; /* `del a.b`: the parse of `a` stops at this `.` */
+        const char *del_stop_at_ = nullptr; /* `del a.b` / `del a[k]`: the parse of `a` stops at this `.` or `[` */
         void print_statement();
         void expression_statement();
         void assignment_or_expr();

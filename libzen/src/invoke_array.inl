@@ -90,10 +90,12 @@ case ARR_INSERT:
     }
     int64_t idx = args[0].as.integer;
     int32_t count = arr_count(arr);
-    if (idx < 0 || idx > count)
-    {
-        RT_ERROR("insert() index out of bounds");
-    }
+    if (idx < 0)
+        idx += count;
+    if (idx < 0)
+        idx = 0;
+    if (idx > count)
+        idx = count;
     array_push(&gc_, arr, val_nil()); /* ensure capacity, end++ */
     /* shift right */
     memmove(&arr->data[idx + 1], &arr->data[idx], (size_t)(count - idx) * sizeof(Value));

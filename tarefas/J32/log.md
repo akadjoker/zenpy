@@ -47,3 +47,22 @@
 - Proximos candidatos medidos: (a) saltos `JMPIF` fundidos (LTI/LE/EQ... "jump if true") para cadeias `or` — `if a < 0 or b < 0: return` gasta LTIJMPIFNOT+JMP por operando; (b) `GETGLOBAL math; INVOKE` -> chamada directa guardada;
   (c) `MOVE` de argumentos (`pack_tiles` ainda 17% MOVE); (d) `.x/.y/.z` em Vec3 e `Vec3(...)` sem frame (so contam no game_frame).
 - Gates do estado commitado (mudancas 1 e 2): 229/229 em ASAN, stress GC e --bytecode; diferencial same 1272 diff 90 compile 38 runtime 61 cascade 10; corpora 201/201 e 710/710 (mudanca 1).
+
+## Sessao 2026-12-06 (continuacao)
+- `foreach_dict` com g++ (+2,63%): a causa nao era uma instrucao a mais no ciclo, era o `iter_step_table<ObjMap/ObjSet>` ficar FORA de linha em g++ (e em clang)
+  no OP_FOR_NEXT (perf annotate de um binario hibrido: vm_dispatch.o g++ + resto clang). `ZEN_ALWAYS_INLINE` (common.h) em `iter_step_table`:
+  foreach_dict -12,7% instrucoes com g++, -10,2% com clang; nenhum programa acima de +0,35% (ruido de layout). Commit a0a0754.
+- `tools/speed_gate.sh` escreve os relatorios em `build/speed_gate/` (`SPEED_REPORT_DIR` em speed_report.sh); os gate-*.md untracked foram movidos para la.
+- Compilador (commit 743b385): `-literal` dobrado (LOADI/LOADK), `x = True/False/None` direto no local (retarget de LOADBOOL/LOADNIL),
+  cadeia `a <= b < c` como condicao = dois LEJMPIFNOT/LTJMPIFNOT fundidos reescritos no sitio (`chain_cond_jumps`). `tests/158`. pack_field -6,6% despachos.
+- `OP_CALLMOD` (commit 836095c, bytecode 2.22): prefixo de 1 palavra antes do OP_INVOKE quando o receptor e um global ligado por `import`; se o receptor e um
+  modulo (is_module, sem slots) e o nome e um nativo, chama-o ali (cache de no por nome, validada em cada uso) e salta o INVOKE, senao cai no INVOKE.
+  `max/min` de numeros sem `ct::Vector`; `abs/int/float` GC_SAFE (sem gc_pause). Instrucoes por iteracao (3M): math.sqrt 296->188, math.floor 307->206,
+  max(x,y) 504->217, abs 135->118, int 151->134. Instrucoes: game_frame -13,2%, pack_tiles -5,2%, pack_field -1,8% (alem dos -6,6% de despachos acima). `tests/159`.
+- Ciclos (melhor de 5, load ~4,3, instrucoes e ciclos nao tem o mesmo ruido): calls 1,06, pack_field 1,29, pack_tiles 1,10, game_frame 0,43 (zen/Lua).
+- Gates deste bloco: 230/230 release, diferencial same 1272 diff 90 compile 38 runtime 61 cascade 10.
+
+## Falta (atualizado)
+- pack_field 1,29: ver onde estao os despachos (levels: `(a != 0 or b != 0) and ...` entre parenteses vira valor: LOADI/EQ/NOT/JMPIF; `0 <= e < w` ainda carrega o 0).
+- Constantes nas operacoes de bits (SHR/BAND com LOADI/LOADK: 2 despachos por hash3 em pack_tiles); `x = math.f(...)` ainda faz MOVE do resultado; `.x/.y/.z` e `Vec3()` sem frame; `%`/`//` por potencia de 2.
+- Gates finais por correr: ASAN, stress GC, --bytecode, speed_gate contra j32-base, tabela final run_vs com load < 4, relatorio.

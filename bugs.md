@@ -2114,7 +2114,7 @@ Teste: `tests/144_loop_variable_after.py`.
 `v = math.factorial(-1)` seguido de `print("depois")` escrevia `depois` e só então levantava. O `OP_CALLMOD` e o caminho de módulos do
 `OP_INVOKE` não olhavam para `had_error_` depois de chamar o nativo. Teste 163.
 
-### 127. `lista.remove(x)` remove o índice, não o valor (GRAVE, por desenho — decisão do utilizador)
+### 127. `lista.remove(x)` remove o índice, não o valor (GRAVE) — CORRIGIDO na J35 (remove o primeiro igual a `x`, `ValueError` se não há; `del a[i]` e `a.pop(i)` são as formas por índice; teste 166 e `diff/35`)
 `[5, 0, 1].remove(1)` dá `[5, 1]`; o CPython dá `[5, 0]`. Documentado em `docs/zenpy_python_compat.md`. Código escrito em Python perde
-um elemento errado em silêncio. A decisão (por índice ou por valor) é do utilizador; está em `tarefas/J34/consumidores.md`.
+um elemento errado em silêncio. J35: passou a remover pelo valor (decisão de 2026-12-06); `tarefas/J34/consumidores.md` linha 39.
 

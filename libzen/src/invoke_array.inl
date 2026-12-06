@@ -64,21 +64,21 @@ case ARR_LEN:
 }
 case ARR_REMOVE:
 {
-    /* arr.remove(idx) → remove at index, return removed value */
-    if (arg_count != 1 || !is_int(args[0]))
+    /* arr.remove(x) → drop the first item equal to x (user __eq__ counts), None */
+    if (arg_count != 1)
     {
-        RT_ERROR("remove() expects 1 integer argument");
+        RT_ERROR("TypeError: list.remove() takes exactly one argument (%d given)", arg_count);
     }
-    int64_t idx = args[0].as.integer;
-    int32_t count = arr_count(arr);
-    if (idx < 0 || idx >= count)
+    const auto found = array_find(arr, args[0]);
+    ZEN_KEY_CHECK();
+    if (found < 0)
     {
-        RT_ERROR("remove() index out of bounds");
+        RT_ERROR("ValueError: list.remove(x): x not in list");
     }
-    Value removed = arr->data[idx];
-    memmove(&arr->data[idx], &arr->data[idx + 1], (size_t)(count - idx - 1) * sizeof(Value));
+    const int32_t count = arr_count(arr);
+    memmove(&arr->data[found], &arr->data[found + 1], (size_t)(count - found - 1) * sizeof(Value));
     arr->end--;
-    R[base] = removed;
+    R[base] = val_nil();
     break;
 }
 case ARR_INSERT:

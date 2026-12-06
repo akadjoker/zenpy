@@ -48,15 +48,10 @@ prisma3d já tem compilado) e no CPython.
 | 36 | P K | ✔ `json.dumps([100.0])` dava `[1e+02]` (J34, bug 79); `json.dumps` com chaves bool/None dava erro ou lixo | `[100.0]`; chaves `true`/`null`; outras chaves dão `TypeError` | quem comparava o texto do JSON gerado; ler com `json.loads` não muda |
 | 37 | P K | ✔ `range(n / 2)`, `range(2.9)`, `range("3")` e `for i in range(n / 2)` aceitavam o float (ou um texto, que valia 0) em silêncio; `lista.pop(1.5)` tirava o último (J34, bug 75) | `TypeError: 'float' object cannot be interpreted as an integer` | `range(n // 2)`, `range(int(n / 2))`; nos dois corpora nenhum script o faz (as 21 linhas que o `grep` acha são `np.arange` de ferramentas CPython) |
 | 38 | P K | ✔ `2.5 \| 1`, `7.9 ^ 1`, `x & None` davam um valor; `int(nan)`, `int(inf)` e `int(1e300)` davam `-9223372036854775808` (J34, bugs 73 e 74) | `TypeError`; `ValueError` (`nan`); `OverflowError` (`inf`, ou fora dos 64 bits) | `int(x) \| 1`; testar `x != x` antes de converter um float que pode ser `nan` |
+| 39 | P K | `lista.remove(i)` removia **o índice** `i` e devolvia o elemento (J35, bug 127) | remove o primeiro elemento igual a `x` (com o `__eq__` do utilizador), devolve `None`, `ValueError: list.remove(x): x not in list` | a forma por índice é `del a[i]` ou `a.pop(i)`; os quatro sítios do prisma3d-games (`prisma-final`): `hero.py` 971 `targets.remove(best)` → `del targets[best]`; `arena.py` 57 e 73 `self.enemies.remove(i)` / `self.weapons.remove(i)` → `del self.enemies[i]` / `del self.weapons[i]`; `props.py` 230 `item.windows.remove(len(item.windows) - 1)` → `item.windows.pop()` |
 
 ## 2. Decisões que ficam como estão (o CPython faz outra coisa)
 
-- `lista.remove(i)` remove **o índice** `i`, não o valor (`docs/zenpy_python_compat.md:175`). ✔ `[5, 0, 1].remove(1)` dá
-  `[5, 1]` (CPython: `[5, 0]`). Código escrito a pensar em Python perde um elemento errado em silêncio. É a decisão
-  mais perigosa desta lista e é do utilizador: remover por índice ou por valor. No prisma3d-games só 3 scripts
-  usam `.remove(` (`prisma-final/arena.py`, `hero.py`, `props.py`) e os três passam um **índice** (`targets.remove(best)`
-  com `best = i`): mudar para valor parte-os. Recomendação: manter por índice e dar o erro claro que já dá com um
-  valor que não é inteiro (`remove() expects 1 integer argument`).
 - Tuplos são listas: `(1, 2) == [1, 2]`, `type((1, 2))` é `list`, `hash([1, 2])` dá valor em vez de `TypeError`.
 - Inteiros de 64 bits; strings são bytes (`len("é") == 2`).
 - Um objecto com `__eq__` e sem `__hash__` é aceite como chave de dict (o CPython dá `TypeError: unhashable`).

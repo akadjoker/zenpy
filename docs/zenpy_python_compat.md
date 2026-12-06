@@ -172,7 +172,7 @@ shows the file, the line, the function, the line of source and a caret under the
 - Integers are 64 bits: no big integers.
 - `d[k]` of a missing key is `None`, not a `KeyError` (`d.get(k)` is the same), unless the host turned on `set_strict`
   (the animator does: there it is a `KeyError`, an undefined name is a `NameError` and `1 + 'a'` a `TypeError`; see
-  `zenpy_sandbox.md`); `xs.remove(i)` removes an index.
+  `zenpy_sandbox.md`).
 - A `for` variable is not visible after the loop.
 - `math.sqrt(-1)` is `nan`; `math.random` exists.
 - No `dataclasses`, `match` is Zen's own.

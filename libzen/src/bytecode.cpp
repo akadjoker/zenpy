@@ -559,7 +559,7 @@ namespace
             if (!write_string(w, fn->param_names[i], stats, err, err_len))
                 return false;
         }
-        if (!w.write_u8(fn->has_kwargs ? 1 : 0))
+        if (!w.write_u8((fn->has_kwargs ? 1 : 0) | (fn->calls_super_init ? 2 : 0)))
             return false;
 
         /* minor 12: the try statements' handler table. */
@@ -1242,7 +1242,8 @@ namespace
                 set_error(err, err_len, "truncated **kw flag");
                 return nullptr;
             }
-            fn->has_kwargs = kw_flag != 0;
+            fn->has_kwargs = (kw_flag & 1) != 0;
+            fn->calls_super_init = (kw_flag & 2) != 0;
         }
 
         if (minor >= 12)

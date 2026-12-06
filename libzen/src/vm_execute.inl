@@ -2229,11 +2229,23 @@
                 ObjInstance *inst = new_instance(&gc_, klass);
                 R[a] = val_obj((Obj *)inst);
 
-                /* Call native constructor if the class (or parent) has one */
+                /* __init__ sits in the vtable at its selector's slot like
+                ** every other method, and a subclass's vtable is flattened
+                ** from its parents: one indexed load, no interning and no
+                ** method-map probe per construction — and an inherited
+                ** constructor is found at any depth, not just one level up. */
+                Value init_method = (init_selector_ >= 0 && init_selector_ < klass->vtable_size)
+                                        ? klass->vtable[init_selector_]
+                                        : val_nil();
+                bool found = !is_nil(init_method);
+
+                /* Call native constructor if the class (or parent) has one;
+                ** an __init__ that calls super().__init__(...) runs it there */
                 ObjClass *ctor_src = klass;
                 while (ctor_src && !ctor_src->native_ctor)
                     ctor_src = ctor_src->parent;
-                if (ctor_src && ctor_src->native_ctor)
+                if (ctor_src && ctor_src->native_ctor &&
+                    !(found && is_closure(init_method) && as_closure(init_method)->func->calls_super_init))
                 {
                     /* ip was saved at op_call_shared, so a runtime_error from
                     ** the ctor reports the right line. Like every other native
@@ -2245,16 +2257,6 @@
                     if (had_error_)
                         ERROR_EXIT();
                 }
-
-                /* __init__ sits in the vtable at its selector's slot like
-                ** every other method, and a subclass's vtable is flattened
-                ** from its parents: one indexed load, no interning and no
-                ** method-map probe per construction — and an inherited
-                ** constructor is found at any depth, not just one level up. */
-                Value init_method = (init_selector_ >= 0 && init_selector_ < klass->vtable_size)
-                                        ? klass->vtable[init_selector_]
-                                        : val_nil();
-                bool found = !is_nil(init_method);
 
                 if (found && is_closure(init_method))
                 {
@@ -4902,6 +4904,42 @@
             if (sel_slot < parent->vtable_size)
                 mval = parent->vtable[sel_slot];
 
+            if (is_nil(mval) && sel_slot == init_selector_)
+            {
+                /* No script __init__ up there: the native constructor of the base, or object.__init__ */
+                ObjClass *ctor_src = parent;
+                while (ctor_src && !ctor_src->native_ctor)
+                    ctor_src = ctor_src->parent;
+                if (ctor_src && is_instance(R[base]))
+                {
+                    ObjInstance *self_inst = as_instance(R[base]);
+                    SAVE_IP();
+                    if (self_inst->native_data && !self_inst->borrowed)
+                    {
+                        ObjClass *dtor_src = self_inst->klass;
+                        while (dtor_src && !dtor_src->native_dtor)
+                            dtor_src = dtor_src->parent;
+                        if (dtor_src)
+                            dtor_src->native_dtor(this, self_inst->native_data);
+                        self_inst->native_data = nullptr;
+                    }
+                    kwargs_ = skw;
+                    gc_pause(&gc_);
+                    void *data = ctor_src->native_ctor(this, arg_count, &R[base + 1]);
+                    gc_resume(&gc_);
+                    kwargs_ = nullptr;
+                    if (had_error_)
+                        ERROR_EXIT();
+                    self_inst->native_data = data;
+                }
+                else if (arg_count > 0 || skw)
+                {
+                    RT_ERROR("TypeError: object.__init__() takes exactly one argument (the instance to initialize)");
+                }
+                R[base] = val_nil();
+                ip += 2; /* skip word2+word3 */
+                NEXT();
+            }
             if (is_nil(mval))
             {
                 const char *mname = as_string(frame->func->constants[name_ki])->chars;

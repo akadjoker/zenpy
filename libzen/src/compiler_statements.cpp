@@ -759,6 +759,7 @@ namespace zen
 
         ObjFunc *fn = state_->emitter.end(state_->max_reg);
         fn->is_generator = state_->is_generator;
+        fn->calls_super_init = state_->calls_super_init;
         fn->generic_arity = generic_count;
         store_parameters(fn, params);
 
@@ -1069,6 +1070,7 @@ namespace zen
 
                 ObjFunc *fn = state_->emitter.end(state_->max_reg);
                 fn->is_generator = state_->is_generator;
+                fn->calls_super_init = state_->calls_super_init;
                 fn->generic_arity = generic_count;
                 store_parameters(fn, params);
 

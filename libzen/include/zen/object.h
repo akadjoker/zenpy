@@ -188,6 +188,7 @@ namespace zen
         ObjString *source;      /* ficheiro fonte (debug) */
         ObjClass *return_class; /* return type hint (class), NULL if unknown */
         bool is_generator;      /* true if function contains yield */
+        bool calls_super_init;  /* __init__ with super().__init__(...): a native constructor of the base runs there, not at the call */
         bool has_kwargs;        /* def f(..., **kw): the first instructions are OP_KWTAKE */
         ObjString **param_names; /* names of the positional params (not self, *args or the keyword dict): what keyword arguments are matched to */
         int32_t param_name_count;

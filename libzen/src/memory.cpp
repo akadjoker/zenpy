@@ -393,6 +393,7 @@ namespace zen
         fn->return_class = nullptr;
         fn->is_generator = false;
         fn->has_kwargs = false;
+        fn->calls_super_init = false;
         fn->param_names = nullptr;
         fn->param_name_count = 0;
         fn->handlers = nullptr;

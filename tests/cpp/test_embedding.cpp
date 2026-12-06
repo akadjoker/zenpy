@@ -877,8 +877,32 @@ vis2 = s.is_visible()
               v2.type == VAL_BOOL && v2.as.boolean,
               "expected false then true");
 
+        TEST("Script subclass: super().__init__ runs the native constructor with its own arguments");
+        run_source(vm, R"(
+class Hero(Sprite):
+    def __init__(self, name):
+        super().__init__(7.0, 8.0)
+        self.name = name
+
+class Plain(Sprite):
+    def __init__(self, a, b, c, d, e):
+        self.n = a + b + c + d + e
+
+hero = Hero("h")
+hero_info = hero.info()
+plain = Plain(1.0, 2.0, 3, 4, 5)
+plain_info = plain.info()
+)");
+        Value hi = vm.get_global("hero_info");
+        Value pi = vm.get_global("plain_info");
+        CHECK(!vm.had_error() && is_string(hi) && strcmp(as_string(hi)->chars, "Sprite(7,8,32x32,visible)") == 0,
+              "expected 'Sprite(7,8,32x32,visible)'");
+        TEST("Script subclass without super().__init__ keeps the early native constructor");
+        CHECK(is_string(pi) && strcmp(as_string(pi)->chars, "Sprite(1,2,3x4,visible)") == 0,
+              "expected 'Sprite(1,2,3x4,visible)'");
+
         TEST("Sprites alive during VM lifetime");
-        CHECK(g_sprites_alive == 1, "expected 1 sprite alive");
+        CHECK(g_sprites_alive == 3, "expected 3 sprites alive");
 
     } /* VM destructor runs, GC frees all instances → dtor called */
 

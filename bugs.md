@@ -1691,7 +1691,7 @@ menor pela regra (há erro), mas um script de ferramenta que leia muitos ficheir
 zen: `ValueError: empty range in randrange(0, -9223372036854775808)`; o mesmo com `randrange` sobre o int64 todo.
 `b + 1 - a` dá a volta (`builtin_random.cpp` ~590).
 
-### 78. `super().__init__()` de uma classe base nativa não existe (menor)
+### 78. `super().__init__()` de uma classe base nativa não existe (menor) — CORRIGIDO na J33
 ```python
 from random import Random
 class R(Random):
@@ -1699,8 +1699,10 @@ class R(Random):
         super().__init__(3)     # zen: parent class 'Random' has no method '__init__'
 R()
 ```
-O mesmo com `File`. O construtor nativo corre antes do `__init__` do script, com os mesmos argumentos.
-`vm_execute.inl` ~4788.
+O mesmo com `File`. O construtor nativo corria antes do `__init__` do script, com os mesmos argumentos.
+J33: um `__init__` com `super().__init__(...)` (`ObjFunc::calls_super_init`, bytecode 2.20) deixa o construtor nativo para esse
+call; sem a chamada, corre cedo como antes. Sem `__init__` acima nem base nativa, `super().__init__()` nao faz nada
+(`TypeError` com argumentos). Testes: `tests/147_super_native_base.py`, `test_embedding` (Test 10).
 
 ### 79. `json`: diferenças no texto e no que aceita (menor)
 `json.dumps([100.0])` -> `[1e+02]` (CPython `[100.0]`); `json.loads("1e-400")` é erro (CPython `0.0`);

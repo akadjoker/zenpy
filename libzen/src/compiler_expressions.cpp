@@ -3524,6 +3524,8 @@ namespace zen
         int sel = vm_->intern_selector(method_name.start, method_name.length);
         int name_ki = state_->emitter.add_string_constant(
             method_name.start, method_name.length);
+        if (method_name.length == 8 && memcmp(method_name.start, "__init__", 8) == 0)
+            state_->calls_super_init = true;
 
         state_->emitter.emit_abc(OP_SUPER_INVOKE, base, nargs, 0, method_name.line);
         state_->emitter.emit((uint32_t)((sel << 16) | (name_ki & 0xFFFF)), method_name.line);

@@ -61,7 +61,7 @@ tabela de `consumidores.md` diz o que procurar.
 - diferencial CPython: 1360 iguais, 85 diff, 38 compile, 53 runtime, 10 cascade (antes 1272/90/38/61/10; nenhuma regressão).
   O `py-error: 1` é `tests/diff/20` (uma linha que o próprio CPython recusa), ficheiro da J23 que não toquei.
 - ASAN (`build-asan`): 239/239 e `test_embedding` 331/331. `-DZEN_DISPATCH_MODE=1`: 233/233 (na altura).
-- GC stress (`build/` com `-DZEN_DEBUG_STRESS_GC`): STRESS_RESULT
+- GC stress (`build/` com `-DZEN_DEBUG_STRESS_GC`): 237/239 na corrida completa; os dois que falharam (`110_file_gc_dtor`, `111_io_file_gc_dtor`) usam um ficheiro de nome fixo na pasta actual e a suite ASAN corria ao mesmo tempo na mesma árvore, que o apagou; corridos sozinhos no binário de stress passam. Não repeti a suite inteira em stress (cerca de uma hora).
 - velocidade, em instruções (`perf stat -e instructions:u`, o menor de 2 corridas, 30 programas de `bench/py`,
   `cross_lang_bench` e `microbench`), `f66c61e` contra o fim da J34, clang: **pior +0,96%** (`bench/py/pack_tiles.py`, o
   teste de intervalo do `struct.pack`), o segundo pior +0,02%, o melhor −1,23% (as chamadas de método, por causa do código

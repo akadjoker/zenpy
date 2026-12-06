@@ -30,3 +30,4 @@ Branch `j34-consumidores` from `j32-velocidade` (J32 ainda nao esta em main) + m
 - A ferramenta Write/Edit foi recusada no checkout partilhado (pede um worktree); a regra da tarefa proibe worktrees, por isso editei por `bash`/python no proprio checkout.
 - Usei `-j3` e nao `-j4` (a maquina estava a 10 de carga).
 - Na primeira sessao lancei tres agentes so de leitura para provar as entradas do bugs.md (A, B, C); o utilizador pediu para parar e nao lancei mais nenhum; o resto foi feito directamente.
+- GC stress com o codigo final: 237/239; `110` e `111` falharam por colisao do ficheiro `_zen_110.txt`/`_zen_111.txt` com a suite ASAN em paralelo na mesma pasta; sozinhos passam em `bin/zen` (stress). Nao correr duas suites ao mesmo tempo na mesma arvore.

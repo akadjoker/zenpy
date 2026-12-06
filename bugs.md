@@ -1052,7 +1052,7 @@ ciclo antes disso não dá erro; num **set** só há erro quando a tabela tem de
 ser visitados, e o ciclo acaba sozinho). `d.clear()` e `s.clear()` passaram a guardar a memória da tabela.
 Teste `tests/115_dict_grows_while_iterating.py`.
 
-### 22. `e` de `except ... as e` lido depois do bloco vale `None` (menor) — por corrigir
+### 22. `e` de `except ... as e` lido depois do bloco vale `None` (menor) — por corrigir (J33: não tocado; só difere onde o CPython dá erro, código que corre no CPython não o atinge)
 ```python
 e = "global"
 def s():
@@ -1191,13 +1191,14 @@ print(a[True:3], a[False:True], a["x":3], a[1.5:3])
 zen: `[0, 1, 2] [0, 1, 2, 3] [0, 1, 2] [0, 1, 2]`. CPython: `[1, 2] [0]` para os dois primeiros e `TypeError` para
 os outros. (`a[True]` dá um erro claro.)
 
-### 34. `%` com argumentos a mais, `%%` e `%(nome)s` (GRAVE)
+### 34. `%` com argumentos a mais, `%%` e `%(nome)s` (GRAVE; `%(nome)s` CORRIGIDO na J33, o resto por corrigir)
 ```python
 print("%s" % (1, 2))                       # zen: 1            CPython: TypeError (not all arguments converted)
 print("%%" % ())                           # zen: %%           CPython: %
 print("%(a)s-%(b)d" % {"a": "x", "b": 2})  # zen: %(a)s-%(b)d  CPython: x-2
 ```
 `zen_percent_format` (`builtin_base.cpp` ~2213). (`"%s" % [1, 2]` dar `1` vem de os tuplos serem listas.)
+J33: `%(nome)s` com um dict funciona (`tests/155_percent_mapping.py`); o `KeyError` sai quando falta a chave.
 
 ### 35. `repr` de uma string não escapa nada (GRAVE)
 `print(repr("it's"), repr("a\nb"), repr("back\\s"))` -> zen: `'it's'`, depois uma mudança de linha verdadeira

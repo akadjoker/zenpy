@@ -2279,6 +2279,48 @@ namespace zen
     {
         ct::Vector<Value> a;
         a.push_back(fmt);
+        if (is_map(rhs) && is_string(fmt) && strstr(as_string(fmt)->chars, "%("))
+        {
+            /* "%(name)s" % mapping: each %(name) becomes a plain % and the value joins the arguments */
+            ct::String rewritten;
+            const char *f = as_string(fmt)->chars;
+            const char *fend = f + as_string(fmt)->length;
+            while (f < fend)
+            {
+                if (*f != '%')
+                {
+                    rewritten.push_back(*f++);
+                    continue;
+                }
+                rewritten.push_back(*f++);
+                if (f < fend && *f == '%')
+                {
+                    rewritten.push_back(*f++);
+                    continue;
+                }
+                if (f >= fend || *f != '(')
+                    continue;
+                const char *close = (const char *)memchr(f, ')', (size_t)(fend - f));
+                if (!close)
+                {
+                    vm->runtime_error("ValueError: incomplete format key");
+                    return val_nil();
+                }
+                ObjString *key = vm->make_string(f + 1, (int)(close - f - 1));
+                bool found = false;
+                Value v = map_get(as_map(rhs), val_obj((Obj *)key), &found);
+                if (!found)
+                {
+                    vm->runtime_error("KeyError: '%s'", key->chars);
+                    return val_nil();
+                }
+                a.push_back(v);
+                f = close + 1;
+            }
+            a[0] = val_obj((Obj *)vm->make_string(rewritten.c_str(), (int)rewritten.size()));
+            int n = nat_format(vm, a.data(), (int)a.size());
+            return n > 0 ? a[0] : val_nil();
+        }
         if (is_array(rhs))
         {
             ObjArray *arr = as_array(rhs);

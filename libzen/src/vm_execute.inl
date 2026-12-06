@@ -2223,7 +2223,7 @@
                 {
                     int min_args = (-fn->arity) - 1;
                     if (nargs < min_args - fn->default_count)
-                        RT_ERROR("expected at least %d args but got %d", min_args - fn->default_count, nargs);
+                        RT_ERROR("TypeError: expected at least %d args but got %d", min_args - fn->default_count, nargs);
                     FILL_VARARG_DEFAULTS(fn, new_frame->base + so, nargs, min_args);
                     int extra = nargs - min_args;
                     gc_pause(&gc_);
@@ -2238,9 +2238,9 @@
                     /* Apply defaults for missing trailing args */
                     int required = fn->arity - fn->default_count;
                     if (nargs < required)
-                        RT_ERROR("expected at least %d args but got %d", required, nargs);
+                        RT_ERROR("TypeError: expected at least %d args but got %d", required, nargs);
                     if (nargs > fn->arity)
-                        RT_ERROR("expected at most %d args but got %d", fn->arity, nargs);
+                        RT_ERROR("TypeError: expected at most %d args but got %d", fn->arity, nargs);
                     /* Extend stack first so writes are within bounds */
                     fiber->stack_top = new_frame->base + fn->num_regs;
                     for (int di = nargs; di < fn->arity; di++)
@@ -2509,7 +2509,7 @@
             {
                 int min_args = (-fn->arity) - 1;
                 if (nvalue < min_args - fn->default_count)
-                    RT_ERROR("expected at least %d args but got %d", min_args - fn->default_count, nvalue);
+                    RT_ERROR("TypeError: expected at least %d args but got %d", min_args - fn->default_count, nvalue);
                 FILL_VARARG_DEFAULTS(fn, new_frame->base + ngeneric, nvalue, min_args);
                 int extra = nvalue - min_args;
                 gc_pause(&gc_);
@@ -2523,9 +2523,9 @@
             {
                 int required = fn->arity - fn->default_count;
                 if (nvalue < required)
-                    RT_ERROR("expected at least %d args but got %d", required, nvalue);
+                    RT_ERROR("TypeError: expected at least %d args but got %d", required, nvalue);
                 if (nvalue > fn->arity)
-                    RT_ERROR("expected at most %d args but got %d", fn->arity, nvalue);
+                    RT_ERROR("TypeError: expected at most %d args but got %d", fn->arity, nvalue);
                 fiber->stack_top = new_frame->base + fn->num_regs;
                 for (int di = nvalue; di < fn->arity; di++)
                     new_frame->base[ngeneric + di] = fn->defaults[di - required];

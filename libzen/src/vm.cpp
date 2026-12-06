@@ -414,7 +414,7 @@ namespace zen
         const int expected = has_receiver ? nat->arity - 1 : nat->arity;
         if (check_arity && nat->arity >= 0 && nargs != expected)
         {
-            runtime_error("'%s' expected %d args but got %d",
+            runtime_error("TypeError: '%s' expected %d args but got %d",
                           nat->name ? nat->name->chars : "?", expected, nargs);
             return val_nil();
         }
@@ -462,15 +462,15 @@ namespace zen
             if (nargs < required || nargs > func->arity)
             {
                 if (func->default_count > 0)
-                    runtime_error("expected %d to %d args but got %d", required, func->arity, nargs);
+                    runtime_error("TypeError: expected %d to %d args but got %d", required, func->arity, nargs);
                 else
-                    runtime_error("expected %d args but got %d", func->arity, nargs);
+                    runtime_error("TypeError: expected %d args but got %d", func->arity, nargs);
                 return val_nil();
             }
         }
         else if (nargs < (-func->arity) - 1)
         {
-            runtime_error("expected at least %d args but got %d", (-func->arity) - 1, nargs);
+            runtime_error("TypeError: expected at least %d args but got %d", (-func->arity) - 1, nargs);
             return val_nil();
         }
 
@@ -1816,9 +1816,9 @@ namespace zen
             if (nargs < required || nargs > func->arity)
             {
                 if (func->default_count > 0)
-                    runtime_error("expected %d to %d args but got %d", required, func->arity, nargs);
+                    runtime_error("TypeError: expected %d to %d args but got %d", required, func->arity, nargs);
                 else
-                    runtime_error("expected %d args but got %d", func->arity, nargs);
+                    runtime_error("TypeError: expected %d args but got %d", func->arity, nargs);
                 return false;
             }
         }
@@ -1828,7 +1828,7 @@ namespace zen
             int min_args = (-func->arity) - 1;
             if (nargs < min_args)
             {
-                runtime_error("expected at least %d args but got %d", min_args, nargs);
+                runtime_error("TypeError: expected at least %d args but got %d", min_args, nargs);
                 return false;
             }
         }
@@ -1982,15 +1982,15 @@ namespace zen
             if (nargs < required || nargs > func->arity)
             {
                 if (func->default_count > 0)
-                    runtime_error("expected %d to %d args but got %d", required, func->arity, nargs);
+                    runtime_error("TypeError: expected %d to %d args but got %d", required, func->arity, nargs);
                 else
-                    runtime_error("expected %d args but got %d", func->arity, nargs);
+                    runtime_error("TypeError: expected %d args but got %d", func->arity, nargs);
                 return nullptr;
             }
         }
         else if (nargs < (-func->arity) - 1 - func->default_count)
         {
-            runtime_error("expected at least %d args but got %d", (-func->arity) - 1 - func->default_count, nargs);
+            runtime_error("TypeError: expected at least %d args but got %d", (-func->arity) - 1 - func->default_count, nargs);
             return nullptr;
         }
 

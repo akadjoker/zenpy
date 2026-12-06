@@ -92,4 +92,11 @@ except KeyError as e:
     assert e.args[0] == 9
 assert raises(lambda: json.loads("{bad"), ValueError) and raises(lambda: json.dumps(Cell(1, 1)), TypeError)
 assert log == ["caught", "caught", "assert"]
+def two(a, b):
+    return a
+class Holder:
+    def one(self, a):
+        return a
+assert raises(lambda: two(1), TypeError) and raises(lambda: two(1, 2, 3), TypeError) and raises(lambda: Holder().one(), TypeError)
+assert two(1, 2) == 1 and Holder().one(5) == 5
 print("ok")

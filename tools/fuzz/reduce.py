@@ -32,6 +32,7 @@ class Reducer:
         self.cp0, z = self.run(ast.unparse(self.tree))
         self.why = D.compare(self.cp0, z, with_line)
         self.z0kind = z.kind
+        self.tag = self.diff_tag(self.cp0, z)
         self.max_trials = int(os.environ.get("REDUCE_MAX", "4000"))
         if not self.why:
             raise SystemExit("no difference to reduce (%s)" % z.brief())
@@ -52,6 +53,17 @@ class Reducer:
             return cp, None
         return cp, z
 
+    def diff_tag(self, cp, z):
+        if self.why != "stdout":
+            return None
+        la, lb = cp.out.split("\n"), z.out.split("\n")
+        for i in range(max(len(la), len(lb))):
+            x = la[i] if i < len(la) else ""
+            y = lb[i] if i < len(lb) else ""
+            if x != y:
+                return None if "0x" in x + y else (x.split() or [""])[0]
+        return None
+
     def good(self, tree):
         try:
             text = ast.unparse(tree)
@@ -64,7 +76,9 @@ class Reducer:
         cp, z = self.run(text)
         if z is None or cp is None or cp.brief() != self.cp0.brief():
             return False
-        return D.compare(cp, z, self.with_line) == self.why
+        if D.compare(cp, z, self.with_line) != self.why:
+            return False
+        return self.tag is None or self.diff_tag(cp, z) == self.tag
 
     def lists(self, tree):
         out = []

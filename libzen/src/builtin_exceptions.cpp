@@ -198,6 +198,7 @@ namespace zen
             if (strstr(msg, "exhausted generator"))
                 return VM::EXC_STOP_ITERATION;
             if (strstr(msg, "unsupported operand") || strstr(msg, "not callable") || strstr(msg, "expects") ||
+                (strstr(msg, "takes") && strstr(msg, "argument")) || strstr(msg, "unexpected keyword") ||
                 strstr(msg, "must be") || strstr(msg, "requires") || strstr(msg, "has no len") ||
                 strstr(msg, "not iterable") || strstr(msg, "not subscriptable") || strstr(msg, "not supported between") ||
                 strstr(msg, "indices must be") || strstr(msg, "can only concatenate") || strstr(msg, "bad operand type") || strstr(msg, "argument unpacking") || strstr(msg, "must return") ||

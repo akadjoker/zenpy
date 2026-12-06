@@ -54,5 +54,5 @@
             }
             else
             {
-                RT_ERROR("cannot invoke method '%s' on this type", mname);
+                RT_ERROR("AttributeError: '%s' object has no attribute '%s'", zen_type_name_of(receiver), mname);
             }

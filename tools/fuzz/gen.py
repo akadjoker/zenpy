@@ -574,7 +574,9 @@ class Gen:
             x = e()
             self.emit("if %s in %s:" % (x, v)); self.ind += 1; self.emit("%s.remove(%s)" % (v, x)); self.ind -= 1
         elif k == 7:
-            self.emit("if %s:" % v); self.ind += 1; self.emit("%s[%s %% len(%s)] = %s" % (v, e(), v, e())); self.ind -= 1
+            ix = self.fresh("ix")
+            self.emit("if %s:" % v); self.ind += 1
+            self.emit("%s = %s %% len(%s)" % (ix, e(), v)); self.emit("%s[%s] = %s" % (v, ix, e())); self.ind -= 1
         elif k == 8:
             self.emit("if %s:" % v); self.ind += 1; self.emit("del %s[%s %% len(%s)]" % (v, e(), v)); self.ind -= 1
         elif k == 9: self.emit("%s += [%s]" % (v, e()))

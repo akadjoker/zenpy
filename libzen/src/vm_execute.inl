@@ -128,6 +128,14 @@
         RT_ERROR("NameError: name '%s' is not defined", colon_ ? colon_ + 1 : gname_);      \
     } while (0)
 
+/* The same from a handler whose ip still points at its own instruction: a trace reads the line one word back. */
+#define UNDEFINED_GLOBAL_ERROR_HERE(gi_) \
+    do                                   \
+    {                                    \
+        ++ip;                            \
+        UNDEFINED_GLOBAL_ERROR(gi_);     \
+    } while (0)
+
 /* `if obj:` with an instance whose class has __bool__ or __len__ runs it; everything else is is_truthy_full. */
 #define ZEN_TRUTH(var_, value_)                                                              \
     do                                                                                       \
@@ -165,6 +173,15 @@
         SAVE_IP();                  \
         runtime_error(__VA_ARGS__); \
         ERROR_EXIT();               \
+    } while (0)
+
+/* A call with the wrong number of arguments is the caller's error: the frame already pushed for the callee goes first,
+** or the trace would name the callee at line 0. */
+#define ARG_COUNT_ERROR(...)        \
+    do                              \
+    {                               \
+        fiber->frame_count--;       \
+        RT_ERROR(__VA_ARGS__);      \
     } while (0)
 
 /* GC safe point: between two instructions every live value sits in a
@@ -576,7 +593,7 @@
             if (__builtin_expect(is_obj(v) && is_string(v), 0))
                 v.as.obj->flags |= OBJ_FLAG_SHARED;
             else if (__builtin_expect(v.type == VAL_NIL && is_undefined_global(v), 0))
-                UNDEFINED_GLOBAL_ERROR(ZEN_BX(i));
+                UNDEFINED_GLOBAL_ERROR_HERE(ZEN_BX(i));
             R[ZEN_A(i)] = v;
             NEXT();
         }
@@ -600,7 +617,7 @@
             uint32_t i = *ip;
             const Value v = globals_[ZEN_BX(i)];
             if (__builtin_expect(v.type == VAL_NIL && is_undefined_global(v), 0))
-                UNDEFINED_GLOBAL_ERROR(ZEN_BX(i));
+                UNDEFINED_GLOBAL_ERROR_HERE(ZEN_BX(i));
             R[ZEN_A(i)] = v;
             NEXT();
         }
@@ -2123,7 +2140,13 @@
                         kcl = as_closure(kinit);
                 }
                 if (!kcl)
-                    RT_ERROR("keyword arguments need a function the compiler can see (or a native function)");
+                {
+                    if (is_undefined_global(callee) && ZEN_OP(ip[-2]) == OP_CALLGLOBAL && (int)ZEN_A(ip[-2]) == a)
+                        UNDEFINED_GLOBAL_ERROR(ZEN_BX(ip[-1]));
+                    if (!is_class(callee) && !is_bound_method(callee))
+                        RT_ERROR("TypeError: '%s' object is not callable", zen_type_name_of(callee));
+                    RT_ERROR("TypeError: keyword arguments need a function the compiler can see (or a native function)");
+                }
                 if (!bind_keyword_args(kcl->func, &R[a + 1], &nargs, kwmap, fiber->stack_end))
                     ERROR_EXIT();
                 kwmap = nullptr;
@@ -2243,7 +2266,7 @@
                 {
                     int min_args = (-fn->arity) - 1;
                     if (nargs < min_args - fn->default_count)
-                        RT_ERROR("TypeError: expected at least %d args but got %d", min_args - fn->default_count, nargs);
+                        ARG_COUNT_ERROR("TypeError: expected at least %d args but got %d", min_args - fn->default_count, nargs);
                     FILL_VARARG_DEFAULTS(fn, new_frame->base + so, nargs, min_args);
                     int extra = nargs - min_args;
                     gc_pause(&gc_);
@@ -2258,9 +2281,9 @@
                     /* Apply defaults for missing trailing args */
                     int required = fn->arity - fn->default_count;
                     if (nargs < required)
-                        RT_ERROR("TypeError: expected at least %d args but got %d", required, nargs);
+                        ARG_COUNT_ERROR("TypeError: expected at least %d args but got %d", required, nargs);
                     if (nargs > fn->arity)
-                        RT_ERROR("TypeError: expected at most %d args but got %d", fn->arity, nargs);
+                        ARG_COUNT_ERROR("TypeError: expected at most %d args but got %d", fn->arity, nargs);
                     /* Extend stack first so writes are within bounds */
                     fiber->stack_top = new_frame->base + fn->num_regs;
                     for (int di = nargs; di < fn->arity; di++)
@@ -2529,7 +2552,7 @@
             {
                 int min_args = (-fn->arity) - 1;
                 if (nvalue < min_args - fn->default_count)
-                    RT_ERROR("TypeError: expected at least %d args but got %d", min_args - fn->default_count, nvalue);
+                    ARG_COUNT_ERROR("TypeError: expected at least %d args but got %d", min_args - fn->default_count, nvalue);
                 FILL_VARARG_DEFAULTS(fn, new_frame->base + ngeneric, nvalue, min_args);
                 int extra = nvalue - min_args;
                 gc_pause(&gc_);
@@ -2543,9 +2566,9 @@
             {
                 int required = fn->arity - fn->default_count;
                 if (nvalue < required)
-                    RT_ERROR("TypeError: expected at least %d args but got %d", required, nvalue);
+                    ARG_COUNT_ERROR("TypeError: expected at least %d args but got %d", required, nvalue);
                 if (nvalue > fn->arity)
-                    RT_ERROR("TypeError: expected at most %d args but got %d", fn->arity, nvalue);
+                    ARG_COUNT_ERROR("TypeError: expected at most %d args but got %d", fn->arity, nvalue);
                 fiber->stack_top = new_frame->base + fn->num_regs;
                 for (int di = nvalue; di < fn->arity; di++)
                     new_frame->base[ngeneric + di] = fn->defaults[di - required];
@@ -6401,7 +6424,7 @@
         {
             uint32_t i = *ip;
             if (__builtin_expect(is_undefined_global(R[ZEN_A(i)]), 0))
-                UNDEFINED_GLOBAL_ERROR(ZEN_BX(i));
+                UNDEFINED_GLOBAL_ERROR_HERE(ZEN_BX(i));
             NEXT();
         }
 
@@ -6471,6 +6494,7 @@
 
 #undef ERROR_EXIT
 #undef RT_ERROR
+#undef UNDEFINED_GLOBAL_ERROR_HERE
 #undef UNDEFINED_GLOBAL_ERROR
 #undef FILL_VARARG_DEFAULTS
 #undef ZEN_METER_TICK

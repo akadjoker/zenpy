@@ -2387,6 +2387,7 @@ namespace zen
 
     void Compiler::for_statement()
     {
+        const int for_line = previous_.line;
         begin_scope();
 
         /* Loop variable(s): `for v` and `for k, v` (plain names, no star): the
@@ -2704,7 +2705,7 @@ namespace zen
         for (int i = 0; i < loop.continue_count; i++)
             state_->emitter.patch_jump(loop.continues[i]);
         state_->emitter.patch_jump(entry_jump);
-        state_->emitter.emit_for_next(var_reg, iter_reg, loop_start, previous_.line);
+        state_->emitter.emit_for_next(var_reg, iter_reg, loop_start, for_line);
 
         /* Patch breaks */
         for (int i = 0; i < loop.break_count; i++)

@@ -936,6 +936,17 @@ namespace zen
         ** short-circuit jump lands there expecting the boolean already in
         ** its register, so no branch fusion may replace the last compare. */
         int cmp_chain_end_;
+        /* The last two-link chain (`a <= b < c`): the offset of its first compare (the JMPIFNOT follows),
+        ** the offset after it, and its boolean's register. */
+        struct CmpChain
+        {
+            bool valid;
+            int first;
+            int end;
+            int reg;
+        };
+        CmpChain cmp_chain_;
+        bool chain_cond_jumps(int reg, CondJump *jumps, int &n);
         /* Set by call_expr() when the expression just parsed was exactly a
         ** `ClassName(...)` constructor call; cleared by every other rule. */
         bool last_expr_ctor_valid_;

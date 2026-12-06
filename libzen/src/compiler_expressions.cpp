@@ -866,6 +866,7 @@ namespace zen
     int Compiler::unary(Token token, int dest)
     {
         int reg = (dest >= 0) ? dest : alloc_reg();
+        const int operand_start = state_->emitter.current_offset();
         /* `not` binds looser than comparisons: `not a == b` is
         ** `not (a == b)`, `not x in xs` is `not (x in xs)`. */
         int operand = parse_precedence(token.type == TOK_NOT ? PREC_COMPARISON : PREC_UNARY, -1);
@@ -873,6 +874,31 @@ namespace zen
         switch (token.type)
         {
         case TOK_MINUS:
+            /* `-1`, `-0.5`: the literal's own load, negated at compile time */
+            if (operand != reg && !is_local_reg(operand) && state_->emitter.current_offset() == operand_start + 1 &&
+                state_->emitter.last_label() <= operand_start)
+            {
+                const Instruction li = state_->emitter.instruction_at(operand_start);
+                if ((int)ZEN_A(li) == operand && ZEN_OP(li) == OP_LOADI && ZEN_SBX(li) != -32768)
+                {
+                    state_->emitter.shrink_to(operand_start);
+                    state_->emitter.emit_asbx(OP_LOADI, reg, -ZEN_SBX(li), token.line);
+                    free_reg(operand);
+                    return reg;
+                }
+                if ((int)ZEN_A(li) == operand && ZEN_OP(li) == OP_LOADK)
+                {
+                    const Value k = state_->emitter.constant_at(ZEN_BX(li));
+                    if (is_float(k))
+                    {
+                        const int ki = state_->emitter.add_constant(val_float(-k.as.number));
+                        state_->emitter.shrink_to(operand_start);
+                        state_->emitter.emit_abx(OP_LOADK, reg, ki, token.line);
+                        free_reg(operand);
+                        return reg;
+                    }
+                }
+            }
             state_->emitter.emit_abc(OP_NEG, reg, operand, 0, token.line);
             break;
         case TOK_TILDE:
@@ -1184,7 +1210,11 @@ namespace zen
             }
         };
 
+        const int first_cmp_off = state_->emitter.current_offset();
         emit_cmp(op.type, left, right);
+        const bool first_cmp_single = state_->emitter.current_offset() == first_cmp_off + 1;
+        int chain_links = 0;
+        int chain_jump = -1;
         last_cmp_.valid = lit_kind != 0;
         if (lit_kind != 0)
         {
@@ -1219,6 +1249,8 @@ namespace zen
 
             /* Short-circuit: if first comparison false, skip rest */
             int and_jump = state_->emitter.emit_jump(OP_JMPIFNOT, reg, previous_.line);
+            if (chain_links++ == 0)
+                chain_jump = and_jump;
 
             /* Advance past the operator */
             Token chain_op = current_;
@@ -1236,6 +1268,12 @@ namespace zen
             state_->emitter.patch_jump(and_jump);
             cmp_chain_end_ = state_->emitter.current_offset();
         }
+
+        /* `a <= b < c` with exactly two links: where its two compares are, for chain_cond_jumps() */
+        cmp_chain_.valid = chain_links == 1 && first_cmp_single && chain_jump == first_cmp_off + 1;
+        cmp_chain_.first = first_cmp_off;
+        cmp_chain_.end = cmp_chain_end_;
+        cmp_chain_.reg = reg;
 
         if (right != reg)
             free_reg(right);

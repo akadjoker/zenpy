@@ -122,6 +122,7 @@ namespace zen
         int last_label() const { return last_label_; }
         int last_line() const { return last_line_; }
         Instruction instruction_at(int offset) const { return func_->code[offset]; }
+        void rewrite_word_at(int offset, Instruction word) { func_->code[offset] = word; }
         int line_at(int offset) const { return func_->lines[offset]; }
         Value constant_at(int index) const { return func_->constants[index]; }
         /* Offset of the first word of the most recently emitted instruction

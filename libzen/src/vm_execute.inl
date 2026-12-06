@@ -2135,7 +2135,7 @@
                 if (kclass)
                 {
                     Value kinit = (init_selector_ >= 0 && init_selector_ < kclass->vtable_size)
-                                      ? kclass->vtable[init_selector_] : val_nil();
+                                      ? kclass->vtable[init_selector_] : val_nil_bare();
                     if (is_closure(kinit))
                         kcl = as_closure(kinit);
                 }
@@ -2331,7 +2331,7 @@
                 ** constructor is found at any depth, not just one level up. */
                 Value init_method = (init_selector_ >= 0 && init_selector_ < klass->vtable_size)
                                         ? klass->vtable[init_selector_]
-                                        : val_nil();
+                                        : val_nil_bare();
                 bool found = !is_nil(init_method);
 
                 /* Call native constructor if the class (or parent) has one;
@@ -2472,7 +2472,7 @@
             }
             if (is_undefined_global(R[a]))
             {
-                R[a] = val_nil();
+                R[a] = val_nil_bare();
                 R[a].as.integer = 0;
                 if (ZEN_OP(ip[-2]) == OP_CALLGLOBAL && (int)ZEN_A(ip[-2]) == a)
                     UNDEFINED_GLOBAL_ERROR(ZEN_BX(ip[-1]));
@@ -2692,7 +2692,7 @@
                 RT_ERROR("next() on a running generator");
             }
 
-            target->transfer_value = val_nil();
+            target->transfer_value = val_nil_bare();
             target->caller = fiber;
             target->state = FIBER_RUNNING;
             fiber->state = FIBER_SUSPENDED;
@@ -2701,7 +2701,7 @@
             if (target->yield_dest >= 0)
             {
                 CallFrame &tf = target->frames[target->frame_count - 1];
-                tf.base[target->yield_dest] = val_nil();
+                tf.base[target->yield_dest] = val_nil_bare();
                 target->yield_dest = -1;
             }
 
@@ -2759,12 +2759,12 @@
                 int ret_reg = frame->ret_reg;
                 fiber->frame_count--;
                 CallFrame *caller_frame = frame - 1;
-                caller_frame->base[ret_reg] = val_nil();
+                caller_frame->base[ret_reg] = val_nil_bare();
                 fiber->stack_top = caller_frame->base + caller_frame->func->num_regs;
                 LOAD_STATE_FROM(caller_frame);
                 DISPATCH();
             }
-            R[0] = val_nil();
+            R[0] = val_nil_bare();
             ret_word = ZEN_ENCODE(OP_RETURN, 0, 1, 0);
             goto op_return_slow;
         }
@@ -2813,7 +2813,7 @@
                 fiber->state = FIBER_DONE;
                 if (fiber->caller)
                 {
-                    Value rv = nresults > 0 ? R[a] : val_nil();
+                    Value rv = nresults > 0 ? R[a] : val_nil_bare();
                     if (__builtin_expect(is_string(rv), 0))
                         rv.as.obj->flags |= OBJ_FLAG_SHARED;
                     fiber->caller->transfer_value = rv;
@@ -2878,7 +2878,7 @@
             /* Nil-fill remaining */
             for (int j = copy_count; j < ret_count && ret_count > 0; j++)
             {
-                caller_base[ret_reg + j] = val_nil();
+                caller_base[ret_reg + j] = val_nil_bare();
             }
         ret_copied:
 
@@ -3002,7 +3002,7 @@
 
             if (target->state == FIBER_DONE)
             {
-                R[ZEN_A(i)] = val_nil();
+                R[ZEN_A(i)] = val_nil_bare();
                 DISPATCH();
             }
             if (target->state == FIBER_RUNNING)
@@ -3101,7 +3101,7 @@
                     RT_ERROR("await: cannot await running fiber");
                 }
 
-                target->transfer_value = val_nil();
+                target->transfer_value = val_nil_bare();
                 target->caller = fiber;
                 target->state = FIBER_RUNNING;
                 fiber->state = FIBER_SUSPENDED;
@@ -3110,7 +3110,7 @@
                 if (target->yield_dest >= 0)
                 {
                     CallFrame &tf = target->frames[target->frame_count - 1];
-                    tf.base[target->yield_dest] = val_nil();
+                    tf.base[target->yield_dest] = val_nil_bare();
                     target->yield_dest = -1;
                 }
 
@@ -3164,7 +3164,7 @@
                 }
 
                 /* Resume the fiber */
-                target->transfer_value = val_nil();
+                target->transfer_value = val_nil_bare();
                 target->caller = fiber;
                 target->state = FIBER_RUNNING;
                 fiber->state = FIBER_SUSPENDED;
@@ -3174,7 +3174,7 @@
                 {
                     CallFrame &tf = target->frames[target->frame_count - 1];
                     Value *target_regs = tf.base;
-                    target_regs[target->yield_dest] = val_nil();
+                    target_regs[target->yield_dest] = val_nil_bare();
                     target->yield_dest = -1;
                 }
 
@@ -3293,7 +3293,7 @@
                 }
 
                 /* Resume the fiber */
-                target->transfer_value = val_nil();
+                target->transfer_value = val_nil_bare();
                 target->caller = fiber;
                 target->state = FIBER_RUNNING;
                 fiber->state = FIBER_SUSPENDED;
@@ -3303,7 +3303,7 @@
                 {
                     CallFrame &tf = target->frames[target->frame_count - 1];
                     Value *target_regs = tf.base;
-                    target_regs[target->yield_dest] = val_nil();
+                    target_regs[target->yield_dest] = val_nil_bare();
                     target->yield_dest = -1;
                 }
 
@@ -3661,7 +3661,7 @@
                 {
                     if (klass->field_names[fi] == name)
                     {
-                        const Value v = fi < klass->num_field_defaults ? klass->field_defaults[fi] : val_nil();
+                        const Value v = fi < klass->num_field_defaults ? klass->field_defaults[fi] : val_nil_bare();
                         if (is_missing_field(v))
                             break;
                         R[ZEN_A(i)] = v;
@@ -3738,7 +3738,7 @@
                             sizeof(Value) * new_size);
                         gc_resume(&gc_);
                         for (int si = old_size; si < new_size; si++)
-                            klass->vtable[si] = val_nil();
+                            klass->vtable[si] = val_nil_bare();
                         klass->vtable_size = new_size;
                     }
                     klass->vtable[sel] = val;
@@ -3965,7 +3965,7 @@
                     }
                     gc_resume(&gc_);
                     for (int fi = old_n; fi < new_n; fi++)
-                        inst->fields[fi] = fi < inst->klass->num_field_defaults ? inst->klass->field_defaults[fi] : val_nil();
+                        inst->fields[fi] = fi < inst->klass->num_field_defaults ? inst->klass->field_defaults[fi] : val_nil_bare();
                     inst->num_fields = new_n;
                     inst->fields[field_idx] = R[ZEN_C(i)];
                 }
@@ -4017,7 +4017,7 @@
                         raise_key_error(key);
                         ERROR_EXIT();
                     }
-                    R[ZEN_A(i)] = val_nil();
+                    R[ZEN_A(i)] = val_nil_bare();
                 }
             }
             else if (is_buffer(container))
@@ -4483,7 +4483,7 @@
                    dynamic changes made to a parent after a child was made. */
                 Value mval = sel_slot < klass->vtable_size
                                  ? klass->vtable[sel_slot]
-                                 : val_nil();
+                                 : val_nil_bare();
                 ObjClass *search = klass->parent;
                 while (is_nil(mval) && search != nullptr)
                 {
@@ -4721,7 +4721,7 @@
             ObjInstance *inst = as_instance(receiver);
             ObjClass *klass = inst->klass;
 
-            Value mval = val_nil();
+            Value mval = val_nil_bare();
             ObjClass *search = klass;
             while (search != nullptr)
             {
@@ -5056,7 +5056,7 @@
             }
 
             /* Vtable lookup on static parent */
-            Value mval = val_nil();
+            Value mval = val_nil_bare();
             if (sel_slot < parent->vtable_size)
                 mval = parent->vtable[sel_slot];
 
@@ -5092,7 +5092,7 @@
                 {
                     RT_ERROR("TypeError: object.__init__() takes exactly one argument (the instance to initialize)");
                 }
-                R[base] = val_nil();
+                R[base] = val_nil_bare();
                 ip += 2; /* skip word2+word3 */
                 NEXT();
             }
@@ -5220,7 +5220,7 @@
                 if (nret > 0)
                     R[base] = R[base + 1];
                 else if (nret == 0)
-                    R[base] = val_nil();
+                    R[base] = val_nil_bare();
                 else
                 {
                     const char *mn = as_string(frame->func->constants[name_ki])->chars;
@@ -5466,7 +5466,7 @@
                     for (int si = 0; si < old_size; si++)
                         new_vt[si] = klass->vtable[si];
                     for (int si = old_size; si < new_size; si++)
-                        new_vt[si] = val_nil();
+                        new_vt[si] = val_nil_bare();
                     if (klass->vtable)
                         zen_free(&gc_, klass->vtable, sizeof(Value) * old_size);
                     klass->vtable = new_vt;
@@ -6024,7 +6024,7 @@
                 /* `x == None` on an instance consults __eq__, as OP_EQ does. */                  \
                 Value result;                                                                    \
                 SAVE_IP();                                                                       \
-                if (try_binary_operator(this, v, val_nil(), SLOT_EQ, SLOT_EQ, &result))          \
+                if (try_binary_operator(this, v, val_nil_bare(), SLOT_EQ, SLOT_EQ, &result))          \
                 {                                                                                \
                     if (had_error_)                                                              \
                         ERROR_EXIT();                                                                  \
@@ -6411,7 +6411,7 @@
                 if (!fatal_error_ && !is_nil(pending_exception_) && !handler_in_reach())
                 {
                     report_uncaught(pending_exception_);
-                    pending_exception_ = val_nil();
+                    pending_exception_ = val_nil_bare();
                     had_error_ = true;
                 }
                 return;

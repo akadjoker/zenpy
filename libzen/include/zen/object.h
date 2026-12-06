@@ -682,7 +682,7 @@ namespace zen
             const Value d = fi < k->num_field_defaults ? k->field_defaults[fi] : val_missing_field();
             return is_nil(d) ? val_missing_field() : d;
         }
-        return fi < k->num_field_defaults ? k->field_defaults[fi] : val_nil();
+        return fi < k->num_field_defaults ? k->field_defaults[fi] : val_nil_bare();
     }
 
     /* The native property `name` of `k` or of an ancestor, or NULL. */

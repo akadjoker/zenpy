@@ -72,12 +72,19 @@ namespace zen
 
     /* Constructores inline — sem overhead */
     /* The payload is cleared: is_undefined_global() and is_missing_field() read it, and a None built over a stack
-    ** slot that held one of those would otherwise be taken for it (a spurious NameError in a debug build). */
+    ** slot that held one of those would otherwise be taken for it (a spurious NameError in a debug build). The
+    ** interpreter loop keeps val_nil_bare() where a clean nil was measured to cost instructions (see bugs.md 139). */
     inline Value val_nil()
+    {
+        Value v{};
+        return v;
+    }
+    /* Only the tag; the payload is whatever the slot held. For a nil that is only tested with is_nil(), and for the
+    ** interpreter's own hot stores (clear_new_regs, returns, instance defaults). */
+    inline Value val_nil_bare()
     {
         Value v;
         v.type = VAL_NIL;
-        v.as.integer = 0;
         return v;
     }
     /* What a compile with set_strict(true) (or set_sandbox(true)) puts in a global's slot before anything is assigned to it: a

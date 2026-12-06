@@ -284,7 +284,7 @@ namespace zen
     {
         if (__builtin_expect((uint32_t)index < (uint32_t)arr_count(arr), 1))
             return arr->data[index];
-        return val_nil();
+        return val_nil_bare();
     }
 
     /* Pop without branch — caller guarantees count > 0 */

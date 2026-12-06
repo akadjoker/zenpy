@@ -50,7 +50,7 @@
                 LOAD_STATE();
                 R[base] = result;
                 for (int ri = 1; ri < nresults; ri++)
-                    R[base + ri] = val_nil();
+                    R[base + ri] = val_nil_bare();
             }
             else
             {

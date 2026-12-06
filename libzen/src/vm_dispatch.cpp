@@ -592,7 +592,7 @@ namespace zen
             return;
         }
         for (; p < end; p++)
-            *p = val_nil();
+            *p = val_nil_bare();
     }
 
     static inline const char *val_type_str(Value v)

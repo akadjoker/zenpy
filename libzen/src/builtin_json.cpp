@@ -304,17 +304,7 @@ namespace zen
             char buf[64];
             int n = 0;
             if (ctx->python_style)
-            {
-                /* the shortest digits that read back as the same double, and ".0" for a whole number */
-                for (int prec = 1; prec <= 17; prec++)
-                {
-                    n = snprintf(buf, sizeof(buf), "%.*g", prec, d);
-                    if (strtod(buf, nullptr) == d)
-                        break;
-                }
-                if (!strpbrk(buf, ".eEn"))
-                    n += snprintf(buf + n, sizeof(buf) - (size_t)n, ".0");
-            }
+                n = format_float_py(d, buf, sizeof(buf));
             else
                 n = snprintf(buf, sizeof(buf), "%.17g", d);
             sb_puts(sb, buf, n);
@@ -341,12 +331,15 @@ namespace zen
                     sb_puts(sb, ctx->pretty ? ", " : ",", ctx->pretty ? 2 : 1);
                 char buf[32];
                 int n = 0;
-                for (int prec = 1; prec <= 9; prec++)
-                {
-                    n = snprintf(buf, sizeof(buf), "%.*g", prec, (double)c[k]);
-                    if (strtof(buf, nullptr) == c[k])
-                        break;
-                }
+                if (ctx->python_style)
+                    n = format_float32_py(c[k], buf, sizeof(buf));
+                else
+                    for (int prec = 1; prec <= 9; prec++)
+                    {
+                        n = snprintf(buf, sizeof(buf), "%.*g", prec, (double)c[k]);
+                        if (strtof(buf, nullptr) == c[k])
+                            break;
+                    }
                 sb_puts(sb, buf, n);
             }
             sb_putc(sb, ']');

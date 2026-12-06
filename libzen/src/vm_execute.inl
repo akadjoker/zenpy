@@ -3961,11 +3961,9 @@
                 {
                     if (__builtin_expect(strict(), 0))
                     {
-                        if (is_string(key))
-                            RT_ERROR("KeyError: '%s'", as_string(key)->chars);
-                        if (is_int(key))
-                            RT_ERROR("KeyError: %lld", (long long)key.as.integer);
-                        RT_ERROR("KeyError: %s", zen_type_name_of(key));
+                        SAVE_IP();
+                        raise_key_error(key);
+                        ERROR_EXIT();
                     }
                     R[ZEN_A(i)] = val_nil();
                 }

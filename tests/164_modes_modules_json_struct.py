@@ -59,4 +59,10 @@ for i in range(3000):
     f.write("x")
     keep.append(f.write("y"))
 os.remove("t164_a.txt")
+import json
+import os
+assert json.dumps([100.0, 1e16, 0.5, 2.0, 1e-05]) == "[100.0, 1e+16, 0.5, 2.0, 1e-05]"
+assert json.dumps({"a": 100.0}) == '{"a": 100.0}'
+assert json.loads(json.dumps([100.0]))[0] == 100.0
+assert sorted(os.listdir()) == sorted(os.listdir("."))
 print("ok")

@@ -4035,6 +4035,8 @@ namespace zen
             }
             else if (check(TOK_COMMA))
             {
+                if (lhs_count == 1)
+                    error_at_current("A tuple needs parentheses here: write (a, b).");
                 /* Tuple RHS */
                 if (r0 != rhs_base) emit_move(rhs_base, r0);
                 int rhs_count = 1;

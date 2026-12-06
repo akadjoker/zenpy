@@ -3342,7 +3342,12 @@ static void test_strict_mode()
         CHECK(m.find("name 'nao_existe' is not defined") != std::string::npos, m.c_str());
         TEST("set_strict: d[k] of a missing key is a KeyError");
         m = strict_probe(vm, "    d = {'a': 1}\n    x1 = d['b']");
-        CHECK(m.find("KeyError") != std::string::npos || m.find("'b'") != std::string::npos, m.c_str());
+        CHECK(m == "'b'", m.c_str());
+        TEST("set_strict: the KeyError of a missing int key has no quotes, and args[0] is the key");
+        m = strict_probe(vm, "    d = {'a': 1}\n    x1 = d[5]");
+        CHECK(m == "5", m.c_str());
+        m = strict_probe(vm, "    d = {'a': 1}\n    try:\n        x1 = d['b']\n    except KeyError as k:\n        assert k.args[0] == 'b' and len(k.args) == 1");
+        CHECK(m.empty(), m.c_str());
         TEST("set_strict: d.get(k) still gives nil");
         m = strict_probe(vm, "    d = {'a': 1}\n    x1 = d.get('b')");
         CHECK(m.empty(), m.c_str());

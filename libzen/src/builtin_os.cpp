@@ -66,12 +66,12 @@ namespace zen
     /* listdir(path) → list of strings */
     static int nat_listdir(VM *vm, Value *args, int nargs)
     {
-        if (nargs != 1 || !is_string(args[0]))
+        if (nargs > 1 || (nargs == 1 && !is_string(args[0])))
         {
-            vm->runtime_error("os.listdir: expected string path");
+            vm->runtime_error("TypeError: os.listdir: expected string path");
             return -1;
         }
-        const char *path = as_cstring(args[0]);
+        const char *path = nargs == 1 ? as_cstring(args[0]) : ".";
 #if defined(_WIN32)
         char pattern[4096];
         snprintf(pattern, sizeof(pattern), "%s\\*", path);

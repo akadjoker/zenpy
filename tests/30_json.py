@@ -2,9 +2,9 @@
 import json
 
 # parse primitives
-assert(json.parse("null") == nil, "json null")
-assert(json.parse("true") == true, "json true")
-assert(json.parse("false") == false, "json false")
+assert(json.parse("null") == None, "json null")
+assert(json.parse("true") == True, "json true")
+assert(json.parse("false") == False, "json false")
 assert(json.parse("42") == 42, "json int")
 assert(json.parse("3.14") == 3.14, "json float")
 assert(json.parse('"hello"') == "hello", "json string")
@@ -23,7 +23,7 @@ assert(obj["version"] == 1, "json obj version")
 # parse nested
 nested = json.parse('{"a": [1, {"b": true}]}')
 assert(nested["a"][0] == 1, "json nested array")
-assert(nested["a"][1]["b"] == true, "json nested obj")
+assert(nested["a"][1]["b"] == True, "json nested obj")
 
 # parse escapes
 esc = json.parse('"hello\\nworld"')
@@ -34,9 +34,9 @@ s = json.stringify(42)
 assert(s == "42", "stringify int")
 s = json.stringify("hello")
 assert(s == '"hello"', "stringify string")
-s = json.stringify(true)
+s = json.stringify(True)
 assert(s == "true", "stringify bool")
-s = json.stringify(nil)
+s = json.stringify(None)
 assert(s == "null", "stringify nil")
 
 # stringify array
@@ -54,7 +54,7 @@ assert(len(s) > 0, "stringify map not empty")
 original = '{"x":10,"y":[1,2,3],"z":true}'
 parsed = json.parse(original)
 assert(parsed["x"] == 10, "roundtrip x")
-assert(parsed["z"] == true, "roundtrip z")
+assert(parsed["z"] == True, "roundtrip z")
 assert(len(parsed["y"]) == 3, "roundtrip y len")
 
 # pretty print
@@ -62,7 +62,7 @@ s = json.stringify(42, 2)
 assert(s == "42", "pretty int unchanged")
 
 # stringify with bool indent
-s = json.stringify([1], true)
+s = json.stringify([1], True)
 assert(len(s) > 3, "pretty array has newlines")
 
 print("All json tests passed.")

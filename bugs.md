@@ -920,7 +920,7 @@ são libertados. A mensagem aponta para um token do meio e não diz a função. 
 função de desenho grande, com o erro numa linha inocente; partir a função resolveu. Ao lado: mais de ~200
 variáveis locais dá "Too many local variables" (o CPython não tem limite).
 
-### 13. Um nome que não existe vale `None` em vez de `NameError`
+### 13. Um nome que não existe vale `None` em vez de `NameError` (GRAVE; CORRIGIDO na J31)
 
 ```python
 def f():
@@ -929,6 +929,12 @@ print(f())   # zen: "unsupported operand type(s) for +: 'NoneType' and 'int'"   
 ```
 O erro aparece longe da causa e não diz o nome. Caso real (pack lit-props): um módulo usava `json["parse"]`
 sem `import json` e deu "'NoneType' object is not subscriptable".
+**Correcção (J31):** a ranhura de uma global que o compilador cria nasce "por definir" (um nil com uma marca, a que o
+modo strict já usava) e `OP_GETGLOBAL`, `OP_GETGLOBAL_AUG` e a chamada de uma global (`CALLGLOBAL`) levantam
+`NameError: name 'x' is not defined`; o teste está na leitura (um `type == NIL`, só então a marca), sem instrução
+nova (o `OP_CHKDEF` do strict deixou de ser emitido). Um .zbc carrega as globais por definir também. Ao ligar isto
+apareceram testes que liam `nil`, `true` e `false` sem erro (`30_json.py`, `42_gc_torture3.py`) e um erro real do
+compilador (122). Teste: `tests/143_name_error.py`.
 
 ### 14. `os` não é o módulo do Python: não há `os.path`
 
@@ -1237,7 +1243,7 @@ o `try` da própria função ser encontrado. O mesmo `return;` depois de `call_m
 foi trocado (visto no código; o teste não passa por esses dois). Só mudam ramos de erro.
 Teste `tests/116_kwarg_error_in_try.py` (antes: código 1 sem mensagem; depois passa).
 
-### 41. `lambda i=i:` dentro de uma compreensão não guarda o valor (GRAVE)
+### 41. `lambda i=i:` dentro de uma compreensão não guarda o valor (GRAVE; CORRIGIDO na J31)
 ```python
 def mk():
     return [lambda x, i=i: x + i for i in range(3)]
@@ -1245,6 +1251,9 @@ print([f(10) for f in mk()])     # zen: [12, 12, 12]   CPython: [10, 11, 12]
 ```
 Também `[lambda k=i * 2: k for i in range(3)]` -> `[4, 4, 4]`, e no topo do módulo. Num ciclo `for` normal está
 certo (`zenpy_python_compat.md` diz que cada `lambda` guarda o seu `i`).
+**Correcção (J31):** o valor por omissão de uma `lambda` vive num local escondido que só se fecha no fim do bloco; o
+elemento de uma compreensão não tinha bloco, por isso era um só para todas. Agora cada elemento tem o seu âmbito.
+Teste: `tests/146_lambda_default_comprehension.py`.
 
 ### 42. `del d["no"]` de uma chave que não existe não dá erro, mesmo em strict (GRAVE) — CORRIGIDO (`2222b6a`)
 CPython: `KeyError: 'no'`.
@@ -1892,8 +1901,10 @@ O mesmo com `def f(*, *x)` e `lambda *x, *y: 0`. O `continue` a seguir ao `*` sa
 Uma função com 140 parâmetros chamada por nome dava `TypeError: f() was compiled without parameter names, keyword
 arguments cannot be matched`. CPython aceita. Os nomes cabem agora todos (o limite é o dos locais, 200).
 
-### 95. Um nome de parâmetro repetido é aceite (GRAVE; por corrigir)
+### 95. Um nome de parâmetro repetido é aceite (GRAVE; CORRIGIDO na J31)
 `def f(a, a): return a` e `f(1, 2)` -> zen `2`; CPython `SyntaxError: duplicate argument 'a' in function definition`.
+Agora é um erro de compilação com essa mensagem, em `def`, método e `lambda`. Testes: `tests/errors/dup_parameter.py`,
+`tests/errors/dup_parameter_lambda.py`.
 
 ### 96. Um `*` sozinho sem parâmetros a seguir é aceite (menor; por corrigir)
 `def f(a, *): pass` -> aceite; CPython `SyntaxError: named arguments must follow bare *`.
@@ -1919,8 +1930,10 @@ l = [0, 0]; m = l[0] = 8     # zen: m = [8, 0]  CPython: 8
 `f"{x x}"` -> zen: o valor de `x`; `f"{x = 1}"` atribuía. CPython: `SyntaxError`. Também `f"{a, b}"`, que o CPython
 aceita (um tuplo) e o zen imprimia só como `a`: agora é erro de compilação.
 
-### 100. Um ficheiro fonte com fins de linha CRLF não compila (GRAVE; por corrigir)
+### 100. Um ficheiro fonte com fins de linha CRLF não compila (GRAVE; CORRIGIDO na J31)
 `printf 'if True:\r\n    print(1)\r\n' > a.py; zen a.py` -> `[line 1] Error: Unexpected character.` CPython: `1`.
+Agora `Compiler::compile` troca CR LF (e CR) por LF antes de ler o texto; os números de linha não mudam. Teste:
+`tests/145_crlf_source.py` (o `.gitattributes` mantém-lhe os CR LF).
 
 ### 101. Atribuições encadeadas são feitas da direita para a esquerda (menor; por corrigir)
 `x = 0; d = [5, 5]; x = d[x] = 1` -> CPython faz `x = 1` e depois `d[1] = 1`; o zen faz primeiro `d[x]` com o `x`
@@ -2052,3 +2065,18 @@ Uma instância de uma classe `persistent(true)` fica fora da lista do GC e nasci
 saltava-a e os objectos que só ela guardava eram libertados. Teste em `test_embedding` (falha antes: 311/1; depois
 312/0, também em ASAN e em stress de GC). Visto no código e não testado: uma instância persistente que não é alcançada
 numa coleta também não segura os seus campos (não é raiz).
+
+### 122. A variável de um `for` desaparecia com o ciclo (GRAVE; CORRIGIDO na J31)
+```python
+def last_index(items, target):
+    for i in range(len(items)):
+        if items[i] == target:
+            break
+    return i                 # zen: None (era um nome por definir)   CPython: o índice
+```
+Também `for item in items: pass` seguido de `item`, e a variável lida num `except` do mesmo `try`. Era `None` em silêncio;
+com o 13 passou a `NameError`. Agora a variável é um local da função (o ciclo escreve-lhe directamente) ou, num
+`for ... in range(...)`, recebe uma cópia à saída (a cada volta, no topo do módulo e dentro de um `try`); um ciclo que não
+chega a correr deixa o valor que o nome já tinha. No topo do módulo é uma global.
+Fica por fazer: o alvo de um `for a, b in ...` (desempacotado) continua a morrer com o ciclo.
+Teste: `tests/144_loop_variable_after.py`.

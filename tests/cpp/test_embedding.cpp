@@ -3265,8 +3265,9 @@ static void test_strict_mode()
     {
         VM vm;
         vm.open_lib_globals(&zen_lib_base);
-        TEST("without set_strict an undefined name is nil");
-        CHECK(strict_probe(vm, "    x1 = nao_existe").empty(), "no error expected");
+        TEST("without set_strict an undefined name is a NameError too");
+        const std::string undefined_msg = strict_probe(vm, "    x1 = nao_existe");
+        CHECK(undefined_msg.find("name 'nao_existe' is not defined") != std::string::npos, undefined_msg.c_str());
         TEST("without set_strict 1 + 'a' concatenates");
         run_source(vm, "cat = 1 + 'a'");
         CHECK(global_text(vm, "cat") == "1a", "expected 1a");

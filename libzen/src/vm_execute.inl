@@ -120,6 +120,14 @@
     } while (0)
 
 /* Save IP before runtime errors so stack traces report correct lines */
+#define UNDEFINED_GLOBAL_ERROR(gi_)                                                         \
+    do                                                                                      \
+    {                                                                                       \
+        const char *gname_ = global_names_[gi_] ? global_names_[gi_]->chars : "?";          \
+        const char *colon_ = strrchr(gname_, ':');                                          \
+        RT_ERROR("NameError: name '%s' is not defined", colon_ ? colon_ + 1 : gname_);      \
+    } while (0)
+
 #define RT_ERROR(...)               \
     do                              \
     {                               \
@@ -534,6 +542,8 @@
             ** below is the one read that legitimately skips this. */
             if (__builtin_expect(is_obj(v) && is_string(v), 0))
                 v.as.obj->flags |= OBJ_FLAG_SHARED;
+            else if (__builtin_expect(v.type == VAL_NIL && is_undefined_global(v), 0))
+                UNDEFINED_GLOBAL_ERROR(ZEN_BX(i));
             R[ZEN_A(i)] = v;
             NEXT();
         }
@@ -555,7 +565,10 @@
         CASE(OP_GETGLOBAL_AUG)
         {
             uint32_t i = *ip;
-            R[ZEN_A(i)] = globals_[ZEN_BX(i)];
+            const Value v = globals_[ZEN_BX(i)];
+            if (__builtin_expect(v.type == VAL_NIL && is_undefined_global(v), 0))
+                UNDEFINED_GLOBAL_ERROR(ZEN_BX(i));
+            R[ZEN_A(i)] = v;
             NEXT();
         }
 
@@ -2359,6 +2372,13 @@
                 call_make_native_struct(R, a, nargs, callee);
                 UNPACK_SINGLE_RESULT(a, nresults);
                 DISPATCH();
+            }
+            if (is_undefined_global(R[a]))
+            {
+                R[a] = val_nil();
+                R[a].as.integer = 0;
+                if (ZEN_OP(ip[-2]) == OP_CALLGLOBAL && (int)ZEN_A(ip[-2]) == a)
+                    UNDEFINED_GLOBAL_ERROR(ZEN_BX(ip[-1]));
             }
             RT_ERROR("'%s' object is not callable", zen_type_name_of(R[a]));
         }
@@ -6160,11 +6180,7 @@
         {
             uint32_t i = *ip;
             if (__builtin_expect(is_undefined_global(R[ZEN_A(i)]), 0))
-            {
-                const char *gname = global_names_[ZEN_BX(i)] ? global_names_[ZEN_BX(i)]->chars : "?";
-                const char *colon = strrchr(gname, ':');
-                RT_ERROR("NameError: name '%s' is not defined", colon ? colon + 1 : gname);
-            }
+                UNDEFINED_GLOBAL_ERROR(ZEN_BX(i));
             NEXT();
         }
 
@@ -6234,5 +6250,6 @@
 
 #undef ERROR_EXIT
 #undef RT_ERROR
+#undef UNDEFINED_GLOBAL_ERROR
 #undef FILL_VARARG_DEFAULTS
 #undef ZEN_METER_TICK

@@ -20,9 +20,42 @@ namespace zen
     ** Top-level: compile source → ObjFunc*
     ** ========================================================= */
 
+    /* A file written on Windows ends its lines with CR LF (and an old Mac file with CR): the lexer sees LF only. */
+    static char *normalize_line_ends(const char *source, size_t length, size_t *out_length)
+    {
+        char *copy = (char *)malloc(length + 1);
+        if (!copy)
+            return nullptr;
+        size_t n = 0;
+        for (size_t i = 0; i < length; i++)
+        {
+            if (source[i] == '\r')
+            {
+                copy[n++] = '\n';
+                if (i + 1 < length && source[i + 1] == '\n')
+                    i++;
+            }
+            else
+                copy[n++] = source[i];
+        }
+        copy[n] = '\0';
+        *out_length = n;
+        return copy;
+    }
+
     ObjFunc *Compiler::compile(GC *gc, VM *vm, const char *source, const char *filename)
     {
+        char *plain = nullptr;
+        if (strchr(source, '\r'))
+        {
+            size_t n;
+            plain = normalize_line_ends(source, strlen(source), &n);
+            if (!plain)
+                return nullptr;
+            source = plain;
+        }
         ObjFunc *fn = compile_unkept(gc, vm, source, filename);
+        free(plain);
         if (fn)
             vm->keep_function(fn);
         return fn;
@@ -30,13 +63,11 @@ namespace zen
 
     ObjFunc *Compiler::compile(GC *gc, VM *vm, const char *source, size_t length, const char *filename)
     {
-        char *copy = (char *)malloc(length + 1);
+        size_t copy_length = length;
+        char *copy = normalize_line_ends(source, length, &copy_length);
         if (!copy)
             return nullptr;
-        if (length)
-            memcpy(copy, source, length);
-        copy[length] = '\0';
-        ObjFunc *fn = compile_unkept(gc, vm, copy, filename, length);
+        ObjFunc *fn = compile_unkept(gc, vm, copy, filename, copy_length);
         free(copy);
         if (fn)
             vm->keep_function(fn);
@@ -1651,8 +1682,6 @@ namespace zen
             snprintf(fr.fn, sizeof(fr.fn), "%s", state_->fn_name ? state_->fn_name : "?");
         }
         state_->emitter.emit_abx(OP_GETGLOBAL, r, gidx, previous_.line);
-        if (vm_ && vm_->strict())
-            state_->emitter.emit_abx(OP_CHKDEF, r, gidx, previous_.line);
         return r;
     }
 
@@ -1948,7 +1977,7 @@ namespace zen
         int gidx = vm_->find_global(buf);
         if (gidx >= 0)
             return gidx;
-        return vm_->def_global(buf, vm_->strict() ? val_undefined_global() : val_nil());
+        return vm_->def_global(buf, val_undefined_global());
     }
 
     int Compiler::find_or_add_global(const char *name, int len)

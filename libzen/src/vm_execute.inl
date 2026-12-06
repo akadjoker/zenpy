@@ -421,6 +421,7 @@
             &&lbl_OP_ITER,
             &&lbl_OP_ADD, /* OP_ADD_AUG */
             &&lbl_OP_MULI, &&lbl_OP_MODI, &&lbl_OP_IDIVI, &&lbl_OP_ADDK, &&lbl_OP_SUBK, &&lbl_OP_MULK, &&lbl_OP_MODK, &&lbl_OP_IDIVK, &&lbl_OP_DIVK, &&lbl_OP_RSUBK, &&lbl_OP_DELFIELD, &&lbl_OP_CALLMOD, &&lbl_OP_LTKJMPIFNOT, &&lbl_OP_LEKJMPIFNOT, &&lbl_OP_GTKJMPIFNOT, &&lbl_OP_GEKJMPIFNOT,
+            &&lbl_OP_SUB, &&lbl_OP_BAND, &&lbl_OP_BOR, &&lbl_OP_BXOR, /* OP_SUB_AUG, OP_BAND_AUG, OP_BOR_AUG, OP_BXOR_AUG */
         };
 
         /* Same rule as s_opnames in debug.cpp, and worse when it breaks: a
@@ -875,6 +876,9 @@
             }
             NEXT();
         }
+#ifndef ZEN_COMPUTED_GOTO
+        case OP_SUB_AUG:
+#endif
         CASE(OP_SUB)
         {
             uint32_t i = *ip;
@@ -886,7 +890,14 @@
             else if (is_set(vb) && is_set(vc))
             {
                 gc_pause(&gc_);
-                R[ZEN_A(i)] = val_obj((Obj *)set_binop(&gc_, as_set(vb), as_set(vc), 2));
+                ObjSet *diff = set_binop(&gc_, as_set(vb), as_set(vc), 2);
+                if (ZEN_OP(i) == OP_SUB_AUG)
+                {
+                    set_swap_contents(as_set(vb), diff);
+                    R[ZEN_A(i)] = vb;
+                }
+                else
+                    R[ZEN_A(i)] = val_obj((Obj *)diff);
                 gc_resume(&gc_);
             }
             else if (is_instance(vb) || is_instance(vc))
@@ -1679,33 +1690,42 @@
 #undef ZEN_CONST_DEOPT
 
         /* --- Bitwise --- */
+#ifndef ZEN_COMPUTED_GOTO
+        case OP_BAND_AUG:
+#endif
         CASE(OP_BAND)
         {
             uint32_t i = *ip;
             Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
             if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))
                 R[ZEN_A(i)] = val_int(vb.as.integer & vc.as.integer);
-            else if (!bitwise_slow(&gc_, vb, vc, 1, &R[ZEN_A(i)]))
+            else if (!bitwise_slow(&gc_, vb, vc, 1, &R[ZEN_A(i)], ZEN_OP(i) == OP_BAND_AUG))
                 RT_ERROR("TypeError: unsupported operand type(s) for &: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
             NEXT();
         }
+#ifndef ZEN_COMPUTED_GOTO
+        case OP_BOR_AUG:
+#endif
         CASE(OP_BOR)
         {
             uint32_t i = *ip;
             Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
             if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))
                 R[ZEN_A(i)] = val_int(vb.as.integer | vc.as.integer);
-            else if (!bitwise_slow(&gc_, vb, vc, 0, &R[ZEN_A(i)]))
+            else if (!bitwise_slow(&gc_, vb, vc, 0, &R[ZEN_A(i)], ZEN_OP(i) == OP_BOR_AUG))
                 RT_ERROR("TypeError: unsupported operand type(s) for |: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
             NEXT();
         }
+#ifndef ZEN_COMPUTED_GOTO
+        case OP_BXOR_AUG:
+#endif
         CASE(OP_BXOR)
         {
             uint32_t i = *ip;
             Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
             if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))
                 R[ZEN_A(i)] = val_int(vb.as.integer ^ vc.as.integer);
-            else if (!bitwise_slow(&gc_, vb, vc, 3, &R[ZEN_A(i)]))
+            else if (!bitwise_slow(&gc_, vb, vc, 3, &R[ZEN_A(i)], ZEN_OP(i) == OP_BXOR_AUG))
                 RT_ERROR("TypeError: unsupported operand type(s) for ^: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
             NEXT();
         }

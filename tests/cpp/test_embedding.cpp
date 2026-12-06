@@ -1824,7 +1824,6 @@ static void test_index_beyond_32_bits()
         {"del xs[-4294967297]",                        "xs = [1, 2, 3]\ndel xs[-4294967297]\n", true},
         {"xs.pop(4294967296)",                         "xs = [1, 2, 3]\nxs.pop(4294967296)\n", true},
         {"xs.remove(4294967296)",                      "xs = [1, 2, 3]\nxs.remove(4294967296)\n", true},
-        {"xs.insert(4294967296, 9)",                   "xs = [1, 2, 3]\nxs.insert(4294967296, 9)\n", true},
         {"Uint8Array(4294967296) size",                "b = Uint8Array(4294967296)\n", true},
         /* Valid uses and controls: still fine */
         {"xs[2], xs[-3], s[-1] still work",            "xs = [1, 2, 3]\na = xs[2]\nb = xs[-3]\ns = \"abc\"\nc = s[-1]\n", false},
@@ -1838,6 +1837,18 @@ static void test_index_beyond_32_bits()
         bool errored = script_errors(c.src);
         CHECK(errored == c.expect_error,
               c.expect_error ? "no error raised (index wrapped?)" : "unexpected error");
+    }
+
+    /* insert clamps the index as Python does: far past the end is the end, far before the start is the start. */
+    {
+        VM vm;
+        vm.open_lib_globals(&zen_lib_base);
+        run_source(vm, "xs = [1, 2, 3]\nxs.insert(4294967296, 9)\nxs.insert(-4294967297, 7)\nfirst = xs[0]\nlast = xs[-1]\n");
+        Value first = vm.get_global("first");
+        Value last = vm.get_global("last");
+        TEST("xs.insert(+-2**32, v) clamps to the end / the start");
+        CHECK(!vm.had_error() && is_int(first) && first.as.integer == 7 && is_int(last) && last.as.integer == 9,
+              "insert wrapped the index or raised");
     }
 
     /* Wrapped value must not leak through: the failed read leaves v unset. */

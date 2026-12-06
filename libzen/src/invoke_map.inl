@@ -210,12 +210,12 @@ default:
         SAVE_IP();
         int nret = __builtin_expect(kwmap != nullptr, 0) ? call_native_kw(this, nat, args, arg_count, kwmap, fiber->stack_end)
                          : call_native(this, nat, args, arg_count);
-        if (__builtin_expect(had_error_, 0))
-            ERROR_EXIT();
         if (nret >= 0)
         {
             COPY_NATIVE_RESULTS(&R[base], args, nret, nresults);
         }
+        else if (had_error_)
+            ERROR_EXIT();
         else
             RT_ERROR("native function '%s' returned error", mname);
         NEXT();

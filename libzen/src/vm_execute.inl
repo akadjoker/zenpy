@@ -4219,7 +4219,7 @@
                         ip += 2;
                         SAVE_IP();
                         const int nret = call_native(this, as_native(cm_callee), cm_base + 1, cm_args);
-                        if (__builtin_expect(nret < 0 || had_error_, 0))
+                        if (__builtin_expect(nret < 0, 0))
                         {
                             if (!had_error_)
                                 RT_ERROR("native function '%s' returned error", cm_key->chars);

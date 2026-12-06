@@ -457,6 +457,8 @@ namespace zen
         ** compiled left to right from the source text again, with the
         ** value already sitting in a register (see inject_reg_). */
         bool assignment_ahead();
+        int chain_assign_kind(int *equals_out);
+        void chain_assignment(int equals);
         Token peek_token();
         bool target_group_ahead();
         bool group_assign_ahead();

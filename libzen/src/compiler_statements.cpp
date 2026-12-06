@@ -1888,6 +1888,15 @@ namespace zen
             ** and name is NOT marked with `global`. */
             if (state_->parent != nullptr && check(TOK_IDENTIFIER) && !check(TOK_SELF))
             {
+                if (peek_token().type == TOK_EQ)
+                {
+                    int chain_equals = 0;
+                    if (chain_assign_kind(&chain_equals) == 2)
+                    {
+                        chain_assignment(chain_equals);
+                        return;
+                    }
+                }
                 Token name_tok = current_;
                 LexerState saved_lex2 = lexer_.save_state();
                 Token saved_cur2 = current_;
@@ -3543,6 +3552,99 @@ namespace zen
         return found;
     }
 
+    /* 0: not a chain, or one the single-assignment code handles; 1: a chain of plain names; 2: a chain with a
+    ** subscript or attribute target; 3: a chain with a list of targets and a tuple for value */
+    int Compiler::chain_assign_kind(int *equals_out)
+    {
+        const LexerState ls = lexer_.save_state();
+        int depth = 0;
+        int equals = 0;
+        int segment_tokens = 0;
+        bool complex = false;
+        bool listed = false;
+        bool comma = false;
+        bool malformed = false;
+        for (Token t = current_;; t = lexer_.next_token())
+        {
+            if (t.type == TOK_EOF || t.type == TOK_ERROR || t.type == TOK_NEWLINE || t.type == TOK_SEMICOLON)
+                break;
+            if (depth == 0 && (t.type == TOK_COLON || t.type == TOK_LAMBDA))
+                break;
+            if (depth == 0 && t.type == TOK_EQ)
+            {
+                if (malformed || segment_tokens == 0)
+                {
+                    equals = 0;
+                    break;
+                }
+                complex = complex || segment_tokens != 1;
+                listed = listed || comma;
+                comma = false;
+                malformed = false;
+                equals++;
+                segment_tokens = 0;
+                continue;
+            }
+            if (is_open_bracket(t.type))
+                depth++;
+            else if (is_close_bracket(t.type))
+                depth--;
+            else if (depth == 0 && t.type == TOK_COMMA)
+                comma = true;
+            else if (depth == 0 && t.type != TOK_IDENTIFIER && t.type != TOK_SELF && t.type != TOK_DOT &&
+                     t.type != TOK_UNDERSCORE)
+                malformed = true;
+            segment_tokens++;
+        }
+        lexer_.restore_state(ls);
+        *equals_out = equals;
+        if (equals < 2)
+            return 0;
+        if (listed)
+            return comma ? 3 : 0;
+        return complex ? 2 : 1;
+    }
+
+    /* `t1 = t2 = value`: the value first, then the targets left to right, as CPython does */
+    void Compiler::chain_assignment(int equals)
+    {
+        int saved = state_->next_reg;
+        const LexerState start_lex = lexer_.save_state();
+        const Token start_cur = current_;
+        const Token start_prev = previous_;
+        bool declared = false;
+        for (int k = 0; k < equals && !abort_parse_; k++)
+        {
+            star_index_ = -1;
+            target_depth_ = 0;
+            scan_target_list(kTargetsFunctionLocals, &declared);
+            consume(TOK_EQ, "Expected '=' in chained assignment.");
+        }
+        if (abort_parse_)
+        {
+            state_->next_reg = saved;
+            return;
+        }
+        if (declared)
+            saved = state_->next_reg;
+        const int value = expression(-1);
+        const LexerState end_lex = lexer_.save_state();
+        const Token end_cur = current_;
+        const Token end_prev = previous_;
+        lexer_.restore_state(start_lex);
+        current_ = start_cur;
+        previous_ = start_prev;
+        for (int k = 0; k < equals && !abort_parse_; k++)
+        {
+            store_target(value);
+            consume(TOK_EQ, "Expected '=' in chained assignment.");
+        }
+        lexer_.restore_state(end_lex);
+        current_ = end_cur;
+        previous_ = end_prev;
+        state_->next_reg = saved;
+    }
+
     Token Compiler::peek_token()
     {
         const LexerState ls = lexer_.save_state();
@@ -3832,6 +3934,19 @@ namespace zen
         Token cur_saved = current_;
         Token prev_saved = previous_;
         int glob_saved = vm_->num_globals();
+
+        int chain_equals = 0;
+        const int chain_kind = chain_assign_kind(&chain_equals);
+        if (chain_kind == 3)
+        {
+            error_at_current("A chained assignment with a list of targets takes a parenthesised tuple.");
+            return;
+        }
+        if (chain_kind == 2)
+        {
+            chain_assignment(chain_equals);
+            return;
+        }
 
         /* `(a, b) = seq` and `[a, b] = seq`: the brackets only group the targets */
         const bool group_outer = !check(TOK_STAR) && group_assign_ahead();

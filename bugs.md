@@ -1140,13 +1140,14 @@ zen: `[1]`. CPython: `[1, 9]`. O mesmo com `b = a; a += [4]` e com um atributo (
 **Correcção:** o `+=` compila para `OP_ADD_AUG`, que usa o mesmo código do `OP_ADD`; só com uma lista à esquerda (e uma
 lista ou string à direita) a lista cresce no lugar. Bytecode 2.16. Ver o 58 (tuplos).
 
-### 28. Atribuição em cadeia com um tuplo (GRAVE)
+### 28. Atribuição em cadeia com um tuplo (GRAVE; CORRIGIDO na J33: erro claro em vez de um valor errado)
 ```python
 a, b = c = 1, 2
 print(a, b, c)            # zen: 1 2 1        CPython: 1 2 (1, 2)
 ```
 `u, v = v, u = 1, 2` e `c = a, b = 3, 4` dão `ValueError: too many values to unpack` (o segundo, em strict,
 `NameError: name 'a' is not defined`). `x = y = 5` está certo.
+J33: `a, b = c = 1, 2` (alvos em lista e um tuplo sem parêntesis) dá um erro de compilação que diz para pôr parêntesis; com parêntesis dá o que o CPython dá. Teste `tests/154_chained_assignment.py`.
 
 ### 29. `strip`, `lstrip` e `rstrip` ignoram o argumento (GRAVE) — CORRIGIDO (`2222b6a`)
 `print("xxaxx".strip("x"), "--a".strip("-"))` -> zen `xxaxx --a`; CPython `a a`. `str_strip` (métodos de string).
@@ -1950,9 +1951,10 @@ aceita (um tuplo) e o zen imprimia só como `a`: agora é erro de compilação.
 Agora `Compiler::compile` troca CR LF (e CR) por LF antes de ler o texto; os números de linha não mudam. Teste:
 `tests/145_crlf_source.py` (o `.gitattributes` mantém-lhe os CR LF).
 
-### 101. Atribuições encadeadas são feitas da direita para a esquerda (menor; por corrigir)
+### 101. Atribuições encadeadas são feitas da direita para a esquerda (menor; CORRIGIDO na J33)
 `x = 0; d = [5, 5]; x = d[x] = 1` -> CPython faz `x = 1` e depois `d[1] = 1`; o zen faz primeiro `d[x]` com o `x`
 antigo.
+J33: uma cadeia com um alvo `x[i]` ou `o.f` guarda o valor da esquerda para a direita (`tests/154_chained_assignment.py`); as cadeias só de nomes ficam como estavam.
 
 ### 102. Código válido que o zen recusa, visto na J29 (menor; por corrigir)
 - `while False: pass` numa linha seguido de `else:` -> `Expected expression.`

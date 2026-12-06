@@ -2118,3 +2118,51 @@ Teste: `tests/144_loop_variable_after.py`.
 `[5, 0, 1].remove(1)` dá `[5, 1]`; o CPython dá `[5, 0]`. Documentado em `docs/zenpy_python_compat.md`. Código escrito em Python perde
 um elemento errado em silêncio. J35: passou a remover pelo valor (decisão de 2026-12-06); `tarefas/J34/consumidores.md` linha 39.
 
+
+### 128. `lista.insert(i, x)` com `i` fora de `[0, len]` levantava `IndexError` (CORRIGIDO na J35)
+O CPython corta o índice (negativo conta desde o fim, depois fica em `[0, len]`). Achado pela bateria contra o CPython
+(`tools/fuzz`), 37 dos primeiros 200 programas. Teste: `tests/167`, `diff/36`; `consumidores.md` linha 41.
+
+### 129. `del a.b[k]`, `del a[i][j]`, `del d["k"][0]` não compilavam (CORRIGIDO na J35)
+Só `del nome[k]` funcionava. O alvo é agora tudo até ao último `[`. Teste: `tests/168`, `diff/37`.
+
+### 130. `|=`, `&=`, `-=`, `^=` em sets criavam um set novo (GRAVE; CORRIGIDO na J35)
+`b = a; b |= {9}` não mudava `a`; `def merge(dst, src): dst |= src` não mudava o set do chamador. Quatro opcodes novos
+(`OP_SUB_AUG`, `OP_BAND_AUG`, `OP_BOR_AUG`, `OP_BXOR_AUG`, bytecode 2.23) partilham os handlers de OP_SUB/BAND/BOR/BXOR e
+trocam o conteúdo do set da esquerda. Com inteiros o caminho é o mesmo. Teste: `tests/169`, `diff/38`.
+
+### 131. A classe e a linha de vários erros não eram as do CPython (CORRIGIDO na J35)
+`None.f()` dava `RuntimeError` (agora `AttributeError`); `f(k=1)` com `f` por definir dava `RuntimeError` (agora `NameError`);
+nativos com a contagem de argumentos errada (`sorted()`, `math.sin()`) davam `RuntimeError` (agora `TypeError`); um erro de
+contagem de argumentos de uma função do utilizador mostrava o quadro da função chamada na linha 0 (agora o quadro é o do
+chamador); o `NameError` de um nome por definir e o `TypeError` de `for i in 5:` davam a linha do comando anterior; um erro
+dentro de `{...}` de uma f-string dava a linha 1. Testes: `tests/170`, `diff/39`, `tests/errors/*_line.py`.
+
+### 132. Argumentos a mais numa função builtin ou em `lista.append` eram ignorados (CORRIGIDO na J35)
+`abs(x, 0)`, `set(a, 0)`, `round(x, 1, 0)`, `reversed(a, 0)`, `dict(a, 0)`, `list(a, 0)`, `sorted(a, 0)`, `int(1.5, 0)`;
+`append(a, b)` acrescentava os dois. Agora `TypeError` (`ZEN_NATIVE_MAX` nos bits altos de `flags`, só para a tabela `base`;
+`push(a, b)` continua variádico). Os métodos de `str`/`list`/`dict`/`set` e as funções dos módulos continuam a ignorar
+argumentos a mais (ver 136). Teste: `tests/171`, `diff/40`.
+
+### 133. `v[f()] = g()` avalia `f()` antes de `g()` (menor; ABERTO)
+O CPython avalia primeiro o lado direito e só depois o contentor e o índice. O compilador, de uma passagem, já tem o índice em
+registos quando vê o `=`; mudar a ordem exigiria reordenar código com saltos. Só se nota quando a chamada do índice muda o que o
+lado direito lê. Achado pela bateria (seed 2394).
+
+### 134. Um campo declarado e nunca atribuído lê `None` por índice (menor; ABERTO, já descrito em 107)
+`self.zz` num método, ou `obj.zz` de uma classe conhecida, não levanta `AttributeError` se `zz` aparece noutro sítio da classe
+(medido na J30: o teste no `OP_GETFIELD_IDXC` custou 13% de ciclos em `objects`). Também afecta `self.nome_errado(...)`
+(`TypeError: ... is not callable` em vez de `AttributeError`). O mutador não troca nomes de campos lidos.
+
+### 135. Em `obj.nome_errado(f())`, `f()` corre antes do erro (menor; ABERTO)
+O CPython procura o atributo primeiro e falha sem avaliar os argumentos. Só muda o que um programa que vai falhar imprime antes.
+
+### 136. Argumentos a mais em métodos de `str`/`list`/`dict`/`set` e nas funções dos módulos são ignorados (menor; ABERTO)
+`'x'.title(0)`, `xs.sort(0)` (aceita `"desc"` por desenho), `math.sqrt(4, 1)`. Falta a aridade máxima por método.
+
+### 137. `len`, `range`, `super`, `iter`, `next` verificam os argumentos ao compilar (menor; ABERTO, aceite)
+`len(x, 0)` e `len()` são erro de compilação e o programa não corre; o CPython levanta `TypeError` em execução, depois de
+imprimir o que vem antes. O erro acontece mais cedo e é claro; o mutador evita estes nomes.
+
+### 138. Iterar uma lista que o ciclo muda (`zip(a, b)` com `b` alterada no corpo; menor; ABERTO)
+`zip` constrói os pares no início; o CPython lê as listas ao vivo. O gerador copia as listas que usa (`list(v)`).

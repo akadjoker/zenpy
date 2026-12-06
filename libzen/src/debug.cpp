@@ -146,7 +146,7 @@ namespace zen
         "INVOKE_N",
         "ITER",
         "ADD_AUG",
-        "MULI", "MODI", "IDIVI", "ADDK", "SUBK", "MULK", "MODK", "IDIVK", "DIVK", "RSUBK", "DELFIELD", "CALLMOD",
+        "MULI", "MODI", "IDIVI", "ADDK", "SUBK", "MULK", "MODK", "IDIVK", "DIVK", "RSUBK", "DELFIELD", "CALLMOD", "LTKJMPIFNOT", "LEKJMPIFNOT", "GTKJMPIFNOT", "GEKJMPIFNOT",
     };
 
     /* Indexed by OpCode: opcode_name() reads it as s_opnames[(int)op], so an
@@ -481,6 +481,23 @@ namespace zen
         case OP_JMPIFNEQNIL:
             printf("if R[%d] != None: -> %04d", a, offset + 1 + sbx);
             break;
+        case OP_LTKJMPIFNOT:
+        case OP_LEKJMPIFNOT:
+        case OP_GTKJMPIFNOT:
+        case OP_GEKJMPIFNOT:
+        {
+            uint32_t word2 = func->code[offset + 1];
+            int jsbx = ZEN_SBX(word2);
+            const char *rel = op == OP_LTKJMPIFNOT ? "<" : op == OP_LEKJMPIFNOT ? "<=" : op == OP_GTKJMPIFNOT ? ">" : ">=";
+            printf("if !(R[%d] %s K[%d]): -> %04d", b, rel, c, offset + 2 + jsbx);
+            if (c < func->const_count && (is_int(func->constants[c]) || is_float(func->constants[c])))
+                printf("  \t; %g", to_number(func->constants[c]));
+            printf("\n");
+            printf("   |  %04d  %-16s", offset + 1, "(jump-offset)");
+            printf("sBx=%d  \t; -> %04d", jsbx, offset + 2 + jsbx);
+            printf("\n");
+            return offset + 2;
+        }
         case OP_LTIJMPIFNOT:
         case OP_LEIJMPIFNOT:
         case OP_GTIJMPIFNOT:
@@ -697,7 +714,7 @@ namespace zen
             printf("del R[%d][R[%d]]", a, b);
             break;
         case OP_CALLMOD:
-            printf("module call R[%d](%d args), else the OP_INVOKE that follows", a, b);
+            printf("R[%d] = module R[%d](%d args), else the OP_INVOKE that follows", a, c, b);
             break;
         case OP_DELFIELD:
             printf("del R[%d].%s", a, ZEN_BX(instr) < (unsigned)func->const_count && is_string(func->constants[ZEN_BX(instr)])

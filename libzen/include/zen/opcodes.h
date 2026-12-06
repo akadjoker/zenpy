@@ -340,10 +340,15 @@ namespace zen
         OP_DIVK,
         OP_RSUBK, /* R[A] = K[C] - R[B] */
         OP_DELFIELD, /* del R[A].K[Bx] */
-        /* Ahead of an OP_INVOKE (A, B as in it): when R[A] holds a module (`math.sqrt(x)`) and the
+        /* Ahead of an OP_INVOKE / OP_INVOKE_R (A, B as in it; C = the receiver's register): when R[C] holds a module (`math.sqrt(x)`) and the
         ** name is a native function, call it here and skip the OP_INVOKE; else run that OP_INVOKE. */
         OP_CALLMOD,
-        OP_LAST = OP_CALLMOD, /* s_opnames (debug.cpp) and dispatch_table (vm_execute.inl) are sized
+        /* The compare-with-immediate branches for a number constant K[C] (C <= 255): 2 words, the second the jump. */
+        OP_LTKJMPIFNOT, /* if !(R[B] <  K[C]) */
+        OP_LEKJMPIFNOT, /* if !(R[B] <= K[C]) */
+        OP_GTKJMPIFNOT, /* if !(R[B] >  K[C]) */
+        OP_GEKJMPIFNOT, /* if !(R[B] >= K[C]) */
+        OP_LAST = OP_GEKJMPIFNOT, /* s_opnames (debug.cpp) and dispatch_table (vm_execute.inl) are sized
                             ** against this one and static_assert on it. Add new opcodes above,
                             ** and their entry to both tables. */
     };

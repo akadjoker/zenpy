@@ -1144,6 +1144,16 @@ namespace zen
                 }
                 else if (ZEN_OP(li) == OP_LOADNIL)
                     lit_kind = 2;
+                else if (ZEN_OP(li) == OP_LOADK && ZEN_BX(li) <= 255)
+                {
+                    /* a number constant too big for the immediate (`d < 0.5`, `n > 1000`) */
+                    const Value kv = state_->emitter.constant_at(ZEN_BX(li));
+                    if (is_float(kv) || is_int(kv))
+                    {
+                        lit_kind = 3;
+                        lit_imm = (int)ZEN_BX(li);
+                    }
+                }
             }
         }
 
@@ -2610,7 +2620,7 @@ namespace zen
 
             /* `math.sqrt(x)`: the receiver was just read from a global that `import` bound */
             bool module_receiver = false;
-            if (check(TOK_LPAREN) && base == obj && !receiver_in_c)
+            if (check(TOK_LPAREN) && (receiver_in_c || base == obj))
             {
                 Emitter &em = state_->emitter;
                 const int last = em.current_offset() - 1;
@@ -2664,7 +2674,7 @@ namespace zen
                 else
                 {
                     if (module_receiver && !(nargs & 0xC0))
-                        state_->emitter.emit_abc(OP_CALLMOD, base, nargs, 0, field.line);
+                        state_->emitter.emit_abc(OP_CALLMOD, base, nargs, receiver_in_c ? obj : base, field.line);
                     if (receiver_in_c)
                         state_->emitter.emit_abc(OP_INVOKE_R, base, nargs, obj, field.line);
                     else

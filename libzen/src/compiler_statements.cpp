@@ -2320,6 +2320,9 @@ namespace zen
                 ** branch (no register at all): leave that to emit_cond_jump. */
                 bool small_imm = lop == OP_LOADI && ZEN_SBX(ld) >= -128 && ZEN_SBX(ld) <= 127 &&
                                  (cop == OP_LT || cop == OP_LE);
+                /* the same for a number constant: compare-with-constant branch */
+                if (last_cmp_.valid && last_cmp_.imm_kind == 3 && last_cmp_.end_offset == e.current_offset())
+                    small_imm = true;
                 if (left_ok && !small_imm && (cop == OP_LT || cop == OP_LE || cop == OP_EQ) && ZEN_A(cmp) == cond &&
                     (lop == OP_LOADK || lop == OP_LOADI) &&
                     ZEN_A(ld) == ZEN_C(cmp) && ZEN_B(cmp) != ZEN_C(cmp) && !is_local_reg(ZEN_C(cmp)))

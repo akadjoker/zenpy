@@ -420,7 +420,7 @@
             &&lbl_OP_INVOKE_N,
             &&lbl_OP_ITER,
             &&lbl_OP_ADD, /* OP_ADD_AUG */
-            &&lbl_OP_MULI, &&lbl_OP_MODI, &&lbl_OP_IDIVI, &&lbl_OP_ADDK, &&lbl_OP_SUBK, &&lbl_OP_MULK, &&lbl_OP_MODK, &&lbl_OP_IDIVK, &&lbl_OP_DIVK, &&lbl_OP_RSUBK, &&lbl_OP_DELFIELD, &&lbl_OP_CALLMOD,
+            &&lbl_OP_MULI, &&lbl_OP_MODI, &&lbl_OP_IDIVI, &&lbl_OP_ADDK, &&lbl_OP_SUBK, &&lbl_OP_MULK, &&lbl_OP_MODK, &&lbl_OP_IDIVK, &&lbl_OP_DIVK, &&lbl_OP_RSUBK, &&lbl_OP_DELFIELD, &&lbl_OP_CALLMOD, &&lbl_OP_LTKJMPIFNOT, &&lbl_OP_LEKJMPIFNOT, &&lbl_OP_GTKJMPIFNOT, &&lbl_OP_GEKJMPIFNOT,
         };
 
         /* Same rule as s_opnames in debug.cpp, and worse when it breaks: a
@@ -4179,7 +4179,7 @@
             ** this word. A module's native function with plain arguments is called from here, with none of
             ** OP_INVOKE's prologue; anything else falls into that OP_INVOKE unchanged. */
             const uint32_t i = *ip;
-            const Value mod = R[ZEN_A(i)];
+            const Value mod = R[ZEN_C(i)];
             if (__builtin_expect(is_map(mod), 1) && as_map(mod)->is_module && !as_map(mod)->slots)
             {
                 const int cm_args = ZEN_B(i);
@@ -5839,6 +5839,48 @@
                 ip += ZEN_SBX(*ip);                                                              \
             NEXT();                                                                              \
         }
+        /* The same against a number constant: R[B] against K[C]. */
+#define ZEN_CMPK_JMPIFNOT(K_LEFT, LE)                                                            \
+        {                                                                                        \
+            uint32_t i = *ip;                                                                    \
+            Value vx = R[ZEN_B(i)];                                                              \
+            const Value vk = K[ZEN_C(i)];                                                        \
+            bool hold;                                                                           \
+            bool at_jump_offset = false;                                                         \
+            if (__builtin_expect(vx.type == VAL_FLOAT && vk.type == VAL_FLOAT, 1))               \
+                hold = (K_LEFT) ? ((LE) ? vk.as.number <= vx.as.number : vk.as.number < vx.as.number) \
+                                : ((LE) ? vx.as.number <= vk.as.number : vx.as.number < vk.as.number); \
+            else if (vx.type == VAL_INT && vk.type == VAL_INT)                                   \
+                hold = (K_LEFT) ? ((LE) ? vk.as.integer <= vx.as.integer : vk.as.integer < vx.as.integer) \
+                                : ((LE) ? vx.as.integer <= vk.as.integer : vx.as.integer < vk.as.integer); \
+            else if (is_numeric_like(vx))                                                        \
+                hold = (K_LEFT) ? ((LE) ? to_number(vk) <= to_number(vx) : to_number(vk) < to_number(vx)) \
+                                : ((LE) ? to_number(vx) <= to_number(vk) : to_number(vx) < to_number(vk)); \
+            else                                                                                 \
+            {                                                                                    \
+                Value vb = (K_LEFT) ? vk : vx;                                                   \
+                Value vc = (K_LEFT) ? vx : vk;                                                   \
+                ++ip;                                                                            \
+                at_jump_offset = true;                                                           \
+                SAVE_IP();                                                                       \
+                const int held = zen_order(this, vb, vc, (LE));                                  \
+                if (held < 0)                                                                    \
+                    ERROR_EXIT();                                                                \
+                LOAD_STATE();                                                                    \
+                hold = held != 0;                                                                \
+            }                                                                                    \
+            if (!at_jump_offset)                                                                 \
+                ++ip;                                                                            \
+            if (!hold)                                                                           \
+                ip += ZEN_SBX(*ip);                                                              \
+            NEXT();                                                                              \
+        }
+        CASE(OP_LTKJMPIFNOT) ZEN_CMPK_JMPIFNOT(false, false)
+        CASE(OP_LEKJMPIFNOT) ZEN_CMPK_JMPIFNOT(false, true)
+        CASE(OP_GTKJMPIFNOT) ZEN_CMPK_JMPIFNOT(true, false)
+        CASE(OP_GEKJMPIFNOT) ZEN_CMPK_JMPIFNOT(true, true)
+#undef ZEN_CMPK_JMPIFNOT
+
         CASE(OP_LTIJMPIFNOT) ZEN_CMPI_JMPIFNOT(false, false)
         CASE(OP_LEIJMPIFNOT) ZEN_CMPI_JMPIFNOT(false, true)
         CASE(OP_GTIJMPIFNOT) ZEN_CMPI_JMPIFNOT(true, false)

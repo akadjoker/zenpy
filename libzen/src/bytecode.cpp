@@ -1014,6 +1014,10 @@ namespace
     {
         switch ((OpCode)(instr >> 24))
         {
+        case OP_LTKJMPIFNOT:
+        case OP_LEKJMPIFNOT:
+        case OP_GTKJMPIFNOT:
+        case OP_GEKJMPIFNOT:
         case OP_LTIJMPIFNOT:
         case OP_LEIJMPIFNOT:
         case OP_GTIJMPIFNOT:

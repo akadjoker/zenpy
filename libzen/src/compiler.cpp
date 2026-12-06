@@ -895,6 +895,25 @@ namespace zen
                     return e.emit_cmpi_jmpifnot(op, c.lhs, c.imm, line);
                 }
             }
+            else if (c.imm_kind == 3)
+            {
+                OpCode op = OP_LTKJMPIFNOT;
+                bool ok = true;
+                switch (c.op)
+                {
+                case TOK_LT:   op = OP_LTKJMPIFNOT; break;
+                case TOK_LTEQ: op = OP_LEKJMPIFNOT; break;
+                case TOK_GT:   op = OP_GTKJMPIFNOT; break;
+                case TOK_GTEQ: op = OP_GEKJMPIFNOT; break;
+                default: ok = false; break;
+                }
+                if (ok)
+                {
+                    e.shrink_to(c.load_offset);
+                    fused = true;
+                    return e.emit_cmpi_jmpifnot(op, c.lhs, c.imm, line);
+                }
+            }
             else if (c.imm_kind == 2)
             {
                 OpCode op = OP_JMPIFNEQNIL;

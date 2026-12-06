@@ -86,8 +86,8 @@ assert s["min_threshold"] == 64 * 1024
 assert s["grow_factor"] == 1.0
 
 # restore the defaults for whatever runs after us
-gc_tune(8 * 1024 * 1024, 2.0)
+gc_tune(4 * 1024 * 1024, 2.0)
 s = gc_stats()
-assert s["min_threshold"] == 8 * 1024 * 1024
+assert s["min_threshold"] == 4 * 1024 * 1024
 assert s["grow_factor"] == 2.0
 print("gc_tuning ok")

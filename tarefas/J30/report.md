@@ -148,9 +148,10 @@ instrução quente é a primeira leitura de um bloco ou de um objecto espalhado 
 | prefetch na marcação (elementos das listas) | não | nenhum | `alloc` +1,7%, `strings` +2,4% |
 | vetores de `dict` e `set` na arena (`dict_arena.patch`) | **não** | `alloc` −5,4% | `pack_field` +4,3%, `pack_tiles` +2,9%, com as mesmas instruções |
 | 1c outra vez: strings de execução sem internar (`value_string.patch`) | **não** | `alloc` −1,2% | `strings` +3,8%, `objects` +1,8% |
-| limiar mínimo de 4 MB (`gc_min4.patch`) | **não** | `closures` −5,5% de tempo, 22 -> 12 MB | `alloc` +1,8 a +2,1% |
+| limiar mínimo de 4 MB | **sim, por decisão do utilizador** (falha a regra à letra) | `closures` −5,5% de tempo, 22 -> 12 MB | `alloc` +1,8 a +2,1% (dentro do ruído de disposição) |
 
-Ciclos, melhor de 11 ou 15, execuções intercaladas. Os patches aplicam-se com `git apply` ao estado `22d386e`.
+Ciclos, melhor de 11 ou 15, execuções intercaladas. Os patches aplicam-se com `git apply` ao estado `22d386e`; o de 4 MB
+foi aplicado depois (ver abaixo), os outros ficam de fora (`dict_arena.patch`, `value_string.patch`, e o factor 3).
 
 - Nos dicionários na arena, parte da perda é disposição do código: o interpretador muda 16 bytes de sítio. Com o
   interpretador alinhado a 64 bytes nos dois lados, `alloc` −5,1% e `pack_field` +2,1%. O alinhamento sozinho não
@@ -169,9 +170,12 @@ Medidos com `gc_tune` no início do programa (melhor de 5, tempo e pico):
 | 8 MB : 1,5 | 1,347 s, 79 MB | 0,373 s, 23 MB | 0,351 s, 22 MB |
 | 8 MB : 3,0 | 0,973 s, 163 MB | 0,335 s, 38 MB | 0,357 s, 22 MB |
 
-Fica 8 MB : 2,0. O factor 3 dá −10% no `alloc` por mais 70% de memória: é uma troca para quem junta decidir, e um
-script já a pode pedir. Baixar o mínimo com `gc_tune` não mexe no limiar já marcado, por isso o de 4 MB foi medido à
-parte, com a constante mudada.
+**Decisão do utilizador:** o mínimo passa a 4 MB (`kGCDefaultMinThreshold`; fator 2,0). `closures` −5,5% de tempo e
+metade da memória pesam mais que `alloc` +2%. Testes `81_gc_tuning.py` e `test_embedding` e `docs/zenpy_base.md`
+actualizados; release e ASAN 203/203; `tools/speed_gate.sh tests/manual/baseline/j30-base.md` passa (limiar de 15%,
+load 4 no fim). O factor 3 (`alloc` −10% por mais 70% de memória) e os dicionários na arena ficam de fora; o factor 3
+ainda se pede com `gc_tune`. Baixar o mínimo com `gc_tune` não mexe no limiar já marcado, por isso o de 4 MB foi
+medido com a constante mudada.
 
 ### Pico de memória do `alloc`
 

@@ -55,7 +55,7 @@ namespace zen
     ** The first collection runs at the minimum threshold; after a cycle the
     ** next one is scheduled at max(live_bytes * grow_factor, min_threshold).
     ** kGCFloorThreshold is the lowest minimum the setter accepts. */
-    constexpr size_t kGCDefaultMinThreshold = 8 * 1024 * 1024; /* 8 MB */
+    constexpr size_t kGCDefaultMinThreshold = 4 * 1024 * 1024; /* 4 MB */
     constexpr float kGCDefaultGrowFactor = 2.0f;               /* Lua pause 200% */
     constexpr size_t kGCFloorThreshold = 64 * 1024;            /* 64 KB */
 

@@ -2476,9 +2476,9 @@ static void test_gc_tuning()
     size_t mn = 0;
     float fac = 0.0f;
 
-    TEST("defaults are 8 MB / 2.0 and the first cycle waits for 8 MB");
+    TEST("defaults are 4 MB / 2.0 and the first cycle waits for 4 MB");
     vm.gc_tuning(&mn, &fac);
-    CHECK(mn == kGCDefaultMinThreshold && mn == 8u * 1024 * 1024 && fac == 2.0f &&
+    CHECK(mn == kGCDefaultMinThreshold && mn == 4u * 1024 * 1024 && fac == 2.0f &&
           gc.next_gc == mn,
           "unexpected defaults");
 

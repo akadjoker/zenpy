@@ -1,6 +1,6 @@
 # J32 (zenpy): speed where games run, and the interpreter core where zen loses to Lua (calls, pack_field, pack_tiles)
 
-Branch `j32-velocidade` from `origin/main` after J31 (bugs) is merged. Work in `/media/projectos/projects/cpp/zenpy`. One agent.
+Branch `j32-velocidade` from `origin/main` after J33 (the bugs new game code hits) is merged. Work in `/media/projectos/projects/cpp/zenpy`. One agent.
 Claude reviews and merges.
 
 **Why.** J30's final table (`tarefas/J30/report.md`, "Fecho da J30"): zen/Lua is 1.10 on `calls`, 1.25 on

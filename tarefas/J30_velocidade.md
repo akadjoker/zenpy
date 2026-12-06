@@ -131,3 +131,6 @@ the report). Sections 2, 3, 4, the `+` chains and the final gates to do.
 2026-12-05, eighth window: section 2 (GC) done: newborn repaint removed (`cf6dc79`, `strings` -7%) and arena prefetch
 (`22d386e`, `alloc` -5%); bug 122; threshold left at 8 MB / 2.0; the `alloc` peak is GC phase. Sections 3, 4 and the
 final gates to do.
+
+2026-12-06, ninth window: J30 closed. Final table and the `switch` form in `tarefas/J30/report.md` ("Fecho da J30") and
+`bench/vs_python_lua.md`. Section 4 module path skipped by the user.

@@ -135,3 +135,23 @@ máquina, Lua 5.4.8, Python 3.12.3, melhor de 5, load 2,4.
 | pack_tiles | 0.532 | 1.845 | 0.406 | 0.29 | 1.31 | 12.9 | 9.5 | 2.5 | same |
 | strings | 0.373 | 0.444 | 0.705 | 0.84 | 0.53 | 29.0 | 22.7 | 10.1 | same |
 | tables | 0.362 | 1.310 | 1.005 | 0.28 | 0.36 | 25.6 | 19.2 | 11.6 | same |
+
+## J30 (2026-12-06): fim da tarefa
+
+`bench/run_vs.sh build_release/bin/zen` no commit `f0ef035` (constantes, GC, strings; mínimo do GC a 4 MB). Mesma
+máquina, Lua 5.4.8, Python 3.12.3, melhor de 5, load 3 no fim (alta: o `alloc` de todos sai mais lento).
+
+| program | zen s | python s | lua s | zen/python | zen/lua | zen MB | python MB | lua MB | check |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| alloc | 1.336 | 1.839 | 1.097 | 0.73 | 1.22 | 95.0 | 28.9 | 42.5 | same |
+| calls | 0.452 | 1.859 | 0.411 | 0.24 | 1.10 | 4.7 | 9.0 | 2.2 | same |
+| closures | 0.331 | 0.897 | 0.353 | 0.37 | 0.94 | 12.3 | 9.1 | 2.2 | same |
+| loops | 0.681 | 3.345 | 0.684 | 0.20 | 1.00 | 4.7 | 8.9 | 2.3 | same |
+| objects | 0.326 | 1.258 | 0.689 | 0.26 | 0.47 | 5.0 | 9.1 | 2.4 | same |
+| pack_field | 0.608 | 1.337 | 0.487 | 0.45 | 1.25 | 8.9 | 9.8 | 2.6 | same |
+| pack_tiles | 0.526 | 1.882 | 0.416 | 0.28 | 1.26 | 8.3 | 9.4 | 2.4 | same |
+| strings | 0.390 | 0.457 | 0.743 | 0.85 | 0.52 | 29.4 | 22.5 | 10.2 | same |
+| tables | 0.369 | 1.661 | 1.057 | 0.22 | 0.35 | 26.1 | 19.2 | 11.5 | same |
+
+Início da J30 (`1a680b2`): `alloc` 1,262 s e 84,8 MB, `strings` 1,086 s, `loops` 0,834 s. Forma com `switch`
+(MSVC, WebAssembly): +7% a +50% de ciclos, no `report.md` da J30.

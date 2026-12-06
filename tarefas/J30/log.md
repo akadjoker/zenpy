@@ -1,5 +1,8 @@
 # J30 log
 
+## Nona janela (2026-12-06): J30 fechada
+- Forma switch e tabela final em `report.md` ("Fecho da J30") e `bench/vs_python_lua.md`. Nada por fazer na J30.
+
 ## Oitava janela (2026-12-05): seccao 2 (GC) feita; ler isto primeiro
 - Ficaram `cf6dc79` (cor de nascimento; bug 122) e `22d386e` (prefetch do bloco livre na arena, alloc -5%).
 - Nao ficaram, patches nesta pasta (aplicam em `22d386e`): `dict_arena.patch`, `value_string.patch` (1c).

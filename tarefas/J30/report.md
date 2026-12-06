@@ -246,7 +246,7 @@ sítio e com `key` os pares ficam juntos. `tables`, entre as medições nos comm
 - Forma com `switch` (`-DZEN_DISPATCH_MODE=1`, release, no estado `18281a0`): **não compilava** (121, desde antes da
   J30; corrigido). Depois: 202/202 com `--bytecode`, testes de C++ incluídos.
 - Stress de GC completo (build à parte, ASAN, `ZEN_DEBUG_STRESS_GC`) no estado `6269e33`: 204/204, testes de C++
-  incluídos (`test_embedding` 312/0). Por correr: `strings` e `tables` na forma com `switch`, tabela final.
+  incluídos (`test_embedding` 312/0). Forma com `switch` no estado final: ver a secção "Fecho".
 
 ### `switch` contra computed goto (melhor de 5, load 2,2)
 
@@ -278,7 +278,50 @@ não o WebAssembly.
 - Por corrigir: 119 (um método de builtin como valor, `f = xs.append`, dá um erro claro). Também não compila
   `del obj.x` (há `delattr`), e `split("")` no zen continua a dar os caracteres.
 
-## A seguir
+## Fecho da J30
 
-1. Secções 3 (formatação de `str`/float) e 4 (builtins e módulos no `pack_field`/`pack_tiles`).
-2. Gates finais e tabela final.
+Estado final `f0ef035`. Release e ASAN 204/204 (`--bytecode`), stress de GC 204/204, speed gate passa (`9817e8c`).
+
+### Tabela final
+
+| program | zen s | python s | lua s | zen/python | zen/lua | zen MB | python MB | lua MB | check |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| alloc | 1.336 | 1.839 | 1.097 | 0.73 | 1.22 | 95.0 | 28.9 | 42.5 | same |
+| calls | 0.452 | 1.859 | 0.411 | 0.24 | 1.10 | 4.7 | 9.0 | 2.2 | same |
+| closures | 0.331 | 0.897 | 0.353 | 0.37 | 0.94 | 12.3 | 9.1 | 2.2 | same |
+| loops | 0.681 | 3.345 | 0.684 | 0.20 | 1.00 | 4.7 | 8.9 | 2.3 | same |
+| objects | 0.326 | 1.258 | 0.689 | 0.26 | 0.47 | 5.0 | 9.1 | 2.4 | same |
+| pack_field | 0.608 | 1.337 | 0.487 | 0.45 | 1.25 | 8.9 | 9.8 | 2.6 | same |
+| pack_tiles | 0.526 | 1.882 | 0.416 | 0.28 | 1.26 | 8.3 | 9.4 | 2.4 | same |
+| strings | 0.390 | 0.457 | 0.743 | 0.85 | 0.52 | 29.4 | 22.5 | 10.2 | same |
+| tables | 0.369 | 1.661 | 1.057 | 0.22 | 0.35 | 26.1 | 19.2 | 11.5 | same |
+
+Melhor de 5, load 3 no fim (a máquina estava ocupada: o `alloc` do zen e do Lua saem ambos ~15% acima de outras
+corridas; contam as razões); Lua 5.4.8, Python 3.12.3. Contra o início da J30 (`1a680b2`): `strings` 1,086 -> 0,390 s
+(zen/Lua 1,52 -> 0,52, 0,85 do CPython), `loops` 0,834 -> 0,681 s (zen/Lua 1,00), `closures` 0,94 do Lua e 12 MB,
+`tables` 0,35 do Lua. Ainda atrás do Lua: `alloc` 1,22, `calls` 1,10, `pack_field` 1,25, `pack_tiles` 1,26.
+
+### Forma com `switch` (`-DZEN_DISPATCH_MODE=1`), 204/204 testes
+
+Melhor de 11, ciclos, contra o computed goto do mesmo estado (load 3,4 a 4,3: valem as instruções e os ciclos, não os
+tempos):
+
+| programa | instruções | ciclos |
+|---|---:|---:|
+| strings | +6,3% | +16,1% |
+| tables | +8,7% | +9,9% |
+| alloc | +14,4% | +7,3% |
+| calls | +17,8% | +24,6% |
+| closures | +20,9% | +12,6% |
+| loops | +24,7% | +6,8% |
+| objects | +21,4% | +21,5% |
+| pack_field | +22,9% | +50,0% |
+| pack_tiles | +22,2% | +47,7% |
+
+Quem compila com MSVC ou para WebAssembly paga entre 7% e 50% de ciclos em relação ao `gcc`/`clang`.
+
+### O que não se fez
+
+Secção 4 (caminho dos módulos em `invoke_map.inl`): decisão do utilizador, as nativas pesam 2 a 3% nos perfis.
+Por corrigir: 119, `del obj.x` não compila, `split("")` dá os caracteres, comparação com constantes fora de int8.
+

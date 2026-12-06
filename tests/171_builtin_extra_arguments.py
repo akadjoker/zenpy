@@ -15,6 +15,7 @@ assert kind(lambda: reversed([1], 0)) == "TypeError"
 assert kind(lambda: dict({}, 0)) == "TypeError"
 assert kind(lambda: list([1], 0)) == "TypeError"
 assert kind(lambda: math.sin()) == "TypeError"
+assert kind(lambda: int(1.5, 0)) == "TypeError" and kind(lambda: int(7, 2)) == "TypeError"
 xs = []
 assert kind(lambda: xs.append(1, 2)) == "TypeError"
 assert xs == []

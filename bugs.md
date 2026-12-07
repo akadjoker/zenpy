@@ -2270,3 +2270,7 @@ classe não é atributo da classe (`AttributeError`, como o CPython) e o método
 ### 153. `None.x = 1` era `RuntimeError` e não `AttributeError` (CORRIGIDO na J36)
 Um `except AttributeError` não o apanhava. Teste: `tests/178`.
 
+### 154. `repr` de algumas potências de dois tinha 17 dígitos em vez de 16 (menor; CORRIGIDO na J36)
+`repr(2.0 ** -44)`: `5.6843418860808015e-14`, CPython `5.684341886080802e-14` (46 das 2098 potências). O valor era o mesmo.
+Achado pelo hash de estado de uma moto ao fim de 1158 frames. Teste: `tests/180`.
+

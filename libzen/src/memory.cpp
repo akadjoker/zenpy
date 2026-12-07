@@ -2639,11 +2639,30 @@ namespace zen
         char sci[40];
         int prec = 1;
         const int max_prec = f32 ? 9 : 17;
+        int exp2;
+        const bool power_of_two = !f32 && fabs(frexp(d, &exp2)) == 0.5;
         for (; prec <= max_prec; prec++)
         {
             snprintf(sci, sizeof sci, "%.*e", prec - 1, d);
             if (f32 ? strtof(sci, nullptr) == (float)d : strtod(sci, nullptr) == d)
                 break;
+            if (!power_of_two)
+                continue;
+            /* The doubles below a power of two are twice as close as those above: the next digits up may read
+            ** back as it when the nearest ones do not, as in CPython's repr(2.0 ** -44). */
+            char *q = strchr(sci, 'e') - 1;
+            while (q > sci && (*q == '9' || *q == '.'))
+            {
+                if (*q == '9')
+                    *q = '0';
+                q--;
+            }
+            if (*q >= '0' && *q < '9')
+            {
+                ++*q;
+                if (strtod(sci, nullptr) == d)
+                    break;
+            }
         }
         /* sci = [-]D.DDDDe[+-]XX : split digits and exponent */
         const char *p = sci;

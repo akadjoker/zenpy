@@ -130,6 +130,10 @@ namespace
 
         bool ok() const { return ok_; }
 
+        /* Whether count items of at least `each` bytes can still be in the input: a count read from the file
+        ** never sizes an allocation the file cannot fill. */
+        bool fits(uint64_t count, size_t each) const { return ok_ && count <= (uint64_t)((size_ - offset_) / each); }
+
         bool read_raw(void *out, size_t size)
         {
             if (!ok_)
@@ -675,9 +679,9 @@ namespace
             set_error(err, err_len, "failed to read string length");
             return false;
         }
-        if (len > (uint32_t)INT32_MAX)
+        if (len > (uint32_t)INT32_MAX || !r.fits(len, 1))
         {
-            set_error(err, err_len, "string is too large");
+            set_error(err, err_len, "truncated string");
             return false;
         }
 
@@ -724,7 +728,7 @@ namespace
             set_error(err, err_len, "truncated selector table");
             return false;
         }
-        if (count > (uint32_t)kMaxSelectorsHard)
+        if (count > (uint32_t)kMaxSelectorsHard || !r.fits(count, 4))
         {
             set_error(err, err_len, "too many selectors in bytecode");
             return false;
@@ -770,7 +774,7 @@ namespace
             return false;
         }
 
-        if (count > (uint32_t)kMaxGlobalsHard)
+        if (count > (uint32_t)kMaxGlobalsHard || !r.fits(count, 1))
         {
             set_error(err, err_len, "too many globals in bytecode");
             return false;
@@ -851,6 +855,11 @@ namespace
 
     static bool read_value(VM *vm, BytecodeReader &r, uint16_t minor, Value *out, char *err, int err_len)
     {
+        if (c_stack_low())
+        {
+            set_error(err, err_len, "constants nested too deeply");
+            return false;
+        }
         uint8_t tag = 0;
         if (!r.read_u8(&tag))
         {
@@ -947,7 +956,7 @@ namespace
         {
             ObjString *name = nullptr;
             uint32_t nfields = 0;
-            if (!read_string(vm, r, &name, err, err_len) || !r.read_u32(&nfields))
+            if (!read_string(vm, r, &name, err, err_len) || !r.read_u32(&nfields) || !r.fits(nfields, 4))
             {
                 set_error(err, err_len, "truncated record definition");
                 return false;
@@ -966,7 +975,7 @@ namespace
         case BC_ENUM_MAP:
         {
             uint32_t count = 0;
-            if (!r.read_u32(&count))
+            if (!r.read_u32(&count) || !r.fits(count, 2))
             {
                 set_error(err, err_len, "truncated enum");
                 return false;
@@ -1099,6 +1108,12 @@ namespace
             !valid_non_negative_count(upvalue_count, "upvalue count", err, err_len))
             return nullptr;
 
+        if (!r.fits((uint64_t)code_count + (uint64_t)line_count, 4) || !r.fits(const_count, 1) ||
+            !r.fits(upvalue_count, 2))
+        {
+            set_error(err, err_len, "truncated function");
+            return nullptr;
+        }
         if (line_count != 0 && line_count != code_count)
         {
             set_error(err, err_len, "line table count mismatch");
@@ -1177,9 +1192,9 @@ namespace
 
         /* default arguments */
         int32_t default_count = 0;
-        if (!r.read_i32(&default_count))
+        if (!r.read_i32(&default_count) || default_count < 0 || !r.fits(default_count, 1))
         {
-            set_error(err, err_len, "truncated default count");
+            set_error(err, err_len, "invalid default count");
             return nullptr;
         }
         fn->default_count = default_count;
@@ -1225,7 +1240,7 @@ namespace
         {
             int32_t name_count = 0;
             uint8_t kw_flag = 0;
-            if (!r.read_i32(&name_count) || name_count < 0 || name_count > 4096)
+            if (!r.read_i32(&name_count) || name_count < 0 || name_count > 4096 || !r.fits(name_count, 4))
             {
                 set_error(err, err_len, "invalid parameter name count");
                 return nullptr;
@@ -1254,7 +1269,7 @@ namespace
         if (minor >= 12)
         {
             int32_t handler_count = 0;
-            if (!r.read_i32(&handler_count) || handler_count < 0 || handler_count > 65536)
+            if (!r.read_i32(&handler_count) || handler_count < 0 || handler_count > 65536 || !r.fits(handler_count, 20))
             {
                 set_error(err, err_len, "invalid handler count");
                 return nullptr;
@@ -1293,7 +1308,7 @@ namespace
             set_error(err, err_len, "truncated class header");
             return nullptr;
         }
-        if (num_fields < 0)
+        if (num_fields < 0 || !r.fits(num_fields, 4))
         {
             set_error(err, err_len, "invalid class field count");
             return nullptr;
@@ -1331,7 +1346,7 @@ namespace
         if (minor >= 2)
         {
             int32_t num_defaults = 0;
-            if (!r.read_i32(&num_defaults))
+            if (!r.read_i32(&num_defaults) || num_defaults < 0 || !r.fits(num_defaults, 1))
             {
                 set_error(err, err_len, "truncated class field defaults");
                 return nullptr;
@@ -1352,7 +1367,7 @@ namespace
         }
 
         uint32_t method_count = 0;
-        if (!r.read_u32(&method_count))
+        if (!r.read_u32(&method_count) || !r.fits(method_count, 5))
         {
             set_error(err, err_len, "truncated class methods");
             return nullptr;
@@ -1371,7 +1386,7 @@ namespace
         }
 
         int32_t vtable_size = 0;
-        if (!r.read_i32(&vtable_size) || vtable_size < 0)
+        if (!r.read_i32(&vtable_size) || vtable_size < 0 || !r.fits(vtable_size, 1))
         {
             set_error(err, err_len, "invalid class vtable size");
             return nullptr;

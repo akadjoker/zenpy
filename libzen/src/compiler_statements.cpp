@@ -413,13 +413,22 @@ namespace zen
         Token saved_curr = current_;
         bool ok = true;
         is_string_constant = false;
+        uint64_t mag;
         if (match(TOK_MINUS))
         {
-            if (check(TOK_INT)) { advance(); value = val_int(-(int64_t)token_int_value(previous_)); }
+            if (check(TOK_INT) && token_int_magnitude(current_, &mag) && mag <= (uint64_t)INT64_MAX + 1)
+            {
+                advance();
+                value = val_int((int64_t)(0 - mag));
+            }
             else if (check(TOK_FLOAT)) { advance(); value = val_float(-token_float_value(previous_)); }
             else ok = false;
         }
-        else if (check(TOK_INT)) { advance(); value = val_int((int64_t)token_int_value(previous_)); }
+        else if (check(TOK_INT) && token_int_magnitude(current_, &mag) && mag <= (uint64_t)INT64_MAX)
+        {
+            advance();
+            value = val_int((int64_t)mag);
+        }
         else if (check(TOK_FLOAT)) { advance(); value = val_float(token_float_value(previous_)); }
         else if (check(TOK_STRING))
         {
@@ -640,6 +649,8 @@ namespace zen
 
     void Compiler::fun_declaration(bool force_async)
     {
+        if (function_nesting_too_deep())
+            return;
         consume(TOK_IDENTIFIER, "Expected function name.");
         Token name = previous_;
 
@@ -844,6 +855,8 @@ namespace zen
 
     void Compiler::class_declaration()
     {
+        if (function_nesting_too_deep())
+            return;
         consume(TOK_IDENTIFIER, "Expected class name.");
         Token name = previous_;
 
@@ -2103,10 +2116,13 @@ namespace zen
     ** Compiles to equality tests + jumps (no new opcodes).
     ** ========================================================= */
 
-    static void add_fail(int *fails, int &fail_count, int max_fails, int jump)
+    /* A jump left out of a full table was never patched: the case body ran, or the next case did too. */
+    void Compiler::add_match_fail(int *fails, int &fail_count, int max_fails, int jump)
     {
         if (fail_count < max_fails)
             fails[fail_count++] = jump;
+        else
+            error("Pattern too large for one case.");
     }
 
     /* A pattern with `|` alternatives: each alternative's failures go to the
@@ -2123,13 +2139,15 @@ namespace zen
         {
             if (ok_count < kMaxAlt)
                 ok_jumps[ok_count++] = state_->emitter.emit_jump(OP_JMP, 0, previous_.line);
+            else
+                error("Too many alternatives in one pattern.");
             for (int i = 0; i < alt_count; i++)
                 state_->emitter.patch_jump(alt_fails[i]);
             alt_count = 0;
             match_closed_pattern(subject, alt_fails, alt_count, kMaxAlt);
         }
         for (int i = 0; i < alt_count; i++)
-            add_fail(fails, fail_count, max_fails, alt_fails[i]);
+            add_match_fail(fails, fail_count, max_fails, alt_fails[i]);
         for (int i = 0; i < ok_count; i++)
             state_->emitter.patch_jump(ok_jumps[i]);
         return 0;
@@ -2196,7 +2214,7 @@ namespace zen
             int index = alloc_reg();
             state_->emitter.emit_asbx(OP_LOADI, index, count, line);
             state_->emitter.emit_abc(OP_EQ, len, len, index, line);
-            add_fail(fails, fail_count, max_fails, state_->emitter.emit_jump(OP_JMPIFNOT, len, line));
+            add_match_fail(fails, fail_count, max_fails, state_->emitter.emit_jump(OP_JMPIFNOT, len, line));
             for (int i = 0; i < count; i++)
             {
                 int element = alloc_reg();
@@ -2236,7 +2254,7 @@ namespace zen
         int value = parse_precedence(PREC_BITXOR, -1);
         int test = alloc_reg();
         state_->emitter.emit_abc(OP_EQ, test, subject, value, line);
-        add_fail(fails, fail_count, max_fails, state_->emitter.emit_jump(OP_JMPIFNOT, test, line));
+        add_match_fail(fails, fail_count, max_fails, state_->emitter.emit_jump(OP_JMPIFNOT, test, line));
         free_reg(test);
         free_reg(value);
         return 0;
@@ -2267,6 +2285,8 @@ namespace zen
                 colon_block();
                 if (end_count < 128)
                     end_jumps[end_count++] = state_->emitter.emit_jump(OP_JMP, 0, previous_.line);
+                else
+                    error("Too many cases in one match statement.");
                 continue;
             }
 
@@ -2288,8 +2308,7 @@ namespace zen
             if (match(TOK_IF))
             {
                 int guard = expression(-1);
-                if (fail_count < kMaxFails)
-                    fails[fail_count++] = state_->emitter.emit_jump(OP_JMPIFNOT, guard, previous_.line);
+                add_match_fail(fails, fail_count, kMaxFails, state_->emitter.emit_jump(OP_JMPIFNOT, guard, previous_.line));
                 free_reg(guard);
             }
 
@@ -2299,6 +2318,8 @@ namespace zen
             /* Jump to end after body */
             if (end_count < 128)
                 end_jumps[end_count++] = state_->emitter.emit_jump(OP_JMP, 0, previous_.line);
+            else
+                error("Too many cases in one match statement.");
 
             /* Patch every failure to here (next case) */
             for (int fi = 0; fi < fail_count; fi++)
@@ -2321,8 +2342,20 @@ namespace zen
     **     body
     ** ========================================================= */
 
+    /* loops[] holds kMaxLoopNest: the 17th nested loop wrote past it (the compiler's own stack). */
+    bool Compiler::loop_nesting_too_deep()
+    {
+        if (state_->loop_depth < CompilerState::kMaxLoopNest)
+            return false;
+        error("Loops nested too deeply.");
+        abort_parse_ = true;
+        return true;
+    }
+
     void Compiler::while_statement()
     {
+        if (loop_nesting_too_deep())
+            return;
         /* Set up loop info */
         int loop_idx = state_->loop_depth++;
         enter_loop_regs();
@@ -2439,6 +2472,8 @@ namespace zen
 
     void Compiler::for_statement()
     {
+        if (loop_nesting_too_deep())
+            return;
         const int for_line = previous_.line;
         begin_scope();
 

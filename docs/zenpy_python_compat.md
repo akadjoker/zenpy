@@ -137,7 +137,9 @@ shows the file, the line, the function, the line of source and a caret under the
 
 - Strings are UTF-8 bytes: `len`, indexing, slicing, iteration and the position `index()` returns count bytes,
   `upper()`/`lower()` change ASCII only, and `ord()` of a lone byte of a longer character is not its code point.
-- Integer overflow is not uniform: `*` wraps around silently, `**` and `2 ** 63 - 1` become floats.
+- Integer overflow is not uniform: `+`, `-` and `*` wrap around silently, `**` and `2 ** 63 - 1` become floats, `//`
+  (`-2**63 // -1`), `divmod`, `abs(-2**63)`, `int("9" * 40)` and `1 << 64` raise `OverflowError`. An integer literal past
+  64 bits is a compile error ("Integer literal too large"); `-9223372036854775808` is fine.
 - `sum()` of floats is plain addition (`sum([0.1] * 10)` is `0.9999999999999999`).
 - A generator expression passed to a call is built as a list.
 - `os.path.join`, `basename` and `dirname` are those of the `path` module (`zenpy_path.md`): empty parts and
@@ -157,9 +159,20 @@ shows the file, the line, the function, the line of source and a caret under the
   its `finally` or the `__exit__` of a `with` it is inside: there are no finalizers that run script code.
 - A file opened for writing and not closed is flushed when the collector frees it or when the VM ends, not when
   the last reference goes: use `with` or `close()` before reading it back.
-- `==` between lists nested more than 512 levels deep is `False`, and lists used as dict keys are compared down to 32
-  levels.
-- An integer outside int64 read by `json.loads` becomes a float.
+- `repr`, `==` and dict-key comparison of lists nested more than 1000 levels deep raise `RecursionError` (as CPython's
+  recursion limit), and so do `json.loads` / `json.dumps` past 1000 levels. Two lists that each hold themselves are
+  equal (CPython overflows its recursion).
+- An integer outside int64 read by `json.loads` is a `ValueError`.
+- Deleting keys of a dict while a `for` walks it is allowed: the walk skips them and ends (Python raises).
+- A key's `__eq__` that adds to or removes from the dict or set it is being looked up in raises `RuntimeError:
+  dictionary changed size during a key comparison` (CPython restarts the lookup).
+- A generator runs on its own 256-register stack: recursion inside a generator stops near 60 levels with
+  `RecursionError` (Python: 1000). Generators resumed inside generators stop when the thread's C stack is nearly used
+  up, also with `RecursionError`.
+- When memory runs out the VM writes `MemoryError: out of memory` and the process ends with exit code 1; a size that is
+  known too large before allocating (`"ab" * 2**62`, a 3 GB `str.replace`) is a `MemoryError` the script can catch.
+- `match` takes up to 128 cases, 32 `|` alternatives in one pattern; loops nest 16 deep and functions (with lambdas)
+  64 deep. Past that it is a compile error.
 - A subclass of `random.Random` is seeded from the arguments of the constructor, whether or not its `__init__`
   passes them on.
 - `File.readlines()` returns the lines without their line breaks.

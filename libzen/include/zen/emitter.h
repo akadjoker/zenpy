@@ -62,6 +62,8 @@ namespace zen
         int emit_abx(OpCode op, int a, int bx, int line);
         int emit_asbx(OpCode op, int a, int sbx, int line);
         int overflow_line() const { return overflow_line_; }
+        /* what the first overflow was: "constants", "an operand" or "a jump" */
+        const char *overflow_what() const { return overflow_what_; }
 
         /* --- Constantes --- */
         int add_constant(Value val); /* retorna índice na pool */
@@ -166,6 +168,9 @@ namespace zen
         int last_line_;
         int last_op_start_;
         int overflow_line_ = 0; /* first line past an encoding limit, 0 if none */
+        const char *overflow_what_ = "";
+        void overflow(int line, const char *what);
+        int sbx(int v, int line); /* v, after noting an offset that does not fit in 16 bits */
         ConstantSlots slots_; /* open addressing, built past kLinearConstants */
         int jump_count_;
         int last_label_ = -1;

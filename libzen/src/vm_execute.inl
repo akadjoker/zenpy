@@ -155,16 +155,20 @@
             (var_) = is_truthy_full(tv_);                                                    \
     } while (0)
 
-/* A __hash__ or __eq__ that failed inside a dict or set operation raises where the operation is. */
-#define ZEN_KEY_CHECK()                       \
-    do                                        \
-    {                                         \
-        if (__builtin_expect(key_error_, 0))  \
-        {                                     \
-            key_error_ = false;               \
-            SAVE_IP();                        \
-            ERROR_EXIT();                     \
-        }                                     \
+/* A __hash__ or __eq__ that failed inside a dict or set operation raises where the operation is.
+** A flag left by an error already raised and caught elsewhere (inside a native) is only cleared. */
+#define ZEN_KEY_CHECK()                                   \
+    do                                                    \
+    {                                                     \
+        if (__builtin_expect(key_error_, 0))              \
+        {                                                 \
+            key_error_ = false;                           \
+            if (had_error_ || !is_nil(pending_exception_)) \
+            {                                             \
+                SAVE_IP();                                \
+                ERROR_EXIT();                             \
+            }                                             \
+        }                                                 \
     } while (0)
 
 #define RT_ERROR(...)               \
@@ -964,10 +968,10 @@
                 }
                 else
                 {
-                    int64_t total64 = (int64_t)s->length * n;
-                    if (total64 > 0x7FFFFFFF || total64 < 0)
+                    int64_t total64;
+                    if (__builtin_mul_overflow((int64_t)s->length, n, &total64) || total64 > 0x7FFFFFFF)
                     {
-                        RT_ERROR("string repetition too large");
+                        RT_ERROR("MemoryError: string repetition too large");
                     }
                     SAVE_IP();
                     if (!check_alloc((size_t)total64))
@@ -987,8 +991,9 @@
                 ObjArray *src = is_array(vb) ? as_array(vb) : as_array(vc);
                 int64_t n = is_array(vb) ? ZEN_INTVAL(vc) : ZEN_INTVAL(vb);
                 int32_t cnt = arr_count(src);
-                if (n > 0 && (int64_t)cnt * n > 0x7FFFFFFF)
-                    RT_ERROR("list repetition too large");
+                int64_t total64;
+                if (n > 0 && (__builtin_mul_overflow((int64_t)cnt, n, &total64) || total64 > 0x7FFFFFFF))
+                    RT_ERROR("MemoryError: list repetition too large");
                 SAVE_IP();
                 if (n > 0 && !check_alloc((size_t)((int64_t)cnt * n) * sizeof(Value)))
                     ERROR_EXIT();
@@ -1099,7 +1104,13 @@
                     }
                     int64_t q;
                     if (c == -1)
-                        q = (int64_t)(0 - (uint64_t)b); /* INT64_MIN // -1 would trap (UB); wraps to INT64_MIN (CPython promotes to a big int) */
+                    {
+                        if (b == INT64_MIN) /* would trap (UB); CPython's answer does not fit in 64 bits */
+                        {
+                            RT_ERROR("OverflowError: integer division result too large for a 64-bit integer");
+                        }
+                        q = -b;
+                    }
                     else
                     {
                         q = b / c;
@@ -1120,7 +1131,8 @@
                     double a;
                     if (__builtin_expect(!arith_number(vb, &a), 0))
                         BAD_OPERANDS("//");
-                    R[ZEN_A(i)] = val_float(floor(a / b));
+                    double m;
+                    R[ZEN_A(i)] = val_float(float_floordiv(a, b, &m));
                 }
             }
             else
@@ -1202,19 +1214,19 @@
             /* Integer power: if both are int and exponent >= 0, compute int result */
             if (vb.type == VAL_INT && vc.type == VAL_INT && vc.as.integer >= 0)
             {
+                /* by squaring: the old loop ran `exp` times (1 ** 10**10 hung) and missed a negative overflow
+                ** ((-3) ** 40 was -6289078614652622815) */
                 int64_t base = vb.as.integer;
                 int64_t exp = vc.as.integer;
                 int64_t result = 1;
                 bool overflow = false;
-                for (int64_t e = 0; e < exp; e++)
+                while (exp > 0 && !overflow)
                 {
-                    /* Check for overflow before multiply */
-                    if (base != 0 && (result > INT64_MAX / (base > 0 ? base : -base)))
-                    {
+                    if ((exp & 1) && __builtin_mul_overflow(result, base, &result))
                         overflow = true;
-                        break;
-                    }
-                    result *= base;
+                    exp >>= 1;
+                    if (exp > 0 && __builtin_mul_overflow(base, base, &base))
+                        overflow = true;
                 }
                 if (!overflow)
                 {
@@ -1766,9 +1778,17 @@
             int64_t raw = to_integer(vc);
             if (raw < 0 || raw >= 64)
             {
-                RT_ERROR("shift amount out of range (%lld)", (long long)raw);
+                if (raw < 0)
+                    RT_ERROR("ValueError: negative shift count");
+                if (val != 0)
+                    RT_ERROR("OverflowError: %lld << %lld does not fit in a 64-bit integer", (long long)val, (long long)raw);
+                R[ZEN_A(i)] = val_int(0);
+                NEXT();
             }
-            R[ZEN_A(i)] = val_int((int64_t)((uint64_t)val << (int)raw));
+            const int64_t shifted = (int64_t)((uint64_t)val << (int)raw);
+            if (__builtin_expect((shifted >> (int)raw) != val, 0)) /* bits went past the sign: Python's int grows */
+                RT_ERROR("OverflowError: %lld << %lld does not fit in a 64-bit integer", (long long)val, (long long)raw);
+            R[ZEN_A(i)] = val_int(shifted);
             NEXT();
         }
         CASE(OP_SHR)
@@ -1781,7 +1801,10 @@
             int64_t raw = to_integer(vc);
             if (raw < 0 || raw >= 64)
             {
-                RT_ERROR("shift amount out of range (%lld)", (long long)raw);
+                if (raw < 0)
+                    RT_ERROR("ValueError: negative shift count");
+                R[ZEN_A(i)] = val_int(val < 0 ? -1 : 0); /* every bit shifted out, as Python */
+                NEXT();
             }
             int shift = (int)raw;
             /* Arithmetic right shift (sign-preserving) — portable implementation */
@@ -1813,6 +1836,7 @@
             }
             else
             {
+                SAVE_IP();
                 R[ZEN_A(i)] = val_bool(values_deep_equal(vb, vc));
                 ZEN_KEY_CHECK();
             }
@@ -1825,7 +1849,7 @@
             if (vb.type == VAL_INT && vc.type == VAL_INT)
                 R[ZEN_A(i)] = val_bool(vb.as.integer < vc.as.integer);
             else if (is_numeric_like(vb) && is_numeric_like(vc))
-                R[ZEN_A(i)] = val_bool(to_number(vb) < to_number(vc));
+                R[ZEN_A(i)] = val_bool(numbers_less(vb, vc, false));
             else
             {
                 SAVE_IP();
@@ -1844,7 +1868,7 @@
             if (vb.type == VAL_INT && vc.type == VAL_INT)
                 R[ZEN_A(i)] = val_bool(vb.as.integer <= vc.as.integer);
             else if (is_numeric_like(vb) && is_numeric_like(vc))
-                R[ZEN_A(i)] = val_bool(to_number(vb) <= to_number(vc));
+                R[ZEN_A(i)] = val_bool(numbers_less(vb, vc, true));
             else
             {
                 SAVE_IP();
@@ -1870,6 +1894,7 @@
         {
             uint32_t i = *ip;
             ++ip;
+            SAVE_IP();
             Value needle = R[ZEN_B(i)];
             Value haystack = R[ZEN_C(i)];
             bool found = false;
@@ -1890,6 +1915,29 @@
                 map_get(as_map(haystack), needle, &ok);
                 ZEN_KEY_CHECK();
                 found = ok;
+            }
+            else if (is_range(haystack))
+            {
+                /* by arithmetic, as CPython does for an int (a float that is a whole number counts) */
+                const ObjRange *r = as_range(haystack);
+                int64_t x;
+                bool whole = needle.type == VAL_INT || needle.type == VAL_BOOL;
+                if (whole)
+                    x = to_integer(needle);
+                else if (needle.type == VAL_FLOAT && needle.as.number >= -9223372036854775808.0 &&
+                         needle.as.number < 9223372036854775808.0 && needle.as.number == (double)(int64_t)needle.as.number)
+                {
+                    whole = true;
+                    x = (int64_t)needle.as.number;
+                }
+                if (whole)
+                {
+                    uint64_t mag;
+                    const uint64_t span = range_span(r, &mag);
+                    const uint64_t d = r->step > 0 ? (uint64_t)x - (uint64_t)r->start : (uint64_t)r->start - (uint64_t)x;
+                    const bool inside = r->step > 0 ? x >= r->start && x < r->stop : x <= r->start && x > r->stop;
+                    found = inside && d < span && d % mag == 0;
+                }
             }
             else if (is_string(haystack))
             {
@@ -2692,7 +2740,10 @@
             {
                 RT_ERROR("next() on a running generator");
             }
-
+            if (fiber_depth_ >= kMaxFiberDepth && c_stack_low())
+            {
+                RT_ERROR("RecursionError: maximum recursion depth exceeded (generators inside generators)");
+            }
             target->transfer_value = val_nil_bare();
             target->caller = fiber;
             target->state = FIBER_RUNNING;
@@ -2715,7 +2766,10 @@
             current_fiber_ = fiber;
 
             if (had_error_ || target->state == FIBER_ERROR)
+            {
+                target->state = FIBER_DONE; /* a generator that raised is finished */
                 ERROR_EXIT();
+            }
 
             LOAD_STATE();
 
@@ -3179,6 +3233,10 @@
                 {
                     RT_ERROR("cannot iterate running fiber");
                 }
+                if (fiber_depth_ >= kMaxFiberDepth && c_stack_low())
+                {
+                    RT_ERROR("RecursionError: maximum recursion depth exceeded (generators inside generators)");
+                }
 
                 /* Resume the fiber */
                 target->transfer_value = val_nil_bare();
@@ -3205,6 +3263,7 @@
 
                 if (had_error_ || target->state == FIBER_ERROR)
                 {
+                    target->state = FIBER_DONE; /* a generator that raised is finished */
                     ERROR_EXIT();
                 }
 
@@ -3233,8 +3292,8 @@
             {
                 ObjRange *rng = as_range(iterable);
                 int64_t idx = R[b + 1].as.integer;
-                int64_t cur = rng->start + idx * rng->step;
-                if (rng->step > 0 ? cur >= rng->stop : cur <= rng->stop)
+                int64_t cur;
+                if (!range_item(rng, (uint64_t)idx, &cur))
                 {
                     ip += offset;
                     DISPATCH();
@@ -3308,6 +3367,10 @@
                 {
                     RT_ERROR("cannot iterate running fiber");
                 }
+                if (fiber_depth_ >= kMaxFiberDepth && c_stack_low())
+                {
+                    RT_ERROR("RecursionError: maximum recursion depth exceeded (generators inside generators)");
+                }
 
                 /* Resume the fiber */
                 target->transfer_value = val_nil_bare();
@@ -3334,6 +3397,7 @@
 
                 if (had_error_ || target->state == FIBER_ERROR)
                 {
+                    target->state = FIBER_DONE; /* a generator that raised is finished */
                     ERROR_EXIT();
                 }
 
@@ -3472,7 +3536,7 @@
                 }
                 if (count64 > INT32_MAX / 8)
                 {
-                    RT_ERROR("buffer size too large");
+                    RT_ERROR("MemoryError: buffer size too large");
                 }
                 int32_t count = (int32_t)count64;
                 ObjBuffer *buf = new_buffer(&gc_, btype, count);
@@ -3519,6 +3583,7 @@
             Value v = R[ZEN_B(i)];
             if (__builtin_expect(is_string(v), 0))
                 v.as.obj->flags |= OBJ_FLAG_SHARED;
+            SAVE_IP();
             set_add(&gc_, set, v);
             ZEN_KEY_CHECK();
             NEXT();
@@ -4026,6 +4091,7 @@
             else if (is_map(container))
             {
                 bool found;
+                SAVE_IP();
                 R[ZEN_A(i)] = map_get(as_map(container), key, &found);
                 ZEN_KEY_CHECK();
                 if (!found)
@@ -4083,7 +4149,14 @@
                     RT_ERROR("range index must be integer");
                 }
                 ObjRange *r = as_range(container);
-                R[ZEN_A(i)] = val_int(r->start + key.as.integer * r->step);
+                const uint64_t n = range_count(r);
+                const uint64_t k = key.as.integer < 0 ? n + (uint64_t)key.as.integer : (uint64_t)key.as.integer;
+                int64_t item;
+                if ((key.as.integer < 0 && (uint64_t)(0 - (uint64_t)key.as.integer) > n) || !range_item(r, k, &item))
+                {
+                    RT_ERROR("IndexError: range object index out of range");
+                }
+                R[ZEN_A(i)] = val_int(item);
             }
             else if (is_instance(container))
             {
@@ -4219,6 +4292,7 @@
             else if (is_map(container))
             {
                 if (is_string(key) && is_obj(key)) key.as.obj->flags |= OBJ_FLAG_SHARED;
+                SAVE_IP();
                 map_set(&gc_, as_map(container), key, val);
                 ZEN_KEY_CHECK();
             }
@@ -4334,6 +4408,7 @@
             }
             else if (is_map(container))
             {
+                SAVE_IP();
                 const bool deleted = map_delete(as_map(container), key);
                 ZEN_KEY_CHECK();
                 if (__builtin_expect(!deleted, 0))
@@ -5583,7 +5658,7 @@
                 total += len[k];
             }
             if (total > 0x7FFFFFFF)
-                RT_ERROR("string concatenation too large");
+                RT_ERROR("MemoryError: string concatenation too large");
             ObjString *result = new_string_uninit(&gc_, (int)total);
             char *out = result->chars;
             for (int k = 0; k < n; k++)
@@ -5725,13 +5800,12 @@
                 R[ZEN_A(i)] = val_int(as_buffer(v)->count);
             else if (is_range(v))
             {
-                ObjRange *r = as_range(v);
-                int64_t len;
-                if (r->step > 0)
-                    len = (r->stop > r->start) ? (r->stop - r->start + r->step - 1) / r->step : 0;
-                else
-                    len = (r->start > r->stop) ? (r->start - r->stop + (-r->step) - 1) / (-r->step) : 0;
-                R[ZEN_A(i)] = val_int(len);
+                const uint64_t len = range_count(as_range(v));
+                if (len > (uint64_t)INT64_MAX)
+                {
+                    RT_ERROR("OverflowError: range has more than 2**63 - 1 items");
+                }
+                R[ZEN_A(i)] = val_int((int64_t)len);
             }
             else if (is_instance(v))
             {
@@ -5805,7 +5879,7 @@
             if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))
                 less = vb.as.integer < vc.as.integer;
             else if (is_numeric_like(vb) && is_numeric_like(vc))
-                less = to_number(vb) < to_number(vc);
+                less = numbers_less(vb, vc, false);
             else
             {
                 /* If an overloaded comparison enters script, resume after
@@ -5857,6 +5931,7 @@
                 eq = vb.as.integer == vc.as.integer;                                  \
             else                                                                      \
             {                                                                         \
+                SAVE_IP();                                                            \
                 eq = values_deep_equal(vb, vc);                                       \
                 ZEN_KEY_CHECK();                                                      \
             }                                                                         \
@@ -5879,7 +5954,7 @@
             if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))
                 le = vb.as.integer <= vc.as.integer;
             else if (is_numeric_like(vb) && is_numeric_like(vc))
-                le = to_number(vb) <= to_number(vc);
+                le = numbers_less(vb, vc, true);
             else
             {
                 /* If an overloaded comparison enters script, resume after
@@ -5949,8 +6024,7 @@
                 hold = (K_LEFT) ? ((LE) ? vk.as.integer <= vx.as.integer : vk.as.integer < vx.as.integer) \
                                 : ((LE) ? vx.as.integer <= vk.as.integer : vx.as.integer < vk.as.integer); \
             else if (is_numeric_like(vx))                                                        \
-                hold = (K_LEFT) ? ((LE) ? to_number(vk) <= to_number(vx) : to_number(vk) < to_number(vx)) \
-                                : ((LE) ? to_number(vx) <= to_number(vk) : to_number(vx) < to_number(vk)); \
+                hold = (K_LEFT) ? numbers_less(vk, vx, (LE)) : numbers_less(vx, vk, (LE));              \
             else                                                                                 \
             {                                                                                    \
                 Value vb = (K_LEFT) ? vk : vx;                                                   \
@@ -6119,7 +6193,7 @@
                 NEXT();
             }
             R[a] = val_int(start);
-            R[a + 1] = val_int((int64_t)count);
+            R[a + 1] = val_int(count > (uint64_t)INT64_MAX ? INT64_MAX : (int64_t)count);
             R[a + 2] = val_int(step);
             R[a + 3] = val_int(start);
             NEXT();

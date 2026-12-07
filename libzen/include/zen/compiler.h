@@ -566,6 +566,10 @@ namespace zen
         int array_literal(int dest);
         int map_literal(int dest);
         int lambda_expr(int dest);
+        bool function_nesting_too_deep();
+        bool loop_nesting_too_deep();
+        void add_match_fail(int *fails, int &fail_count, int max_fails, int jump);
+        int64_t int_literal(const Token &t, bool negate); /* errors when it does not fit in 64 bits */
         int yield_expr(int dest);
         int await_expr(int dest);
         int super_expr(int dest);
@@ -775,6 +779,8 @@ namespace zen
         /* Expression nesting depth — the recursive-descent parser otherwise
         ** turns `((((...` into a C stack overflow. See parse_precedence. */
         int expr_depth_ = 0;
+        const char *minus_operand_ = nullptr; /* the token right after a unary minus: 2**63 may stand there */
+        bool int_min_pending_ = false;        /* that 2**63 was loaded as INT64_MIN: the minus has to fold it */
         bool silent_;          /* suppress error output (for try-compile) */
         int error_count_;      /* number of reported compile errors */
         bool abort_parse_;     /* stop parsing early after too many errors */

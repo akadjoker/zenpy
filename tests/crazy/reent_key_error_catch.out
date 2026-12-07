@@ -1,0 +1,14 @@
+in list
+in set
+in dict
+store
+del
+load
+set add
+set literal
+dict literal
+remove
+count
+index
+list eq
+end

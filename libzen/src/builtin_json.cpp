@@ -53,6 +53,8 @@ namespace zen
     ** Stringify — value → JSON string
     ** ========================================================= */
 
+    static constexpr int kMaxJsonDepth = 1000; /* arrays and objects, read or written */
+
     struct StringifyCtx
     {
         VM *vm;
@@ -61,7 +63,7 @@ namespace zen
         int indent_width;
         bool python_style; /* dumps(): ", " and ": " between items, 1.0 stays 1.0, floats read back exactly */
         /* Cycle detection: simple stack of pointers */
-        const void *stack[64];
+        const void *stack[kMaxJsonDepth];
         int stack_depth;
         char error[256];
     };
@@ -76,9 +78,9 @@ namespace zen
                 return false;
             }
         }
-        if (ctx->stack_depth >= 64)
+        if (ctx->stack_depth >= kMaxJsonDepth)
         {
-            snprintf(ctx->error, sizeof(ctx->error), "nesting too deep (>64)");
+            snprintf(ctx->error, sizeof(ctx->error), "nesting too deep (>%d)", kMaxJsonDepth);
             return false;
         }
         ctx->stack[ctx->stack_depth++] = ptr;
@@ -383,6 +385,8 @@ namespace zen
         const char *src;
         int len;
         int pos;
+        int depth; /* arrays and objects open: 100000 `[` ran the C stack out */
+        bool too_deep;
         char error[256];
     };
 
@@ -429,6 +433,8 @@ namespace zen
     }
 
     static bool jp_parse_value(JsonParser *p, Value *out);
+    static bool jp_parse_array_items(JsonParser *p, Value *out);
+    static bool jp_parse_object_items(JsonParser *p, Value *out);
 
     /* Encode a Unicode codepoint to UTF-8 into buf, returns bytes written */
     static int utf8_encode(int cp, char *buf)
@@ -685,32 +691,43 @@ namespace zen
                 p->pos++;
         }
 
-        /* Extract number text */
-        int nlen = p->pos - start;
-        char tmp[64];
-        if (nlen >= 63)
-            nlen = 63;
+        /* The number's text, however long: 70 digits were cut at 63. */
+        const int nlen = p->pos - start;
+        char small[64];
+        char *tmp = nlen < (int)sizeof(small) ? small : (char *)malloc((size_t)nlen + 1);
+        if (!tmp)
+        {
+            jp_error(p, "number too long");
+            return false;
+        }
         memcpy(tmp, p->src + start, (size_t)nlen);
         tmp[nlen] = '\0';
 
-        /* Integer if no fraction/exponent */
+        /* Integer if no fraction/exponent: one that does not fit in 64 bits is an error, not a rounded float */
         if (!has_frac && !has_exp)
         {
-            errno = 0;
-            char *end = nullptr;
-            long long ll = strtoll(tmp, &end, 10);
-            if (errno == 0 && end && *end == '\0')
+            const bool neg = tmp[0] == '-';
+            uint64_t mag = 0;
+            const int st = parse_digits_u64(tmp + neg, tmp + nlen, 10, false, &mag);
+            if (tmp != small)
+                free(tmp);
+            if (st != 1 || mag > (uint64_t)INT64_MAX + (neg ? 1 : 0))
             {
-                *out = val_int((int64_t)ll);
-                return true;
+                jp_error(p, "integer out of range for 64 bits");
+                return false;
             }
+            *out = val_int(neg ? (int64_t)(0 - mag) : (int64_t)mag);
+            return true;
         }
 
         /* Float */
         errno = 0;
         char *end = nullptr;
         double d = strtod(tmp, &end);
-        if (!end || *end != '\0' || errno == ERANGE || !zen_isfinite(d))
+        const bool bad = !end || *end != '\0' || !zen_isfinite(d);
+        if (tmp != small)
+            free(tmp);
+        if (bad)
         {
             jp_error(p, "number out of range");
             return false;
@@ -734,6 +751,20 @@ namespace zen
     }
 
     static bool jp_parse_array(JsonParser *p, Value *out)
+    {
+        if (++p->depth > kMaxJsonDepth)
+        {
+            p->depth--;
+            p->too_deep = true;
+            jp_error(p, "nesting too deep");
+            return false;
+        }
+        bool ok = jp_parse_array_items(p, out);
+        p->depth--;
+        return ok;
+    }
+
+    static bool jp_parse_array_items(JsonParser *p, Value *out)
     {
         p->pos++; /* skip '[' */
         ObjArray *arr = new_array(p->gc);
@@ -768,6 +799,20 @@ namespace zen
     }
 
     static bool jp_parse_object(JsonParser *p, Value *out)
+    {
+        if (++p->depth > kMaxJsonDepth)
+        {
+            p->depth--;
+            p->too_deep = true;
+            jp_error(p, "nesting too deep");
+            return false;
+        }
+        bool ok = jp_parse_object_items(p, out);
+        p->depth--;
+        return ok;
+    }
+
+    static bool jp_parse_object_items(JsonParser *p, Value *out)
     {
         p->pos++; /* skip '{' */
         ObjMap *map = new_map(p->gc);
@@ -877,12 +922,14 @@ namespace zen
         p.src = input->chars;
         p.len = input->length;
         p.pos = 0;
+        p.depth = 0;
+        p.too_deep = false;
         p.error[0] = '\0';
 
         Value result;
         if (!jp_parse_value(&p, &result))
         {
-            vm->runtime_error("ValueError: json.%s: %s", fname, p.error);
+            vm->runtime_error("%s: json.%s: %s", p.too_deep ? "RecursionError" : "ValueError", fname, p.error);
             return -1;
         }
 
@@ -955,7 +1002,7 @@ namespace zen
         if (!json_stringify_value(&ctx, &sb, args[0], 0))
         {
             sb_free(&sb);
-            vm->runtime_error("%s: json.stringify: %s", strstr(ctx.error, "serializable") ? "TypeError" : "ValueError", ctx.error);
+            vm->runtime_error("%s: json.stringify: %s", strstr(ctx.error, "serializable") ? "TypeError" : strstr(ctx.error, "too deep") ? "RecursionError" : "ValueError", ctx.error);
             return -1;
         }
 
@@ -1030,7 +1077,7 @@ namespace zen
         if (!json_stringify_value(&ctx, &sb, args[0], 0))
         {
             sb_free(&sb);
-            vm->runtime_error("%s: json.dumps: %s", strstr(ctx.error, "serializable") ? "TypeError" : "ValueError", ctx.error);
+            vm->runtime_error("%s: json.dumps: %s", strstr(ctx.error, "serializable") ? "TypeError" : strstr(ctx.error, "too deep") ? "RecursionError" : "ValueError", ctx.error);
             return -1;
         }
         args[0] = val_obj((Obj *)vm->make_string(sb.data(), (int)sb.size()));

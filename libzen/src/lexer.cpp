@@ -698,38 +698,55 @@ namespace zen
         pending_read_ = 0;
     }
 
-    static int token_digits(const Token &t, char *text, int cap)
+    bool token_int_magnitude(const Token &t, uint64_t *out)
     {
+        const char *p = t.start, *end = t.start + t.length;
+        unsigned base = 10;
+        if (t.length > 2 && p[0] == '0')
+        {
+            if (p[1] == 'x' || p[1] == 'X') base = 16;
+            else if (p[1] == 'b' || p[1] == 'B') base = 2;
+            else if (p[1] == 'o' || p[1] == 'O') base = 8;
+            if (base != 10)
+                p += 2;
+        }
+        uint64_t v = 0;
+        for (; p < end; p++)
+        {
+            const char c = *p;
+            if (c == '_')
+                continue;
+            unsigned d;
+            if (c >= '0' && c <= '9') d = (unsigned)(c - '0');
+            else if (c >= 'a' && c <= 'f') d = (unsigned)(c - 'a' + 10);
+            else if (c >= 'A' && c <= 'F') d = (unsigned)(c - 'A' + 10);
+            else break;
+            if (d >= base)
+                break;
+            if (v > (UINT64_MAX - d) / base)
+                return false;
+            v = v * base + d;
+        }
+        *out = v;
+        return true;
+    }
+
+    /* A literal of any length: one with 400 digits was cut at 127 and read as 1e+126. */
+    double token_float_value(const Token &t)
+    {
+        char small[128];
+        char *text = t.length < (int)sizeof(small) ? small : (char *)malloc((size_t)t.length + 1);
+        if (!text)
+            return 0.0;
         int n = 0;
-        for (int i = 0; i < t.length && n < cap - 1; i++)
+        for (int i = 0; i < t.length; i++)
             if (t.start[i] != '_')
                 text[n++] = t.start[i];
         text[n] = '\0';
-        return n;
-    }
-
-    int64_t token_int_value(const Token &t)
-    {
-        char text[128];
-        const int n = token_digits(t, text, (int)sizeof(text));
-        int base = 10;
-        const char *digits = text;
-        if (n > 2 && text[0] == '0')
-        {
-            if (text[1] == 'x' || text[1] == 'X') base = 16;
-            else if (text[1] == 'b' || text[1] == 'B') base = 2;
-            else if (text[1] == 'o' || text[1] == 'O') base = 8;
-            if (base != 10)
-                digits = text + 2;
-        }
-        return base == 10 ? (int64_t)strtoll(digits, nullptr, 10) : (int64_t)strtoull(digits, nullptr, base);
-    }
-
-    double token_float_value(const Token &t)
-    {
-        char text[128];
-        token_digits(t, text, (int)sizeof(text));
-        return strtod(text, nullptr);
+        const double v = strtod(text, nullptr);
+        if (text != small)
+            free(text);
+        return v;
     }
 
 } /* namespace zen */

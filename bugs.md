@@ -2366,3 +2366,21 @@ O método lê e escreve os campos pelos índices de `A`. Agora chamar um método
 classe nem de uma subclasse é `TypeError: A.set() needs an instance of A as self, got B` (caminho lento, `Cls.m(obj)`);
 um `self` que não é instância continua permitido (uma classe usada como espaço de funções: `Util.twice(4)`). Teste:
 `tests/188`.
+
+### 165. J37 secção 1: `tests/crazy` (GRAVE: crashes, bloqueios e valores errados sem erro; CORRIGIDOS na J37)
+Cada caso de `tests/crazy/` é um programa e o que o CPython faz com ele (`NOME.out`, ou `# expect: X`); `run.py` corre-os
+em release, `--zbc`, ASAN+UBSan e GC stress. A lista completa, por família, está em `tarefas/J37/report.md`. Os maiores:
+- crash: lambdas aninhadas (~180; a pilha C do compilador), 17 ciclos aninhados (`loops[16]` do compilador), um corpo de
+  ciclo com mais de ~16000 instruções (o salto de 16 bits dava a volta: use-after-free / soma errada), `json.loads("["*100000)`,
+  geradores dentro de geradores (~3000; pilha C), `"%300d" % 5` e `"%-300s" % s` (escrevia fora de `tmp[128]`),
+  `"ab".repeat(2**32+1)` (32 bits e escrita fora do buffer), `list.remove` com um `__eq__` que esvazia a lista (memmove de
+  tamanho negativo), qualquer alocação falhada (ponteiro nulo; agora `MemoryError: out of memory` e saída 1).
+- bloqueio: `1 ** 10**10`, `list(range(M-2, M))` perto de 2**63, `"%2000000000d"` (capacidade `int` a dar a volta).
+- valor errado: `match` com mais de 128 casos (o caso seguinte também corria), literais e `int()` acima de 64 bits
+  (encostavam a 2**63-1), `(-3)**40`, `(-2**63)//-1`, `abs(-2**63)`, `1 // 0.1`, `round(1e300, 2)`, `len(range(0, 2**63-1, 2))`
+  negativo, `range(10)[100]`, `"abcd" * 2**62 == ""`, repr/`==`/chaves de tuplos com mais de 256/512/32 níveis, `x in lista`,
+  `lista.count(x)`, `lista.index(x)` e `lista == [..]` sem chamar o `__eq__` de uma instância contra um int ou uma string,
+  um gerador que levantou voltava a levantar em vez de acabar, `"%.2000000000f"` dava `""`, `"%s %"` cortava o `%`, um
+  `__hash__`/`__eq__` que levanta dentro de `in`/`d[k]`/`set.add` não se apanhava (ip antigo) ou acabava o programa com
+  código 0 sem nada escrito (`key_error_` esquecido).
+Testes: `tests/crazy/` (243 casos), `tests/78` atualizado (`(-2**63)//-1` é `OverflowError`).

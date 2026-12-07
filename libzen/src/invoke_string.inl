@@ -76,7 +76,7 @@ case STR_FIND:
 case STR_UPPER:
 {
     /* str.upper() → new uppercase string */
-    char *buf = (char *)malloc(str->length);
+    char *buf = (char *)checked(malloc(str->length), (size_t)(str->length));
     for (int si = 0; si < str->length; si++)
         buf[si] = (str->chars[si] >= 'a' && str->chars[si] <= 'z') ? str->chars[si] - 32 : str->chars[si];
     R[base] = val_obj((Obj *)create_string(&gc_, buf, str->length));
@@ -86,7 +86,7 @@ case STR_UPPER:
 case STR_LOWER:
 {
     /* str.lower() → new lowercase string */
-    char *buf = (char *)malloc(str->length);
+    char *buf = (char *)checked(malloc(str->length), (size_t)(str->length));
     for (int si = 0; si < str->length; si++)
         buf[si] = (str->chars[si] >= 'A' && str->chars[si] <= 'Z') ? str->chars[si] + 32 : str->chars[si];
     R[base] = val_obj((Obj *)create_string(&gc_, buf, str->length));
@@ -138,7 +138,7 @@ case STR_RSTRIP:
     {                                                             \
         const int64_t str_size_ = (n64);                          \
         if (str_size_ > 0x7FFFFFFF || str_size_ < 0)              \
-            RT_ERROR("string too large");                         \
+            RT_ERROR("MemoryError: string too large");                   \
         SAVE_IP();                                                \
         if (!check_alloc((size_t)str_size_))                      \
             ERROR_EXIT();                                         \
@@ -165,8 +165,8 @@ case STR_REPLACE:
             places = replace_limit;
         const int64_t new_len64 = (int64_t)str->length + places * new_s->length;
         STR_SIZE_OK(new_len64);
-        char *buf = (char *)malloc((size_t)new_len64 + 1);
-        char *wp = buf;
+        ObjString *res = new_string_uninit(&gc_, (int)new_len64);
+        char *wp = res->chars;
         int64_t put = 0;
         for (int k = 0; k <= str->length; k++)
         {
@@ -179,8 +179,7 @@ case STR_REPLACE:
             if (k < str->length)
                 *wp++ = str->chars[k];
         }
-        R[base] = val_obj((Obj *)create_string(&gc_, buf, (int)new_len64));
-        free(buf);
+        R[base] = val_obj((Obj *)res);
     }
     else
     {
@@ -207,9 +206,8 @@ case STR_REPLACE:
             int replaced = 0;
             const int64_t new_len64 = (int64_t)str->length + (int64_t)occurrences * ((int64_t)new_s->length - old_s->length);
             STR_SIZE_OK(new_len64);
-            int new_len = (int)new_len64;
-            char *buf = (char *)malloc(new_len);
-            char *wp = buf;
+            ObjString *res = new_string_uninit(&gc_, (int)new_len64);
+            char *wp = res->chars;
             sp = str->chars;
             while (sp < ep)
             {
@@ -227,8 +225,7 @@ case STR_REPLACE:
                 sp = f + old_s->length;
                 replaced++;
             }
-            R[base] = val_obj((Obj *)create_string(&gc_, buf, new_len));
-            free(buf);
+            R[base] = val_obj((Obj *)res);
         }
     }
     break;
@@ -302,17 +299,26 @@ case STR_REPEAT:
     {
         RT_ERROR("repeat() expects an integer");
     }
-    int32_t n = (int32_t)args[0].as.integer;
+    const int64_t n = args[0].as.integer;
     if (n <= 0 || str->length == 0)
     {
         R[base] = val_obj((Obj *)create_string(&gc_, "", 0));
         break;
     }
-    int32_t new_len = str->length * n;
-    char *buf = (char *)malloc(new_len);
-    for (int ri = 0; ri < n; ri++)
-        memcpy(buf + ri * str->length, str->chars, str->length);
-    R[base] = val_obj((Obj *)create_string(&gc_, buf, new_len));
+    /* n was cut to 32 bits and the length could wrap: a short buffer, then n copies into it */
+    int64_t new_len;
+    if (__builtin_mul_overflow((int64_t)str->length, n, &new_len) || new_len > 0x7FFFFFFF)
+    {
+        RT_ERROR("MemoryError: string repetition too large");
+    }
+    char *buf = (char *)checked(malloc((size_t)new_len), (size_t)((size_t)new_len));
+    if (!buf)
+    {
+        RT_ERROR("MemoryError: string repetition too large");
+    }
+    for (int64_t ri = 0; ri < n; ri++)
+        memcpy(buf + ri * str->length, str->chars, (size_t)str->length);
+    R[base] = val_obj((Obj *)create_string(&gc_, buf, (int)new_len));
     free(buf);
     break;
 }
@@ -360,7 +366,7 @@ case STR_PAD_LEFT:
         R[base] = receiver;
         break;
     }
-    char *buf = (char *)malloc(width);
+    char *buf = (char *)checked(malloc(width), (size_t)(width));
     memset(buf, pad_ch, pad);
     memcpy(buf + pad, str->chars, str->length);
     R[base] = val_obj((Obj *)create_string(&gc_, buf, width));
@@ -384,7 +390,7 @@ case STR_PAD_RIGHT:
         R[base] = receiver;
         break;
     }
-    char *buf = (char *)malloc(width);
+    char *buf = (char *)checked(malloc(width), (size_t)(width));
     memcpy(buf, str->chars, str->length);
     memset(buf + str->length, pad_ch, pad);
     R[base] = val_obj((Obj *)create_string(&gc_, buf, width));
@@ -411,7 +417,7 @@ case STR_CONTAINS:
 case STR_REVERSE:
 {
     /* str.reverse() → reversed string (byte-level, not UTF-8 aware) */
-    char *buf = (char *)malloc(str->length);
+    char *buf = (char *)checked(malloc(str->length), (size_t)(str->length));
     for (int ri = 0; ri < str->length; ri++)
         buf[ri] = str->chars[str->length - 1 - ri];
     R[base] = val_obj((Obj *)create_string(&gc_, buf, str->length));
@@ -445,7 +451,7 @@ case STR_JOIN:
     total64 += (int64_t)str->length * (arr_len - 1); /* separators */
     STR_SIZE_OK(total64);
     int32_t total = (int32_t)total64;
-    char *buf = (char *)malloc(total);
+    char *buf = (char *)checked(malloc(total), (size_t)(total));
     char *wp = buf;
     for (int32_t ji = 0; ji < arr_len; ji++)
     {
@@ -553,7 +559,8 @@ case STR_ZFILL:
         fill = as_string(args[1])->chars[0];
     int padn = width > str->length ? width - str->length : 0;
     int left = vm_method == STR_LJUST ? 0 : (vm_method == STR_RJUST || vm_method == STR_ZFILL) ? padn : padn / 2;
-    char *p = (char *)malloc((size_t)str->length + padn + 1);
+    ObjString *res = new_string_uninit(&gc_, str->length + padn);
+    char *p = res->chars;
     int k = 0;
     if (vm_method == STR_ZFILL && str->length > 0 && (str->chars[0] == '-' || str->chars[0] == '+') && padn > 0)
     {
@@ -568,8 +575,7 @@ case STR_ZFILL:
         k += str->length;
         for (int z = left; z < padn; z++) p[k++] = fill;
     }
-    R[base] = val_obj((Obj *)create_string(&gc_, p, str->length + padn));
-    free(p);
+    R[base] = val_obj((Obj *)res);
     break;
 }
 case STR_SPLITLINES:

@@ -1,0 +1,5 @@
+2 4 -2 0 2
+2.67 1e+300 123500 0
+OverflowError
+OverflowError
+0 20 20

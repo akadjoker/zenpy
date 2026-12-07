@@ -53,6 +53,10 @@ void arena_init(Arena *a);
 void arena_destroy(Arena *a);
 
 void *arena_alloc(Arena *a, size_t size);
+/* A failed allocation the VM cannot come back from: writes MemoryError and ends the process (exit 1). */
+void out_of_memory(size_t size);
+/* p, or out_of_memory(size) when it is null. */
+void *checked(void *p, size_t size);
 void  arena_free(Arena *a, void *p, size_t size);
 void *arena_realloc(Arena *a, void *p, size_t old_size, size_t new_size);
 

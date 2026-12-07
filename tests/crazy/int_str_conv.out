@@ -1,0 +1,40 @@
+'9999999999999999999999999999999999999999' OverflowError
+'-9223372036854775808' -9223372036854775808
+'9223372036854775807' 9223372036854775807
+'9223372036854775808' OverflowError
+'--5' ValueError
+'+-5' ValueError
+'- 5' ValueError
+' 12 ' 12
+'1_000' 1000
+'1__0' ValueError
+'_1' ValueError
+'1_' ValueError
+'0x10' ValueError
+'12\x00' ValueError
+'-0' 0
+'+7' 7
+'' ValueError
+' ' ValueError
+'0b' ValueError
+'٣' ValueError
+ff 16 255
+0xff 16 255
+0xff 0 255
+0o17 0 15
+0b11 0 3
+010 0 ValueError
+0 0 0
+00 0 0
+z 36 35
+Z 36 35
+10 2 2
+12 2 ValueError
+0x 16 ValueError
+7fffffffffffffff 16 9223372036854775807
+8000000000000000 16 OverflowError
+-8000000000000000 16 -9223372036854775808
+base 1
+base 37
+base -1
+base 100

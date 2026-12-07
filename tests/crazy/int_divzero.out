@@ -1,0 +1,13 @@
+// 5 0 ZeroDivisionError
+// 5.0 0 ZeroDivisionError
+// 5 0.0 ZeroDivisionError
+// 0 0 ZeroDivisionError
+% 5 0 ZeroDivisionError
+% 5.0 0 ZeroDivisionError
+% 5 0.0 ZeroDivisionError
+% 0 0 ZeroDivisionError
+/ 5 0 ZeroDivisionError
+/ 5.0 0 ZeroDivisionError
+/ 5 0.0 ZeroDivisionError
+/ 0 0 ZeroDivisionError
+divmod

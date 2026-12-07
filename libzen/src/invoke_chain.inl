@@ -3,8 +3,10 @@
 ** map, set, buffer, vector, class, else an error. Included once, in OP_INVOKE's final else;
 ** OP_INVOKE_N and the slow path of OP_INVOKE_VT reach it through op_invoke_entry.
 */
+            /* list, dict and set methods save ip first: a user __eq__ or __hash__ can raise inside them */
             if (is_array(receiver))
             {
+                SAVE_IP();
 #include "invoke_array.inl"
             }
             else if (is_string(receiver))
@@ -13,11 +15,13 @@
             }
             else if (is_map(receiver))
             {
+                SAVE_IP();
 #include "invoke_map.inl"
                 ZEN_KEY_CHECK();
             }
             else if (is_set(receiver))
             {
+                SAVE_IP();
 #include "invoke_set.inl"
                 ZEN_KEY_CHECK();
             }

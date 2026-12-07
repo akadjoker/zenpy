@@ -1,0 +1,12 @@
+[0, 0, 0, 0, 0, 0, 0, 128] [0, 0, 0, 0, 0, 0, 0, 0]
+9223372036854775807
+<b 128 error
+<b -129 error
+<B -1 error
+<B 256 error
+<h 40000 error
+<H -1 error
+<i 2147483648 error
+<I -1 error
+<I 4294967296 error
+14 True

@@ -92,6 +92,9 @@ namespace zen
         int ret_count;       /* quantos resultados o caller espera (-1=all) */
     };
 
+    /* stack_bounds.cpp: this thread's C stack is nearly used up. */
+    bool c_stack_low();
+
     /*
     ** VM — estado completo do interpretador.
     **
@@ -524,6 +527,15 @@ namespace zen
 
         /* --- Dispatch (hot path) — implementado em vm_dispatch.cpp --- */
         void execute(ObjFiber *fiber);
+        /* A native calling back into scripts (an operator, __eq__, __repr__, a sort key) nests execute() on the C
+        ** stack, and kMaxFrames does not bound that on a 1 MB thread stack or under ASAN: once the fiber is deep, the
+        ** stack itself is asked. True with RecursionError set. */
+        bool reentry_too_deep()
+        {
+            return current_fiber_ && current_fiber_->frame_count >= kMaxFiberDepth && reentry_stack_error();
+        }
+        bool reentry_stack_error();
+        bool reentry_limit(ObjFiber *fiber); /* past kMaxFiberDepth frames: the frame table, then the C stack */
         void execute_plain(ObjFiber *fiber);   /* the interpreter loop */
         void execute_metered(ObjFiber *fiber); /* the same loop, counting instructions (vm_execute.inl) */
         bool metered_ = false;
@@ -819,7 +831,7 @@ namespace zen
         bool poll_stop();
         void clear_stop_request() { stop_requested_.store(false, std::memory_order_release); }
         /* A host that goes on after a failed load or call puts the flag back here. */
-        void clear_error() { had_error_ = false; pending_exception_ = val_nil(); fatal_error_ = false; }
+        void clear_error() { had_error_ = false; key_error_ = false; pending_exception_ = val_nil(); fatal_error_ = false; }
 
         /* `obj.name` read as a value, for natives such as getattr/hasattr:
         ** instance field, then native property (its getter runs), then a

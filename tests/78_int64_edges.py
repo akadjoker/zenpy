@@ -1,31 +1,33 @@
 # INT64_MIN // -1 and INT64_MIN % -1 are C++ UB (the CPU raises SIGFPE).
-# They must not crash. CPython promotes -(2**63) // -1 to 2**63, which does
-# not fit an int64: ZenPy wraps it to INT64_MIN (ints are 64-bit wrapping,
-# see bugs.md "Overflow de int silencioso"). The remainder is exactly 0.
-#
-# The literal -9223372036854775808 still parses as ...807 (bugs.md), so the
-# minimum is built as -9223372036854775807 - 1.
-m = -9223372036854775807 - 1
+# They must not crash. CPython gives 2**63, which does not fit an int64:
+# ZenPy raises OverflowError (J37; it used to wrap to INT64_MIN). The
+# remainder is exactly 0.
+m = -9223372036854775808
 mx = 9223372036854775807
 one = -1
 
-assert m // -1 == m          # wraps; CPython would give 2**63
+def overflows(f):
+    try:
+        f()
+    except OverflowError:
+        return True
+    return False
+
+assert overflows(lambda: m // -1)
 assert m % -1 == 0           # CPython: 0
-assert m // one == m         # same, divisor not a constant
+assert overflows(lambda: m // one)
 assert m % one == 0
 
-q = m
-q //= one                    # augmented forms take the same opcode
-assert q == m
+def ifloordiv():
+    q = m
+    q //= one                # augmented forms take the same opcode
+assert overflows(ifloordiv)
 r = m
 r %= one
 assert r == 0
 
-d = divmod(m, -1)            # CPython: (2**63, 0)
-assert d[0] == m
-assert d[1] == 0
-d2 = divmod(m, one)
-assert d2[0] == m and d2[1] == 0
+assert overflows(lambda: divmod(m, -1))    # CPython: (2**63, 0)
+assert overflows(lambda: divmod(m, one))
 
 # The neighbours of the trap stay exact.
 assert mx // -1 == -mx

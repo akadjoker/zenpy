@@ -125,7 +125,7 @@ namespace zen
         /* String interning table — começa com 64 slots */
         gc->string_capacity = 64;
         gc->string_count = 0;
-        gc->strings = (ObjString **)calloc(gc->string_capacity, sizeof(ObjString *));
+        gc->strings = (ObjString **)checked(calloc(gc->string_capacity, sizeof(ObjString *)), sizeof(ObjString *) * gc->string_capacity);
         gc->bytes_allocated += sizeof(ObjString *) * gc->string_capacity;
     }
 
@@ -192,7 +192,7 @@ namespace zen
         int new_cap = gc->string_capacity * 2;
         size_t old_bytes = sizeof(ObjString *) * gc->string_capacity;
         size_t new_bytes = sizeof(ObjString *) * new_cap;
-        ObjString **new_table = (ObjString **)calloc(new_cap, sizeof(ObjString *));
+        ObjString **new_table = (ObjString **)checked(calloc(new_cap, sizeof(ObjString *)), sizeof(ObjString *) * new_cap);
         gc->bytes_allocated += new_bytes;
 
         /* re-hash tudo */
@@ -548,7 +548,7 @@ namespace zen
         const int n = split_spans(s, sep, maxsplit, local, kSpans);
         if (n > kSpans)
         {
-            spans = (Span *)malloc(sizeof(Span) * n);
+            spans = (Span *)checked(malloc(sizeof(Span) * n), sizeof(Span) * n);
             split_spans(s, sep, maxsplit, spans, n);
         }
         ObjArray *result = new_array_sized(gc, n);
@@ -737,13 +737,13 @@ namespace zen
         arr->cap_end = arr->data + cap;
     }
 
+    /* The length is read again on each step: a user __eq__ can shrink the list. */
     int32_t array_find(ObjArray *arr, Value val)
     {
-        int32_t count = arr_count(arr);
-        for (int32_t i = 0; i < count; i++)
+        for (int32_t i = 0; i < arr_count(arr); i++)
         {
             const Value item = arr->data[i];
-            if (values_equal(item, val) || (item.type == VAL_OBJ && val.type == VAL_OBJ && values_deep_equal(item, val)))
+            if (values_equal(item, val) || ((item.type == VAL_OBJ || val.type == VAL_OBJ) && values_deep_equal(item, val)))
                 return i;
         }
         return -1;
@@ -1050,11 +1050,18 @@ namespace zen
         return h;
     }
 
+    /* The hash stops at kKeyMaxDepth (equal keys still hash the same); equality goes all the way down, as far as
+    ** the C stack lets it: two equal tuples nested 40 deep were different keys. */
     static ZEN_NOINLINE bool array_key_equal(ObjArray *a, ObjArray *b, int depth)
     {
         int len = arr_count(a);
-        if (len != arr_count(b) || depth >= kKeyMaxDepth)
+        if (len != arr_count(b))
             return false;
+        if (depth >= 1000)
+        {
+            deep_compare_too_deep();
+            return false;
+        }
         for (int i = 0; i < len; i++)
         {
             Value x = a->data[i], y = b->data[i];
@@ -1069,17 +1076,48 @@ namespace zen
     }
 
     /* Key equality for map and set: values_equal, plus lists by value. Only reached once the hashes match. */
-    static inline bool keys_equal(Value a, Value b)
+    static bool keys_equal_objects(Value a, Value b);
+
+    /* Two object keys: can run a user __eq__, which can change t. Then a RuntimeError is raised, the answer is -1 and
+    ** the caller leaves t alone (its node and bucket pointers may be gone). */
+    template <class Table>
+    static ZEN_NOINLINE int node_key_objects(Table *t, Value nk, Value key)
     {
-        if (values_equal(a, b))
-            return true;
-        if (a.type != VAL_OBJ || b.type != VAL_OBJ)
-            return false;
+        const void *nodes = t->nodes;
+        const int32_t *buckets = t->buckets;
+        const int32_t count = t->count;
+        const bool eq = keys_equal_objects(nk, key);
+        if ((const void *)t->nodes != nodes || t->buckets != buckets || t->count != count)
+        {
+            table_changed_in_compare();
+            return -1;
+        }
+        return eq ? 1 : 0;
+    }
+
+    /* Whether node idx of t holds key (hash h): 1 yes, 0 no, -1 a user __eq__ changed t (RuntimeError raised). */
+    template <class Table>
+    static ZEN_ALWAYS_INLINE int node_has_key(Table *t, int32_t idx, uint32_t h, Value key)
+    {
+        if (t->nodes[idx].hash != h)
+            return 0;
+        const Value nk = t->nodes[idx].key;
+        if (nk.type == VAL_INT && key.type == VAL_INT)
+            return nk.as.integer == key.as.integer;
+        if (values_equal(nk, key))
+            return 1;
+        if (nk.type != VAL_OBJ || key.type != VAL_OBJ)
+            return 0;
+        return node_key_objects(t, nk, key);
+    }
+
+    static bool keys_equal_objects(Value a, Value b)
+    {
         if (a.as.obj->type == OBJ_ARRAY)
             return b.as.obj->type == OBJ_ARRAY && array_key_equal((ObjArray *)a.as.obj, (ObjArray *)b.as.obj, 0);
         return a.as.obj->type == OBJ_INSTANCE && b.as.obj->type == OBJ_INSTANCE &&
                !is_nil(((ObjInstance *)a.as.obj)->klass->operator_slots[kSlotEq]) &&
-               instance_key_equal((ObjInstance *)a.as.obj, (ObjInstance *)b.as.obj); /* the class has __eq__ */
+               instance_key_equal((ObjInstance *)a.as.obj, b); /* the class has __eq__ */
     }
 
     /* ===== MAP (chained hash table with node pool) ===== */
@@ -1105,7 +1143,7 @@ namespace zen
         int32_t new_bc = old_bc == 0 ? 16 : old_bc * 2;
         size_t old_bytes = sizeof(int32_t) * old_bc;
         size_t new_bytes = sizeof(int32_t) * new_bc;
-        map->buckets = (int32_t *)realloc(map->buckets, new_bytes);
+        map->buckets = (int32_t *)checked(realloc(map->buckets, new_bytes), new_bytes);
         gc->bytes_allocated += new_bytes - old_bytes;
         map->bucket_count = new_bc;
         map_rebuild_buckets(map);
@@ -1117,7 +1155,7 @@ namespace zen
         int32_t new_cap = old_cap == 0 ? 16 : old_cap * 2;
         size_t old_bytes = sizeof(MapNode) * old_cap;
         size_t new_bytes = sizeof(MapNode) * new_cap;
-        map->nodes = (MapNode *)realloc(map->nodes, new_bytes);
+        map->nodes = (MapNode *)checked(realloc(map->nodes, new_bytes), new_bytes);
         gc->bytes_allocated += new_bytes - old_bytes;
         for (int32_t i = old_cap; i < new_cap; i++)
         {
@@ -1193,15 +1231,18 @@ namespace zen
         /* Walk chain looking for existing key */
         while (idx != -1)
         {
-            MapNode *n = &map->nodes[idx];
-            if (n->hash == h && keys_equal(n->key, key))
+            const int has = node_has_key(map, idx, h, key);
+            if (has > 0)
             {
+                MapNode *n = &map->nodes[idx];
                 n->value = val;
                 if (__builtin_expect(val.type == VAL_OBJ, 0))
                     gc_write_barrier(gc, (Obj *)map, val.as.obj);
                 return false; /* updated existing */
             }
-            idx = n->next;
+            if (has < 0)
+                return false;
+            idx = map->nodes[idx].next;
         }
 
         /* Not found — insert new node at head of chain */
@@ -1270,6 +1311,33 @@ namespace zen
         return -1;
     }
 
+    double float_floordiv(double a, double b, double *mod)
+    {
+        double m = fmod(a, b);
+        double div = (a - m) / b;
+        if (m != 0.0)
+        {
+            if ((b < 0.0) != (m < 0.0))
+            {
+                m += b;
+                div -= 1.0;
+            }
+        }
+        else
+            m = copysign(0.0, b);
+        double floordiv;
+        if (div != 0.0)
+        {
+            floordiv = floor(div);
+            if (div - floordiv > 0.5)
+                floordiv += 1.0;
+        }
+        else
+            floordiv = copysign(0.0, a / b);
+        *mod = m;
+        return floordiv;
+    }
+
     ObjString *class_field_hiding_method(ObjClass *k)
     {
         for (int32_t fi = 0; fi < k->num_fields; fi++)
@@ -1302,13 +1370,15 @@ namespace zen
 
         while (idx != -1)
         {
-            MapNode *n = &map->nodes[idx];
-            if (n->hash == h && keys_equal(n->key, key))
+            const int has = node_has_key(map, idx, h, key);
+            if (has > 0)
             {
                 *found = true;
-                return n->value;
+                return map->nodes[idx].value;
             }
-            idx = n->next;
+            if (has < 0)
+                break;
+            idx = map->nodes[idx].next;
         }
         *found = false;
         return val_nil();
@@ -1326,9 +1396,10 @@ namespace zen
 
         while (idx != -1)
         {
-            MapNode *n = &map->nodes[idx];
-            if (n->hash == h && keys_equal(n->key, key))
+            const int has = node_has_key(map, idx, h, key);
+            if (has > 0)
             {
+                MapNode *n = &map->nodes[idx];
                 /* Unlink from chain */
                 if (prev == -1)
                     map->buckets[bucket] = n->next;
@@ -1338,8 +1409,10 @@ namespace zen
                 map->count--;
                 return true;
             }
+            if (has < 0)
+                return false;
             prev = idx;
-            idx = n->next;
+            idx = map->nodes[idx].next;
         }
         return false;
     }
@@ -1354,10 +1427,12 @@ namespace zen
 
         while (idx != -1)
         {
-            MapNode *n = &map->nodes[idx];
-            if (n->hash == h && keys_equal(n->key, key))
+            const int has = node_has_key(map, idx, h, key);
+            if (has > 0)
                 return true;
-            idx = n->next;
+            if (has < 0)
+                return false;
+            idx = map->nodes[idx].next;
         }
         return false;
     }
@@ -1431,7 +1506,7 @@ namespace zen
         int32_t new_bc = old_bc == 0 ? 16 : old_bc * 2;
         size_t old_bytes = sizeof(int32_t) * old_bc;
         size_t new_bytes = sizeof(int32_t) * new_bc;
-        set->buckets = (int32_t *)realloc(set->buckets, new_bytes);
+        set->buckets = (int32_t *)checked(realloc(set->buckets, new_bytes), new_bytes);
         gc->bytes_allocated += new_bytes - old_bytes;
         set->bucket_count = new_bc;
         set_rebuild_buckets(set);
@@ -1443,7 +1518,7 @@ namespace zen
         int32_t new_cap = old_cap == 0 ? 16 : old_cap * 2;
         size_t old_bytes = sizeof(SetNode) * old_cap;
         size_t new_bytes = sizeof(SetNode) * new_cap;
-        set->nodes = (SetNode *)realloc(set->nodes, new_bytes);
+        set->nodes = (SetNode *)checked(realloc(set->nodes, new_bytes), new_bytes);
         gc->bytes_allocated += new_bytes - old_bytes;
 
         for (int32_t i = old_cap; i < new_cap; i++)
@@ -1490,10 +1565,9 @@ namespace zen
 
         while (idx != -1)
         {
-            SetNode *n = &set->nodes[idx];
-            if (n->hash == h && keys_equal(n->key, key))
+            if (node_has_key(set, idx, h, key) != 0)
                 return false; /* already exists */
-            idx = n->next;
+            idx = set->nodes[idx].next;
         }
 
         int32_t ni = set_alloc_node(gc, set);
@@ -1523,10 +1597,12 @@ namespace zen
 
         while (idx != -1)
         {
-            SetNode *n = &set->nodes[idx];
-            if (n->hash == h && keys_equal(n->key, key))
+            const int has = node_has_key(set, idx, h, key);
+            if (has > 0)
                 return true;
-            idx = n->next;
+            if (has < 0)
+                return false;
+            idx = set->nodes[idx].next;
         }
         return false;
     }
@@ -1543,9 +1619,10 @@ namespace zen
 
         while (idx != -1)
         {
-            SetNode *n = &set->nodes[idx];
-            if (n->hash == h && keys_equal(n->key, key))
+            const int has = node_has_key(set, idx, h, key);
+            if (has > 0)
             {
+                SetNode *n = &set->nodes[idx];
                 if (prev == -1)
                     set->buckets[bucket] = n->next;
                 else
@@ -1554,8 +1631,10 @@ namespace zen
                 set->count--;
                 return true;
             }
+            if (has < 0)
+                return false;
             prev = idx;
-            idx = n->next;
+            idx = set->nodes[idx].next;
         }
         return false;
     }
@@ -1817,7 +1896,7 @@ namespace zen
         if (gc->gray_count >= gc->gray_capacity)
         {
             gc->gray_capacity = gc->gray_capacity < 8 ? 8 : gc->gray_capacity * 2;
-            gc->gray_list = (Obj **)realloc(gc->gray_list,
+            gc->gray_list = (Obj **)checked(realloc(gc->gray_list, sizeof(Obj *) * gc->gray_capacity),
                                             sizeof(Obj *) * gc->gray_capacity);
         }
         gc->gray_list[gc->gray_count++] = obj;
@@ -2298,7 +2377,7 @@ namespace zen
     {
         ObjString **old_table = gc->strings;
         int old_capacity = gc->string_capacity;
-        ObjString **new_table = (ObjString **)calloc((size_t)old_capacity, sizeof(ObjString *));
+        ObjString **new_table = (ObjString **)checked(calloc((size_t)old_capacity, sizeof(ObjString *)), sizeof(ObjString *) * (size_t)old_capacity);
         int new_count = 0;
 
         for (int i = 0; i < old_capacity; i++)
@@ -2474,20 +2553,23 @@ namespace zen
 
     /* A container pair already being compared further up is taken as equal (it is the same cycle, as
     ** CPython's recursion guard would end it), so a list that holds itself neither loops nor overflows
-    ** the C stack. Nesting deeper than the table compares unequal. */
+    ** the C stack. Nesting deeper than the table is a RecursionError, as in CPython. */
     bool values_deep_equal(Value a, Value b)
     {
         if (a.type == VAL_OBJ && b.type == VAL_OBJ && a.as.obj != b.as.obj && a.as.obj->type == b.as.obj->type &&
             (a.as.obj->type == OBJ_ARRAY || a.as.obj->type == OBJ_MAP || a.as.obj->type == OBJ_SET))
         {
             struct Pair { Obj *a, *b; };
-            static thread_local Pair stack[512];
+            static thread_local Pair stack[1000];
             static thread_local int depth = 0;
             for (int i = 0; i < depth; i++)
                 if (stack[i].a == a.as.obj && stack[i].b == b.as.obj)
                     return true;
-            if (depth >= 512)
+            if (depth >= 1000)
+            {
+                deep_compare_too_deep();
                 return false;
+            }
             stack[depth++] = {a.as.obj, b.as.obj};
             bool r = deep_equal_step(a, b);
             depth--;
@@ -2496,11 +2578,37 @@ namespace zen
         return deep_equal_step(a, b);
     }
 
+    /* An instance with __eq__ against something else (an int, a string, a list): its __eq__ decides, a's first. */
+    static bool mixed_instance_equal(Value a, Value b, bool *decided)
+    {
+        for (int k = 0; k < 2; k++)
+        {
+            const Value x = k ? b : a;
+            if (x.type == VAL_OBJ && x.as.obj->type == OBJ_INSTANCE &&
+                !is_nil(((ObjInstance *)x.as.obj)->klass->operator_slots[kSlotEq]))
+            {
+                *decided = true;
+                return instance_key_equal((ObjInstance *)x.as.obj, k ? a : b);
+            }
+        }
+        *decided = false;
+        return false;
+    }
+
     static bool deep_equal_step(Value a, Value b)
     {
-        /* Different tags: only numbers can still be equal (1 == 1.0 == True). */
+        bool decided;
+        /* Different tags: only numbers can still be equal (1 == 1.0 == True), or an instance's __eq__ says so. */
         if (a.type != b.type)
+        {
+            if (a.type == VAL_OBJ || b.type == VAL_OBJ)
+            {
+                const bool r = mixed_instance_equal(a, b, &decided);
+                if (decided)
+                    return r;
+            }
             return values_equal(a, b);
+        }
         /* Fast path: same type + same bits */
         if (a.type == b.type)
         {
@@ -2524,7 +2632,7 @@ namespace zen
                 if (a.as.obj == b.as.obj)
                     return true;
                 if (a.as.obj->type != b.as.obj->type)
-                    return false;
+                    return mixed_instance_equal(a, b, &decided);
 
                 switch (a.as.obj->type)
                 {
@@ -2540,15 +2648,15 @@ namespace zen
                 {
                     ObjArray *aa = (ObjArray *)a.as.obj;
                     ObjArray *ab = (ObjArray *)b.as.obj;
-                    int len = arr_count(aa);
-                    if (len != arr_count(ab))
+                    if (arr_count(aa) != arr_count(ab))
                         return false;
-                    for (int i = 0; i < len; i++)
+                    /* the lengths again on each step and at the end: a user __eq__ can change either list */
+                    for (int i = 0; i < arr_count(aa) && i < arr_count(ab); i++)
                     {
                         if (!values_deep_equal(aa->data[i], ab->data[i]))
                             return false;
                     }
-                    return true;
+                    return arr_count(aa) == arr_count(ab);
                 }
 
                 case OBJ_SET:
@@ -2569,33 +2677,41 @@ namespace zen
                     ObjMap *mb = (ObjMap *)b.as.obj;
                     if (ma->count != mb->count)
                         return false;
-                    /* Iterate through bucket chains of ma (only live entries) */
+                    /* Iterate through bucket chains of ma (only live entries). Nodes by index, read again after each
+                    ** comparison: a user __eq__ can grow or shrink either dict; then the answer is False. */
                     for (int bi = 0; bi < ma->bucket_count; bi++)
                     {
                         int32_t idx = ma->buckets[bi];
                         while (idx >= 0)
                         {
-                            MapNode *node = &ma->nodes[idx];
                             /* Look up this key in mb */
-                            uint32_t h = node->hash;
+                            uint32_t h = ma->nodes[idx].hash;
                             uint32_t mb_bucket = h & (uint32_t)(mb->bucket_count - 1);
                             int32_t mb_idx = mb->buckets[mb_bucket];
                             bool found = false;
                             while (mb_idx >= 0)
                             {
-                                MapNode *bn = &mb->nodes[mb_idx];
-                                if (bn->hash == h && values_deep_equal(bn->key, node->key))
+                                if (mb->nodes[mb_idx].hash == h)
                                 {
-                                    if (!values_deep_equal(bn->value, node->value))
+                                    const int32_t ca = ma->capacity, cb = mb->capacity;
+                                    const bool key_eq = values_deep_equal(mb->nodes[mb_idx].key, ma->nodes[idx].key);
+                                    if (ma->capacity != ca || mb->capacity != cb || ma->count != mb->count)
                                         return false;
-                                    found = true;
-                                    break;
+                                    if (key_eq)
+                                    {
+                                        if (!values_deep_equal(mb->nodes[mb_idx].value, ma->nodes[idx].value))
+                                            return false;
+                                        if (ma->capacity != ca || mb->capacity != cb || ma->count != mb->count)
+                                            return false;
+                                        found = true;
+                                        break;
+                                    }
                                 }
-                                mb_idx = bn->next;
+                                mb_idx = mb->nodes[mb_idx].next;
                             }
                             if (!found)
                                 return false;
-                            idx = node->next;
+                            idx = ma->nodes[idx].next;
                         }
                     }
                     return true;
@@ -2606,7 +2722,7 @@ namespace zen
                     ObjInstance *ia = (ObjInstance *)a.as.obj;
                     if (is_nil(ia->klass->operator_slots[kSlotEq]))
                         return false;
-                    return instance_key_equal(ia, (ObjInstance *)b.as.obj); /* the class has __eq__ */
+                    return instance_key_equal(ia, b); /* the class has __eq__ */
                 }
 
                 default:
@@ -2636,8 +2752,8 @@ namespace zen
         {
             if (a.type == VAL_INT && b.type == VAL_INT)
                 return a.as.integer < b.as.integer ? -1 : (a.as.integer > b.as.integer ? 1 : 0);
-            double x = to_number(a), y = to_number(b);
-            return x < y ? -1 : (x > y ? 1 : 0);
+            const int c = compare_numbers(a, b);
+            return c == 2 ? 0 : c;
         }
         if (is_string(a) && is_string(b))
         {

@@ -1,0 +1,12 @@
+err ValueError
+1e+70
+err ValueError
+-9223372036854775808
+9223372036854775807
+err ValueError
+1e-81
+err ValueError
+0
+-0.0
+100000.0
+[1, 2.5, -0.03]

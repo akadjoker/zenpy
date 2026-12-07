@@ -242,7 +242,8 @@ namespace zen
 
     /* The value of a TOK_INT / TOK_FLOAT token: digit separators dropped,
     ** 0x / 0b / 0o prefixes honoured, a leading zero not read as octal. */
-    int64_t token_int_value(const Token &t);
+    /* The magnitude of an integer literal; false when it does not fit in 64 bits. */
+    bool token_int_magnitude(const Token &t, uint64_t *out);
     double token_float_value(const Token &t);
 
 } /* namespace zen */

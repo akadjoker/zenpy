@@ -139,6 +139,8 @@ namespace zen
     int32_t map_find_string(const ObjMap *map, const ObjString *key);
     /* A field of `k` named like a method of `k` or of a parent, else nullptr: zenpy fields never hide methods. */
     ObjString *class_field_hiding_method(ObjClass *k);
+    /* a // b for floats as CPython computes it (1 // 0.1 is 9.0, inf // 2 is nan); *mod gets a % b. b != 0. */
+    double float_floordiv(double a, double b, double *mod);
     bool map_delete(ObjMap *map, Value key);
     bool map_contains(ObjMap *map, Value key);
     int32_t map_count(ObjMap *map);

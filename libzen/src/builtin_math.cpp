@@ -109,10 +109,14 @@ namespace zen
         if (!math_numbers(vm, #name, args, nargs, 1, x))                      \
             return -1;                                                        \
         const double r = fn(x[0]);                                            \
-        if (!std::isfinite(r) || r >= 9223372036854775808.0 ||                \
-            r < -9223372036854775808.0)                                       \
+        if (r != r)                                                           \
         {                                                                     \
-            vm->runtime_error(#name "() cannot convert %g to an integer", r); \
+            vm->runtime_error("ValueError: cannot convert float NaN to integer"); \
+            return -1;                                                        \
+        }                                                                     \
+        if (r >= 9223372036854775808.0 || r < -9223372036854775808.0)        \
+        {                                                                     \
+            vm->runtime_error("OverflowError: " #name "() cannot convert %g to a 64-bit integer", r); \
             return -1;                                                        \
         }                                                                     \
         args[0] = val_int((int64_t)r);                                        \

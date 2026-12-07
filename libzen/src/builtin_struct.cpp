@@ -88,12 +88,15 @@ namespace zen
                 break;
             /* optional repeat count */
             int repeat = 0;
+            const bool counted = *p >= '0' && *p <= '9';
             while (*p >= '0' && *p <= '9')
             {
                 repeat = repeat * 10 + (*p - '0');
+                if (repeat > kMaxFmtEntries)
+                    return -1; /* the int overflowed on 999999999999i */
                 ++p;
             }
-            if (repeat == 0) repeat = 1;
+            if (!counted) repeat = 1;
 
             char c = *p++;
             if (!c) break;
@@ -337,10 +340,9 @@ namespace zen
 
         int total = fmt_total_size(entries, count);
         ObjBuffer *buf = as_buffer(args[1]);
-        if (buf->count < total)
+        if (buf->count != total)
         {
-            vm->runtime_error("struct.unpack: buffer too small (%d bytes, need %d)",
-                              buf->count, total);
+            vm->runtime_error("struct.unpack: requires a buffer of %d bytes (got %d)", total, buf->count);
             return -1;
         }
 

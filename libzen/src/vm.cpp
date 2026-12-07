@@ -453,8 +453,28 @@ namespace zen
     ** call_closure(): that helper intentionally assumes an active caller
     ** frame in order to calculate ret_reg. A native called directly by C++
     ** may call back into Zen while main_fiber_ has no frames at all. */
+    ZEN_NOINLINE bool VM::reentry_stack_error()
+    {
+        if (!c_stack_low())
+            return false;
+        runtime_error("RecursionError: maximum recursion depth exceeded (C stack)");
+        return true;
+    }
+
+    ZEN_NOINLINE bool VM::reentry_limit(ObjFiber *fiber)
+    {
+        if (fiber->frame_count >= fiber->frame_capacity)
+        {
+            runtime_error("RecursionError: maximum recursion depth exceeded (too many frames)");
+            return true;
+        }
+        return reentry_stack_error();
+    }
+
     Value VM::call_closure_from_cpp(ObjClosure *cl, Value *args, int nargs, const Value *self)
     {
+        if (reentry_too_deep())
+            return val_nil();
         ObjFunc *func = cl->func;
         /* A bound method call: the receiver is parameter 0, ahead of the
         ** caller's arguments. Everything below works on the full count. */
@@ -644,8 +664,9 @@ namespace zen
             const int so = bound ? 1 : 0;
             Value *base = fiber->stack_top;
             int required_slots = nargs + so > cl->func->num_regs ? nargs + so : cl->func->num_regs;
-            if (fiber->frame_count >= fiber->frame_capacity ||
-                base + required_slots > fiber->stack + fiber->stack_capacity)
+            if (fiber->frame_count >= kMaxFiberDepth && reentry_limit(fiber))
+                return val_nil();
+            if (base + required_slots > fiber->stack + fiber->stack_capacity)
             {
                 runtime_error("stack overflow while calling function from native");
                 return val_nil();
@@ -2002,7 +2023,9 @@ namespace zen
         int stack = func->num_regs < 256 ? 256 : func->num_regs;
         if (stack < so + nargs + 1)
             stack = so + nargs + 1;
-        ObjFiber *gen = new_fiber(cl, stack);
+        /* No more frames than stack slots: 2000 frames (112 KB) a generator ran 20000 live generators out of
+        ** address space. */
+        ObjFiber *gen = new_fiber(cl, stack, stack < kMaxFrames ? stack : kMaxFrames);
         Value *base = gen->frames[0].base;
         if (self)
             base[0] = *self;
@@ -2041,6 +2064,11 @@ namespace zen
             runtime_error("a generator cannot consume itself");
             return false;
         }
+        if (fiber_depth_ >= kMaxFiberDepth && c_stack_low())
+        {
+            runtime_error("RecursionError: maximum recursion depth exceeded (generators inside generators)");
+            return false;
+        }
 
         ObjFiber *caller = current_fiber_;
         gen->transfer_value = val_nil();
@@ -2065,6 +2093,7 @@ namespace zen
             caller->state = FIBER_RUNNING;
         if (had_error_ || gen->state == FIBER_ERROR)
         {
+            gen->state = FIBER_DONE; /* a generator that raised is finished */
             had_error_ = true;
             return false;
         }
@@ -2430,6 +2459,8 @@ namespace zen
 
     Value VM::make_instance(ObjClass *klass, Value *args, int nargs)
     {
+        if (reentry_too_deep())
+            return val_nil();
         gc_pause(&gc_);
         ObjInstance *inst = new_instance(&gc_, klass);
         Value self = val_obj((Obj *)inst);
@@ -2650,11 +2681,8 @@ namespace zen
                         return gen ? val_obj((Obj *)gen) : val_nil();
                     }
                     ObjFiber *fiber = current_fiber_;
-                    if (fiber->frame_count >= fiber->frame_capacity)
-                    {
-                        runtime_error("stack overflow (too many frames)");
+                    if (fiber->frame_count >= kMaxFiberDepth && reentry_limit(fiber))
                         return val_nil();
-                    }
                     Value *base = fiber->stack_top;
                     base[0] = instance; /* self */
                     for (int i = 0; i < nargs; i++)
@@ -2738,11 +2766,8 @@ namespace zen
                 return gen ? val_obj((Obj *)gen) : val_nil();
             }
             ObjFiber *fiber = current_fiber_;
-            if (fiber->frame_count >= fiber->frame_capacity)
-            {
-                runtime_error("stack overflow (too many frames)");
+            if (fiber->frame_count >= kMaxFiberDepth && reentry_limit(fiber))
                 return val_nil();
-            }
             Value *base = fiber->stack_top;
             base[0] = instance; /* self */
             for (int i = 0; i < nargs; i++)
@@ -2817,11 +2842,8 @@ namespace zen
             ObjFiber *fiber = current_fiber_;
             Value *base = fiber->stack_top;
 
-            if (fiber->frame_count >= kMaxFrames)
-            {
-                runtime_error("stack overflow");
+            if (fiber->frame_count >= kMaxFiberDepth && reentry_limit(fiber))
                 return val_nil();
-            }
             if (base + cl->func->num_regs > fiber->stack + fiber->stack_capacity)
             {
                 runtime_error("stack overflow (data)");

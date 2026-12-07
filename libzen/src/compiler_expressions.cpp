@@ -372,7 +372,18 @@ namespace zen
 
         if (token.type == TOK_INT)
         {
-            int64_t val = token_int_value(token);
+            uint64_t mag;
+            const bool fits = token_int_magnitude(token, &mag);
+            if (!fits || mag > (uint64_t)INT64_MAX)
+            {
+                if (!fits || mag != (uint64_t)INT64_MAX + 1 || token.start != minus_operand_)
+                {
+                    error_at(token, "Integer literal too large: zenpy ints are 64-bit.");
+                    return reg;
+                }
+                int_min_pending_ = true;
+            }
+            const int64_t val = (int64_t)mag;
             /* Try small integer (fits in sBx = signed 16-bit) */
             if (val >= -32768 && val <= 32767)
             {
@@ -872,9 +883,30 @@ namespace zen
     {
         int reg = (dest >= 0) ? dest : alloc_reg();
         const int operand_start = state_->emitter.current_offset();
+        const char *outer_minus_operand = minus_operand_;
+        if (token.type == TOK_MINUS)
+            minus_operand_ = current_.start;
         /* `not` binds looser than comparisons: `not a == b` is
         ** `not (a == b)`, `not x in xs` is `not (x in xs)`. */
         int operand = parse_precedence(token.type == TOK_NOT ? PREC_COMPARISON : PREC_UNARY, -1);
+        minus_operand_ = outer_minus_operand;
+        if (int_min_pending_)
+        {
+            /* -9223372036854775808: the literal alone, loaded as INT64_MIN, is already its own negation */
+            int_min_pending_ = false;
+            const Instruction li = state_->emitter.instruction_at(operand_start);
+            if (token.type == TOK_MINUS && operand != reg && !is_local_reg(operand) &&
+                state_->emitter.current_offset() == operand_start + 1 && ZEN_OP(li) == OP_LOADK &&
+                (int)ZEN_A(li) == operand)
+            {
+                const int ki = ZEN_BX(li);
+                state_->emitter.shrink_to(operand_start);
+                state_->emitter.emit_abx(OP_LOADK, reg, ki, token.line);
+                free_reg(operand);
+                return reg;
+            }
+            error("Integer literal too large: zenpy ints are 64-bit.");
+        }
 
         switch (token.type)
         {
@@ -3522,9 +3554,25 @@ namespace zen
         return reg;
     }
 
+    /* A CompilerState is ~40 KB of C stack: lambdas, which need no indentation, nested a few hundred deep overflowed it. */
+    bool Compiler::function_nesting_too_deep()
+    {
+        int depth = 0;
+        for (const CompilerState *s = state_; s; s = s->parent)
+            depth++;
+        /* each level keeps a CompilerState (~41 KB) on the C stack: on a 1 MB stack that, not 64, is the limit */
+        if (depth < 64 && (depth < 8 || !c_stack_low()))
+            return false;
+        error("Functions nested too deeply.");
+        abort_parse_ = true;
+        return true;
+    }
+
     int Compiler::lambda_expr(int dest)
     {
         int reg = (dest >= 0) ? dest : alloc_reg();
+        if (function_nesting_too_deep())
+            return reg;
 
         CompilerState fn_state;
         fn_state.parent = state_;

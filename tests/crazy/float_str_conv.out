@@ -1,0 +1,17 @@
+'1.5abc' ValueError
+'1.5' 1.5
+' 2.5 ' 2.5
+'nan' nan
+'-nan' nan
+'inf' inf
+'-Infinity' -inf
+'1e500' inf
+'-1e500' -inf
+'0x1p3' ValueError
+'1.5\x00z' ValueError
+'' ValueError
+'  ' ValueError
+'1e' ValueError
+'.5' 0.5
+'5.' 5.0
+'+.5e-3' 0.0005

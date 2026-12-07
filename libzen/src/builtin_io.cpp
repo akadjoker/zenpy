@@ -97,7 +97,7 @@ namespace zen
     static int file_read(VM *vm, Value *args, int nargs)
     {
         FileData *fd = zen_instance_data<FileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("File.read: file is closed"); return -1; }
+        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.read)"); return -1; }
         if (!fd->readable) { vm->runtime_error("OSError: File.read: file not open for reading"); return -1; }
         const ZenCallbacks &cb = vm->callbacks();
         long size = -1;
@@ -113,9 +113,9 @@ namespace zen
             cb.io.seek(fd->handle, cur, 0, cb.userdata);
         }
         if (size <= 0) { args[0] = val_obj((Obj *)vm->make_string("", 0)); return 1; }
-        if (size > 100*1024*1024) { vm->runtime_error("File.read: too large"); return -1; }
+        if (size > 100*1024*1024) { vm->runtime_error("OSError: File.read: cannot read it (a directory, or over 100 MB)"); return -1; }
         char *buf = (char *)malloc((size_t)size + 1);
-        if (!buf) { vm->runtime_error("File.read: OOM"); return -1; }
+        if (!buf) { vm->runtime_error("MemoryError: File.read: out of memory"); return -1; }
         long n = cb.io.read(fd->handle, buf, size, cb.userdata);
         if (n < 0) n = 0;
         buf[n] = '\0';
@@ -129,7 +129,7 @@ namespace zen
     static int file_readlines(VM *vm, Value *args, int)
     {
         FileData *fd = zen_instance_data<FileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("File.readlines: file is closed"); return -1; }
+        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.readlines)"); return -1; }
         if (!fd->readable) { vm->runtime_error("OSError: File.readlines: file not open for reading"); return -1; }
         const ZenCallbacks &cb = vm->callbacks();
 
@@ -142,10 +142,10 @@ namespace zen
         ObjArray *arr = new_array(gc);
         args[0] = val_obj((Obj *)arr); /* root array against GC during string creation */
         if (size <= 0) { return 1; }
-        if (size > 100 * 1024 * 1024) { vm->runtime_error("File.readlines: too large"); return -1; }
+        if (size > 100 * 1024 * 1024) { vm->runtime_error("OSError: File.readlines: cannot read it (a directory, or over 100 MB)"); return -1; }
 
         char *raw = (char *)malloc((size_t)size + 1);
-        if (!raw) { vm->runtime_error("File.readlines: OOM"); return -1; }
+        if (!raw) { vm->runtime_error("MemoryError: File.readlines: out of memory"); return -1; }
         long n = cb.io.read(fd->handle, raw, size, cb.userdata);
         if (n < 0) n = 0;
         raw[n] = '\0';
@@ -170,10 +170,10 @@ namespace zen
     static int file_write(VM *vm, Value *args, int nargs)
     {
         FileData *fd = zen_instance_data<FileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("File.write: closed"); return -1; }
+        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.write)"); return -1; }
         if (!fd->writable) { vm->runtime_error("OSError: File.write: file not open for writing"); return -1; }
         if (nargs < 1 || !is_string(args[0]))
-        { vm->runtime_error("File.write: expected string"); return -1; }
+        { vm->runtime_error("TypeError: File.write: argument must be str"); return -1; }
         ObjString *data = as_string(args[0]);
         const ZenCallbacks &cb = vm->callbacks();
         long n = cb.io.write(fd->handle, data->chars, (long)data->length, cb.userdata);
@@ -185,7 +185,7 @@ namespace zen
     static int file_seek(VM *vm, Value *args, int nargs)
     {
         FileData *fd = zen_instance_data<FileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("File.seek: closed"); return -1; }
+        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.seek)"); return -1; }
         if ((unsigned)(nargs - 1) > 1u || !is_int(args[0]))
         { vm->runtime_error("File.seek() expects (offset[, whence])"); return -1; }
         long offset = (long)args[0].as.integer;
@@ -202,7 +202,7 @@ namespace zen
     {
         (void)nargs;
         FileData *fd = zen_instance_data<FileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("File.tell: closed"); return -1; }
+        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.tell)"); return -1; }
         const ZenCallbacks &cb = vm->callbacks();
         long pos = cb.io.seek(fd->handle, 0, 1, cb.userdata);
         args[0] = val_int((int64_t)pos);
@@ -237,7 +237,7 @@ namespace zen
     static int file_readbytes(VM *vm, Value *args, int nargs)
     {
         FileData *fd = zen_instance_data<FileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("File.readbytes: closed"); return -1; }
+        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.readbytes)"); return -1; }
         if (!fd->readable) { vm->runtime_error("OSError: File.readbytes: file not open for reading"); return -1; }
         const ZenCallbacks &cb = vm->callbacks();
         long size = -1;
@@ -253,7 +253,7 @@ namespace zen
             cb.io.seek(fd->handle, cur, 0, cb.userdata);
         }
         if (size <= 0) { args[0] = val_obj((Obj *)new_buffer(&vm->get_gc(), BUF_UINT8, 0)); return 1; }
-        if (size > 100*1024*1024) { vm->runtime_error("File.readbytes: too large"); return -1; }
+        if (size > 100*1024*1024) { vm->runtime_error("OSError: File.readbytes: cannot read it (a directory, or over 100 MB)"); return -1; }
         GC *gc = &vm->get_gc();
         ObjBuffer *buf = new_buffer(gc, BUF_UINT8, (int32_t)size);
         cb.io.read(fd->handle, buf->data, size, cb.userdata);
@@ -265,10 +265,10 @@ namespace zen
     static int file_writebytes(VM *vm, Value *args, int nargs)
     {
         FileData *fd = zen_instance_data<FileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("File.writebytes: closed"); return -1; }
+        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.writebytes)"); return -1; }
         if (!fd->writable) { vm->runtime_error("OSError: File.writebytes: file not open for writing"); return -1; }
         if (nargs < 1 || !is_buffer(args[0]))
-        { vm->runtime_error("File.writebytes: expected buffer"); return -1; }
+        { vm->runtime_error("TypeError: File.writebytes: argument must be a buffer"); return -1; }
         ObjBuffer *b = as_buffer(args[0]);
         int elem_sz = buffer_elem_size[b->btype];
         const ZenCallbacks &cb = vm->callbacks();

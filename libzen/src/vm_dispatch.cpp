@@ -17,6 +17,7 @@
 #include <cassert>
 #include <cmath>
 #include <ctime>
+#include <cstdint>
 
 namespace zen
 {
@@ -54,7 +55,7 @@ namespace zen
         else if (numbers)
             ct::stable_sort(arr->data, arr->end, [reverse](const Value &x, const Value &y) {
                 const Value &a = reverse ? y : x, &b = reverse ? x : y;
-                return a.type == VAL_INT && b.type == VAL_INT ? a.as.integer < b.as.integer : to_number(a) < to_number(b);
+                return a.type == VAL_INT && b.type == VAL_INT ? a.as.integer < b.as.integer : numbers_less(a, b, false);
             });
         else
             ct::stable_sort(arr->data, arr->end, [reverse](const Value &x, const Value &y) {
@@ -1205,7 +1206,7 @@ namespace zen
             if (a.type == VAL_INT && b.type == VAL_INT)
                 return or_equal ? a.as.integer <= b.as.integer : a.as.integer < b.as.integer;
             if (is_numeric_like(a) && is_numeric_like(b))
-                return or_equal ? to_number(a) <= to_number(b) : to_number(a) < to_number(b);
+                return numbers_less(a, b, or_equal);
             if (is_string(a) && is_string(b))
             {
                 const int c = values_compare(a, b);
@@ -1824,12 +1825,11 @@ namespace zen
         return (uint32_t)((uint64_t)r.as.integer * 2654435761u);
     }
 
-    bool instance_key_equal(ObjInstance *a, ObjInstance *b)
+    bool instance_key_equal(ObjInstance *a, Value other)
     {
         VM *vm = active_vm;
         if (!vm)
             return false;
-        Value other = val_obj((Obj *)b);
         Value r = vm->invoke_operator(val_obj((Obj *)a), VM::SLOT_EQ, &other, 1);
         if (vm->had_error())
         {
@@ -1837,6 +1837,24 @@ namespace zen
             return false;
         }
         return is_truthy_full(r);
+    }
+
+    void table_changed_in_compare()
+    {
+        VM *vm = active_vm;
+        if (!vm || vm->had_error())
+            return;
+        vm->runtime_error("RuntimeError: dictionary changed size during a key comparison");
+        vm->key_error_ = true;
+    }
+
+    void deep_compare_too_deep()
+    {
+        VM *vm = active_vm;
+        if (!vm || vm->had_error())
+            return;
+        vm->runtime_error("RecursionError: maximum recursion depth exceeded in comparison");
+        vm->key_error_ = true;
     }
 
     void VM::execute(ObjFiber *fiber)

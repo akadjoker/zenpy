@@ -364,8 +364,13 @@ namespace zen
         if (line <= 0)
             return;
         char msg[160];
-        snprintf(msg, sizeof msg, "Function too large near line %d: more than %d constants; split it.",
-                 line, kMaxConstants);
+        const char *what = state_->emitter.overflow_what();
+        if (strcmp(what, "constants") == 0)
+            snprintf(msg, sizeof msg, "Function too large near line %d: more than %d constants; split it.", line,
+                     kMaxConstants);
+        else
+            snprintf(msg, sizeof msg, "Function too large near line %d: %s does not fit its encoding; split it.", line,
+                     what);
         error(msg);
     }
 
@@ -1222,6 +1227,17 @@ namespace zen
         return class_field_count_++;
     }
 
+    int64_t Compiler::int_literal(const Token &t, bool negate)
+    {
+        uint64_t mag;
+        if (!token_int_magnitude(t, &mag) || mag > (uint64_t)INT64_MAX + (negate ? 1 : 0))
+        {
+            error_at(t, "Integer literal too large: zenpy ints are 64-bit.");
+            return 0;
+        }
+        return negate ? (int64_t)(0 - mag) : (int64_t)mag;
+    }
+
     bool Compiler::class_field_literal(int &out_const_index)
     {
         bool negate = false;
@@ -1230,8 +1246,8 @@ namespace zen
 
         if (match(TOK_INT))
         {
-            int64_t v = token_int_value(previous_);
-            out_const_index = state_->emitter.add_constant(val_int(negate ? -v : v));
+            const int64_t v = int_literal(previous_, negate);
+            out_const_index = state_->emitter.add_constant(val_int(v));
             return true;
         }
         if (match(TOK_FLOAT))
@@ -3382,9 +3398,7 @@ namespace zen
         {
         case TOK_INT:
         {
-            int64_t v = token_int_value(p.default_tok);
-            if (p.default_negate)
-                v = -v;
+            const int64_t v = int_literal(p.default_tok, p.default_negate);
             if (v >= -32768 && v <= 32767)
                 state_->emitter.emit_asbx(OP_LOADI, reg, (int)v, p.default_tok.line);
             else

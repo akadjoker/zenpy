@@ -1,0 +1,2 @@
+# expect: ValueError
+"abc".split("")

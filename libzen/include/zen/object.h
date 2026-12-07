@@ -737,9 +737,44 @@ namespace zen
     inline bool is_range(Value v) { return is_obj_type(v, OBJ_RANGE); }
     inline ObjRange *as_range(Value v) { return (ObjRange *)v.as.obj; }
 
+    /* The distance a range covers and the size of its step, in unsigned arithmetic: near the int64 limits
+    ** start + i * step and stop - start wrap (len came out negative, iteration did not end). */
+    inline uint64_t range_span(const ObjRange *r, uint64_t *mag)
+    {
+        if (r->step > 0)
+        {
+            *mag = (uint64_t)r->step;
+            return r->start < r->stop ? (uint64_t)r->stop - (uint64_t)r->start : 0;
+        }
+        *mag = 0 - (uint64_t)r->step;
+        return r->start > r->stop ? (uint64_t)r->start - (uint64_t)r->stop : 0;
+    }
+
+    /* How many items: may be past INT64_MAX (range(-2**63, 2**63 - 1)). */
+    inline uint64_t range_count(const ObjRange *r)
+    {
+        uint64_t mag;
+        const uint64_t span = range_span(r, &mag);
+        return span ? (span - 1) / mag + 1 : 0;
+    }
+
+    /* Item `pos` (from 0), false past the end. */
+    inline bool range_item(const ObjRange *r, uint64_t pos, int64_t *out)
+    {
+        uint64_t mag, d;
+        const uint64_t span = range_span(r, &mag);
+        if (__builtin_mul_overflow(pos, mag, &d) || d >= span)
+            return false;
+        *out = (int64_t)(r->step > 0 ? (uint64_t)r->start + d : (uint64_t)r->start - d);
+        return true;
+    }
+
     /* A dict key or set member that is an instance whose class has __hash__ / __eq__ (vm_dispatch.cpp). */
     uint32_t instance_key_hash(ObjInstance *inst);
-    bool instance_key_equal(ObjInstance *a, ObjInstance *b);
+    bool instance_key_equal(ObjInstance *a, Value other); /* a's class has __eq__ */
+    /* Containers nested too deep to compare: RecursionError on the running VM. */
+    void deep_compare_too_deep();
+    void table_changed_in_compare(); /* a user __eq__ changed the dict or set being searched: RuntimeError */
 
     /* Full truthiness: 0, 0.0, nil, false, "", [], {}, set() and an empty range are falsy */
     inline bool is_truthy_full(Value v)

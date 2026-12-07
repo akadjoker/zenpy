@@ -70,8 +70,8 @@ namespace zen
 
     static inline bool iter_step_range(const ObjRange *r, int64_t &pos, Value &out)
     {
-        const int64_t cur = r->start + pos * r->step;
-        if (r->step > 0 ? cur >= r->stop : cur <= r->stop)
+        int64_t cur;
+        if (!range_item(r, (uint64_t)pos, &cur))
             return false;
         out = val_int(cur);
         ++pos;

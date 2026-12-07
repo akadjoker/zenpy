@@ -94,7 +94,7 @@ namespace zen
     static int base_file_read(VM *vm, Value *args, int nargs)
     {
         BaseFileData *fd = zen_instance_data<BaseFileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("File.read: file is closed"); return -1; }
+        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.read)"); return -1; }
         if (!fd->readable) { vm->runtime_error("OSError: File.read: file not open for reading"); return -1; }
         const ZenCallbacks &cb = vm->callbacks();
         long size = -1;
@@ -110,9 +110,9 @@ namespace zen
             cb.io.seek(fd->handle, cur, 0, cb.userdata);
         }
         if (size <= 0) { args[0] = val_obj((Obj *)vm->make_string("", 0)); return 1; }
-        if (size > 100 * 1024 * 1024) { vm->runtime_error("File.read: too large"); return -1; }
+        if (size > 100 * 1024 * 1024) { vm->runtime_error("OSError: File.read: cannot read it (a directory, or over 100 MB)"); return -1; }
         char *buf = (char *)malloc((size_t)size + 1);
-        if (!buf) { vm->runtime_error("File.read: OOM"); return -1; }
+        if (!buf) { vm->runtime_error("MemoryError: File.read: out of memory"); return -1; }
         long n = cb.io.read(fd->handle, buf, size, cb.userdata);
         if (n < 0) n = 0;
         buf[n] = '\0';
@@ -125,7 +125,7 @@ namespace zen
     static int base_file_readlines(VM *vm, Value *args, int)
     {
         BaseFileData *fd = zen_instance_data<BaseFileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("File.readlines: file is closed"); return -1; }
+        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.readlines)"); return -1; }
         if (!fd->readable) { vm->runtime_error("OSError: File.readlines: file not open for reading"); return -1; }
         const ZenCallbacks &cb = vm->callbacks();
 
@@ -138,10 +138,10 @@ namespace zen
         ObjArray *arr = new_array(gc);
         args[0] = val_obj((Obj *)arr); /* root array against GC during string creation */
         if (size <= 0) { return 1; }
-        if (size > 100 * 1024 * 1024) { vm->runtime_error("File.readlines: too large"); return -1; }
+        if (size > 100 * 1024 * 1024) { vm->runtime_error("OSError: File.readlines: cannot read it (a directory, or over 100 MB)"); return -1; }
 
         char *raw = (char *)malloc((size_t)size + 1);
-        if (!raw) { vm->runtime_error("File.readlines: OOM"); return -1; }
+        if (!raw) { vm->runtime_error("MemoryError: File.readlines: out of memory"); return -1; }
         long n = cb.io.read(fd->handle, raw, size, cb.userdata);
         if (n < 0) n = 0;
         raw[n] = '\0';
@@ -165,11 +165,11 @@ namespace zen
     static int base_file_write(VM *vm, Value *args, int nargs)
     {
         BaseFileData *fd = zen_instance_data<BaseFileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("File.write: closed"); return -1; }
+        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.write)"); return -1; }
         if (!fd->writable) { vm->runtime_error("OSError: File.write: file not open for writing"); return -1; }
         if (nargs < 1 || !is_string(args[0]))
         {
-            vm->runtime_error("File.write: expected string");
+            vm->runtime_error("TypeError: File.write: argument must be str");
             return -1;
         }
         ObjString *data = as_string(args[0]);
@@ -333,30 +333,56 @@ namespace zen
         {
             ObjString *s = as_string(v);
             int base = 10;
-            if (nargs >= 2 && is_int(args[1]))
+            if (nargs >= 2)
+            {
+                if (!is_int(args[1]) || (args[1].as.integer != 0 && (args[1].as.integer < 2 || args[1].as.integer > 36)))
+                {
+                    vm->runtime_error("ValueError: int() base must be >= 2 and <= 36, or 0");
+                    return -1;
+                }
                 base = (int)args[1].as.integer;
-            const char *p = s->chars;
-            while (*p == ' ' || *p == '\t') p++;
-            /* Python accepts the 0x/0o/0b prefix when it matches the base */
+            }
+            /* As CPython: blanks around, one sign, a 0x/0o/0b prefix matching the base (any of them with base 0),
+            ** `_` between digits; nothing else. --5, 12\0 and 40 nines were 5, 12 and 2**63-1. */
+            const char *p = s->chars, *e = s->chars + s->length;
+            while (p < e && (*p == ' ' || (*p >= '\t' && *p <= '\r'))) p++;
+            while (e > p && (e[-1] == ' ' || (e[-1] >= '\t' && e[-1] <= '\r'))) e--;
             bool neg = false;
-            if (*p == '-') { neg = true; p++; } else if (*p == '+') p++;
-            if (p[0] == '0' && ((base == 16 && (p[1] == 'x' || p[1] == 'X')) ||
-                                (base == 8 && (p[1] == 'o' || p[1] == 'O')) ||
-                                (base == 2 && (p[1] == 'b' || p[1] == 'B'))))
-                p += 2;
-            char *end;
-            int64_t n = strtoll(p, &end, base);
-            if (neg) n = -n;
-            while (*end == ' ' || *end == '\t' || *end == '\n' || *end == '\r')
-                end++;
-            if (end == p || *end != '\0')
-                end = s->chars; /* nothing parsed, or text left over: int('12abc') is an error */
-            if (end == s->chars)
+            if (p < e && (*p == '-' || *p == '+')) neg = *p++ == '-';
+            int b = base;
+            if (e - p > 1 && p[0] == '0')
+            {
+                const char x = (char)(p[1] | 0x20);
+                const int prefixed = x == 'x' ? 16 : x == 'o' ? 8 : x == 'b' ? 2 : 0;
+                if (prefixed && (base == 0 || base == prefixed))
+                {
+                    b = prefixed;
+                    p += 2;
+                    if (p < e && *p == '_') p++;
+                }
+            }
+            if (b == 0)
+            {
+                b = 10;
+                /* base 0 and no prefix: a decimal, and no leading zeros except in 0 itself */
+                const char *q = p;
+                while (q < e && (*q == '0' || *q == '_')) q++;
+                if (q < e && p < e && *p == '0')
+                    b = -1;
+            }
+            uint64_t mag = 0;
+            const int st = b > 0 ? parse_digits_u64(p, e, b, true, &mag) : 0;
+            if (st == 0)
             {
                 vm->runtime_error("ValueError: invalid literal for int() with base %d: '%s'", base, s->chars);
                 return -1;
             }
-            args[0] = val_int(n);
+            if (st == 2 || mag > (uint64_t)INT64_MAX + (neg ? 1 : 0))
+            {
+                vm->runtime_error("OverflowError: int() of '%s' does not fit in a 64-bit integer", s->chars);
+                return -1;
+            }
+            args[0] = val_int(neg ? (int64_t)(0 - mag) : (int64_t)mag);
             return 1;
         }
         vm->runtime_error("TypeError: int() argument must be a string or a real number, not '%s'", zen_type_name(v));
@@ -392,9 +418,17 @@ namespace zen
         if (is_string(v))
         {
             ObjString *s = as_string(v);
-            char *end;
-            double d = strtod(s->chars, &end);
-            if (end == s->chars)
+            /* The whole text (blanks around): float('1.5abc') was 1.5. No hex floats, as CPython. */
+            const char *p = s->chars;
+            while (*p == ' ' || (*p >= '\t' && *p <= '\r')) p++;
+            const char *q = p + (*p == '-' || *p == '+');
+            char *end = (char *)p;
+            double d = 0.0;
+            if (!(q[0] == '0' && (q[1] | 0x20) == 'x'))
+                d = strtod(p, &end);
+            const bool none = end == p;
+            while (*end == ' ' || (*end >= '\t' && *end <= '\r')) end++;
+            if (none || end != s->chars + s->length)
             {
                 vm->runtime_error("ValueError: could not convert string to float: '%s'", s->chars);
                 return -1;
@@ -1048,13 +1082,14 @@ namespace zen
         return 1;
     }
 
-    /* consumed: how many of args the printf-style form used, nargs when it is not that form */
-    static int format_impl(VM *vm, Value *args, int nargs, int *consumed)
+    /* consumed: how many of args the printf-style form used, nargs when it is not that form. percent: `fmt % args`,
+    ** always the printf-style form. */
+    static int format_impl(VM *vm, Value *args, int nargs, int *consumed, bool percent = false)
     {
         *consumed = nargs;
         /* format(value, spec) as in Python; a leading string holding '%' is
         ** the printf-style form below. */
-        if (nargs >= 1 && nargs <= 2 &&
+        if (!percent && nargs >= 1 && nargs <= 2 &&
             (!is_string(args[0]) || nargs == 1 ||
              (is_string(args[1]) && !memchr(as_string(args[0])->chars, '%', (size_t)as_string(args[0])->length))))
             return nat_format_spec(vm, args, nargs);
@@ -1072,33 +1107,67 @@ namespace zen
         /* Output buffer */
         int cap = 256;
         int len = 0;
-        char *out = (char *)malloc((size_t)cap);
+        char *out = (char *)checked(malloc((size_t)cap), (size_t)cap);
+        int64_t number = 0;
 
+        /* false: the result would pass 2**31 - 1 bytes, or no memory */
         auto grow = [&](int need) {
+            if ((int64_t)len + need > 0x7FFFFFFF)
+                return false;
             if (len + need > cap)
             {
-                while (cap < len + need)
-                    cap *= 2;
-                out = (char *)realloc(out, (size_t)cap);
+                int64_t c = cap;
+                while (c < len + need)
+                    c *= 2;
+                cap = c > 0x7FFFFFFF ? 0x7FFFFFFF : (int)c;
+                char *grown = (char *)realloc(out, (size_t)cap);
+                if (!grown)
+                    return false;
+                out = grown;
             }
+            return true;
         };
+        /* snprintf's output: tmp_small, or the heap when it is longer (a width over 127) */
+        char tmp_small[128];
+        char *tmp = tmp_small;
+        size_t tmp_cap = sizeof tmp_small;
+#define FMT_TMP(...)                                                  \
+    do                                                                \
+    {                                                                 \
+        n = snprintf(tmp, tmp_cap, __VA_ARGS__);                      \
+        if (n < 0)                                                    \
+            goto too_large;                                           \
+        if (n >= (int)tmp_cap)                                        \
+        {                                                             \
+            tmp = (char *)malloc((size_t)n + 1);                      \
+            if (!tmp)                                                 \
+            {                                                         \
+                tmp = tmp_small;                                      \
+                goto too_large;                                       \
+            }                                                         \
+            tmp_cap = (size_t)n + 1;                                  \
+            n = snprintf(tmp, tmp_cap, __VA_ARGS__);                  \
+        }                                                             \
+    } while (0)
 
         while (p < end)
         {
             if (*p != '%')
             {
-                grow(1);
+                if (!grow(1))
+                    goto too_large;
                 out[len++] = *p++;
                 continue;
             }
             p++; /* skip '%' */
             if (p >= end)
-                break;
+                goto incomplete;
 
             /* %% → literal % */
             if (*p == '%')
             {
-                grow(1);
+                if (!grow(1))
+                    goto too_large;
                 out[len++] = '%';
                 p++;
                 continue;
@@ -1116,10 +1185,18 @@ namespace zen
                 p++;
             }
             /* Width */
+            number = 0;
             while (p < end && *p >= '0' && *p <= '9')
             {
                 if (si < 28)
                     spec[si++] = *p;
+                number = number * 10 + (*p - '0');
+                if (number > 0x7FFFFFFF)
+                {
+                    free(out);
+                    vm->runtime_error("ValueError: width too big");
+                    return -1;
+                }
                 p++;
             }
             /* Precision */
@@ -1128,22 +1205,29 @@ namespace zen
                 if (si < 28)
                     spec[si++] = *p;
                 p++;
+                number = 0;
                 while (p < end && *p >= '0' && *p <= '9')
                 {
                     if (si < 28)
                         spec[si++] = *p;
+                    number = number * 10 + (*p - '0');
+                    if (number > 0x7FFFFFFF)
+                    {
+                        free(out);
+                        vm->runtime_error("ValueError: precision too big");
+                        return -1;
+                    }
                     p++;
                 }
             }
 
             if (p >= end)
-                break;
+                goto incomplete;
 
             char conv = *p++;
             spec[si++] = conv;
             spec[si] = '\0';
 
-            char tmp[128];
             int n = 0;
 
             switch (conv)
@@ -1154,7 +1238,7 @@ namespace zen
                 if (arg_idx >= nargs)
                 {
                     free(out);
-                    vm->runtime_error("format(): not enough arguments for %%d.");
+                    vm->runtime_error("TypeError: not enough arguments for format string (%%d)");
                     return -1;
                 }
                 /* Replace 'd'/'i' with lld for int64_t */
@@ -1165,7 +1249,7 @@ namespace zen
                             : is_float(args[arg_idx]) ? (int64_t)args[arg_idx].as.number
                             : is_bool(args[arg_idx]) ? (args[arg_idx].as.boolean ? 1 : 0)
                             : 0;
-                n = snprintf(tmp, sizeof(tmp), full, (long long)val);
+                FMT_TMP(full, (long long)val);
                 arg_idx++;
                 break;
             }
@@ -1174,7 +1258,7 @@ namespace zen
                 if (arg_idx >= nargs)
                 {
                     free(out);
-                    vm->runtime_error("format(): not enough arguments for %%u.");
+                    vm->runtime_error("TypeError: not enough arguments for format string (%%u)");
                     return -1;
                 }
                 spec[si - 1] = '\0';
@@ -1183,7 +1267,7 @@ namespace zen
                 uint64_t val = is_int(args[arg_idx]) ? (uint64_t)args[arg_idx].as.integer
                              : is_float(args[arg_idx]) ? (uint64_t)args[arg_idx].as.number
                              : 0;
-                n = snprintf(tmp, sizeof(tmp), full, (unsigned long long)val);
+                FMT_TMP(full, (unsigned long long)val);
                 arg_idx++;
                 break;
             }
@@ -1194,7 +1278,7 @@ namespace zen
                 if (arg_idx >= nargs)
                 {
                     free(out);
-                    vm->runtime_error("format(): not enough arguments for %%%c.", conv);
+                    vm->runtime_error("TypeError: not enough arguments for format string (%%%c)", conv);
                     return -1;
                 }
                 spec[si - 1] = '\0';
@@ -1203,7 +1287,7 @@ namespace zen
                 uint64_t val = is_int(args[arg_idx]) ? (uint64_t)args[arg_idx].as.integer
                              : is_float(args[arg_idx]) ? (uint64_t)args[arg_idx].as.number
                              : 0;
-                n = snprintf(tmp, sizeof(tmp), full, (unsigned long long)val);
+                FMT_TMP(full, (unsigned long long)val);
                 arg_idx++;
                 break;
             }
@@ -1216,13 +1300,13 @@ namespace zen
                 if (arg_idx >= nargs)
                 {
                     free(out);
-                    vm->runtime_error("format(): not enough arguments for %%%c.", conv);
+                    vm->runtime_error("TypeError: not enough arguments for format string (%%%c)", conv);
                     return -1;
                 }
                 double val = is_float(args[arg_idx]) ? args[arg_idx].as.number
                            : is_int(args[arg_idx]) ? (double)args[arg_idx].as.integer
                            : 0.0;
-                n = snprintf(tmp, sizeof(tmp), spec, val);
+                FMT_TMP(spec, val);
                 arg_idx++;
                 break;
             }
@@ -1232,7 +1316,7 @@ namespace zen
                 if (arg_idx >= nargs)
                 {
                     free(out);
-                    vm->runtime_error("format(): not enough arguments for %%s.");
+                    vm->runtime_error("TypeError: not enough arguments for format string (%%s)");
                     return -1;
                 }
                 /* %s: the text print() shows; %r: repr (strings quoted) */
@@ -1244,14 +1328,15 @@ namespace zen
                 /* If spec is just "%s", skip snprintf overhead */
                 if (si == 2)
                 {
-                    grow(sl);
+                    if (!grow(sl))
+                        goto too_large;
                     memcpy(out + len, sv, (size_t)sl);
                     len += sl;
                     arg_idx++;
                     continue;
                 }
                 spec[si - 1] = 's';
-                n = snprintf(tmp, sizeof(tmp), spec, sv);
+                FMT_TMP(spec, sv);
                 arg_idx++;
                 break;
             }
@@ -1260,27 +1345,38 @@ namespace zen
                 if (arg_idx >= nargs)
                 {
                     free(out);
-                    vm->runtime_error("format(): not enough arguments for %%c.");
+                    vm->runtime_error("TypeError: not enough arguments for format string (%%c)");
                     return -1;
                 }
                 int ch = is_int(args[arg_idx]) ? (int)args[arg_idx].as.integer : '?';
-                n = snprintf(tmp, sizeof(tmp), spec, ch);
+                FMT_TMP(spec, ch);
                 arg_idx++;
                 break;
             }
             default:
-                /* Unknown specifier — output as-is */
-                grow(si);
-                memcpy(out + len, spec, (size_t)si);
-                len += si;
-                continue;
+                free(out);
+                if (conv == '(')
+                    vm->runtime_error("TypeError: format requires a mapping");
+                else
+                    vm->runtime_error("ValueError: unsupported format character '%c' (0x%x)", conv, (unsigned)(unsigned char)conv);
+                return -1;
             }
 
+            /* every conversion but %s writes a character: none means snprintf ran out of memory */
+            if (n <= 0 && conv != 's')
+                goto too_large;
             if (n > 0)
             {
-                grow(n);
+                if (!grow(n))
+                    goto too_large;
                 memcpy(out + len, tmp, (size_t)n);
                 len += n;
+            }
+            if (tmp != tmp_small)
+            {
+                free(tmp);
+                tmp = tmp_small;
+                tmp_cap = sizeof tmp_small;
             }
         }
 
@@ -1288,6 +1384,17 @@ namespace zen
         args[0] = val_obj((Obj *)vm->make_string(out, len));
         free(out);
         return 1;
+    incomplete:
+        free(out);
+        vm->runtime_error("ValueError: incomplete format");
+        return -1;
+    too_large:
+        if (tmp != tmp_small)
+            free(tmp);
+        free(out);
+        vm->runtime_error("MemoryError: formatted string too large");
+        return -1;
+#undef FMT_TMP
     }
 
     static int nat_format(VM *vm, Value *args, int nargs)
@@ -1631,7 +1738,7 @@ namespace zen
         if (is_int(arg)) {
             int64_t count64 = arg.as.integer; /* not narrowed first: 2**32 must not wrap to 0 */
             if (count64 < 0) { vm->runtime_error("buffer size must be non-negative"); return -1; }
-            if (count64 > INT32_MAX / 8) { vm->runtime_error("buffer size too large"); return -1; }
+            if (count64 > INT32_MAX / 8) { vm->runtime_error("MemoryError: buffer size too large"); return -1; }
             int32_t count = (int32_t)count64;
             ObjBuffer *buf = new_buffer(gc, btype, count);
             args[0] = val_obj((Obj *)buf);
@@ -1937,9 +2044,17 @@ namespace zen
     {
         char buf[64];
         PrintGuard guard;
-        if (is_array(v) && !guard.enter(v.as.obj)) { out += "[...]"; return; }
-        if (is_map(v) && !guard.enter(v.as.obj)) { out += "{...}"; return; }
-        if (is_set(v) && !guard.enter(v.as.obj)) { out += "{...}"; return; }
+        if ((is_array(v) || is_map(v) || is_set(v)) && !guard.enter(v.as.obj))
+        {
+            if (PrintGuard::too_deep())
+            {
+                if (!vm->had_error())
+                    vm->runtime_error("RecursionError: maximum recursion depth exceeded while getting the repr of an object");
+                return;
+            }
+            out += is_array(v) ? "[...]" : "{...}";
+            return;
+        }
         if (is_nil(v)) out += "None";
         else if (is_bool(v)) out += v.as.boolean ? "True" : "False";
         else if (is_int(v)) out.append(buf, (size_t)int_to_cstr(v.as.integer, buf));
@@ -2044,7 +2159,15 @@ namespace zen
     {
         if (nargs < 1) { vm->runtime_error("abs() takes one argument"); return -1; }
         Value v = args[0];
-        if (is_int(v)) args[0] = val_int(v.as.integer < 0 ? -v.as.integer : v.as.integer);
+        if (is_int(v))
+        {
+            if (v.as.integer == INT64_MIN)
+            {
+                vm->runtime_error("OverflowError: abs() of the smallest 64-bit integer does not fit in 64 bits");
+                return -1;
+            }
+            args[0] = val_int(v.as.integer < 0 ? -v.as.integer : v.as.integer);
+        }
         else if (is_float(v)) args[0] = val_float(fabs(v.as.number));
         else if (is_bool(v)) args[0] = val_int(v.as.boolean ? 1 : 0);
         else { vm->runtime_error("TypeError: bad operand type for abs(): '%s'", zen_type_name(v)); return -1; }
@@ -2117,28 +2240,86 @@ namespace zen
     static int nat_round(VM *vm, Value *args, int nargs)
     {
         if (nargs < 1) { vm->runtime_error("round() takes at least one argument"); return -1; }
-        if (is_vec(args[0])) { vm->runtime_error("round(): bad operand type: %s", args[0].type == VAL_VEC3 ? "Vec3" : "Vec2"); return -1; }
-        double x = to_number(args[0]);
+        if (!is_numeric_like(args[0]))
+        {
+            vm->runtime_error("TypeError: type %s doesn't define __round__ method", zen_type_name(args[0]));
+            return -1;
+        }
+        if (nargs >= 2 && !is_nil(args[1]) && !ZEN_INTLIKE_V(args[1]))
+        {
+            vm->runtime_error("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name(args[1]));
+            return -1;
+        }
+        const double x = to_number(args[0]);
         if (nargs >= 2 && !is_nil(args[1]))
         {
-            int nd = (int)to_integer(args[1]);
-            if (nd >= 0)
+            const int64_t nd = to_integer(args[1]);
+            if (ZEN_INTLIKE_V(args[0]))
             {
-                /* printf rounds the exact binary value, as Python does
-                ** (round(2.675, 2) == 2.67, not 2.68) */
-                char buf[64];
-                snprintf(buf, sizeof buf, "%.*f", nd > 30 ? 30 : nd, x);
-                double r = strtod(buf, nullptr);
-                args[0] = is_int(args[0]) ? val_int((int64_t)r) : val_float(r);
+                /* an int stays exact: to 10**-nd, half to even (through a double, 2**53 + 1 lost its last digit) */
+                const int64_t v = to_integer(args[0]);
+                if (nd >= 0)
+                {
+                    args[0] = val_int(v);
+                    return 1;
+                }
+                if (nd < -18)
+                {
+                    args[0] = val_int(0);
+                    return 1;
+                }
+                int64_t p = 1;
+                for (int64_t k = 0; k < -nd; k++)
+                    p *= 10;
+                int64_t q = v / p, r = v % p;
+                if (r < 0) { r += p; q--; }
+                if (r * 2 > p || (r * 2 == p && (q & 1)))
+                    q++;
+                int64_t out;
+                if (__builtin_mul_overflow(q, p, &out))
+                {
+                    vm->runtime_error("OverflowError: round() result does not fit in a 64-bit integer");
+                    return -1;
+                }
+                args[0] = val_int(out);
                 return 1;
             }
-            double scale = pow(10.0, -nd);
-            double r = nearbyint(x / scale) * scale;
-            args[0] = is_int(args[0]) ? val_int((int64_t)r) : val_float(r);
+            if (!zen_isfinite(x) || x == 0.0)
+            {
+                args[0] = val_float(x);
+                return 1;
+            }
+            if (nd >= 0)
+            {
+                /* printf rounds the exact binary value, as Python does (round(2.675, 2) == 2.67, not 2.68).
+                ** 340 places keep every digit a double has; the 64-byte buffer cut 1e300 to 1e+62. */
+                char buf[720];
+                snprintf(buf, sizeof buf, "%.*f", (int)(nd > 340 ? 340 : nd), x);
+                args[0] = val_float(strtod(buf, nullptr));
+                return 1;
+            }
+            const double scale = nd < -308 ? HUGE_VAL : pow(10.0, (double)-nd);
+            const double r = nearbyint(x / scale) * scale;
+            args[0] = val_float(zen_isfinite(r) ? r : copysign(0.0, x));
             return 1;
         }
-        if (is_int(args[0])) return 1; /* already an int */
-        args[0] = val_int((int64_t)nearbyint(x));
+        if (ZEN_INTLIKE_V(args[0]))
+        {
+            args[0] = val_int(to_integer(args[0]));
+            return 1;
+        }
+        if (x != x)
+        {
+            vm->runtime_error("ValueError: cannot convert float NaN to integer");
+            return -1;
+        }
+        const double r = nearbyint(x);
+        if (!(r > -9223372036854775808.0 && r < 9223372036854775808.0))
+        {
+            vm->runtime_error("OverflowError: cannot convert float %s to a 64-bit integer", zen_isinf(x) ? "infinity" : "value");
+            return -1;
+        }
+        args[0] = val_int((int64_t)r);
         return 1;
     }
 
@@ -2347,7 +2528,16 @@ namespace zen
             int64_t x = to_integer(a), y = to_integer(b);
             if (y == 0) { vm->runtime_error("divmod(): division by zero"); return -1; }
             int64_t q, r;
-            if (y == -1) { q = (int64_t)(0 - (uint64_t)x); r = 0; } /* INT64_MIN / -1 traps (UB); wraps to INT64_MIN like // */
+            if (y == -1)
+            {
+                if (x == INT64_MIN) /* traps (UB); CPython's answer does not fit in 64 bits */
+                {
+                    vm->runtime_error("OverflowError: integer division result too large for a 64-bit integer");
+                    return -1;
+                }
+                q = -x;
+                r = 0;
+            }
             else
             {
                 q = x / y; r = x % y;
@@ -2357,11 +2547,16 @@ namespace zen
         }
         else
         {
+            if (!is_numeric_like(a) || !is_numeric_like(b))
+            {
+                vm->runtime_error("TypeError: unsupported operand type(s) for divmod(): '%s' and '%s'", zen_type_name(a),
+                                  zen_type_name(b));
+                return -1;
+            }
             double x = to_number(a), y = to_number(b);
             if (y == 0.0) { vm->runtime_error("divmod(): division by zero"); return -1; }
-            double q = floor(x / y), r = fmod(x, y);
-            if (r == 0.0) r = copysign(0.0, y);
-            else if ((r < 0.0) != (y < 0.0)) r += y;
+            double r;
+            const double q = float_floordiv(x, y, &r);
             pair.push_back(val_float(q)); pair.push_back(val_float(r));
         }
         args[0] = py_array_from(vm, pair);
@@ -2389,24 +2584,61 @@ namespace zen
     static int nat_pow(VM *vm, Value *args, int nargs)
     {
         if (nargs < 2) { vm->runtime_error("pow() takes two or three arguments"); return -1; }
-        if (is_vec(args[0]) || is_vec(args[1])) { vm->runtime_error("pow(): bad operand type"); return -1; }
-        if (nargs >= 3 && ZEN_INTLIKE_V(args[0]) && ZEN_INTLIKE_V(args[1]) && ZEN_INTLIKE_V(args[2]))
+        for (int k = 0; k < nargs && k < 3; k++)
+            if (!is_numeric_like(args[k]) && !(k == 2 && is_nil(args[k])))
+            {
+                vm->runtime_error("TypeError: unsupported operand type(s) for pow(): '%s'", zen_type_name(args[k]));
+                return -1;
+            }
+        if (nargs >= 3 && !is_nil(args[2]))
         {
+            if (!ZEN_INTLIKE_V(args[0]) || !ZEN_INTLIKE_V(args[1]) || !ZEN_INTLIKE_V(args[2]))
+            {
+                vm->runtime_error("TypeError: pow() 3rd argument not allowed unless all arguments are integers");
+                return -1;
+            }
             int64_t b = to_integer(args[0]), e = to_integer(args[1]), m = to_integer(args[2]);
-            if (m == 0) { vm->runtime_error("pow(): modulus is zero"); return -1; }
-            int64_t r = 1; b %= m; if (b < 0) b += m;
-            while (e > 0) { if (e & 1) r = mulmod64(r, b, m); b = mulmod64(b, b, m); e >>= 1; }
+            if (m == 0) { vm->runtime_error("ValueError: pow() 3rd argument cannot be 0"); return -1; }
+            if (e < 0) { vm->runtime_error("ValueError: pow() with a negative exponent and a modulus is not supported"); return -1; }
+            /* on |m|, then the sign of m as Python gives it; m == 1 is 0, not 1 */
+            const int64_t am = m < 0 ? (m == INT64_MIN ? INT64_MAX : -m) : m;
+            if (m == INT64_MIN)
+            {
+                vm->runtime_error("OverflowError: pow() modulus does not fit in 64 bits");
+                return -1;
+            }
+            int64_t r = 1 % am;
+            b %= am;
+            if (b < 0) b += am;
+            while (e > 0) { if (e & 1) r = mulmod64(r, b, am); b = mulmod64(b, b, am); e >>= 1; }
+            if (m < 0 && r != 0) r -= am;
             args[0] = val_int(r);
             return 1;
         }
         if (ZEN_INTLIKE_V(args[0]) && ZEN_INTLIKE_V(args[1]) && to_integer(args[1]) >= 0)
         {
+            /* by squaring, as `**`: a result past 64 bits becomes a float, as `**` does */
             int64_t b = to_integer(args[0]), e = to_integer(args[1]), r = 1;
-            while (e-- > 0) r *= b;
-            args[0] = val_int(r);
-            return 1;
+            bool overflow = false;
+            while (e > 0 && !overflow)
+            {
+                if ((e & 1) && __builtin_mul_overflow(r, b, &r)) overflow = true;
+                e >>= 1;
+                if (e > 0 && __builtin_mul_overflow(b, b, &b)) overflow = true;
+            }
+            if (!overflow)
+            {
+                args[0] = val_int(r);
+                return 1;
+            }
         }
-        args[0] = val_float(pow(to_number(args[0]), to_number(args[1])));
+        const double x = to_number(args[0]), y = to_number(args[1]);
+        if (x == 0.0 && y < 0.0)
+        {
+            vm->runtime_error("ZeroDivisionError: 0.0 cannot be raised to a negative power");
+            return -1;
+        }
+        args[0] = val_float(pow(x, y));
         return 1;
     }
 
@@ -2422,9 +2654,13 @@ namespace zen
         else if (is_buffer(v)) args[0] = val_int(as_buffer(v)->count);
         else if (is_range(v))
         {
-            ct::Vector<Value> items;
-            if (!py_collect(vm, v, items, "len")) return -1;
-            args[0] = val_int((int64_t)items.size());
+            const uint64_t n = range_count(as_range(v));
+            if (n > (uint64_t)INT64_MAX)
+            {
+                vm->runtime_error("OverflowError: range has more than 2**63 - 1 items");
+                return -1;
+            }
+            args[0] = val_int((int64_t)n);
         }
         else if (is_instance(v) && !is_nil(as_instance(v)->klass->operator_slots[VM::SLOT_LEN]))
         {
@@ -2559,7 +2795,7 @@ namespace zen
         else
             a.push_back(rhs);
         int consumed;
-        int n = format_impl(vm, a.data(), (int)a.size(), &consumed);
+        int n = format_impl(vm, a.data(), (int)a.size(), &consumed, is_string(fmt));
         if (n > 0 && consumed < (int)a.size())
         {
             vm->runtime_error("TypeError: not all arguments converted during string formatting");

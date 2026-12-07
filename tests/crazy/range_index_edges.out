@@ -1,0 +1,5 @@
+21 98 0 True False 7
+IndexError
+IndexError2
+[2, 5] [9, 8, 7] True False True False
+-4 False True True

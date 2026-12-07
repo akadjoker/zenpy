@@ -423,6 +423,7 @@ namespace zen
             frame->base[found->exc_reg] = pending_exception_;
             pending_exception_ = val_nil();
             had_error_ = false;
+            key_error_ = false;
             kw_extras_ = nullptr;
             return true;
         }

@@ -61,6 +61,7 @@ namespace zen
     void Emitter::begin(const char *name, int arity, const char *source)
     {
         overflow_line_ = 0;
+        overflow_what_ = "";
         slots_.count = 0;
         func_ = new_func(gc_);
         func_->arity = arity;
@@ -130,8 +131,7 @@ namespace zen
         ** error instead (Compiler::check_operands). */
         if ((a | b | c) & ~0xFF)
         {
-            if (overflow_line_ == 0)
-                overflow_line_ = line > 0 ? line : 1;
+            overflow(line, "an operand");
             a &= 0xFF;
             b &= 0xFF;
             c &= 0xFF;
@@ -144,9 +144,25 @@ namespace zen
         return last_op_start_ = emit(ZEN_ENCODE_BX(op, a, bx), line);
     }
 
-    int Emitter::emit_asbx(OpCode op, int a, int sbx, int line)
+    int Emitter::emit_asbx(OpCode op, int a, int sbx_value, int line)
     {
-        return last_op_start_ = emit(ZEN_ENCODE_SBX(op, a, sbx), line);
+        return last_op_start_ = emit(ZEN_ENCODE_SBX(op, a, sbx(sbx_value, line)), line);
+    }
+
+    void Emitter::overflow(int line, const char *what)
+    {
+        if (overflow_line_ == 0)
+        {
+            overflow_line_ = line > 0 ? line : 1;
+            overflow_what_ = what;
+        }
+    }
+
+    int Emitter::sbx(int v, int line)
+    {
+        if (v < -32768 || v > 32767)
+            overflow(line, "a jump");
+        return v;
     }
 
     /* --- Constants --- */
@@ -206,8 +222,7 @@ namespace zen
             return found;
         if (func_->const_count >= kMaxConstants)
         {
-            if (overflow_line_ == 0)
-                overflow_line_ = last_line_ > 0 ? last_line_ : 1;
+            overflow(last_line_, "constants");
             return 0;
         }
         if (func_->const_count + 1 >= func_->const_capacity)
@@ -494,7 +509,7 @@ namespace zen
         uint32_t instr = func_->code[offset];
         uint8_t op = ZEN_OP(instr);
         uint8_t a = ZEN_A(instr);
-        func_->code[offset] = ZEN_ENCODE_SBX((OpCode)op, a, jump);
+        func_->code[offset] = ZEN_ENCODE_SBX((OpCode)op, a, sbx(jump, last_line_));
     }
 
     void Emitter::patch_jump_to(int offset, int target)
@@ -504,14 +519,14 @@ namespace zen
         uint32_t instr = func_->code[offset];
         uint8_t op = ZEN_OP(instr);
         uint8_t a = ZEN_A(instr);
-        func_->code[offset] = ZEN_ENCODE_SBX((OpCode)op, a, jump);
+        func_->code[offset] = ZEN_ENCODE_SBX((OpCode)op, a, sbx(jump, last_line_));
     }
 
     int Emitter::emit_loop(int loop_start, int a, int line)
     {
         /* Jump negativo para loop_start */
         int jump = loop_start - (func_->code_count + 1);
-        return last_op_start_ = emit(ZEN_ENCODE_SBX(OP_JMP, a, jump), line);
+        return last_op_start_ = emit(ZEN_ENCODE_SBX(OP_JMP, a, sbx(jump, line)), line);
     }
 
     /* --- Fused compare+jump (2-word superinstructions) --- */
@@ -540,7 +555,7 @@ namespace zen
         /* The sBx word is at sbx_offset. Jump distance = from (sbx_offset+1) to current. */
         int jump = func_->code_count - (sbx_offset + 1);
         note_label(func_->code_count);
-        func_->code[sbx_offset] = ZEN_ENCODE_SBX(OP_JMP, 0, jump);
+        func_->code[sbx_offset] = ZEN_ENCODE_SBX(OP_JMP, 0, sbx(jump, last_line_));
     }
 
     /* --- FOR_ITER (2-word) --- */

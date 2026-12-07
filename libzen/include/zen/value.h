@@ -263,6 +263,44 @@ namespace zen
         return 0;
     }
 
+    /* An int against a float exactly, as Python does (2**63 - 1 < 2.0**63): -1, 0, 1, or 2 when f is nan. */
+    inline int compare_int_float(int64_t i, double f)
+    {
+        if (f != f)
+            return 2;
+        if (f >= 9223372036854775808.0)
+            return -1;
+        if (f < -9223372036854775808.0)
+            return 1;
+        const int64_t t = (int64_t)f;
+        if (i != t)
+            return i < t ? -1 : 1;
+        const double ft = (double)t;
+        return f > ft ? -1 : (f < ft ? 1 : 0);
+    }
+
+    /* Two numbers (bools as 0/1): -1, 0, 1, or 2 when unordered (a nan). */
+    inline int compare_numbers(Value a, Value b)
+    {
+        if (a.type == VAL_FLOAT && b.type == VAL_FLOAT)
+            return a.as.number < b.as.number ? -1 : a.as.number > b.as.number ? 1 : a.as.number == b.as.number ? 0 : 2;
+        if (a.type != VAL_FLOAT && b.type != VAL_FLOAT)
+        {
+            const int64_t x = to_integer(a), y = to_integer(b);
+            return x < y ? -1 : (x > y ? 1 : 0);
+        }
+        if (b.type == VAL_FLOAT)
+            return compare_int_float(to_integer(a), b.as.number);
+        const int c = compare_int_float(to_integer(b), a.as.number);
+        return c == 2 ? 2 : -c;
+    }
+
+    inline bool numbers_less(Value a, Value b, bool or_equal)
+    {
+        const int c = compare_numbers(a, b);
+        return or_equal ? c <= 0 : c < 0;
+    }
+
     /* Comparação de igualdade — fast path for int (most common in tables) */
     inline bool values_equal(Value a, Value b)
     {
@@ -291,7 +329,17 @@ namespace zen
         }
         /* Mixed numbers: int/float by value, bool as 0/1 (True == 1 in Python) */
         if (is_numeric_like(a) && is_numeric_like(b))
-            return to_number(a) == to_number(b);
+        {
+            const double x = to_number(a), y = to_number(b);
+            if (x != y)
+                return false;
+            /* equal as doubles: an int equals a float only if the float holds it exactly (2**63 - 1 != 2.0**63) */
+            if (a.type == VAL_INT && b.type == VAL_FLOAT)
+                return y < 9223372036854775808.0 && (int64_t)y == a.as.integer;
+            if (b.type == VAL_INT && a.type == VAL_FLOAT)
+                return x < 9223372036854775808.0 && (int64_t)x == b.as.integer;
+            return true;
+        }
         return false;
     }
 

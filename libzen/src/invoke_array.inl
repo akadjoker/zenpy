@@ -77,8 +77,11 @@ case ARR_REMOVE:
         RT_ERROR("ValueError: list.remove(x): x not in list");
     }
     const int32_t count = arr_count(arr);
-    memmove(&arr->data[found], &arr->data[found + 1], (size_t)(count - found - 1) * sizeof(Value));
-    arr->end--;
+    if (found < count) /* the __eq__ that matched may have shrunk the list */
+    {
+        memmove(&arr->data[found], &arr->data[found + 1], (size_t)(count - found - 1) * sizeof(Value));
+        arr->end--;
+    }
     R[base] = val_nil();
     break;
 }
@@ -191,7 +194,7 @@ case ARR_JOIN:
             total_len += 3;
     }
     /* Second pass: build string */
-    char *buf = (char *)malloc(total_len + 1);
+    char *buf = (char *)checked(malloc(total_len + 1), (size_t)(total_len + 1));
     char *p = buf;
     for (int32_t ji = 0; ji < count; ji++)
     {

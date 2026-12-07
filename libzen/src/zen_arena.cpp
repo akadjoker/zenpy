@@ -2,9 +2,28 @@
 #include <cstdlib>
 #include <cstring>
 #include <cassert>
+#include <cstdio>
 
 namespace zen
 {
+
+/* The VM has no way back from a failed allocation: say so and stop, rather than write through a null pointer. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline, cold, noreturn))
+#endif
+void out_of_memory(size_t size)
+{
+    fprintf(stderr, "[zen runtime error] MemoryError: out of memory (%zu bytes)\n", size);
+    fflush(stderr);
+    _Exit(1);
+}
+
+void *checked(void *p, size_t size)
+{
+    if (p == nullptr && size != 0)
+        out_of_memory(size);
+    return p;
+}
 
 /* Block sizes: 14 buckets covering 16..640 bytes */
 int Arena::s_block_sizes[kArenaNumBuckets] = {
@@ -65,7 +84,7 @@ void *arena_alloc(Arena *a, size_t size)
     if (size > (size_t)kArenaMaxBlockSize)
     {
         a->bytes_allocated += size;
-        return malloc(size);
+        return checked(malloc(size), size);
     }
 
     int index = Arena::s_size_to_bucket[size];
@@ -89,7 +108,7 @@ void *arena_alloc(Arena *a, size_t size)
     {
         ArenaChunk *old = a->chunks;
         a->chunk_capacity += kArenaChunkArrayIncrement;
-        a->chunks = (ArenaChunk *)malloc(sizeof(ArenaChunk) * a->chunk_capacity);
+        a->chunks = (ArenaChunk *)checked(malloc(sizeof(ArenaChunk) * a->chunk_capacity), sizeof(ArenaChunk) * a->chunk_capacity);
         memcpy(a->chunks, old, sizeof(ArenaChunk) * a->chunk_count);
         memset(a->chunks + a->chunk_count, 0,
                sizeof(ArenaChunk) * kArenaChunkArrayIncrement);
@@ -98,7 +117,7 @@ void *arena_alloc(Arena *a, size_t size)
 
     /* Allocate a new chunk and carve it into blocks */
     ArenaChunk *chunk = &a->chunks[a->chunk_count++];
-    chunk->blocks = (ArenaBlock *)malloc(kArenaChunkSize);
+    chunk->blocks = (ArenaBlock *)checked(malloc(kArenaChunkSize), kArenaChunkSize);
     chunk->block_size = block_size;
     a->bytes_reserved += kArenaChunkSize;
 
@@ -173,7 +192,7 @@ void *arena_realloc(Arena *a, void *p, size_t old_size, size_t new_size)
     {
         /* Both large — use realloc directly */
         a->bytes_allocated += new_size - old_size;
-        return realloc(p, new_size);
+        return checked(realloc(p, new_size), new_size);
     }
 
     /* Mixed: one in arena, one in malloc */

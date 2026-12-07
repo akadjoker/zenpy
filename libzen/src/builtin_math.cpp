@@ -11,6 +11,7 @@
 #include "module.h"
 #include "vm.h"
 #include "memory.h"
+#include "text_internal.h"
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
@@ -19,39 +20,61 @@
 namespace zen
 {
 
-#define MATH_1(name, fn)                                                      \
-    static int nat_math_##name(VM *vm, Value *args, int nargs)                \
-    {                                                                         \
-        if (nargs != 1)                                                       \
-        {                                                                     \
-            vm->runtime_error(#name "() expected 1 argument, got %d", nargs); \
-            return -1;                                                         \
-        }                                                                     \
-        if (is_vec(args[0]))                                                  \
-        {                                                                     \
-            vm->runtime_error(#name "() expects a number, got a vector");     \
-            return -1;                                                         \
-        }                                                                     \
-        args[0] = val_float(fn(to_number(args[0])));                          \
-        return 1;                                                             \
+    /* The number in v (a bool counts), false for anything else. */
+    static ZEN_ALWAYS_INLINE bool math_num(Value v, double *out)
+    {
+        if (__builtin_expect(v.type == VAL_FLOAT, 1))
+            *out = v.as.number;
+        else if (v.type == VAL_INT)
+            *out = (double)v.as.integer;
+        else if (v.type == VAL_BOOL)
+            *out = v.as.boolean ? 1.0 : 0.0;
+        else
+            return false;
+        return true;
     }
 
-#define MATH_2(name, fn)                                                       \
-    static int nat_math_##name(VM *vm, Value *args, int nargs)                 \
-    {                                                                          \
-        if (nargs != 2)                                                        \
-        {                                                                      \
-            vm->runtime_error(#name "() expected 2 arguments, got %d", nargs); \
-            return -1;                                                          \
-        }                                                                      \
-        if (is_vec(args[0]) || is_vec(args[1]))                                \
-        {                                                                      \
-            vm->runtime_error(#name "() expects numbers, got a vector");       \
-            return -1;                                                          \
-        }                                                                      \
-        args[0] = val_float(fn(to_number(args[0]),                             \
-                               to_number(args[1])));                           \
-        return 1;                                                              \
+    static ZEN_NOINLINE bool math_numbers_error(VM *vm, const char *name, Value *args, int nargs, int n)
+    {
+        if (nargs != n)
+            vm->runtime_error("TypeError: %s() takes %d argument%s (%d given)", name, n, n == 1 ? "" : "s", nargs);
+        else
+            for (int i = 0; i < n; i++)
+                if (!is_numeric_like(args[i]))
+                {
+                    vm->runtime_error("TypeError: %s() expects a number, got %s", name, zen_type_name(args[i]));
+                    break;
+                }
+        return false;
+    }
+
+    /* The `n` arguments of a fixed-arity math function as numbers (the call does not count them). */
+    static ZEN_ALWAYS_INLINE bool math_numbers(VM *vm, const char *name, Value *args, int nargs, int n, double *x)
+    {
+        bool ok = nargs == n;
+        for (int i = 0; i < n && ok; i++)
+            ok = math_num(args[i], &x[i]);
+        return __builtin_expect(ok, 1) || math_numbers_error(vm, name, args, nargs, n);
+    }
+
+#define MATH_1(name, fn)                                        \
+    static int nat_math_##name(VM *vm, Value *args, int nargs)  \
+    {                                                           \
+        double x[1];                                            \
+        if (!math_numbers(vm, #name, args, nargs, 1, x))        \
+            return -1;                                          \
+        args[0] = val_float(fn(x[0]));                          \
+        return 1;                                               \
+    }
+
+#define MATH_2(name, fn)                                        \
+    static int nat_math_##name(VM *vm, Value *args, int nargs)  \
+    {                                                           \
+        double x[2];                                            \
+        if (!math_numbers(vm, #name, args, nargs, 2, x))        \
+            return -1;                                          \
+        args[0] = val_float(fn(x[0], x[1]));                    \
+        return 1;                                               \
     }
 
     MATH_1(sin, ::sin)
@@ -66,19 +89,12 @@ namespace zen
     MATH_1(exp, ::exp)
     static int nat_math_log(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 1 || nargs > 2)
-        {
-            vm->runtime_error("log expected 1 or 2 arguments, got %d", nargs);
+        double x[2];
+        if (!math_numbers(vm, "log", args, nargs, nargs == 2 ? 2 : 1, x))
             return -1;
-        }
-        if (is_vec(args[0]) || (nargs == 2 && is_vec(args[1])))
-        {
-            vm->runtime_error("log() expects numbers, got a vector");
-            return -1;
-        }
-        double r = ::log(to_number(args[0]));
+        double r = ::log(x[0]);
         if (nargs == 2)
-            r = r / ::log(to_number(args[1]));
+            r = r / ::log(x[1]);
         args[0] = val_float(r);
         return 1;
     }
@@ -87,24 +103,17 @@ namespace zen
 #define MATH_TO_INT(name, fn)                                                 \
     static int nat_math_##name(VM *vm, Value *args, int nargs)                \
     {                                                                         \
-        if (nargs != 1)                                                       \
-        {                                                                     \
-            vm->runtime_error(#name "() expected 1 argument, got %d", nargs); \
-            return -1;                                                         \
-        }                                                                     \
-        if (is_int(args[0]))                                                  \
+        if (nargs == 1 && is_int(args[0]))                                    \
             return 1;                                                         \
-        if (is_vec(args[0]))                                                  \
-        {                                                                     \
-            vm->runtime_error(#name "() expects a number, got a vector");     \
-            return -1;                                                         \
-        }                                                                     \
-        const double r = fn(to_number(args[0]));                              \
+        double x[1];                                                          \
+        if (!math_numbers(vm, #name, args, nargs, 1, x))                      \
+            return -1;                                                        \
+        const double r = fn(x[0]);                                            \
         if (!std::isfinite(r) || r >= 9223372036854775808.0 ||                \
             r < -9223372036854775808.0)                                       \
         {                                                                     \
             vm->runtime_error(#name "() cannot convert %g to an integer", r); \
-            return -1;                                                         \
+            return -1;                                                        \
         }                                                                     \
         args[0] = val_int((int64_t)r);                                        \
         return 1;                                                             \
@@ -117,39 +126,43 @@ namespace zen
 
     static int nat_math_round(VM *vm, Value *args, int nargs)
     {
-        (void)vm;
-        (void)nargs;
-        args[0] = val_float(::round(to_number(args[0])));
+        double x[1];
+        if (!math_numbers(vm, "round", args, nargs, 1, x))
+            return -1;
+        args[0] = val_float(::round(x[0]));
         return 1;
     }
 
     static int nat_math_min(VM *vm, Value *args, int nargs)
     {
-        (void)vm;
-        (void)nargs;
-        double a = to_number(args[0]);
-        double b = to_number(args[1]);
+        double x[2];
+        if (!math_numbers(vm, "min", args, nargs, 2, x))
+            return -1;
+        double a = x[0];
+        double b = x[1];
         args[0] = val_float(a < b ? a : b);
         return 1;
     }
 
     static int nat_math_max(VM *vm, Value *args, int nargs)
     {
-        (void)vm;
-        (void)nargs;
-        double a = to_number(args[0]);
-        double b = to_number(args[1]);
+        double x[2];
+        if (!math_numbers(vm, "max", args, nargs, 2, x))
+            return -1;
+        double a = x[0];
+        double b = x[1];
         args[0] = val_float(a > b ? a : b);
         return 1;
     }
 
     static int nat_math_clamp(VM *vm, Value *args, int nargs)
     {
-        (void)vm;
-        (void)nargs;
-        double v = to_number(args[0]);
-        double lo = to_number(args[1]);
-        double hi = to_number(args[2]);
+        double x[3];
+        if (!math_numbers(vm, "clamp", args, nargs, 3, x))
+            return -1;
+        double v = x[0];
+        double lo = x[1];
+        double hi = x[2];
         if (v < lo)
             v = lo;
         if (v > hi)
@@ -160,24 +173,26 @@ namespace zen
 
     static int nat_math_lerp(VM *vm, Value *args, int nargs)
     {
-        (void)vm;
-        (void)nargs;
-        double a = to_number(args[0]);
-        double b = to_number(args[1]);
-        double t = to_number(args[2]);
+        double x[3];
+        if (!math_numbers(vm, "lerp", args, nargs, 3, x))
+            return -1;
+        double a = x[0];
+        double b = x[1];
+        double t = x[2];
         args[0] = val_float(a + (b - a) * t);
         return 1;
     }
 
     static int nat_math_hermite(VM *vm, Value *args, int nargs)
     {
-        (void)vm;
-        (void)nargs;
-        double value1 = to_number(args[0]);
-        double tangent1 = to_number(args[1]);
-        double value2 = to_number(args[2]);
-        double tangent2 = to_number(args[3]);
-        double amount = to_number(args[4]);
+        double x[5];
+        if (!math_numbers(vm, "hermite", args, nargs, 5, x))
+            return -1;
+        double value1 = x[0];
+        double tangent1 = x[1];
+        double value2 = x[2];
+        double tangent2 = x[3];
+        double amount = x[4];
 
         if (amount == 0.0)
         {
@@ -199,11 +214,12 @@ namespace zen
 
     static int nat_math_smooth_step(VM *vm, Value *args, int nargs)
     {
-        (void)vm;
-        (void)nargs;
-        double value1 = to_number(args[0]);
-        double value2 = to_number(args[1]);
-        double amount = to_number(args[2]);
+        double x[3];
+        if (!math_numbers(vm, "smooth_step", args, nargs, 3, x))
+            return -1;
+        double value1 = x[0];
+        double value2 = x[1];
+        double amount = x[2];
         if (amount < 0.0)
             amount = 0.0;
         if (amount > 1.0)
@@ -217,10 +233,11 @@ namespace zen
 
     static int nat_math_ping_pong(VM *vm, Value *args, int nargs)
     {
-        (void)vm;
-        (void)nargs;
-        double t = to_number(args[0]);
-        double length = to_number(args[1]);
+        double x[2];
+        if (!math_numbers(vm, "ping_pong", args, nargs, 2, x))
+            return -1;
+        double t = x[0];
+        double length = x[1];
         if (length <= 0.0)
         {
             args[0] = val_float(0.0);
@@ -246,19 +263,21 @@ namespace zen
 
     static int nat_math_angle_delta(VM *vm, Value *args, int nargs)
     {
-        (void)vm;
-        (void)nargs;
-        args[0] = val_float(shortest_angle_delta(to_number(args[0]), to_number(args[1])));
+        double x[2];
+        if (!math_numbers(vm, "angle_delta", args, nargs, 2, x))
+            return -1;
+        args[0] = val_float(shortest_angle_delta(x[0], x[1]));
         return 1;
     }
 
     static int nat_math_lerp_angle(VM *vm, Value *args, int nargs)
     {
-        (void)vm;
-        (void)nargs;
-        double current = to_number(args[0]);
-        double target = to_number(args[1]);
-        double t = to_number(args[2]);
+        double x[3];
+        if (!math_numbers(vm, "lerp_angle", args, nargs, 3, x))
+            return -1;
+        double current = x[0];
+        double target = x[1];
+        double t = x[2];
         args[0] = val_float(current + shortest_angle_delta(current, target) * t);
         return 1;
     }
@@ -278,6 +297,13 @@ namespace zen
         state ^= state >> 27;
         const uint64_t bits = (state * 0x2545F4914F6CDD1DULL) >> 11;
         double r = (double)bits * (1.0 / 9007199254740992.0);
+        double lim[2];
+        if (nargs > 2 || (nargs > 0 && !math_numbers(vm, "random", args, nargs, nargs, lim)))
+        {
+            if (nargs > 2)
+                vm->runtime_error("TypeError: random() takes at most 2 arguments (%d given)", nargs);
+            return -1;
+        }
         if (nargs == 0) {
             args[0] = val_float(r);
         } else if (nargs == 1) {
@@ -291,51 +317,85 @@ namespace zen
         return 1;
     }
 
-    /* hypot(a, b) */
+    static ZEN_NOINLINE int math_hypot_n(VM *vm, Value *args, int nargs)
+    {
+        for (int i = 0; i < nargs; i++)
+            if (!is_numeric_like(args[i]))
+            {
+                vm->runtime_error("TypeError: hypot() expects numbers, got %s", zen_type_name(args[i]));
+                return -1;
+            }
+        double maxv = 0.0;
+        bool nan = false;
+        for (int i = 0; i < nargs; i++)
+        {
+            const double d = ::fabs(to_number(args[i]));
+            nan = nan || zen_isnan(d);
+            if (d > maxv)
+                maxv = d;
+        }
+        if (zen_isinf(maxv) || nan || maxv == 0.0)
+        {
+            args[0] = val_float(zen_isinf(maxv) ? maxv : nan ? (double)NAN : 0.0);
+            return 1;
+        }
+        double sum = 0.0;
+        for (int i = 0; i < nargs; i++)
+        {
+            const double d = to_number(args[i]) / maxv;
+            sum += d * d;
+        }
+        args[0] = val_float(::sqrt(sum) * maxv);
+        return 1;
+    }
+
+    /* hypot(*xs): the length of the vector xs, as Python 3.8 */
     static int nat_math_hypot(VM *vm, Value *args, int nargs)
     {
-        if (nargs != 2)
+        double a, b;
+        if (__builtin_expect(nargs == 2 && math_num(args[0], &a) && math_num(args[1], &b), 1))
         {
-            vm->runtime_error("TypeError: hypot() takes exactly 2 arguments (%d given)", nargs);
-            return -1;
+            args[0] = val_float(::hypot(a, b));
+            return 1;
         }
-        double a = to_number(args[0]);
-        double b = to_number(args[1]);
-        args[0] = val_float(::hypot(a, b));
-        return 1;
+        return math_hypot_n(vm, args, nargs);
     }
 
     /* zen_isnan(x) */
     static int nat_math_isnan(VM *vm, Value *args, int nargs)
     {
-        (void)vm;
-        (void)nargs;
-        args[0] = val_bool(zen_isnan(to_number(args[0])));
+        double x[1];
+        if (!math_numbers(vm, "isnan", args, nargs, 1, x))
+            return -1;
+        args[0] = val_bool(zen_isnan(x[0]));
         return 1;
     }
 
     /* zen_isinf(x) */
     static int nat_math_isinf(VM *vm, Value *args, int nargs)
     {
-        (void)vm;
-        (void)nargs;
-        args[0] = val_bool(zen_isinf(to_number(args[0])));
+        double x[1];
+        if (!math_numbers(vm, "isinf", args, nargs, 1, x))
+            return -1;
+        args[0] = val_bool(zen_isinf(x[0]));
         return 1;
     }
 
     static int nat_math_radians(VM *vm, Value *args, int nargs)
     {
-        (void)vm;
-        (void)nargs;
-        args[0] = val_float(to_number(args[0]) * (3.14159265358979323846 / 180.0));
+        double x[1];
+        if (!math_numbers(vm, "radians", args, nargs, 1, x))
+            return -1;
+        args[0] = val_float(x[0] * (3.14159265358979323846 / 180.0));
         return 1;
     }
 
     static int nat_math_degrees(VM *vm, Value *args, int nargs)
     {
-        (void)vm;
-        (void)nargs;
-        args[0] = val_float(to_number(args[0]) * (180.0 / 3.14159265358979323846));
+        double x[1];
+        if (!math_numbers(vm, "degrees", args, nargs, 1, x))
+            return -1;
+        args[0] = val_float(x[0] * (180.0 / 3.14159265358979323846));
         return 1;
     }
 
@@ -362,15 +422,18 @@ namespace zen
 
     static int nat_math_isfinite(VM *vm, Value *args, int nargs)
     {
-        (void)vm;
-        (void)nargs;
-        args[0] = val_bool(zen_isfinite(to_number(args[0])));
+        double x[1];
+        if (!math_numbers(vm, "isfinite", args, nargs, 1, x))
+            return -1;
+        args[0] = val_bool(zen_isfinite(x[0]));
         return 1;
     }
 
     static int nat_math_ldexp(VM *vm, Value *args, int nargs)
     {
-        (void)nargs;
+        double x[2];
+        if (!math_numbers(vm, "ldexp", args, nargs, 2, x))
+            return -1;
         if (!is_int(args[1]))
         {
             vm->runtime_error("ldexp() expects an integer exponent");
@@ -378,15 +441,16 @@ namespace zen
         }
         const int64_t e = args[1].as.integer;
         const int clamped = e > 100000 ? 100000 : (e < -100000 ? -100000 : (int)e);
-        args[0] = val_float(::ldexp(to_number(args[0]), clamped));
+        args[0] = val_float(::ldexp(x[0], clamped));
         return 1;
     }
 
     static int nat_math_ulp(VM *vm, Value *args, int nargs)
     {
-        (void)vm;
-        (void)nargs;
-        const double x = ::fabs(to_number(args[0]));
+        double v[1];
+        if (!math_numbers(vm, "ulp", args, nargs, 1, v))
+            return -1;
+        const double x = ::fabs(v[0]);
         if (zen_isnan(x) || zen_isinf(x))
         {
             args[0] = val_float(x);
@@ -408,18 +472,22 @@ namespace zen
 
     static int nat_math_modf(VM *vm, Value *args, int nargs)
     {
-        (void)nargs;
+        double x[1];
+        if (!math_numbers(vm, "modf", args, nargs, 1, x))
+            return -1;
         double ip;
-        const double fp = ::modf(to_number(args[0]), &ip);
+        const double fp = ::modf(x[0], &ip);
         args[0] = math_pair(vm, val_float(fp), val_float(ip));
         return 1;
     }
 
     static int nat_math_frexp(VM *vm, Value *args, int nargs)
     {
-        (void)nargs;
+        double x[1];
+        if (!math_numbers(vm, "frexp", args, nargs, 1, x))
+            return -1;
         int e;
-        const double m = ::frexp(to_number(args[0]), &e);
+        const double m = ::frexp(x[0], &e);
         args[0] = math_pair(vm, val_float(m), val_int(e));
         return 1;
     }
@@ -447,7 +515,10 @@ namespace zen
             vm->runtime_error("tolerances must be non-negative");
             return -1;
         }
-        const double a = to_number(args[0]), b = to_number(args[1]);
+        double ab[2];
+        if (!math_numbers(vm, "isclose", args, 2, 2, ab))
+            return -1;
+        const double a = ab[0], b = ab[1];
         bool close;
         if (a == b)
             close = true;
@@ -821,7 +892,7 @@ static const NativeReg math_functions[] = {
         {"random", nat_math_random, -1, ZEN_NATIVE_GC_SAFE},
         {"radians", nat_math_radians, 1, ZEN_NATIVE_GC_SAFE},
         {"degrees", nat_math_degrees, 1, ZEN_NATIVE_GC_SAFE},
-        {"hypot", nat_math_hypot, 2, ZEN_NATIVE_GC_SAFE},
+        {"hypot", nat_math_hypot, -1, ZEN_NATIVE_GC_SAFE},
         {"isnan", nat_math_isnan, 1, ZEN_NATIVE_GC_SAFE},
         {"isinf", nat_math_isinf, 1, ZEN_NATIVE_GC_SAFE},
         {"fabs", nat_math_fabs, 1, ZEN_NATIVE_GC_SAFE},

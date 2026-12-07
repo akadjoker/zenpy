@@ -10,6 +10,7 @@
 ** vm->kwargs() itself and only the listed names are valid.
 */
 #include "zen/vm.h"
+#include "text_internal.h"
 #include <string.h>
 #include <stdlib.h>
 
@@ -271,6 +272,11 @@ namespace zen
         bool listed = false;
         for (const KwSpec &s : kSpecs)
             listed |= strcmp(s.name, qname) == 0;
+        if (!listed && !builtin_type_has_method(receiver, mname))
+        {
+            runtime_error("AttributeError: '%s' object has no attribute '%s'", zen_type_name(receiver), mname);
+            return 0;
+        }
         if (!listed)
         {
             ObjString *first = nullptr;

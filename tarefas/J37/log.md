@@ -37,3 +37,16 @@ Every build and run: `systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwa
 - Found, not fixed yet (section 1): `A.set(b)` with `b` of an unrelated class writes `A`'s slot into `b`
   (`b.b` becomes 1, CPython 0).
 - Release and `--bytecode` 266/266. Speed gate: worst +0.11% (same as with 145 alone).
+- hypot DONE: any number of arguments (Python 3.8). While there: every `math` function took a string, None or a list
+  as 0 and the fixed-arity ones read stale registers for missing arguments (bugs 162). One inline conversion that also
+  says "not a number" (`math_num`); the error text is out of line. First version cost +5..+10 instructions per call
+  (game_frame +0.57%), the merged one is cheaper than main: atan2 -15, hypot -6, sqrt -6, degrees +1 per call.
+- `None.sort(key=f)` DONE (bugs 163): `bind_method_keywords` now says AttributeError when the receiver's type has no
+  such method; checked None, int, float, bool, str, list, dict, set, instance, class, function, range, tuple. Mutants
+  `--seed 900000 --count 1000`: 0 found.
+- 150 DONE: the module's name is stored in its `slots` map under the key -1 (no name can be that key); a native
+  module uses the global that holds it. 147 DONE: `Cls.method` read as a value is a bound method of a generated
+  `(*args) -> Cls.method(*args)`, like `builtin_method_value`. Found with it (bugs 164): `A.set(b)` with `b` of an
+  unrelated class wrote A's slots into `b`; now TypeError when self is an instance of another class.
+- Speed gate after all of section 0: every program at or below main (worst -0.08%). Release and `--bytecode` 270/270,
+  fakeengine 50/50 (300 frames) and 8/8 own games (2000 frames).

@@ -292,6 +292,11 @@ namespace zen
         /* `xs.append` read as a value: a bound method over a small function that makes the same OP_INVOKE.
         ** False when the receiver's type has no builtin method of that name. */
         bool builtin_method_value(Value receiver, ObjString *name, Value *out);
+        /* The receiver's builtin type has a method `name` (a vector: assumed). False for a value with no methods. */
+        bool builtin_type_has_method(Value receiver, const char *name);
+        /* `Cls.method` read as a value: called as f(obj, ...) it is `Cls.method(obj, ...)`. */
+        Value unbound_method_value(ObjClass *klass, ObjString *name);
+        Value invoke_wrapper(Value receiver, ObjString *name, int sel);
         Value invoke_operator(Value instance, int slot, Value *args, int nargs);
 
         /* --- Script instances as iterables: __iter__, __next__, __getitem__ --- */
@@ -570,7 +575,10 @@ namespace zen
         bool plugins_enabled_ = true;
         bool sandbox_ = false;
         bool strict_ = false;
-        ObjMap *build_module_map(int saved_globals, int post_compile_globals, const Value *snapshot, const char *file);
+        ObjMap *build_module_map(int saved_globals, int post_compile_globals, const Value *snapshot, const char *file,
+                                 const char *name);
+        /* `mod.name` the module does not have: `__name__`, else the AttributeError (false). */
+        bool module_missing_attr(ObjMap *module, ObjString *name, Value *out);
         char *read_import_file(const char *path, long *out_size, char *resolved_path, int resolved_max);
         bool import_error_reported_ = false; /* the module was found but failed: its own error was already printed */
         ObjMap *import_module_ = nullptr; /* the module map OP_IMPORT is filling while init_fn runs */

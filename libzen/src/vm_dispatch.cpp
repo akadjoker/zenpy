@@ -1514,7 +1514,12 @@ namespace zen
             bool found;
             const Value v = map_get(mod, key, &found);
             if (!found)
-                return 0;
+            {
+                if (name->length != 8 || memcmp(name->chars, "__name__", 8) != 0 || !module_name_of(mod)[0])
+                    return 0;
+                *out = val_obj((Obj *)make_string(module_name_of(mod)));
+                return 1;
+            }
             *out = v;
             return 1;
         }
@@ -1576,7 +1581,11 @@ namespace zen
                 *out = v;
                 return 1;
             }
-        return find_method_in_chain(klass, name, out) ? 1 : 0;
+        if (!find_method_in_chain(klass, name, out))
+            return 0;
+        if (is_closure(*out) || is_native(*out))
+            *out = unbound_method_value(klass, name);
+        return 1;
     }
 
     bool VM::instance_has_attr(Value receiver, ObjString *name)

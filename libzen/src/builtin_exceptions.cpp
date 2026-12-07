@@ -250,6 +250,9 @@ namespace zen
         if (is_instance(v)) return as_instance(v)->klass->name->chars;
         if (is_closure(v) || is_native(v)) return "function";
         if (is_class(v)) return "type";
+        if (is_range(v)) return "range";
+        if (is_bound_method(v)) return "method";
+        if (is_fiber(v)) return "generator";
         if (is_vec2(v)) return "Vec2";
         if (is_vec3(v)) return "Vec3";
         if (is_buffer(v))

@@ -2519,6 +2519,21 @@ namespace zen
         zen::destroy_instance(&gc_, inst);
     }
 
+    bool VM::builtin_type_has_method(Value receiver, const char *name)
+    {
+        if (is_vec(receiver))
+            return true;
+        const int sel = find_selector(name, (int)strlen(name));
+        if (sel < 0)
+            return false;
+        if (is_array(receiver)) return arr_method(sel) != 0;
+        if (is_string(receiver)) return str_method(sel) != 0;
+        if (is_map(receiver)) return map_method(sel) != 0;
+        if (is_set(receiver)) return set_method(sel) != 0;
+        if (is_buffer(receiver)) return buf_method(sel) != 0;
+        return false;
+    }
+
     bool VM::builtin_method_value(Value receiver, ObjString *name, Value *out)
     {
         const int sel = find_selector(name->chars, name->length);
@@ -2533,7 +2548,19 @@ namespace zen
         }
         if (!known)
             return false;
+        *out = invoke_wrapper(receiver, name, sel);
+        return true;
+    }
 
+    Value VM::unbound_method_value(ObjClass *klass, ObjString *name)
+    {
+        const int sel = find_selector(name->chars, name->length);
+        return invoke_wrapper(val_obj((Obj *)klass), name, sel < 0 ? 0 : sel);
+    }
+
+    /* A bound method {receiver, f} where f(*args) is `receiver.name(*args)`. */
+    Value VM::invoke_wrapper(Value receiver, ObjString *name, int sel)
+    {
         gc_pause(&gc_);
         ObjFunc *fn = new_func(&gc_);
         fn->arity = -1; /* (self, *args) */
@@ -2563,9 +2590,9 @@ namespace zen
         cl->func = fn;
         cl->upvalues = nullptr;
         cl->upvalue_count = 0;
-        *out = val_obj((Obj *)new_bound_method(&gc_, receiver, val_obj((Obj *)cl)));
+        const Value bound = val_obj((Obj *)new_bound_method(&gc_, receiver, val_obj((Obj *)cl)));
         gc_resume(&gc_);
-        return true;
+        return bound;
     }
 
     Value VM::invoke(Value instance, const char *method_name, Value *args, int nargs)
@@ -3177,8 +3204,29 @@ namespace zen
         map_set(&gc_, import_module_, val_obj((Obj *)key), value);
     }
 
+    bool VM::module_missing_attr(ObjMap *module, ObjString *name, Value *out)
+    {
+        if (name->length == 8 && memcmp(name->chars, "__name__", 8) == 0 && module_name_of(module)[0])
+        {
+            const char *own = module_name_of(module);
+            *out = val_obj((Obj *)make_string(own));
+            return true;
+        }
+        char text[900];
+        module_missing_attr_text(module, name->chars, text, (int)sizeof(text));
+        runtime_error("%s", text);
+        return false;
+    }
+
     const char *VM::module_name_of(const ObjMap *module) const
     {
+        if (module->slots)
+        {
+            bool found = false;
+            const Value own = map_get(module->slots, val_int(-1), &found);
+            if (found && is_string(own))
+                return as_string(own)->chars;
+        }
         for (int gi = 0; gi < num_globals_; gi++)
         {
             if (is_map(globals_[gi]) && as_map(globals_[gi]) == module && global_names_[gi])
@@ -3244,7 +3292,7 @@ namespace zen
     }
 
     ObjMap *VM::build_module_map(int saved_globals, int post_compile_globals, const Value *snapshot,
-                                 const char *file)
+                                 const char *file, const char *name)
     {
         /* Build ObjMap with module exports.
         ** Export any global that was:
@@ -3291,7 +3339,9 @@ namespace zen
             map_set(&gc_, mod, val_obj((Obj *)key), globals_[gi]);
             map_set(&gc_, mod->slots, val_obj((Obj *)key), val_int(gi));
         }
-
+        /* the module's name, under a key no name can be (module_name_of) */
+        const int name_len = (int)strlen(name);
+        map_set(&gc_, mod->slots, val_int(-1), val_obj((Obj *)intern_string(&gc_, name, name_len, hash_string(name, name_len))));
         return mod;
     }
 
@@ -3359,7 +3409,7 @@ namespace zen
         for (int i = import_depth - 1; i >= 0; i--)
             if (strcmp(import_frames[i].name, mod_name) == 0)
                 return build_module_map(import_frames[i].saved_globals, import_frames[i].post_compile_globals,
-                                        import_frames[i].snapshot, import_frames[i].file);
+                                        import_frames[i].snapshot, import_frames[i].file, import_frames[i].name);
         if (import_depth >= kMaxImportDepth)
         {
             runtime_error("ImportError: imports nested too deeply");
@@ -3528,7 +3578,7 @@ namespace zen
             return nullptr;
         }
 
-        ObjMap *mod = build_module_map(saved_globals, post_compile_globals, snapshot, resolved);
+        ObjMap *mod = build_module_map(saved_globals, post_compile_globals, snapshot, resolved, mod_name);
         free(snapshot);
         return mod;
     }

@@ -706,6 +706,14 @@ namespace zen
     inline T *zen_instance_data(Value v) { return (T *)as_instance(v)->native_data; }
 
     /* Check if value is instance of a specific class name */
+    inline bool class_is_or_inherits(const ObjClass *k, const ObjClass *base)
+    {
+        for (; k; k = k->parent)
+            if (k == base)
+                return true;
+        return false;
+    }
+
     inline bool val_is_instance_of(Value v, const char *name)
     {
         if (!is_instance(v))

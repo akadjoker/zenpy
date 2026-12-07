@@ -3643,9 +3643,10 @@
                 {
                     if (as_map(receiver)->is_module)
                     {
-                        char text[900];
-                        module_missing_attr_text(as_map(receiver), name->chars, text, (int)sizeof(text));
-                        RT_ERROR("%s", text);
+                        SAVE_IP();
+                        if (!module_missing_attr(as_map(receiver), name, &R[ZEN_A(i)]))
+                            ERROR_EXIT();
+                        goto getfield_done;
                     }
                     {
                         Value bm;
@@ -3688,7 +3689,8 @@
                 Value method;
                 if (find_method_in_chain(klass, name, &method))
                 {
-                    R[ZEN_A(i)] = method;
+                    SAVE_IP();
+                    R[ZEN_A(i)] = is_closure(method) || is_native(method) ? unbound_method_value(klass, name) : method;
                     goto getfield_done;
                 }
                 RT_ERROR("class '%s' has no attribute '%s'", klass->name->chars, name->chars);

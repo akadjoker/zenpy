@@ -2242,9 +2242,10 @@ a lista no início (ABERTO, raro). Testes: `tests/176`, `tests/177`.
 `Cls.x` (variáveis, herdadas também, métodos e `__name__`), e `setattr(Cls, "x", v)` muda uma variável declarada. Achado ao
 escrever o motor falso da secção 1. Só o caminho dos nativos. Teste: `tests/178`.
 
-### 147. `f = Cls.metodo; f(obj)` dá `TypeError` (menor; ABERTO)
-`Cls.metodo(obj)` escrito de uma vez funciona; guardado numa variável (ou numa tabela de funções) o `self` conta como
-argumento a mais. Erro claro, não há valores errados.
+### 147. `f = Cls.metodo; f(obj)` dava `TypeError` (menor; CORRIGIDO na J37)
+`Cls.metodo` lido como valor é agora um método ligado a uma pequena função que faz `Cls.metodo(*args)`, como já fazia
+`xs.append` (`builtin_method_value`): `f(obj, x)` corre com `obj` como `self`. Também `getattr(Cls, "m")`. Só o caminho
+lento (`GETFIELD` numa classe). Ver também 164. Teste: `tests/188`.
 
 ### 148. `Base.x = v` depois de definida a subclasse não chega à subclasse (menor; ABERTO)
 Os campos de classe são copiados para a subclasse quando ela é criada: `A.i = 50` deixa `B.i` no valor antigo (o CPython lê o
@@ -2256,8 +2257,9 @@ mais fundo libertava-a ainda a correr. `import_script_module` e `run_nested` gua
 referência do host (e o import passa a correr a nova antes de alocar mais nada). Também rebenta no main 123751d. Achado
 pela secção 1 (um nível do prisma-strike). Teste: `tests/179` (+ `mod179_*`).
 
-### 150. `modulo.__name__` não existe (menor; ABERTO)
-`AttributeError` com a lista do que o módulo tem.
+### 150. `modulo.__name__` não existia (menor; CORRIGIDO na J37)
+O nome vai no mapa `slots` do módulo, numa chave que nenhum nome pode ser (`-1`), quando o módulo é construído; um módulo
+nativo (`math`) usa o nome global que o tem. Também com `import m as outro`, `getattr` e `hasattr`. Teste: `tests/187`.
 
 ### 151. Um atributo posto na instância não tapava um método com o mesmo nome (GRAVE: valor errado sem erro; CORRIGIDO na J37)
 ```python
@@ -2322,6 +2324,8 @@ em 717 de 2000 pares aleatórios, `hypot` em 16. Achado pelo corredor da secçã
 `math.hypot(3, 4, 12)` dava `5.0` (CPython `13.0`) e, depois disso, `math.hypot(-3)` dava `12.37`. Em Python as duas formas
 são válidas. Agora é `TypeError`; a norma em N dimensões fica por fazer (`math.dist` já a calcula). Nenhum script dos jogos
 o faz. Teste `tests/183_hypot_argument_count.py`.
+J37: `math.hypot(*xs)` aceita qualquer número de argumentos, como o Python 3.8+ (`hypot()` é 0, `hypot(x)` é `abs(x)`, a
+norma em N dimensões escalada pelo maior, `inf` ganha a `nan`). Teste reescrito: `tests/183`.
 
 ### 160. `File.read()` sem tamanho devolve `""` em `/proc`, pipes e outros ficheiros sem tamanho (menor; ABERTO)
 O tamanho vem de um `seek` ao fim, que ali dá 0. `read(n)` funciona. Achado pela medida de memória da secção 3.
@@ -2335,3 +2339,30 @@ isso um frame que faz muitos tuplos recolhe muitas vezes: a cidade chega a 75 re
 2000 frames: p99 5 ms, pior 17), o roguelike a 15. Possível: marcar só os slots usados de cada vtable. Não se pode simplesmente
 deixar de a marcar: o loader de `.zbc` cria objetos para a vtable que não são os do mapa de métodos.
 
+## Round 19 — J37 (2026-12-07)
+
+### 162. As funções de `math` aceitavam qualquer valor como 0 (GRAVE: valor errado sem erro; CORRIGIDO na J37)
+`math.sqrt("4")` dava `0.0`, `math.hypot("a", 1)` `1.0`, `math.sin(None)` `0.0`, `math.clamp("a", 0, 1)` `0.0`; e as de aridade
+fixa com argumentos a menos (`math.clamp(5)`, `math.lerp(1, 2)`) liam registos antigos (a chamada de um nativo de módulo não
+conta os argumentos). Agora: `TypeError` com o tipo, e a contagem verificada em cada função de `math`. A conversão e o teste
+são o mesmo passo (`math_num`), por isso as chamadas ficaram mais baratas (`atan2` -15, `hypot` -6, `sqrt` -6 instruções).
+O resto dos nativos de módulo com aridade fixa continua sem contar (ver secção 1 da J37). Teste: `tests/185`.
+
+### 163. Uma chamada com palavras-chave a um método que não existe era `TypeError` (menor; CORRIGIDO na J37)
+`None.sort(key=f)`, `(5).sort(key=f)`, `"s".nada(k=1)`, `f.nada(k=1)`, `range(3).nada(k=1)`: `TypeError: sort() got an
+unexpected keyword argument 'key'` em vez de `AttributeError` (o mutante `none_attr_class`, semente 656 de
+`GATE_START=900000`). O caminho das palavras-chave dos métodos de tipos da VM verificava as palavras antes de saber se o
+método existe. Também `zen_type_name` de um `range`, de um método ligado e de um gerador. Teste: `tests/186`.
+
+### 164. `A.metodo(b)` com `b` de outra classe escrevia nos campos de `b` (GRAVE: valor errado sem erro; CORRIGIDO na J37)
+```python
+class A:
+    def set(self): self.a = 1
+class B:
+    def __init__(self): self.b = 0
+A.set(b); print(b.b)    # zen: 1; CPython: 0
+```
+O método lê e escreve os campos pelos índices de `A`. Agora chamar um método pela classe com uma instância que não é da
+classe nem de uma subclasse é `TypeError: A.set() needs an instance of A as self, got B` (caminho lento, `Cls.m(obj)`);
+um `self` que não é instância continua permitido (uma classe usada como espaço de funções: `Util.twice(4)`). Teste:
+`tests/188`.

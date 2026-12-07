@@ -39,6 +39,10 @@
                 if (arg_count < 1)
                     RT_ERROR("%s.%s() needs the instance as its first argument",
                              as_class(receiver)->name->chars, mname);
+                /* the method reads its fields by the class's slots: another class's instance would get them wrong */
+                if (is_instance(args[0]) && !class_is_or_inherits(as_instance(args[0])->klass, as_class(receiver)))
+                    RT_ERROR("TypeError: %s.%s() needs an instance of %s as self, got %s", as_class(receiver)->name->chars,
+                             mname, as_class(receiver)->name->chars, as_instance(args[0])->klass->name->chars);
                 SAVE_IP();
                 Value bound = val_obj((Obj *)new_bound_method(&gc_, args[0], fn));
                 R[base] = bound;

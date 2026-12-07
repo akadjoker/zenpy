@@ -2162,6 +2162,8 @@ mais custa ~75 instruções: +16% num ciclo de `o.m(f())` + `xs.append(f())`. Fi
 
 ### 136. Argumentos a mais em métodos de `str`/`list`/`dict`/`set` e nas funções dos módulos são ignorados (menor; CORRIGIDO EM PARTE na J36, ver 143)
 `'x'.title(0)`, `xs.sort(0)` (aceita `"desc"` por desenho), `math.sqrt(4, 1)`. Falta a aridade máxima por método.
+Também com argumentos a menos nas funções de módulo que não verificam: leem o registo que lá estava e devolvem um número
+(`math.radians()`, `math.ping_pong()`); o ASAN não vê acesso inválido (as que esperam um objeto dão `TypeError`).
 
 ### 137. `len`, `range`, `super`, `iter`, `next` verificam os argumentos ao compilar (menor; ABERTO, aceite)
 `len(x, 0)` e `len()` são erro de compilação e o programa não corre; o CPython levanta `TypeError` em execução, depois de
@@ -2296,4 +2298,13 @@ de plataformas da secção 2 (o herói "morria nos espinhos" no primeiro frame).
 ### 157. `sum()` de floats soma da esquerda para a direita; o CPython 3.12+ compensa o erro (menor; ABERTO, a decidir)
 `sum([0.1] * 10)`: `0.9999999999999999`, CPython 3.12 `1.0`; `sum([1e16, 1.0, -1e16])`: `0.0`, CPython `1.0`. Até ao 3.11 o
 CPython dava o mesmo que o zen. Achado pelo jogo de estratégia da secção 2 (o centro de um esquadrão).
+
+### 158. `math.dist` e `math.hypot` diferem do CPython no último dígito (menor; ABERTO)
+O CPython arredonda a norma corretamente; o zen soma os quadrados escalados (`dist`) ou usa o `hypot` da libm: `dist` difere
+em 717 de 2000 pares aleatórios, `hypot` em 16. Achado pelo corredor da secção 2 (curvatura da pista).
+
+### 159. `math.hypot` com um número de argumentos diferente de 2 calculava com registos antigos (grave; CORRIGIDO na J36)
+`math.hypot(3, 4, 12)` dava `5.0` (CPython `13.0`) e, depois disso, `math.hypot(-3)` dava `12.37`. Em Python as duas formas
+são válidas. Agora é `TypeError`; a norma em N dimensões fica por fazer (`math.dist` já a calcula). Nenhum script dos jogos
+o faz. Teste `tests/183_hypot_argument_count.py`.
 

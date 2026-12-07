@@ -92,6 +92,15 @@ def angle_delta(a, b):
 def lerp_angle(current, target, t):
     return current + angle_delta(current, target) * t
 
+dist = _math.dist
+fsum = _math.fsum
+copysign = _math.copysign
+isclose = _math.isclose
+isfinite = _math.isfinite
+trunc = _math.trunc
+gcd = _math.gcd
+prod = _math.prod
+
 def _like_zenpy():
     """zenpy gives nan/inf where CPython raises (docs/zenpy_python_compat.md): give the same under CPython."""
     nan = _math.nan
@@ -125,10 +134,23 @@ def _like_zenpy():
     def exp(x):
         return inf if x > 709.78 else _math.exp(x)
 
-    return [sqrt, asin, acos, log, log10, log2, fmod, exp]
+    def dist(p, q):
+        top = 0.0
+        for a, b in zip(p, q):
+            d = _math.fabs(a - b)
+            if d > top:
+                top = d
+        if top == 0.0 or _math.isinf(top) or _math.isnan(top):
+            return top
+        total = 0.0
+        for a, b in zip(p, q):
+            total += ((a - b) / top) * ((a - b) / top)
+        return _math.sqrt(total) * top
+
+    return [sqrt, asin, acos, log, log10, log2, fmod, exp, dist]
 
 try:
     _math.sqrt(-1.0)
 except ValueError:
-    sqrt, asin, acos, log, log10, log2, fmod, exp = _like_zenpy()
+    sqrt, asin, acos, log, log10, log2, fmod, exp, dist = _like_zenpy()
 

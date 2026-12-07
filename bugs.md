@@ -2182,3 +2182,16 @@ de classe) e `val_nil_bare()` (só o tipo, como antes) no preenchimento de regis
 retornos, nos valores por omissão de instâncias e nas tabelas de métodos. Sobra um risco pequeno (ABERTO): um registo que
 copiou um campo em falta e é depois reutilizado por um desses `None` do ciclo pode levar o payload e passar por campo em
 falta ou nome por definir. Mais 3 sítios limpos no ciclo chegaram a +1,3% (limite 1%).
+
+## Round 18 — J36 (2026-12-07)
+
+### 140. `s &= set()` dentro de `for x in s:` rebentava o processo (GRAVE, segfault; CORRIGIDO na J36)
+`|=`, `&=`, `-=`, `^=` (J35, bugs 130) trocam a tabela de nós do set; o `for` em curso guardava a capacidade antiga como fim e
+lia para além da tabela nova (ASAN: heap-buffer-overflow em `iter_step_table`; release: SIGSEGV). E uma mudança de tamanho sem
+crescimento (`-=`, `&=`, `^=`, `remove`, `discard`, `clear`, um `add` num sítio livre) não levantava nada. O passo de um set
+guarda agora o tamanho com que começou e usa a capacidade viva como fim: tamanho diferente é
+`RuntimeError: set changed size during iteration` no passo seguinte, como no CPython. Teste: `tests/172`, `diff/41`.
+
+### 141. `del d[k]` / `d.pop(k)` dentro de `for k in d` não levanta (menor; ABERTO)
+O CPython levanta `RuntimeError`; o zenpy percorre as chaves que restam (os nós não mudam de sítio). Mais permissivo, sem
+valores errados. Fechar pediria no dict o mesmo teste por passo que o set passou a ter.

@@ -314,6 +314,8 @@ namespace zen
         /* iter(x): x itself for a generator or an iterator, what __iter__ gave for
         ** an instance, a new iterator for the rest. False with the error set. */
         bool iter_of(Value x, Value *out);
+        /* OP_ZIPNEXT on its slots. 1: dst written; 0: a source ended; -1: the error is set. */
+        int zip_next(Value *slots, int cfg, Value *dst);
         /* The method `name` of the instance, if it has one. */
         bool find_instance_method(Value instance, const char *name, Value *out);
         /* An instance in `if obj:`: __bool__, else __len__ != 0, else true. False with the error set when

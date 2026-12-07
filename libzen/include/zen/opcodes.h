@@ -354,9 +354,20 @@ namespace zen
         OP_BAND_AUG,
         OP_BOR_AUG,
         OP_BXOR_AUG,
-        OP_LAST = OP_BXOR_AUG, /* s_opnames (debug.cpp) and dispatch_table (vm_execute.inl) are sized
+        /* The step of `for ... in zip(...)` / `enumerate(...)`: 2 words, the second the back offset. B: the first of
+        ** 3n slots (n sources, n positions, n items), C: n | ZIP_COUNTS | ZIP_SPREAD, A: the pair, or with ZIP_SPREAD
+        ** the first of n names. The arguments are stepped as the loop runs, so a list the body changes is seen. */
+        OP_ZIPNEXT,
+        OP_LAST = OP_ZIPNEXT, /* s_opnames (debug.cpp) and dispatch_table (vm_execute.inl) are sized
                             ** against this one and static_assert on it. Add new opcodes above,
                             ** and their entry to both tables. */
+    };
+
+    enum ZipFlags
+    {
+        ZIP_COUNT_MASK = 0x0F,
+        ZIP_COUNTS = 0x10, /* enumerate: slot 0 holds the count, not a source */
+        ZIP_SPREAD = 0x20, /* the items go to n consecutive registers, no pair is built */
     };
 
 /* Encode/Decode — ABC format */

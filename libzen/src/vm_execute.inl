@@ -439,6 +439,7 @@
             &&lbl_OP_ADD, /* OP_ADD_AUG */
             &&lbl_OP_MULI, &&lbl_OP_MODI, &&lbl_OP_IDIVI, &&lbl_OP_ADDK, &&lbl_OP_SUBK, &&lbl_OP_MULK, &&lbl_OP_MODK, &&lbl_OP_IDIVK, &&lbl_OP_DIVK, &&lbl_OP_RSUBK, &&lbl_OP_DELFIELD, &&lbl_OP_CALLMOD, &&lbl_OP_LTKJMPIFNOT, &&lbl_OP_LEKJMPIFNOT, &&lbl_OP_GTKJMPIFNOT, &&lbl_OP_GEKJMPIFNOT,
             &&lbl_OP_SUB, &&lbl_OP_BAND, &&lbl_OP_BOR, &&lbl_OP_BXOR, /* OP_SUB_AUG, OP_BAND_AUG, OP_BOR_AUG, OP_BXOR_AUG */
+            &&lbl_OP_ZIPNEXT,
         };
 
         /* Same rule as s_opnames in debug.cpp, and worse when it breaks: a
@@ -2730,6 +2731,22 @@
             }
             R[ZEN_A(i)] = target->transfer_value;
             NEXT();
+        }
+
+        CASE(OP_ZIPNEXT)
+        {
+            ZEN_GC_SAFEPOINT(); /* the loop's back edge */
+            const uint32_t i = *ip;
+            const int32_t offset = (int32_t)ip[1];
+            ip += 2;
+            SAVE_IP();
+            const int step = zip_next(&R[ZEN_B(i)], ZEN_C(i), &R[ZEN_A(i)]);
+            LOAD_STATE();
+            if (step < 0)
+                ERROR_EXIT();
+            if (step > 0)
+                ip += offset;
+            DISPATCH();
         }
 
         CASE(OP_ITER)

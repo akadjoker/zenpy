@@ -2229,11 +2229,13 @@ função segue o caminho das atribuições em cadeia: valor primeiro, depois o c
 compilação; `self.x = f()` e instruções sem chamadas geram o mesmo código, e o bytecode de `v[i] = expr` não cresce: em 13
 formas fica igual ou uma instrução mais curto (`self.v[i] = min(a, 3)`: 9 -> 8). Teste: `tests/175`.
 
-### 145. `for i, x in enumerate(v)` e `for a, b in zip(xs, ys)` não vêem o que o ciclo muda (GRAVE; bugs 138; ABERTO)
-Os pares são todos feitos no início. `for i, x in enumerate(v): v[i + 1] += x` dá `[1, 2, 2, 2]` em vez de `[1, 2, 3, 4]`,
-sem erro; um `enumerate` de uma lista a que o ciclo acrescenta pára cedo; `enumerate(gerador_sem_fim)` não acaba. Fechar pede
-um passo próprio no ciclo (um opcode novo no loop da VM). Houve uma versão na J36 (commit eef4b80, `OP_ZIPNEXT`, 3 vezes mais
-rápida nestes ciclos), retirada por decisão de não mexer no caminho quente.
+### 145. `for i, x in enumerate(v)` e `for a, b in zip(xs, ys)` não viam o que o ciclo mudava (GRAVE; bugs 138; CORRIGIDO na J37)
+Os pares eram todos feitos no início. `for i, x in enumerate(v): v[i + 1] += x` dava `[1, 2, 2, 2]` em vez de `[1, 2, 3, 4]`,
+sem erro, e um `enumerate` de uma lista a que o ciclo acrescenta parava cedo; `enumerate(gerador_sem_fim)` não acabava.
+Escritos como o iterável inteiro de um `for`, passam por um opcode novo (`OP_ZIPNEXT`, bytecode 2.24; o commit eef4b80 da
+J36) que avança os argumentos durante o ciclo, sem criar pares: um ciclo destes fica 3 vezes mais rápido. Speed gate contra
+o main bad91d1: pior +0,11% (`game_frame`). `zip`/`enumerate` usados como valor e dentro de compreensões continuam a construir
+a lista no início (ABERTO, raro). Testes: `tests/176`, `tests/177`.
 
 ### 146. `getattr`/`hasattr` numa classe não viam as variáveis de classe (GRAVE; CORRIGIDO na J36)
 `hasattr(Cls, "x")` dava `False` e `getattr(Cls, "x")` `AttributeError`, quando `Cls.x` funcionava. Agora resolvem como

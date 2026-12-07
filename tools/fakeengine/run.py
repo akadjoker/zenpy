@@ -238,10 +238,11 @@ def compare(game, work, label, text, args, zbc):
 
 
 def frame_times(game, work, label, scene, extra, args):
-    """median, p99 and worst frame after the warm-up, and which of the stutters ran the collector"""
+    """median, p99 and worst frame after the warm-up, and which of the stutters ran the collector. A frame does the
+    same work every run, so the smaller of two timings drops what the machine did in the middle of one of them"""
     out = {}
-    for with_gc in (False, True):
-        main = "main_%s_%d.py" % (label, with_gc)
+    for run, with_gc in enumerate((False, False, True)):
+        main = "main_%s_%d.py" % (label, run)
         with open(os.path.join(work, main), "w", encoding="utf-8") as f:
             f.write(game.driver(scene, extra, args.frames, args.every, 0, session="times", with_gc=with_gc, gc_floor=args.gc_floor))
         rc, text, err = execute([args.zen, main], work, args.timeout)
@@ -249,7 +250,9 @@ def frame_times(game, work, label, scene, extra, args):
             return {"label": label, "bad": "zen rc=%d: %s" % (rc, (err or text).strip()[-600:]), "py": ""}
         for line in text.splitlines():
             key, _, rest = line.partition(" ")
-            if key in ("TIMES", "MARKS", "HEAP"):
+            if key == "TIMES" and run == 1:
+                out["TIMES0"] = [min(a, int(b)) for a, b in zip(out["TIMES0"], rest.split())]
+            elif key in ("TIMES", "MARKS", "HEAP"):
                 out[key + str(int(with_gc))] = [int(v) for v in rest.split()]
     warm = min(max(100, args.frames // 20), args.frames // 2)
     times = out["TIMES0"][warm:]
@@ -257,6 +260,7 @@ def frame_times(game, work, label, scene, extra, args):
     order = sorted(times)
     median = order[len(order) // 2]
     slow = [i for i, t in enumerate(times) if t > 3 * median]
+    budget = sum(1 for t in times if t > 16667)
     # the marking run allocates for its own counting, so its collections fall on other frames: attribute within it
     marked = out["TIMES1"][warm:]
     middle = sorted(marked)[len(marked) // 2]
@@ -264,9 +268,9 @@ def frame_times(game, work, label, scene, extra, args):
     collected = [t for t, m in zip(marked, marks) if m]
     most = max(marks) if marks else 0
     worst = max(range(len(times)), key=lambda i: times[i])
-    row = ("median %8.3f  p99 %8.3f  worst %8.3f ms  stutters %5d | marking run: %5d stutters, %5d with GC;"
+    row = ("median %8.3f  p99 %8.3f  worst %8.3f ms  over 16.7 ms %5d  stutters %5d | marking run: %5d stutters, %5d with GC;"
            " GC frames %5d (median %8.3f ms, up to %3d collections in one)  worst at %6d  heap %6d kB" % (
-               median / 1000, order[len(order) * 99 // 100] / 1000, order[-1] / 1000, len(slow),
+               median / 1000, order[len(order) * 99 // 100] / 1000, order[-1] / 1000, budget, len(slow),
                len(slow_marked), sum(1 for i in slow_marked if marks[i]), len(collected),
                sorted(collected)[len(collected) // 2] / 1000 if collected else 0.0, most, worst + warm,
                out["HEAP1"][0] // 1024))

@@ -1044,7 +1044,7 @@ namespace zen
 
     static const NativeReg json_functions[] = {
         {"parse", nat_json_parse, 1},
-        {"stringify", nat_json_stringify, -1},
+        {"stringify", nat_json_stringify, -1, ZEN_NATIVE_MAX(2)},
         {"loads", nat_json_loads, 1},
         {"dumps", nat_json_dumps, -1},
         {nullptr, nullptr, 0}

@@ -29,6 +29,7 @@ case MAP_SET:
 }
 case MAP_GET:
 {
+    ZEN_METHOD_MAX(2);
     /* map.get(key) or map.get(key, default) → value or nil/default */
     if (arg_count < 1)
     {
@@ -64,6 +65,7 @@ case MAP_DELETE:
 }
 case MAP_KEYS:
 {
+    ZEN_METHOD_MAX(0);
     /* map.keys() → array of keys */
     ObjArray *result = new_array(&gc_);
     R[base] = val_obj((Obj *)result);
@@ -72,6 +74,7 @@ case MAP_KEYS:
 }
 case MAP_VALUES:
 {
+    ZEN_METHOD_MAX(0);
     /* map.values() → array of values */
     ObjArray *result = new_array(&gc_);
     R[base] = val_obj((Obj *)result);
@@ -80,6 +83,7 @@ case MAP_VALUES:
 }
 case MAP_ITEMS:
 {
+    ZEN_METHOD_MAX(0);
     /* map.items() → array of [key, value] pairs */
     gc_pause(&gc_);
     ObjArray *result = new_array(&gc_);
@@ -99,12 +103,14 @@ case MAP_ITEMS:
 }
 case MAP_SIZE:
 {
+    ZEN_METHOD_MAX(0);
     /* map.size() → number of entries */
     R[base] = val_int(map->count);
     break;
 }
 case MAP_CLEAR:
 {
+    ZEN_METHOD_MAX(0);
     /* map.clear() → remove all entries */
     map_clear(&gc_, map);
     R[base] = val_nil();
@@ -112,6 +118,7 @@ case MAP_CLEAR:
 }
 case MAP_DUMP:
 {
+    ZEN_METHOD_MAX(0);
     /* map.dump() → pretty-print contents recursively */
     dump_value_rec(receiver, 0);
     putchar('\n');
@@ -139,6 +146,7 @@ case MAP_DUMP:
     }
     case MAP_SETDEFAULT:
     {
+        ZEN_METHOD_MAX(2);
         if (arg_count < 1) RT_ERROR("setdefault() expects a key");
         bool found;
         Value cur = map_get(map, args[0], &found);
@@ -154,6 +162,7 @@ case MAP_DUMP:
     }
     case MAP_POP:
     {
+        ZEN_METHOD_MAX(2);
         if (arg_count < 1) RT_ERROR("pop() expects a key");
         bool found;
         Value cur = map_get(map, args[0], &found);
@@ -174,6 +183,7 @@ case MAP_DUMP:
     }
     case MAP_COPY:
     {
+        ZEN_METHOD_MAX(0);
         gc_pause(&gc_);
         ObjMap *copy = new_map(&gc_);
         for (int32_t mi = 0; mi < map->capacity; mi++)

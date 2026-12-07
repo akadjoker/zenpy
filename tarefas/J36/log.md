@@ -11,3 +11,6 @@ Baseline before any change: release `./run_tests.sh` 250/250. Speed numbers of 1
   tests/172, tests/diff/41. Dict deletion during `for` stays lenient (bugs.md 141, open).
 - DONE dict(items): any iterable of 2 is a pair; wrong length ValueError, non-sequence TypeError, CPython messages.
   tests/173. bugs.md 142.
+  The set step costs 3 instructions per element on a bare `for x in s` (416.0M -> 427.8M on 4M elements, +2.8%);
+  speed_gate has no set walk. Behaviour change: `s.remove/discard/clear` inside `for x in s` now raises too (CPython
+  does); test 115 updated. 0 of 2190 scripts in prisma3d-games + kinetix2d-games mutate what they iterate.

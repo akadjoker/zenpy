@@ -492,7 +492,7 @@ namespace zen
         {"unpack",      nat_struct_unpack,       2},
         {"calcsize",    nat_struct_calcsize,     1},
         {"pack_into",   nat_struct_pack_into,   -1},
-        {"unpack_from", nat_struct_unpack_from, -1},
+        {"unpack_from", nat_struct_unpack_from, -1, ZEN_NATIVE_MAX(3)},
     };
 
     const NativeLib zen_lib_struct = {

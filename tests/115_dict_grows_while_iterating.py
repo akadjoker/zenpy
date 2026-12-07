@@ -1,6 +1,7 @@
 # Adding entries to a dict or a set while walking it used to never end and ate all
 # the memory: the walk now stops where the table ended when it began and then
-# raises RuntimeError. Changing values, removing entries and walking a copy work.
+# raises RuntimeError. Changing values, removing entries of a dict and walking a copy
+# work; a set whose size changes raises, as in CPython (tests/172).
 
 def grows(walk):
     n = []
@@ -56,8 +57,8 @@ assert grows(over_iter) == 2
 assert grows(over_many) == 100
 assert grows(over_cleared) == 1
 assert grows(over_cleared_and_refilled) == 2
-# a set walks its free nodes too, and raises once it has to grow
-assert grows(over_set) > 0
+# a set raises at the step after its size changed
+assert grows(over_set) == 1
 
 d = {"a": 1, "b": 2, "c": 3}
 seen = []
@@ -104,11 +105,12 @@ for r in range(3):
     assert len(d) == 60 and len(s) == 60 and d["k59"] == [59] and "v59" in s
     assert list(d)[0] == "k0"
 
-seen = 0
-for v in s:
-    s.clear()
-    seen += 1
-assert seen == 1 and len(s) == 0
+def over_cleared_set(n):
+    for v in s:
+        s.clear()
+        n.append(v)
+
+assert grows(over_cleared_set) == 1 and len(s) == 0
 
 # nested walks of the same table, and a walk after it grew
 s = {1, 2, 3}

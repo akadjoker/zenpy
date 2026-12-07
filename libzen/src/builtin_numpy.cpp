@@ -655,7 +655,7 @@ namespace zen
         {"zeros",       nat_zeros,       1},
         {"ones",        nat_ones,        1},
         {"full",        nat_full,        2},
-        {"arange",      nat_arange,     -1},
+        {"arange",      nat_arange,     -1, ZEN_NATIVE_MAX(3)},
         {"linspace",    nat_linspace,    3},
         {"array",       nat_array,       1},
         {"zeros_like",  nat_zeros_like,  1},

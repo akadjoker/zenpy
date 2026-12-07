@@ -22,8 +22,8 @@ namespace zen
     };
 
     /* The flags above the low byte hold the most positional arguments a native takes, plus one; zero means it is not
-    ** checked. A call with more is a TypeError. Registered by the builtin functions (module "base") only: a fixed arity
-    ** is its own maximum, a variadic one says its own with ZEN_NATIVE_MAX(n). */
+    ** checked. A call with more is a TypeError. For the builtin functions and the modules of libzen (not a host's or a
+    ** plugin's) a fixed arity is its own maximum; a variadic one says its own with ZEN_NATIVE_MAX(n). */
     #define ZEN_NATIVE_MAX(n) (((n) + 1) << 8)
 
     struct NativeReg
@@ -54,6 +54,9 @@ namespace zen
         int num_constants;
         NativeLibInitFn init_fn;     /* optional — register structs/classes here */
     };
+
+    /* A function's flags with its argument cap (see ZEN_NATIVE_MAX). */
+    int zen_native_flags(const NativeLib *lib, int index);
 
     /* Builtin library openers */
     extern const NativeLib zen_lib_base;  /* always open — no import needed */

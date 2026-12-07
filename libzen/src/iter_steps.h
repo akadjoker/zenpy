@@ -55,8 +55,8 @@ namespace zen
     static ZEN_ALWAYS_INLINE int iter_step_table(const ObjSet *t, int64_t &pos, Value &out)
     {
         uint32_t i = (uint32_t)pos;
-        const uint32_t size = pos ? (uint32_t)((uint64_t)pos >> 32) : (uint32_t)t->count;
-        if (__builtin_expect(size != (uint32_t)t->count, 0))
+        const uint32_t size = (uint32_t)t->count;
+        if (__builtin_expect((uint32_t)((uint64_t)pos >> 32) != size, 0) && pos != 0)
             return -1;
         const uint32_t end = (uint32_t)t->capacity;
         while (i < end && t->nodes[i].hash == 0xFFFFFFFFu)

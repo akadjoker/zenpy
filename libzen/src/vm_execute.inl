@@ -90,6 +90,11 @@
 ** in flight and a handler in one of its frames, the loop resumes at the handler. */
 #define ERROR_EXIT() goto op_error
 
+/* A method of a builtin type given more arguments than it takes. */
+#define ZEN_METHOD_MAX(n_)                                                                      \
+    if (__builtin_expect(arg_count > (n_), 0))                                                  \
+    RT_ERROR("TypeError: %s() takes at most %d argument%s (%d given)", mname, (int)(n_), (int)(n_) == 1 ? "" : "s", arg_count)
+
 /* A native's results into the registers of the call. A count that does not
 ** fit what the call asks for (`a, b = s.split()`) is taken out of line. */
 #define COPY_NATIVE_RESULTS(dst_, src_, nret_, nresults_)                                    \
@@ -6358,7 +6363,7 @@
                 ObjString *key = intern_string(&gc_, fname, flen, hash_string(fname, flen));
                 ObjNative *nat = new_native(&gc_, lib->functions[fi].fn,
                                             lib->functions[fi].arity, key,
-                                            lib->functions[fi].flags);
+                                            zen_native_flags(lib, fi));
                 map_set(&gc_, as_map(R[dest]), val_obj((Obj *)key), val_obj((Obj *)nat));
             }
             for (int ci = 0; ci < lib->num_constants; ci++)

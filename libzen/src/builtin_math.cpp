@@ -815,7 +815,7 @@ static const NativeReg math_functions[] = {
         {"ping_pong", nat_math_ping_pong, 2, ZEN_NATIVE_GC_SAFE},
         {"angle_delta", nat_math_angle_delta, 2, ZEN_NATIVE_GC_SAFE},
         {"lerp_angle", nat_math_lerp_angle, 3, ZEN_NATIVE_GC_SAFE},
-        {"random", nat_math_random, -1, ZEN_NATIVE_GC_SAFE},
+        {"random", nat_math_random, -1, ZEN_NATIVE_GC_SAFE | ZEN_NATIVE_MAX(2)},
         {"radians", nat_math_radians, 1, ZEN_NATIVE_GC_SAFE},
         {"degrees", nat_math_degrees, 1, ZEN_NATIVE_GC_SAFE},
         {"hypot", nat_math_hypot, 2, ZEN_NATIVE_GC_SAFE},

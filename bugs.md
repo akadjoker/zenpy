@@ -2191,6 +2191,8 @@ lia para além da tabela nova (ASAN: heap-buffer-overflow em `iter_step_table`; 
 crescimento (`-=`, `&=`, `^=`, `remove`, `discard`, `clear`, um `add` num sítio livre) não levantava nada. O passo de um set
 guarda agora o tamanho com que começou e usa a capacidade viva como fim: tamanho diferente é
 `RuntimeError: set changed size during iteration` no passo seguinte, como no CPython. Teste: `tests/172`, `diff/41`.
+Custo: 3 instruções por elemento num `for x in s` vazio (+2,8%); listas e dicts não mudam. Mudança de comportamento:
+`remove`, `discard` e `clear` no próprio `for` passam a levantar (antes corriam); nenhum dos 2190 scripts dos jogos o faz.
 
 ### 141. `del d[k]` / `d.pop(k)` dentro de `for k in d` não levanta (menor; ABERTO)
 O CPython levanta `RuntimeError`; o zenpy percorre as chaves que restam (os nós não mudam de sítio). Mais permissivo, sem
@@ -2199,3 +2201,9 @@ valores errados. Fechar pediria no dict o mesmo teste por passo que o set passou
 ### 142. `dict(zip(chaves))` e outros itens que não são pares davam `TypeError` (menor; CORRIGIDO na J36)
 O CPython levanta `ValueError: dictionary update sequence element #0 has length 1; 2 is required`, e `TypeError` só quando o
 item não é uma sequência. E um par que não fosse lista (`dict(["ab"])`, um range, um set de dois) dava erro. Teste: `tests/173`.
+
+### 143. Argumentos a mais em métodos de `str`/`list`/`dict`/`set` e nos módulos eram ignorados (bugs 136; CORRIGIDO na J36)
+Agora `TypeError`, incluindo `sort(x)` com `x` que não seja `"desc"`, `math.hypot(1, 2, 3)` e `random.randint(1, 2, 3)`.
+Também falham os argumentos que o zenpy não implementa e antes deitava fora, devolvendo um valor errado: `s.index(x, início)`,
+`s.rfind(x, início)`, `s.find(x, i, fim)`, `os.getenv(chave, omissão)`. Só os módulos da libzen verificam; os de um host ou
+plugin não mudam. Teste: `tests/174`.

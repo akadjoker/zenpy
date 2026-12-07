@@ -1599,7 +1599,8 @@ namespace zen
             /* Mirror `using`: open module and inject unqualified names. */
             vm_->open_lib_globals(lib);
             for (int i = 0; i < lib->num_functions; i++)
-                vm_->def_native(lib->functions[i].name, lib->functions[i].fn, lib->functions[i].arity);
+                vm_->def_native(lib->functions[i].name, lib->functions[i].fn, lib->functions[i].arity,
+                                    zen_native_flags(lib, i) & ~0xFF);
             for (int i = 0; i < lib->num_constants; i++)
                 vm_->def_global(lib->constants[i].name, lib->constants[i].value);
             return;
@@ -1672,7 +1673,8 @@ namespace zen
 
             /* Inject unqualified aliases into globals, BuLang-style. */
             for (int i = 0; i < lib->num_functions; i++)
-                vm_->def_native(lib->functions[i].name, lib->functions[i].fn, lib->functions[i].arity);
+                vm_->def_native(lib->functions[i].name, lib->functions[i].fn, lib->functions[i].arity,
+                                    zen_native_flags(lib, i) & ~0xFF);
 
             for (int i = 0; i < lib->num_constants; i++)
                 vm_->def_global(lib->constants[i].name, lib->constants[i].value);

@@ -19,3 +19,9 @@ Baseline before any change: release `./run_tests.sh` 250/250. Speed numbers of 1
 - Note for later VM work: in `execute()` any new call or error site, even in a cold case, moves the register allocation of
   the whole loop (seen +3% to +13% instructions on unrelated programs). The full method arity cap was dropped for this.
 - Speed gate against main 123751d after all of the above: worst +0.04%.
+- Speed gate against ee87e0e (cumulative since J34): worst +0.83% (game_frame). The script at that commit has no
+  `--record`: recorded with the branch's script over those sources. The old script was run once by mistake and did a
+  clean rebuild of build_release and build at ninja's default -j (inside the 4G scope).
+- Fuzz gates: default seeds 0 found; GATE_START=700000 0 found. Section 0 closed.
+
+## Section 1

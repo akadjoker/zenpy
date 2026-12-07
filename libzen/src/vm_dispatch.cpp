@@ -1714,6 +1714,13 @@ namespace zen
         }
         if (class_idx < 0)
         {
+            Value method;
+            if (find_method_in_chain(klass, name, &method) && !class_find_property(klass, name))
+            {
+                runtime_error("AttributeError: '%s.%s' is a method; zenpy instance attributes cannot hide methods",
+                              klass->name->chars, name->chars);
+                return -1;
+            }
             class_idx = klass->num_fields;
             klass->num_fields = class_idx + 1;
             gc_pause(&gc_);

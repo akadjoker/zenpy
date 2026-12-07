@@ -50,8 +50,10 @@ check((hasattr(y, "r"), hasattr(x, "q"), y.q, x.r), (False, False, 1, 2))
 check(missing(lambda: "{0.q}".format(x)), True)
 check("{0.q}".format(y), "1")
 
-x.hello = 3
-check((x.hello, new.hello(), old.hello()), (3, "hello", "hello"))
+def hide():
+    x.hello = 3
+check(missing(hide), True)  # zenpy: an instance attribute cannot hide a method (bugs 151)
+check((x.hello(), new.hello(), old.hello()), ("hello", "hello", "hello"))
 check(missing(lambda: x.nothing()), True)
 
 C.z = "shared"
@@ -70,7 +72,7 @@ check(missing(lambda: delattr(old, "r")), True)
 check(missing(lambda: delattr(old, "never_written_" + str(1))), True)
 x.w1 = 9
 check(x.w1, 9)
-delattr(x, "hello")
+check(missing(lambda: delattr(x, "hello")), True)
 check(x.hello(), "hello")
 delattr(new, "z")
 check(new.z, "shared")

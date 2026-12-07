@@ -871,7 +871,9 @@ namespace zen
 
         /* Initialise field index table: inherit from parent or start fresh */
         const bool prev_layout_open = class_layout_open_;
+        ObjClass *const prev_vm_root = class_vm_root_;
         class_layout_open_ = false;
+        class_vm_root_ = nullptr;
         if (parent_reg < 0)
             class_field_count_ = 0;
         else if (!inherit_class_fields(parent_name_tok)) /* copies parent fields + count */
@@ -934,6 +936,9 @@ namespace zen
                 /* Method definition */
                 consume(TOK_IDENTIFIER, "Expected method name.");
                 Token method_name = previous_;
+                if (!class_layout_open_ && lookup_class_field(token_string(method_name)) >= 0 &&
+                    !native_property_of(current_class_.start, current_class_.length, token_string(method_name)))
+                    error_field_hides_method(method_name);
 
                 /* Generic parameters are hidden leading method arguments,
                 ** after the implicit `self` receiver. */
@@ -1125,6 +1130,9 @@ namespace zen
                 ** place to run code. */
                 advance();
                 Token field_name = previous_;
+                if (class_has_method(field_name) &&
+                    !native_property_of(current_class_.start, current_class_.length, token_string(field_name)))
+                    error_field_hides_method(field_name);
 
                 /* `name: Class`, `name: Class?`, `name: Class | None`, each
                 ** with an optional `= literal`. A class annotation is the
@@ -1281,6 +1289,8 @@ namespace zen
         ** This makes SETFIELD_IDX safe (only needs to grow inst->fields, not klass). */
         for (int fi = 0; fi < class_field_count_ && !class_layout_open_; fi++)
         {
+            if (!class_field_table_[fi])
+                continue;
             int name_ki = state_->emitter.add_string_constant(
                 class_field_table_[fi]->chars, class_field_table_[fi]->length);
             if (fi > 255) continue;
@@ -1332,7 +1342,7 @@ namespace zen
         /* Game-facing classes are closed after their declaration. This
         ** prevents runtime method replacement from invalidating the static
         ** assumptions used by OP_INVOKE_VT. */
-        state_->emitter.emit_abc(OP_CLASSSEAL, class_reg, 0, 0, previous_.line);
+        state_->emitter.emit_abc(OP_CLASSSEAL, class_reg, 0, 0, name.line);
 
         free_reg(class_reg);
 
@@ -1341,6 +1351,7 @@ namespace zen
 
         /* Restore previous class context */
         class_layout_open_ = prev_layout_open;
+        class_vm_root_ = prev_vm_root;
         in_class_ = prev_in_class;
         class_has_parent_ = prev_has_parent;
         current_class_ = prev_class;

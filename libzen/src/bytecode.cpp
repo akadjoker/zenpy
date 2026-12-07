@@ -1443,6 +1443,11 @@ namespace
         klass->constructable = constructable != 0;
         /* Bytecode stores an already completed class definition. Keep the
         ** same fixed-layout contract as a source declaration. */
+        if (class_field_hiding_method(klass))
+        {
+            set_error(err, err_len, "class field is also a method");
+            return nullptr;
+        }
         klass->sealed = true;
         return klass;
     }

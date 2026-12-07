@@ -5502,7 +5502,14 @@
         CASE(OP_CLASSSEAL)
         {
             uint32_t i = *ip;
-            as_class(R[ZEN_A(i)])->sealed = true;
+            ObjClass *klass = as_class(R[ZEN_A(i)]);
+            if (ObjString *hidden = class_field_hiding_method(klass))
+            {
+                ++ip; /* the trace reads the line of ip - 1 */
+                RT_ERROR("AttributeError: '%s.%s' is a method; zenpy instance attributes cannot hide methods",
+                         klass->name->chars, hidden->chars);
+            }
+            klass->sealed = true;
             NEXT();
         }
 

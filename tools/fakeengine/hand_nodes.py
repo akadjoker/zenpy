@@ -1,6 +1,6 @@
 # Behaviour of the fake engine's node classes. Not imported: gen_api.py copies these methods into the classes it
 # generates (p3d_nodes.py) and stubs every other method of API.md. `_e_init_<Class>` runs for the class and its
-# subclasses. Engine properties are made with setattr in the generated `_e_defaults`.
+# subclasses. Engine properties are made with _e_set in the generated `_e_defaults`.
 
 
 def node_new(class_name, name, script=None):
@@ -14,11 +14,14 @@ def node_new(class_name, name, script=None):
         node._e_script_path = script
         for var in W.script_vars.get(script, []):
             setattr(node, var, getattr(cls, var))
-        # a script method with the name of an engine property wins, as in the engine
-        for attr in dir(node):
-            if not attr.startswith("_") and callable(getattr(cls, attr, None)) and not callable(getattr(node, attr)):
-                delattr(node, attr)
     return node
+
+
+# An engine property. A script method with its name wins, as in the engine (and zenpy refuses an attribute that would
+# hide a method), so the property is not set on that node.
+def _e_set(node, name, value):
+    if not callable(getattr(type(node), name, None)):
+        setattr(node, name, value)
 
 
 def name_of(node):
@@ -50,7 +53,7 @@ class Node:
         self._e_scene_path = ""
         self._e_owner = None
         self._e_defaults()
-        self.name = name
+        _e_set(self, "name", name)
         self._e_name = name
 
     def _e_add(self, child):
@@ -81,8 +84,8 @@ class Node:
 
     def _e_rename(self, name):
         self._e_name = name
-        if isinstance(self.name, str):
-            self.name = name
+        if isinstance(getattr(self, "name", None), str):
+            _e_set(self, "name", name)
 
     def get_name(self):
         return name_of(self)

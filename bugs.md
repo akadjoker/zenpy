@@ -2259,13 +2259,26 @@ pela secção 1 (um nível do prisma-strike). Teste: `tests/179` (+ `mod179_*`).
 ### 150. `modulo.__name__` não existe (menor; ABERTO)
 `AttributeError` com a lista do que o módulo tem.
 
-### 151. Um atributo posto na instância não tapa um método com o mesmo nome (GRAVE: valor errado sem erro; ABERTO)
+### 151. Um atributo posto na instância não tapava um método com o mesmo nome (GRAVE: valor errado sem erro; CORRIGIDO na J37)
 ```python
 p.shoot = outra
-p.shoot()          # zen: o método da classe; CPython: `outra`  (ler `p.shoot` está certo, `getattr(p, "shoot")()` também)
+p.shoot()          # zen: o método da classe; CPython: `outra`
 ```
-A chamada vai direta ao método. Honrar o atributo pede um teste em todas as chamadas de método: fora pela regra de não pôr
-ramos no caminho quente. Nos 1587 scripts dos jogos há 3 atribuições a um nome de método e as três são noutro objecto.
+Decisão (sem teste na chamada de método): a atribuição falha. `self.shoot = f`, `p.shoot = f` e `setattr(p, "shoot", f)`,
+com `shoot` método da classe ou de um pai, dão `AttributeError: 'P.shoot' is a method; zenpy instance attributes cannot
+hide methods`: ao compilar quando o compilador vê os dois (também uma variável de classe com o nome de um método, e um
+método com o nome de um campo que o pai declara), senão no caminho lento que acrescenta um campo (`instance_set_attr`) ou
+ao criar a classe (`OP_CLASSSEAL`, para um pai de outro ficheiro; também no loader de `.zbc`). As escritas rápidas
+(`SETFIELD_IDX`, `SETFIELD_IDXC`, o ciclo por nome de `SETFIELD`) só escrevem nomes que já estão em `field_names`, e nenhuma
+classe pode ter um campo com o nome de um método (prova no log da J37). De caminho:
+- `cb = self.handler` numa base cujo `handler` só uma subclasse declara lia `None` (o compilador fazia de `handler` um campo
+  da base); `self.label()` também criava um campo. Agora um nome que só uma subclasse do ficheiro tem como método vai por
+  nome, e uma chamada `self.f(...)` não cria campo.
+- O compilador copiava todos os campos de uma classe viva da VM (os acrescentados em execução também) para uma tabela de
+  256, sem limite (escrita fora da tabela com uma classe de mais de 256 campos), e um nome nulo rebentava a emissão.
+- Mudança de comportamento: `tests/134` fazia `x.hello = 3` sobre um método (agora erro). O motor falso põe as
+  propriedades do motor com `_e_set`, que salta um nome que a classe do script tem como método (era um `delattr` depois).
+Testes: `tests/184` (+ `mod184_*`), `tests/errors/151_*`.
 
 ### 152. `Cls.x` de um campo que só `self.x = ...` cria dava `None`; um método com esse nome ficava tapado (CORRIGIDO na J36)
 `Base` faz `self.name = n` e `Filho` define `def name(self)`: `Filho.name` era `None`. Agora um campo sem valor no corpo da

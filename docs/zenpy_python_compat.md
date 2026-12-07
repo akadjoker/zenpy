@@ -185,6 +185,14 @@ shows the file, the line, the function, the line of source and a caret under the
   no `<`, `>`, `=` or `!`); see `zenpy_struct.md`.
 - Each read of `obj.method` makes a new bound method and `==` is identity: `c.get == c.get` is `False`, and
   `c.get in callbacks` does not find a `c.get` stored before. Keep the value you stored and compare with it.
+- **An instance attribute never hides a method.** `self.shoot = f`, `p.shoot = f` or `setattr(p, "shoot", f)`, where
+  `shoot` is a method of the class or of a parent, raises `AttributeError: 'P.shoot' is a method; zenpy instance
+  attributes cannot hide methods` (Python would make `p.shoot()` call `f`). The compiler reports it when it sees both;
+  otherwise the store raises when it runs. A class variable with the name of a method, and a method with the name of a
+  field a parent declares, are the same error, when the class is compiled or, with a parent from another file, when it
+  is made. A base class that sets `self.name` while only a subclass has a method `name` works on a base instance and
+  raises on a subclass one. A native property (`zen_bind` `.property`) is not a method here: a script field can stand
+  over it, as before.
 - A dict can be a dict key or set member, by identity (Python rejects it).
 - `type(x)` of a value that is not an instance is the type name as a string (`type([1]) == "list"`).
 - `dir(x)` lists the names the script gave (no dunders) and works only for modules, classes and instances.

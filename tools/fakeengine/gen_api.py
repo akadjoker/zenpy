@@ -85,7 +85,7 @@ def stub(name, sig, ret, prop_names):
     head = "    def %s(%s):\n" % (name, ", ".join(["self"] + args))
     field = name[4:] if name.startswith("get_") else name[3:] if name.startswith("is_") else None
     if name.startswith("set_") and name[4:] in prop_names and len(args) == 1:
-        return head + '        setattr(self, "%s", %s)\n' % (name[4:], first)
+        return head + '        _e_set(self, "%s", %s)\n' % (name[4:], first)
     if field in prop_names and not args:
         return head + '        return getattr(self, "%s")\n' % field
     if name.startswith("is_") and name in prop_names:
@@ -210,7 +210,7 @@ def main():
             value = literal(name, kind, default)
             if name in CONTROL_DEFAULT:
                 value = "False" if kind.startswith("bool") else "0.0"
-            text += '        setattr(self, "%s", %s)\n' % (name, value)
+            text += '        _e_set(self, "%s", %s)\n' % (name, value)
         for c in inits:
             text += "        self._e_init_%s()\n" % c
         if not prop_list and not inits:

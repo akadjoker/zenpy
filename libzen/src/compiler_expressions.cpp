@@ -2301,16 +2301,25 @@ namespace zen
         ** then shadows the method) and read it. Assignment still takes the
         ** field path. */
         bool self_method_use = false;
-        if (is_current_class_instance(obj) &&
-            find_method_in_chain(current_class_.start, current_class_.length, field) != nullptr)
+        if (is_current_class_instance(obj))
         {
-            const bool assign_ahead =
-                can_assign && (check(TOK_EQ) || inject_here() || check(TOK_PLUS_EQ) || check(TOK_MINUS_EQ) ||
-                               check(TOK_STAR_EQ) || check(TOK_SLASH_EQ) || check(TOK_PERCENT_EQ) ||
-                               check(TOK_DSLASH_EQ) || check(TOK_DSTAR_EQ) || check(TOK_AMP_EQ) ||
-                               check(TOK_PIPE_EQ) || check(TOK_CARET_EQ) || check(TOK_LSHIFT_EQ) ||
-                               check(TOK_RSHIFT_EQ));
-            self_method_use = !assign_ahead;
+            const bool own = class_has_method(field);
+            /* a method only a subclass declares: by name, so a subclass instance finds the method */
+            const bool below = !own && in_class_ &&
+                               method_overridden_below(current_class_.start, current_class_.length, field);
+            if (own || below)
+            {
+                const bool assign_ahead =
+                    can_assign && (check(TOK_EQ) || inject_here() || check(TOK_PLUS_EQ) || check(TOK_MINUS_EQ) ||
+                                   check(TOK_STAR_EQ) || check(TOK_SLASH_EQ) || check(TOK_PERCENT_EQ) ||
+                                   check(TOK_DSLASH_EQ) || check(TOK_DSTAR_EQ) || check(TOK_AMP_EQ) ||
+                                   check(TOK_PIPE_EQ) || check(TOK_CARET_EQ) || check(TOK_LSHIFT_EQ) ||
+                                   check(TOK_RSHIFT_EQ));
+                if (own && assign_ahead &&
+                    !native_property_of(current_class_.start, current_class_.length, token_string(field)))
+                    error_field_hides_method(field);
+                self_method_use = !assign_ahead || below;
+            }
         }
 
         /* `self.name` where name is a native property of an engine ancestor
@@ -2328,7 +2337,9 @@ namespace zen
         if (is_current_class_instance(obj) && !self_method_use && !self_property_use && !class_layout_open_)
         {
             ObjString *fname = token_string(field);
-            int fidx = add_class_field(fname);
+            /* `self.f(...)` calls whatever `f` is by name: it does not make `f` a field */
+            const bool call_ahead = check(TOK_LPAREN) || generic_call_ahead(method_is_generic);
+            int fidx = call_ahead ? lookup_class_field(fname) : add_class_field(fname);
             if (fidx >= 0 && fidx <= 255)
             {
                 /* Assignment: self.field = expr */

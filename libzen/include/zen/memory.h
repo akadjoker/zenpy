@@ -137,6 +137,8 @@ namespace zen
     Value map_get_string(ObjMap *map, ObjString *key, bool *found);
     /* The node index of a string key (hash already set), or -1 */
     int32_t map_find_string(const ObjMap *map, const ObjString *key);
+    /* A field of `k` named like a method of `k` or of a parent, else nullptr: zenpy fields never hide methods. */
+    ObjString *class_field_hiding_method(ObjClass *k);
     bool map_delete(ObjMap *map, Value key);
     bool map_contains(ObjMap *map, Value key);
     int32_t map_count(ObjMap *map);

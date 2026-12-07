@@ -1270,6 +1270,25 @@ namespace zen
         return -1;
     }
 
+    ObjString *class_field_hiding_method(ObjClass *k)
+    {
+        for (int32_t fi = 0; fi < k->num_fields; fi++)
+        {
+            ObjString *name = k->field_names[fi];
+            if (!name || class_find_property(k, name)) /* a script field may stand over a native property */
+                continue;
+            for (ObjClass *c = k; c; c = c->parent)
+            {
+                bool found = false;
+                if (c->methods)
+                    map_get(c->methods, val_obj((Obj *)name), &found);
+                if (found)
+                    return name;
+            }
+        }
+        return nullptr;
+    }
+
     Value map_get(ObjMap *map, Value key, bool *found)
     {
         if (__builtin_expect(map->count == 0, 0))

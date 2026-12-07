@@ -374,6 +374,33 @@ namespace zen
         error_at(previous_, msg);
     }
 
+    bool Compiler::class_has_method(const Token &name)
+    {
+        if (find_method_in_chain(current_class_.start, current_class_.length, name))
+            return true;
+        if (!class_vm_root_)
+            return false;
+        const Value key = val_obj((Obj *)token_string(name));
+        for (ObjClass *c = class_vm_root_; c; c = c->parent)
+        {
+            bool found = false;
+            if (c->methods)
+                map_get(c->methods, key, &found);
+            if (found)
+                return true;
+        }
+        return false;
+    }
+
+    void Compiler::error_field_hides_method(const Token &name)
+    {
+        char msg[320];
+        snprintf(msg, sizeof msg, "AttributeError: '%.*s.%.*s' is a method; zenpy instance attributes cannot hide methods",
+                 current_class_.length < 120 ? current_class_.length : 120, current_class_.start,
+                 name.length < 120 ? name.length : 120, name.start);
+        error_at(name, msg);
+    }
+
     void Compiler::error_at_current(const char *msg)
     {
         error_at(current_, msg);
@@ -1267,6 +1294,7 @@ namespace zen
         reg.name = class_name;
         reg.count = class_field_count_;
         reg.open = class_layout_open_;
+        reg.vm_root = class_vm_root_;
         for (int i = 0; i < class_field_count_; i++)
         {
             reg.fields[i] = class_field_table_[i];
@@ -1297,6 +1325,7 @@ namespace zen
             {
                 if (class_registry_[i].open)
                     return false;
+                class_vm_root_ = class_registry_[i].vm_root;
                 int cnt = class_registry_[i].count;
                 class_field_count_ = cnt;
                 for (int j = 0; j < cnt; j++)
@@ -1323,7 +1352,11 @@ namespace zen
             if (idx >= 0 && is_class(vm_->get_global(idx)))
             {
                 ObjClass *pcls = as_class(vm_->get_global(idx));
-                int cnt = pcls->num_fields;
+                /* the fields added at run time are reached by name: not part of the layout a subclass shares */
+                int cnt = pcls->num_fields < pcls->first_dynamic_field ? pcls->num_fields : pcls->first_dynamic_field;
+                if (cnt > kMaxClassFields)
+                    return false; /* the class takes the parent's slots when it is made */
+                class_vm_root_ = pcls;
                 class_field_count_ = cnt;
                 for (int j = 0; j < cnt; j++)
                 {

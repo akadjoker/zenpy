@@ -358,6 +358,7 @@ namespace zen
 
         /* --- Error handling --- */
         void error(const char *msg);
+        void error_field_hides_method(const Token &name);
         /* Errors out when the function just compiled needed an operand the
         ** 8-bit ABC fields cannot hold (more than 256 constants or registers). */
         void check_operands();
@@ -802,6 +803,9 @@ namespace zen
         /* The parent was imported or computed, so its field slots are unknown here: `self.x` goes by name and the
         ** class variables are placed when the class is made. */
         bool class_layout_open_ = false;
+        /* The class compiled now inherits, through the parents this file declares, from this class of the running VM */
+        ObjClass *class_vm_root_ = nullptr;
+        bool class_has_method(const Token &name);
 
         /* Decorator context — filled by declaration() before fun/class */
         static const int kMaxDecorators = 8;
@@ -844,6 +848,7 @@ namespace zen
             uint8_t field_class_state[kMaxClassFields];
             int count;
             bool open; /* the slots are not known at compile time */
+            ObjClass *vm_root;
         };
         ClassFieldRegistry *class_registry_ = nullptr; /* heap: a Compiler lives on the stack */
         int class_registry_capacity_ = 0;

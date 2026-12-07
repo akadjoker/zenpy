@@ -83,3 +83,7 @@ nova do script com outro nome e passa o nó vivo para ela.
 - `gc_tune` com chão maior: menos pausas e mais longas (luta: 3 ms a cada 27 frames passa a 34 ms de 500 em 500);
   a cidade melhora (p99 53 → 14 ms). Não mudei o default.
 - Gémeos Lua (`twins/`, sem o motor, mesmo estado final): estratégia 0.73x o Lua, cidade 2.13x a 20000 frames.
+
+## Fim
+
+Portões todos verdes (ver report.md). Relatório em `tarefas/J36/report.md`. Não fundido.

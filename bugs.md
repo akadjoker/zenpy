@@ -2311,3 +2311,12 @@ o faz. Teste `tests/183_hypot_argument_count.py`.
 ### 160. `File.read()` sem tamanho devolve `""` em `/proc`, pipes e outros ficheiros sem tamanho (menor; ABERTO)
 O tamanho vem de um `seek` ao fim, que ali dá 0. `read(n)` funciona. Achado pela medida de memória da secção 3.
 \n
+
+### 161. Com um programa grande carregado, cada recolha custa ~2 ms e um frame pesado faz dezenas (desempenho; ABERTO)
+Com o motor falso (~150 classes): 8845 objetos, 3.5 MB, 2.2 ms por `collect()` (programa vazio: 0.01 ms). Perfil de uma
+recolha: 36% a varrer as vtables (indexadas pelo número global do seletor, a maior parte `None`), 15% o sweep, ~8% a
+tabela de strings. O limiar é `max(2 x vivo, 4 MB)` e um tuplo de dois custa ~190 bytes (é uma lista; CPython 56), por
+isso um frame que faz muitos tuplos recolhe muitas vezes: a cidade chega a 75 recolhas num frame (160 ms; CPython não
+passa de poucos ms), o roguelike a 15. Possível: marcar só os slots usados de cada vtable. Não se pode simplesmente
+deixar de a marcar: o loader de `.zbc` cria objetos para a vtable que não são os do mapa de métodos.
+

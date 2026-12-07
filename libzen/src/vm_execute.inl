@@ -4540,7 +4540,7 @@
             }
             else
             {
-                RT_ERROR("slice not supported on this type");
+                RT_ERROR("TypeError: '%s' object is not subscriptable", zen_type_name_of(container));
             }
             NEXT();
         }

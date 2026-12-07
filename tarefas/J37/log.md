@@ -212,3 +212,61 @@ Every build and run: `systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwa
   instructions): documented.
 - fuzz_zbc rewrites its input's last 4 bytes with the CRC before loading, so mutations reach the parser.
 - `--bytecode` suite 270/270, crazy `--zbc` 208/208, test_embedding 337/337.
+
+## Section 2: the collector
+Frame tables: `tools/fakeengine/run.py --session times --jobs 1`, own games city/roguelike/fighting/strategy (20000
+frames) and prisma-tank, prisma-shoter, prisma-strike (3000 frames), build_release, nothing else of ours running;
+the 1-minute load average is printed before and after each half (the machine had another user compiling at times).
+
+### Table 0: before any change (b4beb74), load 0.84 before own games, 1.45 after; 0.98 before prisma, 2.42 after
+| run | median ms | p99 ms | worst ms | >16.7 ms | GC frames (median ms, most in one frame) |
+|---|---|---|---|---|---|
+| city | 0.012 | 14.706 | 29.099 | 68 | 1898 (8.528, 14) |
+| fighting | 0.132 | 2.507 | 2.852 | 0 | 573 (2.349, 1) |
+| roguelike | 0.087 | 1.894 | 4.365 | 0 | 1006 (1.671, 3) |
+| strategy | 1.672 | 11.395 | 15.371 | 0 | 509 (11.343, 1) |
+| prisma-shoter/arena | 0.884 | 5.797 | 7.726 | 0 | 69 (5.681, 1) |
+| prisma-strike/m1 | 0.567 | 0.797 | 20.188 | 4 | 4 (23.240, 1) |
+| prisma-tank/batalha | 1.519 | 8.113 | 12.020 | 0 | 144 (8.264, 1) |
+
+Where a collection goes (city, perf instructions, the GC's static functions made noinline for the count):
+marking (`gc_blacken`) 19.9% of the whole run, sweep 3.9%, intern-table rebuild 1.7%. City collects 1082 times in
+3000 frames; the frames with 2..14 collections are the JSON save every 500 frames.
+
+### Step 1: mark only the used vtable slots
+Every class marked `vtable_size` slots (one per selector the VM knows, a few hundred) at every collection. Write
+sites of a vtable, all now through `class_vtable_set`/`class_vtable_inherit`/`class_vtable_grow` (memory.cpp), which
+keep `ObjClass::vtable_used`, the slots the collector marks:
+- `OP_SETFIELD` on a class (a method added to a class: vm_execute.inl), the parent copy in `OP_INHERIT`
+  (vm_execute.inl), `bind_iterator_selector` (vm.cpp), `ClassBuilder::method` (both overloads) and
+  `ClassBuilder::end` (parent copy) (vm.cpp), `read_class` in the .zbc loader (bytecode.cpp).
+- The stress build (`ZEN_DEBUG_STRESS_GC`) checks after marking, at every collection, that every object in every
+  slot of every live class is marked, and aborts with the class name otherwise (`gc_check_vtables`).
+- City: 9.34 G -> 8.72 G instructions (-6.6% of the whole run).
+
+## libFuzzer, 1 hour each (build-fuzz, ASAN+UBSan, GC stress), seeds from tools/fuzz/seed_corpora.sh
+- fuzz_zbc: 1868112 inputs in 3601 s, no crash (loader with the count checks; the CRC is fixed up by the harness).
+- fuzz_embedding: 433813 inputs in 3601 s, no crash.
+- fuzz_zen: stopped twice on its own seeds before any mutation: `str_many_concat_loop` (100000 steps, minutes with a
+  collection per allocation) and the process RSS reaching 2 GB over many large-allocation seeds (ASAN quarantine;
+  alone the seed it blamed takes 120 MB). Seeds over 5 s or 1 GB alone go to `corpora/slow` (seed_corpora.sh), ASAN
+  quarantine 64 MB. Then found:
+  - UB (UBSan): `hash_value` of a float converted it to int64 before checking the range: `hash(inf)`,
+    `{1e300: 1}`. The range is checked first, and it is now exactly [-2**63, 2**63): floats between 9.2e18 and 2**63
+    that equal an int hashed differently from it (a dict key not found). tests/crazy/nan_inf_hash.
+  - a timeout that is not a bug: the input holds NUL bytes, the harness passes a C string, and what is left is
+    `for x in xs: xs.append(x)` with the counter's `+= 1` cut off (endless in CPython too).
+  - restarted in fork mode with -ignore_timeouts/-ignore_ooms for its hour.
+
+## gate.sh 20000 10000, GATE_START=20261207 (the two commands without gate.sh's 900 s / 600 s caps, --jobs 3)
+`gate: seeds 20000 | found 1 | genbad 1 | mutants 10000 | cpython raised 6215 | found 12 | extra_arg_class 1 | missing_arg_zen-silent 11 | 1544s`
+- 11 x missing_arg zen-silent: `type()` and `repr()` with no argument returned a value (they read the register the
+  argument would have been in). The family generator now calls every builtin with 0 and 5 arguments
+  (tests/crazy/gen, `arity_*`): `all() any() callable() hash() repr() type()` gave a value, `bin() hex() oct()
+  enumerate()` a RuntimeError, `min() max()` a ValueError. All TypeError now, with CPython's text.
+  `id` and `vars` do not exist in Zen (NameError, as documented).
+- extra_arg_class: `5[1:2]` gave "RuntimeError: slice not supported on this type"; now TypeError "'int' object is not
+  subscriptable", as `5[0]` already did.
+- genbad 20262478: the generator wrote a call CPython rejects (generator defect, not Zen).
+- All 12 programs now match CPython (strict). Note: outside strict mode `d[missing]` is None, so an error in the
+  `except KeyError` handler never happens: not a bug (checked).

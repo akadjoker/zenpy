@@ -1,0 +1,2 @@
+mutant 7716 of base 20261243, missing_arg -> zen-silent: cpython TypeError@136 | zenpy ok 
+line 8: cpython 'fin' | zenpy 'caught int'

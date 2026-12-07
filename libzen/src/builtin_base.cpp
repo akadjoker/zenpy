@@ -772,9 +772,22 @@ namespace zen
     ** type(x) → string name of the type
     ** ========================================================= */
 
+    /* A native given fewer arguments than it needs reads whatever the register held: a TypeError instead. */
+    static bool one_argument(VM *vm, const char *name, int nargs)
+    {
+        if (nargs >= 1)
+            return true;
+        vm->runtime_error("TypeError: %s() takes exactly one argument (0 given)", name);
+        return false;
+    }
+
     static int nat_type(VM *vm, Value *args, int nargs)
     {
-        (void)nargs;
+        if (nargs != 1)
+        {
+            vm->runtime_error("TypeError: type() takes 1 or 3 arguments");
+            return -1;
+        }
         Value v = args[0];
         const char *name = nullptr;
         switch (v.type)
@@ -1544,7 +1557,7 @@ namespace zen
         GC *gc = &vm->get_gc();
         if (nargs < 1)
         {
-            vm->runtime_error("enumerate() takes an iterable");
+            vm->runtime_error("TypeError: enumerate() missing required argument 'iterable'");
             return -1;
         }
         Value start_value = val_int(0);
@@ -2134,8 +2147,10 @@ namespace zen
 
     static int nat_repr(VM *vm, Value *args, int nargs)
     {
+        if (!one_argument(vm, "repr", nargs))
+            return -1;
         ct::String out;
-        py_append_value(vm, out, nargs > 0 ? args[0] : val_nil(), true);
+        py_append_value(vm, out, args[0], true);
         args[0] = val_obj((Obj *)vm->make_string(out.c_str(), (int)out.size()));
         return 1;
     }
@@ -2176,6 +2191,11 @@ namespace zen
 
     static int nat_minmax(VM *vm, Value *args, int nargs, bool want_max)
     {
+        if (nargs < 1)
+        {
+            vm->runtime_error("TypeError: %s expected at least 1 argument, got 0", want_max ? "max" : "min");
+            return -1;
+        }
         /* max(a, b, ...) of plain numbers, no keywords: no list, no calls. Ints beyond 2^53 are
         ** not exact as doubles, so those take the general path. */
         if (nargs >= 2 && !vm->kwargs())
@@ -2399,7 +2419,7 @@ namespace zen
     static int nat_any(VM *vm, Value *args, int nargs)
     {
         ct::Vector<Value> items;
-        if (nargs < 1 || !py_collect(vm, args[0], items, "any")) return -1;
+        if (!one_argument(vm, "any", nargs) || !py_collect(vm, args[0], items, "any")) return -1;
         for (const Value &x : items) if (py_truthy(vm, x)) { args[0] = val_bool(true); return 1; }
         args[0] = val_bool(false);
         return 1;
@@ -2407,7 +2427,7 @@ namespace zen
     static int nat_all(VM *vm, Value *args, int nargs)
     {
         ct::Vector<Value> items;
-        if (nargs < 1 || !py_collect(vm, args[0], items, "all")) return -1;
+        if (!one_argument(vm, "all", nargs) || !py_collect(vm, args[0], items, "all")) return -1;
         for (const Value &x : items) if (!py_truthy(vm, x)) { args[0] = val_bool(false); return 1; }
         args[0] = val_bool(true);
         return 1;
@@ -2500,7 +2520,14 @@ namespace zen
 
     static int nat_basefmt(VM *vm, Value *args, int nargs, const char *prefix, int base)
     {
-        if (nargs < 1 || !(is_int(args[0]) || is_bool(args[0]))) { vm->runtime_error("%s(): integer argument required", prefix); return -1; }
+        const char *name = base == 16 ? "hex" : base == 8 ? "oct" : "bin";
+        if (!one_argument(vm, name, nargs))
+            return -1;
+        if (!(is_int(args[0]) || is_bool(args[0])))
+        {
+            vm->runtime_error("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name(args[0]));
+            return -1;
+        }
         int64_t v = to_integer(args[0]);
         char digits[80];
         int n = 0;
@@ -2678,9 +2705,11 @@ namespace zen
         return 1;
     }
 
-    static int nat_callable(VM *, Value *args, int nargs)
+    static int nat_callable(VM *vm, Value *args, int nargs)
     {
-        Value v = nargs >= 1 ? args[0] : val_nil();
+        if (!one_argument(vm, "callable", nargs))
+            return -1;
+        Value v = args[0];
         args[0] = val_bool(is_closure(v) || is_native(v) || is_class(v) || is_bound_method(v));
         return 1;
     }
@@ -2714,7 +2743,9 @@ namespace zen
     /* hash(x): equal values hash equal (1, 1.0 and True alike). A list is the tuple it stands for, so it hashes by value. */
     static int nat_hash(VM *vm, Value *args, int nargs)
     {
-        Value v = nargs >= 1 ? args[0] : val_nil();
+        if (!one_argument(vm, "hash", nargs))
+            return -1;
+        Value v = args[0];
         Value bad;
         if (unhashable_value(v, 0, &bad))
         {

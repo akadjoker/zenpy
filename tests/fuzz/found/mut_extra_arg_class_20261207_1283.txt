@@ -1,0 +1,2 @@
+mutant 1283 of base 20261230, extra_arg -> class: cpython TypeError@76 | zenpy RuntimeError@76 [zen runtime error] RuntimeError: slice not supported on this type
+no difference

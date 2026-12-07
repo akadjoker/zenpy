@@ -177,12 +177,32 @@ def int_ops():
     case("int_unary_builtins", "".join(lines), "out", "\n".join(out) + "\n")
 
 
+BUILTINS = ["abs", "all", "any", "bin", "bool", "chr", "dict", "divmod", "enumerate", "filter", "float", "format",
+            "getattr", "hasattr", "hash", "hex", "int", "isinstance", "issubclass", "iter", "len", "list", "map",
+            "max", "min", "next", "oct", "ord", "pow", "range", "repr", "reversed", "round", "set", "setattr", "sorted",
+            "str", "sum", "tuple", "type", "zip", "callable", "delattr", "print", "input", "open", "super"]
+# id() and vars() do not exist in Zen: a NameError, documented.
+
+
+def arity():
+    """Every builtin with no argument and with five: CPython's TypeError (or its value), never a silent value."""
+    for n in BUILTINS:
+        for label, args in (("0", ""), ("5", "1, 2, 3, 4, 5")):
+            if n in ("print", "input", "open") and label == "0":
+                continue
+            case("arity_%s_%s" % (n, label), "try:\n    %s(%s)\n    print('ok')\nexcept Exception as e:\n"
+                 "    print(type(e).__name__)\n" % (n, args), "out|compile-error")
+    case("subscript_int", "for f in (lambda: (5)[0], lambda: (5)[1:2], lambda: (None)[0], lambda: (1.5)[0]):\n"
+         "    try:\n        f()\n        print('ok')\n    except Exception as e:\n        print(type(e).__name__)\n")
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     for f in os.listdir(OUT):
         os.unlink(os.path.join(OUT, f))
     sizes()
     int_ops()
+    arity()
     # the hand-written families keep their cases over 200 KB out of git: written here
     for w in sorted(f for f in os.listdir(HERE) if f.startswith("write_")):
         subprocess.run([sys.executable, "-I", os.path.join(HERE, w), OUT, "big"], check=True, stdout=subprocess.DEVNULL)

@@ -1,0 +1,2 @@
+seed 20262478 kind genbad
+cpython TypeError@75 TypeError: Rule.m_int_0() takes 1 positional argument but 3 were given

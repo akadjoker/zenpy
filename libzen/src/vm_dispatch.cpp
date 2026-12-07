@@ -1465,6 +1465,8 @@ namespace zen
             *out = v;
             return 1;
         }
+        if (is_class(receiver))
+            return class_attr(as_class(receiver), name, out);
         if (!is_instance(receiver))
             return 0;
         name = interned_name(&gc_, name);
@@ -1501,9 +1503,32 @@ namespace zen
         return 0;
     }
 
+    /* getattr/hasattr on a class, as `Cls.name` resolves: __name__, what the class body gave a variable, a method. */
+    int VM::class_attr(ObjClass *klass, ObjString *name, Value *out)
+    {
+        if (name->length == 8 && memcmp(name->chars, "__name__", 8) == 0)
+        {
+            *out = val_obj((Obj *)klass->name);
+            return 1;
+        }
+        name = interned_name(&gc_, name);
+        if (!name)
+            return 0;
+        for (int32_t fi = 0; fi < klass->num_fields; fi++)
+            if (klass->field_names[fi] == name)
+            {
+                const Value v = fi < klass->num_field_defaults ? klass->field_defaults[fi] : val_nil();
+                if (is_missing_field(v))
+                    break;
+                *out = v;
+                return 1;
+            }
+        return find_method_in_chain(klass, name, out) ? 1 : 0;
+    }
+
     bool VM::instance_has_attr(Value receiver, ObjString *name)
     {
-        if (is_map(receiver) && as_map(receiver)->is_module)
+        if ((is_map(receiver) && as_map(receiver)->is_module) || is_class(receiver))
         {
             Value unused;
             return instance_attr(receiver, name, &unused) == 1;
@@ -1582,6 +1607,22 @@ namespace zen
             if (!module_set_global(mod, key, val))
                 map_set(&gc_, mod, key, val);
             return 1;
+        }
+        if (is_class(receiver)) /* a class variable the body declared, as `Cls.name = val` changes it */
+        {
+            ObjClass *klass = as_class(receiver);
+            ObjString *key = interned_name(&gc_, name);
+            for (int32_t fi = 0; key && fi < klass->num_fields && fi < klass->num_field_defaults; fi++)
+                if (klass->field_names[fi] == key)
+                {
+                    if (is_string(val))
+                        val.as.obj->flags |= OBJ_FLAG_SHARED;
+                    klass->field_defaults[fi] = val;
+                    if (val.type == VAL_OBJ)
+                        gc_write_barrier(&gc_, (Obj *)klass, val.as.obj);
+                    return 1;
+                }
+            return 0;
         }
         if (!is_instance(receiver))
             return 0;

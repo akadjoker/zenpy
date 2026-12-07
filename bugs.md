@@ -2232,3 +2232,26 @@ Os pares são todos feitos no início. `for i, x in enumerate(v): v[i + 1] += x`
 sem erro; um `enumerate` de uma lista a que o ciclo acrescenta pára cedo; `enumerate(gerador_sem_fim)` não acaba. Fechar pede
 um passo próprio no ciclo (um opcode novo no loop da VM). Houve uma versão na J36 (commit eef4b80, `OP_ZIPNEXT`, 3 vezes mais
 rápida nestes ciclos), retirada por decisão de não mexer no caminho quente.
+
+### 146. `getattr`/`hasattr` numa classe não viam as variáveis de classe (GRAVE; CORRIGIDO na J36)
+`hasattr(Cls, "x")` dava `False` e `getattr(Cls, "x")` `AttributeError`, quando `Cls.x` funcionava. Agora resolvem como
+`Cls.x` (variáveis, herdadas também, métodos e `__name__`), e `setattr(Cls, "x", v)` muda uma variável declarada. Achado ao
+escrever o motor falso da secção 1. Só o caminho dos nativos. Teste: `tests/178`.
+
+### 147. `f = Cls.metodo; f(obj)` dá `TypeError` (menor; ABERTO)
+`Cls.metodo(obj)` escrito de uma vez funciona; guardado numa variável (ou numa tabela de funções) o `self` conta como
+argumento a mais. Erro claro, não há valores errados.
+
+### 148. `Base.x = v` depois de definida a subclasse não chega à subclasse (menor; ABERTO)
+Os campos de classe são copiados para a subclasse quando ela é criada: `A.i = 50` deixa `B.i` no valor antigo (o CPython lê o
+de `A`). Fechar mexeria no esquema dos campos.
+
+### 149. Importar um módulo que importa um módulo podia rebentar (CRÍTICO; CORRIGIDO na J36)
+Segfault (heap use-after-free): a fiber do módulo do meio só estava numa variável local C++, e uma recolha durante o import
+mais fundo libertava-a ainda a correr. `import_script_module` e `run_nested` guardam agora a fiber de quem chamou numa
+referência do host (e o import passa a correr a nova antes de alocar mais nada). Também rebenta no main 123751d. Achado
+pela secção 1 (um nível do prisma-strike). Teste: `tests/179` (+ `mod179_*`).
+
+### 150. `modulo.__name__` não existe (menor; ABERTO)
+`AttributeError` com a lista do que o módulo tem.
+

@@ -52,9 +52,9 @@ namespace zen
     /* File(path, mode?) — constructor */
     static void *file_ctor(VM *vm, int argc, Value *args)
     {
-        if (argc < 1 || !is_string(args[0]))
+        if ((unsigned)(argc - 1) > 1u || !is_string(args[0]))
         {
-            vm->runtime_error("File: expected string path");
+            vm->runtime_error("File() expects (path[, mode])");
             return nullptr;
         }
         const char *path = as_cstring(args[0]);
@@ -186,8 +186,8 @@ namespace zen
     {
         FileData *fd = zen_instance_data<FileData>(args[-1]);
         if (!fd || fd->closed) { vm->runtime_error("File.seek: closed"); return -1; }
-        if (nargs < 1 || !is_int(args[0]))
-        { vm->runtime_error("File.seek: expected int offset"); return -1; }
+        if ((unsigned)(nargs - 1) > 1u || !is_int(args[0]))
+        { vm->runtime_error("File.seek() expects (offset[, whence])"); return -1; }
         long offset = (long)args[0].as.integer;
         int whence = 0;
         if (nargs >= 2 && is_int(args[1])) whence = (int)args[1].as.integer;

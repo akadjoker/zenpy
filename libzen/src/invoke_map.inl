@@ -30,9 +30,9 @@ case MAP_SET:
 case MAP_GET:
 {
     /* map.get(key) or map.get(key, default) → value or nil/default */
-    if (arg_count < 1)
+    if ((unsigned)(arg_count - 1) > 1u)
     {
-        RT_ERROR("get() expects a key");
+        RT_ERROR("get() expects (key[, default])");
     }
     bool found;
     Value result = map_get(map, args[0], &found);
@@ -139,7 +139,7 @@ case MAP_DUMP:
     }
     case MAP_SETDEFAULT:
     {
-        if (arg_count < 1) RT_ERROR("setdefault() expects a key");
+        if ((unsigned)(arg_count - 1) > 1u) RT_ERROR("setdefault() expects (key[, default])");
         bool found;
         Value cur = map_get(map, args[0], &found);
         if (found)
@@ -154,7 +154,7 @@ case MAP_DUMP:
     }
     case MAP_POP:
     {
-        if (arg_count < 1) RT_ERROR("pop() expects a key");
+        if ((unsigned)(arg_count - 1) > 1u) RT_ERROR("pop() expects (key[, default])");
         bool found;
         Value cur = map_get(map, args[0], &found);
         if (found)

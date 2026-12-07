@@ -334,12 +334,15 @@ namespace zen
         fiber->stack_top = fiber->stack + closure->func->num_regs;
         fiber->state = FIBER_RUNNING;
 
+        /* `fiber` is not linked to the caller's, so nothing else keeps that one alive meanwhile */
         ObjFiber *saved_fiber = current_fiber_;
+        const int saved_ref = ref(val_obj((Obj *)saved_fiber));
         current_fiber_ = fiber;
         run_depth_++;
         execute(fiber);
         run_depth_--;
         current_fiber_ = saved_fiber;
+        unref(saved_ref);
     }
 
     void VM::run(ObjClosure *closure)
@@ -3475,6 +3478,12 @@ namespace zen
         mod_fiber->stack_top = mod_fiber->stack + mod_func->num_regs;
         mod_fiber->state = FIBER_RUNNING;
 
+        /* Switch before anything else allocates: the GC reaches `mod_fiber` as the current one, and the
+        ** importer's fiber, which it is not linked to, through a host reference. */
+        ObjFiber *saved_fiber = current_fiber_;
+        const int saved_fiber_ref = ref(val_obj((Obj *)saved_fiber));
+        current_fiber_ = mod_fiber;
+
         /* __name__ is the module's own while it runs; the importer's comes
         ** back after (globals are shared, so the old value is held by a
         ** host reference meanwhile). */
@@ -3497,11 +3506,9 @@ namespace zen
             fr.file = resolved;
         }
 
-        /* Save current fiber and execute module */
-        ObjFiber *saved_fiber = current_fiber_;
-        current_fiber_ = mod_fiber;
         execute(mod_fiber);
         current_fiber_ = saved_fiber;
+        unref(saved_fiber_ref);
 
         if (name_slot >= 0)
         {

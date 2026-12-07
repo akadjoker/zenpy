@@ -2,6 +2,9 @@
 #include "name_tables.h"
 #include "vm.h"
 #include <cmath>
+#ifdef ZEN_DEBUG_STRESS_GC
+#include <stdlib.h>
+#endif
 
 namespace zen
 {
@@ -14,10 +17,27 @@ namespace zen
     ** Contabiliza bytes para trigger do GC.
     ** ========================================================= */
 
+#ifdef ZEN_DEBUG_STRESS_GC
+    /* ZEN_GC_STRESS_EVERY=N collects at one allocation in N, for scripts too big to collect at every one */
+    bool gc_stress_due()
+    {
+        static long every = 0;
+        static long count = 0;
+        if (every == 0)
+        {
+            const char *text = getenv("ZEN_GC_STRESS_EVERY");
+            every = text ? atol(text) : 1;
+            if (every < 1)
+                every = 1;
+        }
+        return ++count % every == 0;
+    }
+#endif
+
     void *zen_alloc(GC *gc, size_t size)
     {
 #ifdef ZEN_DEBUG_STRESS_GC
-        if (gc->pause_depth == 0 && gc->vm)
+        if (gc->pause_depth == 0 && gc->vm && gc_stress_due())
             gc_collect((VM *)gc->vm);
 #else
         if (gc->pause_depth == 0 && gc->vm && gc->bytes_allocated > gc->next_gc)
@@ -35,7 +55,7 @@ namespace zen
     void *zen_realloc(GC *gc, void *ptr, size_t old_size, size_t new_size)
     {
 #ifdef ZEN_DEBUG_STRESS_GC
-        if (gc->pause_depth == 0 && gc->vm)
+        if (gc->pause_depth == 0 && gc->vm && gc_stress_due())
             gc_collect((VM *)gc->vm);
 #else
         if (gc->pause_depth == 0 && gc->vm && gc->bytes_allocated > gc->next_gc)
@@ -1367,6 +1387,7 @@ namespace zen
         s->free_head = -1;
         s->buckets = nullptr;
         s->nodes = nullptr;
+        s->walk_count = 0;
         return s;
     }
 
@@ -2638,11 +2659,30 @@ namespace zen
         char sci[40];
         int prec = 1;
         const int max_prec = f32 ? 9 : 17;
+        int exp2;
+        const bool power_of_two = !f32 && fabs(frexp(d, &exp2)) == 0.5;
         for (; prec <= max_prec; prec++)
         {
             snprintf(sci, sizeof sci, "%.*e", prec - 1, d);
             if (f32 ? strtof(sci, nullptr) == (float)d : strtod(sci, nullptr) == d)
                 break;
+            if (!power_of_two)
+                continue;
+            /* The doubles below a power of two are twice as close as those above: the next digits up may read
+            ** back as it when the nearest ones do not, as in CPython's repr(2.0 ** -44). */
+            char *q = strchr(sci, 'e') - 1;
+            while (q > sci && (*q == '9' || *q == '.'))
+            {
+                if (*q == '9')
+                    *q = '0';
+                q--;
+            }
+            if (*q >= '0' && *q < '9')
+            {
+                ++*q;
+                if (strtod(sci, nullptr) == d)
+                    break;
+            }
         }
         /* sci = [-]D.DDDDe[+-]XX : split digits and exponent */
         const char *p = sci;

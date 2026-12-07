@@ -797,6 +797,9 @@ namespace zen
         Token current_class_parent_; /* parent class name token (if any) */
         bool in_class_;             /* true while compiling a class body */
         bool class_has_parent_;     /* true if current class has a parent */
+        /* The parent was imported or computed, so its field slots are unknown here: `self.x` goes by name and the
+        ** class variables are placed when the class is made. */
+        bool class_layout_open_ = false;
 
         /* Decorator context — filled by declaration() before fun/class */
         static const int kMaxDecorators = 8;
@@ -838,6 +841,7 @@ namespace zen
             Token field_class[kMaxClassFields];
             uint8_t field_class_state[kMaxClassFields];
             int count;
+            bool open; /* the slots are not known at compile time */
         };
         ClassFieldRegistry *class_registry_ = nullptr; /* heap: a Compiler lives on the stack */
         int class_registry_capacity_ = 0;
@@ -970,6 +974,7 @@ namespace zen
         bool is_current_class_instance(int reg) const; /* true if reg is self or typed param */
         void save_class_fields(Token class_name);
         bool inherit_class_fields(Token parent_name);
+        void note_imported_class(Token name);
     };
 
 } /* namespace zen */

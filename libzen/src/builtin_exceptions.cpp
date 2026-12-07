@@ -191,7 +191,7 @@ namespace zen
             if (strstr(msg, "key not found"))
                 return VM::EXC_KEY;
             if (strstr(msg, "has no attribute") || strstr(msg, "has no field") || strstr(msg, "has no method") ||
-                strstr(msg, "no method '"))
+                strstr(msg, "no method '") || strstr(msg, "cannot set field"))
                 return VM::EXC_ATTRIBUTE;
             if (strstr(msg, "module") && strstr(msg, "not found"))
                 return VM::EXC_MODULE_NOT_FOUND;

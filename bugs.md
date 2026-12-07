@@ -2144,7 +2144,7 @@ dentro de `{...}` de uma f-string dava a linha 1. Testes: `tests/170`, `diff/39`
 `push(a, b)` continua variádico). Os métodos de `str`/`list`/`dict`/`set` e as funções dos módulos continuam a ignorar
 argumentos a mais (ver 136). Teste: `tests/171`, `diff/40`.
 
-### 133. `v[f()] = g()` avalia `f()` antes de `g()` (menor; ABERTO)
+### 133. `v[f()] = g()` avalia `f()` antes de `g()` (menor; CORRIGIDO na J36, ver 144)
 O CPython avalia primeiro o lado direito e só depois o contentor e o índice. O compilador, de uma passagem, já tem o índice em
 registos quando vê o `=`; mudar a ordem exigiria reordenar código com saltos. Só se nota quando a chamada do índice muda o que o
 lado direito lê. Achado pela bateria (seed 2394).
@@ -2156,15 +2156,20 @@ lado direito lê. Achado pela bateria (seed 2394).
 
 ### 135. Em `obj.nome_errado(f())`, `f()` corre antes do erro (menor; ABERTO)
 O CPython procura o atributo primeiro e falha sem avaliar os argumentos. Só muda o que um programa que vai falhar imprime antes.
+Medido na J36: fechar pede uma procura do método antes dos argumentos em todas as chamadas que dão certo e têm uma chamada nos
+argumentos (`self.balas.append(Bala())`, `no.set_position(Vec3(...))`, cerca de 2600 linhas dos jogos). Uma procura por nome a
+mais custa ~75 instruções: +16% num ciclo de `o.m(f())` + `xs.append(f())`. Fica aberto.
 
-### 136. Argumentos a mais em métodos de `str`/`list`/`dict`/`set` e nas funções dos módulos são ignorados (menor; ABERTO)
+### 136. Argumentos a mais em métodos de `str`/`list`/`dict`/`set` e nas funções dos módulos são ignorados (menor; CORRIGIDO EM PARTE na J36, ver 143)
 `'x'.title(0)`, `xs.sort(0)` (aceita `"desc"` por desenho), `math.sqrt(4, 1)`. Falta a aridade máxima por método.
+Também com argumentos a menos nas funções de módulo que não verificam: leem o registo que lá estava e devolvem um número
+(`math.radians()`, `math.ping_pong()`); o ASAN não vê acesso inválido (as que esperam um objeto dão `TypeError`).
 
 ### 137. `len`, `range`, `super`, `iter`, `next` verificam os argumentos ao compilar (menor; ABERTO, aceite)
 `len(x, 0)` e `len()` são erro de compilação e o programa não corre; o CPython levanta `TypeError` em execução, depois de
 imprimir o que vem antes. O erro acontece mais cedo e é claro; o mutador evita estes nomes.
 
-### 138. Iterar uma lista que o ciclo muda (`zip(a, b)` com `b` alterada no corpo; menor; ABERTO)
+### 138. Iterar uma lista que o ciclo muda (`zip(a, b)` com `b` alterada no corpo; ABERTO, ver 145)
 `zip` constrói os pares no início; o CPython lê as listas ao vivo. O gerador copia as listas que usa (`list(v)`).
 
 ### 139. `val_nil()` deixava o payload sem inicializar: um `None` podia passar por nome por definir (GRAVE; CORRIGIDO na J35)
@@ -2182,3 +2187,136 @@ de classe) e `val_nil_bare()` (só o tipo, como antes) no preenchimento de regis
 retornos, nos valores por omissão de instâncias e nas tabelas de métodos. Sobra um risco pequeno (ABERTO): um registo que
 copiou um campo em falta e é depois reutilizado por um desses `None` do ciclo pode levar o payload e passar por campo em
 falta ou nome por definir. Mais 3 sítios limpos no ciclo chegaram a +1,3% (limite 1%).
+
+## Round 18 — J36 (2026-12-07)
+
+### 140. `s &= set()` dentro de `for x in s:` rebentava o processo (GRAVE, segfault; CORRIGIDO na J36)
+`|=`, `&=`, `-=`, `^=` (J35, bugs 130) trocavam a tabela de nós do set; o `for` em curso guardava a capacidade antiga como fim e
+lia para além da tabela nova (ASAN: heap-buffer-overflow em `iter_step_table`; release: SIGSEGV). E uma mudança de tamanho sem
+crescimento (`|=` com um item, `-=`, `&=`, `^=`, `remove`, `discard`, `clear`) não levantava nada. Os quatro operadores
+reescrevem agora o set na própria tabela, que cresce mas nunca encolhe; o set guarda o tamanho com que o `for` começou e
+compara-o no fim: diferente é `RuntimeError: set changed size during iteration`. O passo por elemento não muda (só o início e
+o fim de cada ciclo). Teste: `tests/172`, `diff/41`.
+Diferenças que ficam: o erro vem no fim do ciclo (o CPython dá-o no passo seguinte; é o que o dict do zenpy já fazia), e um
+segundo `for` (ou `list(s)`) sobre o mesmo set dentro do ciclo volta a registar o tamanho, por isso o de fora não vê uma
+mudança feita antes dele. Mudança de comportamento: `remove`, `discard` e `clear` no próprio `for` passam a levantar; nenhum
+dos 2190 scripts dos jogos o faz.
+
+### 141. `del d[k]` / `d.pop(k)` dentro de `for k in d` não levanta (menor; ABERTO)
+O CPython levanta `RuntimeError`; o zenpy percorre as chaves que restam (os nós não mudam de sítio). Mais permissivo, sem
+valores errados.
+
+### 142. `dict(zip(chaves))` e outros itens que não são pares davam `TypeError` (menor; CORRIGIDO na J36)
+O CPython levanta `ValueError: dictionary update sequence element #0 has length 1; 2 is required`, e `TypeError` só quando o
+item não é uma sequência. E um par que não fosse lista (`dict(["ab"])`, um range, um set de dois) dava erro. Teste: `tests/173`.
+
+### 143. Argumentos a mais (bugs 136; CORRIGIDO EM PARTE na J36)
+Só onde o método já verificava a contagem, trocando o limite inferior por um intervalo no mesmo teste (nenhum ramo novo):
+`str.find`, `replace`, `pad_left`, `pad_right`, `index`, `rfind`, `rindex`, `center`, `ljust`, `rjust`, `zfill`, `partition`,
+`rpartition`; `dict.get`, `setdefault`, `pop`; `open`, `File()`, `File.seek`, `json.stringify`, `xml.stringify`,
+`struct.unpack_from`, `http.get`, `post`, `download`. Falham também os argumentos que o zenpy não implementa e antes deitava
+fora, devolvendo um valor errado (`s.index(x, início)`, `s.rfind(x, início)`, `s.find(x, i, fim)`). Teste: `tests/174`.
+ABERTO, porque não há teste nenhum a que juntar o limite: `str.len`, `sub`, `upper`, `lower`, `strip`/`lstrip`/`rstrip`,
+`reverse`, `title`, `capitalize`, `swapcase`, `is*`; `list.pop`, `len`, `slice`, `reverse`, `clear`, `join`, `sort`, `copy`;
+`dict.keys`, `values`, `items`, `size`, `clear`, `copy`; `set.size`, `clear`, `values`, `copy`, `symmetric_difference`;
+`math.random`, `math.prod`, as funções de `random` (menos `random` e `getrandbits`), `os.exit`, `File.read`. Também abertos
+`net.recv`, `recvfrom`, `tcp_listen` e `http.ping`: respondem a uma contagem errada com `None`/`False` sem erro, e apertar o
+teste faria falhar em silêncio uma chamada que hoje funciona.
+
+### 144. `v[f()] = g()` avaliava `f()` antes de `g()` (bugs 133; CORRIGIDO na J36)
+Um alvo que precisa de mais do que uma carga (um índice, `a.b.c`, uma chamada) numa instrução em que um dos lados chama uma
+função segue o caminho das atribuições em cadeia: valor primeiro, depois o contentor e o índice, como no CPython. Só
+compilação; `self.x = f()` e instruções sem chamadas geram o mesmo código, e o bytecode de `v[i] = expr` não cresce: em 13
+formas fica igual ou uma instrução mais curto (`self.v[i] = min(a, 3)`: 9 -> 8). Teste: `tests/175`.
+
+### 145. `for i, x in enumerate(v)` e `for a, b in zip(xs, ys)` não vêem o que o ciclo muda (GRAVE; bugs 138; ABERTO)
+Os pares são todos feitos no início. `for i, x in enumerate(v): v[i + 1] += x` dá `[1, 2, 2, 2]` em vez de `[1, 2, 3, 4]`,
+sem erro; um `enumerate` de uma lista a que o ciclo acrescenta pára cedo; `enumerate(gerador_sem_fim)` não acaba. Fechar pede
+um passo próprio no ciclo (um opcode novo no loop da VM). Houve uma versão na J36 (commit eef4b80, `OP_ZIPNEXT`, 3 vezes mais
+rápida nestes ciclos), retirada por decisão de não mexer no caminho quente.
+
+### 146. `getattr`/`hasattr` numa classe não viam as variáveis de classe (GRAVE; CORRIGIDO na J36)
+`hasattr(Cls, "x")` dava `False` e `getattr(Cls, "x")` `AttributeError`, quando `Cls.x` funcionava. Agora resolvem como
+`Cls.x` (variáveis, herdadas também, métodos e `__name__`), e `setattr(Cls, "x", v)` muda uma variável declarada. Achado ao
+escrever o motor falso da secção 1. Só o caminho dos nativos. Teste: `tests/178`.
+
+### 147. `f = Cls.metodo; f(obj)` dá `TypeError` (menor; ABERTO)
+`Cls.metodo(obj)` escrito de uma vez funciona; guardado numa variável (ou numa tabela de funções) o `self` conta como
+argumento a mais. Erro claro, não há valores errados.
+
+### 148. `Base.x = v` depois de definida a subclasse não chega à subclasse (menor; ABERTO)
+Os campos de classe são copiados para a subclasse quando ela é criada: `A.i = 50` deixa `B.i` no valor antigo (o CPython lê o
+de `A`). Fechar mexeria no esquema dos campos.
+
+### 149. Importar um módulo que importa um módulo podia rebentar (CRÍTICO; CORRIGIDO na J36)
+Segfault (heap use-after-free): a fiber do módulo do meio só estava numa variável local C++, e uma recolha durante o import
+mais fundo libertava-a ainda a correr. `import_script_module` e `run_nested` guardam agora a fiber de quem chamou numa
+referência do host (e o import passa a correr a nova antes de alocar mais nada). Também rebenta no main 123751d. Achado
+pela secção 1 (um nível do prisma-strike). Teste: `tests/179` (+ `mod179_*`).
+
+### 150. `modulo.__name__` não existe (menor; ABERTO)
+`AttributeError` com a lista do que o módulo tem.
+
+### 151. Um atributo posto na instância não tapa um método com o mesmo nome (GRAVE: valor errado sem erro; ABERTO)
+```python
+p.shoot = outra
+p.shoot()          # zen: o método da classe; CPython: `outra`  (ler `p.shoot` está certo, `getattr(p, "shoot")()` também)
+```
+A chamada vai direta ao método. Honrar o atributo pede um teste em todas as chamadas de método: fora pela regra de não pôr
+ramos no caminho quente. Nos 1587 scripts dos jogos há 3 atribuições a um nome de método e as três são noutro objecto.
+
+### 152. `Cls.x` de um campo que só `self.x = ...` cria dava `None`; um método com esse nome ficava tapado (CORRIGIDO na J36)
+`Base` faz `self.name = n` e `Filho` define `def name(self)`: `Filho.name` era `None`. Agora um campo sem valor no corpo da
+classe não é atributo da classe (`AttributeError`, como o CPython) e o método com esse nome é encontrado. Teste: `tests/178`.
+
+### 153. `None.x = 1` era `RuntimeError` e não `AttributeError` (CORRIGIDO na J36)
+Um `except AttributeError` não o apanhava. Teste: `tests/178`.
+
+### 154. `repr` de algumas potências de dois tinha 17 dígitos em vez de 16 (menor; CORRIGIDO na J36)
+`repr(2.0 ** -44)`: `5.6843418860808015e-14`, CPython `5.684341886080802e-14` (46 das 2098 potências). O valor era o mesmo.
+Achado pelo hash de estado de uma moto ao fim de 1158 frames. Teste: `tests/180`.
+
+### 155. Herdar de uma classe importada no mesmo ficheiro trocava os campos (CRÍTICO: valores errados sem erro; CORRIGIDO na J36)
+```python
+from base import Node            # ou `import base; Base = base.Node`
+class Auto(Node):
+    def go(self):
+        self.x = 5
+        return self.a              # zen: o `self.b` do pai; CPython: `self.a`
+```
+O compilador numera os campos; sem a classe do pai (ainda não importada) a filha numerava os seus por cima dos do pai. Agora,
+com o pai desconhecido ao compilar, `self.x` dessa classe (e das que a herdam) vai por nome, e um nativo (`__class_open__`)
+dá-lhe os slots do pai e põe as variáveis do corpo ao criar a classe. Nada muda no ciclo de execução nem nas classes com o pai
+conhecido. Não acontece nos 1587 scripts dos jogos (0 classes herdam de um nome vindo de `from`); os módulos que usam um nome
+de quem os importou já estavam certos. Teste: `tests/181` (+ `mod181_*`).
+
+### 156. Um `set` vazio e um `range` vazio eram verdadeiros em `if`/`while`/`not`/`and`/`or` (CRÍTICO; CORRIGIDO na J36)
+`while abertos:` num A* nunca acabava e `if a & b:` corria sem nada em comum. `bool(s)`, `any` e `all` estavam certos: só os
+saltos usavam outra função (`is_truthy_full`), que não conhecia `set` nem `range`. Também no main 123751d. Achado pelo jogo
+de plataformas da secção 2 (o herói "morria nos espinhos" no primeiro frame). Teste: `tests/182`.
+
+### 157. `sum()` de floats soma da esquerda para a direita; o CPython 3.12+ compensa o erro (menor; ABERTO, a decidir)
+`sum([0.1] * 10)`: `0.9999999999999999`, CPython 3.12 `1.0`; `sum([1e16, 1.0, -1e16])`: `0.0`, CPython `1.0`. Até ao 3.11 o
+CPython dava o mesmo que o zen. Achado pelo jogo de estratégia da secção 2 (o centro de um esquadrão).
+
+### 158. `math.dist` e `math.hypot` diferem do CPython no último dígito (menor; ABERTO)
+O CPython arredonda a norma corretamente; o zen soma os quadrados escalados (`dist`) ou usa o `hypot` da libm: `dist` difere
+em 717 de 2000 pares aleatórios, `hypot` em 16. Achado pelo corredor da secção 2 (curvatura da pista).
+
+### 159. `math.hypot` com um número de argumentos diferente de 2 calculava com registos antigos (grave; CORRIGIDO na J36)
+`math.hypot(3, 4, 12)` dava `5.0` (CPython `13.0`) e, depois disso, `math.hypot(-3)` dava `12.37`. Em Python as duas formas
+são válidas. Agora é `TypeError`; a norma em N dimensões fica por fazer (`math.dist` já a calcula). Nenhum script dos jogos
+o faz. Teste `tests/183_hypot_argument_count.py`.
+
+### 160. `File.read()` sem tamanho devolve `""` em `/proc`, pipes e outros ficheiros sem tamanho (menor; ABERTO)
+O tamanho vem de um `seek` ao fim, que ali dá 0. `read(n)` funciona. Achado pela medida de memória da secção 3.
+\n
+
+### 161. Com um programa grande carregado, cada recolha custa ~2 ms e um frame pesado faz dezenas (desempenho; ABERTO)
+Com o motor falso (~150 classes): 8845 objetos, 3.5 MB, 2.2 ms por `collect()` (programa vazio: 0.01 ms). Perfil de uma
+recolha: 36% a varrer as vtables (indexadas pelo número global do seletor, a maior parte `None`), 15% o sweep, ~8% a
+tabela de strings. O limiar é `max(2 x vivo, 4 MB)` e um tuplo de dois custa ~190 bytes (é uma lista; CPython 56), por
+isso um frame que faz muitos tuplos recolhe muitas vezes: a cidade chega a 75 recolhas num frame (109 ms; CPython, em
+2000 frames: p99 5 ms, pior 17), o roguelike a 15. Possível: marcar só os slots usados de cada vtable. Não se pode simplesmente
+deixar de a marcar: o loader de `.zbc` cria objetos para a vtable que não são os do mapa de métodos.
+

@@ -767,16 +767,14 @@ namespace zen
         return out;
     }
 
-    /* `a |= b` and friends: `a` keeps its identity and takes the elements of the set the operator built. */
-    static void set_swap_contents(ObjSet *a, ObjSet *b)
+    /* `s |= t` and friends: `a` takes the items of `b`, a set just built, in its own node array. A `for` walking
+    ** `a` is bounded by the capacity it began with, so the array may grow but never shrink. */
+    static ZEN_NOINLINE void set_take(GC *gc, ObjSet *a, const ObjSet *b)
     {
-        const int32_t count = a->count, capacity = a->capacity, bucket_count = a->bucket_count, free_head = a->free_head;
-        int32_t *buckets = a->buckets;
-        SetNode *nodes = a->nodes;
-        a->count = b->count; a->capacity = b->capacity; a->bucket_count = b->bucket_count; a->free_head = b->free_head;
-        a->buckets = b->buckets; a->nodes = b->nodes;
-        b->count = count; b->capacity = capacity; b->bucket_count = bucket_count; b->free_head = free_head;
-        b->buckets = buckets; b->nodes = nodes;
+        set_clear(gc, a);
+        for (int32_t i = 0; i < b->capacity; i++)
+            if (b->nodes[i].hash != 0xFFFFFFFFu)
+                set_add(gc, a, b->nodes[i].key);
     }
 
     /* The operands | & ^ take: an int or a bool, as << and >> do. */
@@ -795,7 +793,7 @@ namespace zen
             ObjSet *result = set_binop(gc, as_set(b), as_set(c), kind);
             if (in_place)
             {
-                set_swap_contents(as_set(b), result);
+                set_take(gc, as_set(b), result);
                 *out = b;
             }
             else
@@ -1467,6 +1465,8 @@ namespace zen
             *out = v;
             return 1;
         }
+        if (is_class(receiver))
+            return class_attr(as_class(receiver), name, out);
         if (!is_instance(receiver))
             return 0;
         name = interned_name(&gc_, name);
@@ -1503,9 +1503,32 @@ namespace zen
         return 0;
     }
 
+    /* getattr/hasattr on a class, as `Cls.name` resolves: __name__, what the class body gave a variable, a method. */
+    int VM::class_attr(ObjClass *klass, ObjString *name, Value *out)
+    {
+        if (name->length == 8 && memcmp(name->chars, "__name__", 8) == 0)
+        {
+            *out = val_obj((Obj *)klass->name);
+            return 1;
+        }
+        name = interned_name(&gc_, name);
+        if (!name)
+            return 0;
+        for (int32_t fi = 0; fi < klass->num_fields; fi++)
+            if (klass->field_names[fi] == name)
+            {
+                const Value v = fi < klass->num_field_defaults ? klass->field_defaults[fi] : val_unset_default();
+                if (is_missing_field(v) || is_unset_default(v))
+                    break;
+                *out = v;
+                return 1;
+            }
+        return find_method_in_chain(klass, name, out) ? 1 : 0;
+    }
+
     bool VM::instance_has_attr(Value receiver, ObjString *name)
     {
-        if (is_map(receiver) && as_map(receiver)->is_module)
+        if ((is_map(receiver) && as_map(receiver)->is_module) || is_class(receiver))
         {
             Value unused;
             return instance_attr(receiver, name, &unused) == 1;
@@ -1584,6 +1607,22 @@ namespace zen
             if (!module_set_global(mod, key, val))
                 map_set(&gc_, mod, key, val);
             return 1;
+        }
+        if (is_class(receiver)) /* a class variable the body declared, as `Cls.name = val` changes it */
+        {
+            ObjClass *klass = as_class(receiver);
+            ObjString *key = interned_name(&gc_, name);
+            for (int32_t fi = 0; key && fi < klass->num_fields && fi < klass->num_field_defaults; fi++)
+                if (klass->field_names[fi] == key)
+                {
+                    if (is_string(val))
+                        val.as.obj->flags |= OBJ_FLAG_SHARED;
+                    klass->field_defaults[fi] = val;
+                    if (val.type == VAL_OBJ)
+                        gc_write_barrier(&gc_, (Obj *)klass, val.as.obj);
+                    return 1;
+                }
+            return 0;
         }
         if (!is_instance(receiver))
             return 0;

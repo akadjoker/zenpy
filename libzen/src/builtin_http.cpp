@@ -295,9 +295,9 @@ namespace zen
     ** ========================================================= */
     static int nat_http_get(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 1 || !is_string(args[0]))
+        if ((unsigned)(nargs - 1) > 1u || !is_string(args[0]))
         {
-            vm->runtime_error("http.get() expects (url_string)");
+            vm->runtime_error("http.get() expects (url[, timeout])");
             return -1;
         }
 
@@ -356,7 +356,7 @@ namespace zen
     ** ========================================================= */
     static int nat_http_post(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 2 || !is_string(args[0]) || !is_string(args[1]))
+        if ((unsigned)(nargs - 2) > 2u || !is_string(args[0]) || !is_string(args[1]))
         {
             vm->runtime_error("http.post() expects (url, body_string, [content_type], [timeout])");
             return -1;
@@ -422,9 +422,9 @@ namespace zen
     ** ========================================================= */
     static int nat_http_download(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 2 || !is_string(args[0]) || !is_string(args[1]))
+        if ((unsigned)(nargs - 2) > 1u || !is_string(args[0]) || !is_string(args[1]))
         {
-            vm->runtime_error("http.download() expects (url, filepath)");
+            vm->runtime_error("http.download() expects (url, filepath[, timeout])");
             return -1;
         }
 

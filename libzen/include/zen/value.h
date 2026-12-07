@@ -148,6 +148,17 @@ namespace zen
     }
     inline bool is_missing_field(Value v) { return v.type == VAL_NIL && v.as.integer == (int64_t)0x5A454E4D49535346LL; }
 
+    /* In ObjClass::field_defaults, a field no class body gave a value (only `self.x = ...` creates it): None in an
+    ** instance, not an attribute of the class. */
+    inline Value val_unset_default()
+    {
+        Value v;
+        v.type = VAL_NIL;
+        v.as.integer = (int64_t)0x5A454E554E534554LL;
+        return v;
+    }
+    inline bool is_unset_default(Value v) { return v.type == VAL_NIL && v.as.integer == (int64_t)0x5A454E554E534554LL; }
+
     inline Value val_vec2(float x, float y)
     {
         Value v;

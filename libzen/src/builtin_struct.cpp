@@ -436,7 +436,7 @@ namespace zen
     /* struct.unpack_from(fmt, buffer, offset?) → list */
     static int nat_struct_unpack_from(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 2 || !is_string(args[0]) || !is_buffer(args[1]))
+        if ((unsigned)(nargs - 2) > 1u || !is_string(args[0]) || !is_buffer(args[1]))
         {
             vm->runtime_error("struct.unpack_from: expects (format, buffer [, offset])");
             return -1;

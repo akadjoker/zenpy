@@ -818,6 +818,7 @@ namespace zen
         ** -1 when a getter raised a runtime error. instance_has_attr is the
         ** same lookup without calling a getter. */
         int instance_attr(Value receiver, ObjString *name, Value *out);
+        int class_attr(ObjClass *klass, ObjString *name, Value *out);
         bool instance_has_attr(Value receiver, ObjString *name);
         /* `obj.name = val` on an instance, as OP_SETFIELD stores it: an
         ** existing field, else a native property's setter, else a new field.

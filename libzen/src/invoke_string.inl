@@ -50,9 +50,9 @@ case STR_SUB:
 case STR_FIND:
 {
     /* str.find(needle[, start]) → index or -1 */
-    if (arg_count < 1 || !is_string(args[0]))
+    if ((unsigned)(arg_count - 1) > 1u || !is_string(args[0]))
     {
-        RT_ERROR("find() expects a string argument");
+        RT_ERROR("find() expects (sub[, start])");
     }
     ObjString *needle = as_string(args[0]);
     int start_at = (arg_count >= 2 && is_int(args[1])) ? (int)args[1].as.integer : 0;
@@ -146,9 +146,9 @@ case STR_RSTRIP:
 case STR_REPLACE:
 {
     /* str.replace(old, new[, count]) → new string with occurrences replaced */
-    if (arg_count < 2 || !is_string(args[0]) || !is_string(args[1]))
+    if ((unsigned)(arg_count - 2) > 1u || !is_string(args[0]) || !is_string(args[1]))
     {
-        RT_ERROR("replace() expects (string, string)");
+        RT_ERROR("replace() expects (old, new[, count])");
     }
     int64_t replace_limit = (arg_count >= 3 && is_int(args[2])) ? args[2].as.integer : -1;
     ObjString *old_s = as_string(args[0]);
@@ -346,7 +346,7 @@ case STR_COUNT:
 case STR_PAD_LEFT:
 {
     /* str.pad_left(width [, char=' ']) → right-justify string in field of width */
-    if (arg_count < 1 || !is_int(args[0]))
+    if ((unsigned)(arg_count - 1) > 1u || !is_int(args[0]))
     {
         RT_ERROR("pad_left() expects (width[, char])");
     }
@@ -370,7 +370,7 @@ case STR_PAD_LEFT:
 case STR_PAD_RIGHT:
 {
     /* str.pad_right(width [, char=' ']) → left-justify string in field of width */
-    if (arg_count < 1 || !is_int(args[0]))
+    if ((unsigned)(arg_count - 1) > 1u || !is_int(args[0]))
     {
         RT_ERROR("pad_right() expects (width[, char])");
     }
@@ -515,8 +515,8 @@ case STR_INDEX:
 case STR_RFIND:
 case STR_RINDEX:
 {
-    if (arg_count < 1 || !is_string(args[0]))
-        RT_ERROR("%s() expects a string argument", mname);
+    if (arg_count != 1 || !is_string(args[0]))
+        RT_ERROR("%s() expects one string argument", mname);
     ObjString *needle = as_string(args[0]);
     bool from_right = mname[0] == 'r';
     int pos = -1;
@@ -543,8 +543,8 @@ case STR_LJUST:
 case STR_RJUST:
 case STR_ZFILL:
 {
-    if (arg_count < 1 || !is_int(args[0]))
-        RT_ERROR("%s() expects a width", mname);
+    if ((unsigned)(arg_count - 1) > (unsigned)(vm_method != STR_ZFILL) || !is_int(args[0]))
+        RT_ERROR("%s() expects a width (and a fill character, except zfill)", mname);
     const int64_t width64 = args[0].as.integer;
     STR_SIZE_OK(width64 > str->length ? width64 : (int64_t)str->length);
     int width = (int)width64;
@@ -600,8 +600,8 @@ case STR_SPLITLINES:
 case STR_PARTITION:
 case STR_RPARTITION:
 {
-    if (arg_count < 1 || !is_string(args[0]) || as_string(args[0])->length == 0)
-        RT_ERROR("%s() expects a non-empty separator", mname);
+    if (arg_count != 1 || !is_string(args[0]) || as_string(args[0])->length == 0)
+        RT_ERROR("%s() expects one non-empty separator", mname);
     ObjString *sep = as_string(args[0]);
     gc_pause(&gc_);
     ObjArray *result = new_array(&gc_);

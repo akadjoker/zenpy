@@ -294,8 +294,11 @@ namespace zen
     /* hypot(a, b) */
     static int nat_math_hypot(VM *vm, Value *args, int nargs)
     {
-        (void)vm;
-        (void)nargs;
+        if (nargs != 2)
+        {
+            vm->runtime_error("TypeError: hypot() takes exactly 2 arguments (%d given)", nargs);
+            return -1;
+        }
         double a = to_number(args[0]);
         double b = to_number(args[1]);
         args[0] = val_float(::hypot(a, b));

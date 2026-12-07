@@ -446,6 +446,7 @@ namespace zen
         int32_t free_head;
         int32_t *buckets;
         SetNode *nodes;
+        int32_t walk_count; /* size when the last walk of the set began (iter_steps.h) */
     };
 
     inline bool is_set(Value v) { return is_obj_type(v, OBJ_SET); }
@@ -732,7 +733,7 @@ namespace zen
     uint32_t instance_key_hash(ObjInstance *inst);
     bool instance_key_equal(ObjInstance *a, ObjInstance *b);
 
-    /* Full truthiness: 0, 0.0, nil, false, "", [], {} are falsy */
+    /* Full truthiness: 0, 0.0, nil, false, "", [], {}, set() and an empty range are falsy */
     inline bool is_truthy_full(Value v)
     {
         switch (v.type)
@@ -757,6 +758,13 @@ namespace zen
                 return arr_count(as_array(v)) != 0;
             if (v.as.obj->type == OBJ_MAP)
                 return as_map(v)->count != 0;
+            if (v.as.obj->type == OBJ_SET)
+                return as_set(v)->count != 0;
+            if (v.as.obj->type == OBJ_RANGE)
+            {
+                const ObjRange *r = as_range(v);
+                return r->step > 0 ? r->start < r->stop : r->start > r->stop;
+            }
             return true;
         }
     }

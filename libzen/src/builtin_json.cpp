@@ -915,9 +915,9 @@ namespace zen
     ** ========================================================= */
     static int nat_json_stringify(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 1)
+        if ((unsigned)(nargs - 1) > 1u)
         {
-            vm->runtime_error("json.stringify() expects a value.");
+            vm->runtime_error("json.stringify() expects (value[, indent])");
             return -1;
         }
 

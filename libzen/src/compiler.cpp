@@ -96,6 +96,7 @@ namespace zen
         current_file_ = filename;
         in_class_ = false;
         class_has_parent_ = false;
+        class_layout_open_ = false;
         pending_decorator_count_ = 0;
         class_field_count_ = 0;
         class_field_default_count_ = 0;
@@ -215,6 +216,7 @@ namespace zen
         current_file_ = filename;
         in_class_ = false;
         class_has_parent_ = false;
+        class_layout_open_ = false;
         pending_decorator_count_ = 0;
         pending_callee_valid_ = false;
         pending_receiver_valid_ = false;
@@ -1264,6 +1266,7 @@ namespace zen
         ClassFieldRegistry &reg = class_registry_[class_registry_count_++];
         reg.name = class_name;
         reg.count = class_field_count_;
+        reg.open = class_layout_open_;
         for (int i = 0; i < class_field_count_; i++)
         {
             reg.fields[i] = class_field_table_[i];
@@ -1272,14 +1275,28 @@ namespace zen
         }
     }
 
+    /* `from m import Base`: whatever class has that name now is not the one the code will see. */
+    void Compiler::note_imported_class(Token name)
+    {
+        const int count = class_field_count_;
+        const bool open = class_layout_open_;
+        class_field_count_ = 0;
+        class_layout_open_ = true;
+        save_class_fields(name);
+        class_field_count_ = count;
+        class_layout_open_ = open;
+    }
+
     /* Look up a previously-compiled class's fields and initialise the
     ** class_field_table_ from them.  Returns true if parent was found. */
     bool Compiler::inherit_class_fields(Token parent_name)
     {
-        for (int i = 0; i < class_registry_count_; i++)
+        for (int i = class_registry_count_ - 1; i >= 0; i--) /* the last binding of the name */
         {
             if (identifiers_equal(class_registry_[i].name, parent_name))
             {
+                if (class_registry_[i].open)
+                    return false;
                 int cnt = class_registry_[i].count;
                 class_field_count_ = cnt;
                 for (int j = 0; j < cnt; j++)

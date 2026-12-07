@@ -195,7 +195,7 @@
 #define ZEN_GC_SAFEPOINT()                                                     \
     do                                                                         \
     {                                                                          \
-        if (gc_.pause_depth == 0)                                              \
+        if (gc_.pause_depth == 0 && gc_stress_due())                           \
         {                                                                      \
             SAVE_IP();                                                         \
             gc_collect(this);                                                  \
@@ -910,7 +910,7 @@
                 ObjSet *diff = set_binop(&gc_, as_set(vb), as_set(vc), 2);
                 if (ZEN_OP(i) == OP_SUB_AUG)
                 {
-                    set_swap_contents(as_set(vb), diff);
+                    set_take(&gc_, as_set(vb), diff);
                     R[ZEN_A(i)] = vb;
                 }
                 else
@@ -3661,8 +3661,8 @@
                 {
                     if (klass->field_names[fi] == name)
                     {
-                        const Value v = fi < klass->num_field_defaults ? klass->field_defaults[fi] : val_nil_bare();
-                        if (is_missing_field(v))
+                        const Value v = fi < klass->num_field_defaults ? klass->field_defaults[fi] : val_unset_default();
+                        if (is_missing_field(v) || is_unset_default(v))
                             break;
                         R[ZEN_A(i)] = v;
                         goto getfield_done;
@@ -5347,7 +5347,7 @@
             {
                 klass->first_dynamic_field = field_idx + 1;
                 if (field_idx < klass->num_field_defaults)
-                    klass->field_defaults[field_idx] = val_nil();
+                    klass->field_defaults[field_idx] = val_unset_default();
             }
             NEXT();
         }
@@ -5370,7 +5370,7 @@
                     sizeof(Value) * old_n,
                     sizeof(Value) * new_n);
                 for (int fi = old_n; fi < new_n; fi++)
-                    klass->field_defaults[fi] = val_nil();
+                    klass->field_defaults[fi] = val_unset_default();
                 klass->num_field_defaults = new_n;
             }
             klass->field_defaults[field_idx] = K[ZEN_C(i)];
@@ -5402,7 +5402,7 @@
             {
                 klass->first_dynamic_field = field_idx + 1;
                 if (field_idx < klass->num_field_defaults)
-                    klass->field_defaults[field_idx] = val_nil();
+                    klass->field_defaults[field_idx] = val_unset_default();
             }
             NEXT();
         }
@@ -5425,7 +5425,7 @@
                     sizeof(Value) * old_n,
                     sizeof(Value) * new_n);
                 for (int fi = old_n; fi < new_n; fi++)
-                    klass->field_defaults[fi] = val_nil();
+                    klass->field_defaults[fi] = val_unset_default();
                 klass->num_field_defaults = new_n;
             }
             klass->field_defaults[field_idx] = R[ZEN_C(i)];

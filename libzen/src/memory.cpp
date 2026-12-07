@@ -978,7 +978,8 @@ namespace zen
             case VAL_FLOAT:
             {
                 double d = v.as.number;
-                if (d == (double)(int64_t)d && d > -9.2e18 && d < 9.2e18)
+                /* range first: converting a double outside int64 (inf, nan, 1e300) is undefined behaviour */
+                if (d >= -9223372036854775808.0 && d < 9223372036854775808.0 && d == (double)(int64_t)d)
                 {
                     h = (uint32_t)(int64_t)d * 2654435761u; /* hash(1.0) == hash(1) */
                     break;

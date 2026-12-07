@@ -19,4 +19,12 @@ for f in "$out"/src/*.py; do
     (cd "$(dirname "$f")" && timeout 10 "$root/build_release/bin/zen" --dump "$out/zbc/$(basename "$f" .py).zbc" "$f" >/dev/null 2>&1)
 done
 rm -f "$out"/zbc/*.tmp
+# fuzz_zen collects at every allocation: a seed over 5 s there (a 100000-step loop) only stops the fuzzer on its timeout
+if [ -x "$root/build-fuzz/bin/fuzz_zen" ]; then
+    mkdir -p "$out/slow"
+    for f in "$out"/src/*; do
+        timeout 5 "$root/build-fuzz/bin/fuzz_zen" -runs=1 "$f" >/dev/null 2>&1
+        [ $? -eq 124 ] && mv "$f" "$out/slow/"
+    done
+fi
 echo "src: $(ls "$out/src" | wc -l)  zbc: $(ls "$out/zbc" | wc -l)"

@@ -147,7 +147,6 @@ namespace zen
         "ITER",
         "ADD_AUG",
         "MULI", "MODI", "IDIVI", "ADDK", "SUBK", "MULK", "MODK", "IDIVK", "DIVK", "RSUBK", "DELFIELD", "CALLMOD", "LTKJMPIFNOT", "LEKJMPIFNOT", "GTKJMPIFNOT", "GEKJMPIFNOT", "SUB_AUG", "BAND_AUG", "BOR_AUG", "BXOR_AUG",
-        "ZIPNEXT",
     };
 
     /* Indexed by OpCode: opcode_name() reads it as s_opnames[(int)op], so an
@@ -621,15 +620,6 @@ namespace zen
             printf("   |  %04d  %-16s", offset + 1, "(jump-offset)");
             printf("%d", joff);
             printf("\n");
-            return offset + 2;
-        }
-        case OP_ZIPNEXT:
-        {
-            int32_t joff = (int32_t)func->code[offset + 1];
-            printf("if %s(R[%d..], %d) -> R[%d]%s: -> %04d", (c & ZIP_COUNTS) ? "enumerate" : "zip", b, c & ZIP_COUNT_MASK, a,
-                   (c & ZIP_SPREAD) ? " spread" : "", offset + 2 + joff);
-            printf("\n");
-            printf("   |  %04d  %-16s%d\n", offset + 1, "(jump-offset)", joff);
             return offset + 2;
         }
         case OP_FOR_ITER:

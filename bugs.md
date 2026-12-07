@@ -2160,14 +2160,14 @@ Medido na J36: fechar pede uma procura do método antes dos argumentos em todas 
 argumentos (`self.balas.append(Bala())`, `no.set_position(Vec3(...))`, cerca de 2600 linhas dos jogos). Uma procura por nome a
 mais custa ~75 instruções: +16% num ciclo de `o.m(f())` + `xs.append(f())`. Fica aberto.
 
-### 136. Argumentos a mais em métodos de `str`/`list`/`dict`/`set` e nas funções dos módulos são ignorados (menor; CORRIGIDO na J36, ver 143)
+### 136. Argumentos a mais em métodos de `str`/`list`/`dict`/`set` e nas funções dos módulos são ignorados (menor; CORRIGIDO EM PARTE na J36, ver 143)
 `'x'.title(0)`, `xs.sort(0)` (aceita `"desc"` por desenho), `math.sqrt(4, 1)`. Falta a aridade máxima por método.
 
 ### 137. `len`, `range`, `super`, `iter`, `next` verificam os argumentos ao compilar (menor; ABERTO, aceite)
 `len(x, 0)` e `len()` são erro de compilação e o programa não corre; o CPython levanta `TypeError` em execução, depois de
 imprimir o que vem antes. O erro acontece mais cedo e é claro; o mutador evita estes nomes.
 
-### 138. Iterar uma lista que o ciclo muda (`zip(a, b)` com `b` alterada no corpo; CORRIGIDO na J36, ver 145)
+### 138. Iterar uma lista que o ciclo muda (`zip(a, b)` com `b` alterada no corpo; ABERTO, ver 145)
 `zip` constrói os pares no início; o CPython lê as listas ao vivo. O gerador copia as listas que usa (`list(v)`).
 
 ### 139. `val_nil()` deixava o payload sem inicializar: um `None` podia passar por nome por definir (GRAVE; CORRIGIDO na J35)
@@ -2189,36 +2189,46 @@ falta ou nome por definir. Mais 3 sítios limpos no ciclo chegaram a +1,3% (limi
 ## Round 18 — J36 (2026-12-07)
 
 ### 140. `s &= set()` dentro de `for x in s:` rebentava o processo (GRAVE, segfault; CORRIGIDO na J36)
-`|=`, `&=`, `-=`, `^=` (J35, bugs 130) trocam a tabela de nós do set; o `for` em curso guardava a capacidade antiga como fim e
+`|=`, `&=`, `-=`, `^=` (J35, bugs 130) trocavam a tabela de nós do set; o `for` em curso guardava a capacidade antiga como fim e
 lia para além da tabela nova (ASAN: heap-buffer-overflow em `iter_step_table`; release: SIGSEGV). E uma mudança de tamanho sem
-crescimento (`-=`, `&=`, `^=`, `remove`, `discard`, `clear`, um `add` num sítio livre) não levantava nada. O passo de um set
-guarda agora o tamanho com que começou e usa a capacidade viva como fim: tamanho diferente é
-`RuntimeError: set changed size during iteration` no passo seguinte, como no CPython. Teste: `tests/172`, `diff/41`.
-Custo: 3 instruções por elemento num `for x in s` vazio (+2,8%); listas e dicts não mudam. Mudança de comportamento:
-`remove`, `discard` e `clear` no próprio `for` passam a levantar (antes corriam); nenhum dos 2190 scripts dos jogos o faz.
+crescimento (`|=` com um item, `-=`, `&=`, `^=`, `remove`, `discard`, `clear`) não levantava nada. Os quatro operadores
+reescrevem agora o set na própria tabela, que cresce mas nunca encolhe; o set guarda o tamanho com que o `for` começou e
+compara-o no fim: diferente é `RuntimeError: set changed size during iteration`. O passo por elemento não muda (só o início e
+o fim de cada ciclo). Teste: `tests/172`, `diff/41`.
+Diferenças que ficam: o erro vem no fim do ciclo (o CPython dá-o no passo seguinte; é o que o dict do zenpy já fazia), e um
+segundo `for` (ou `list(s)`) sobre o mesmo set dentro do ciclo volta a registar o tamanho, por isso o de fora não vê uma
+mudança feita antes dele. Mudança de comportamento: `remove`, `discard` e `clear` no próprio `for` passam a levantar; nenhum
+dos 2190 scripts dos jogos o faz.
 
 ### 141. `del d[k]` / `d.pop(k)` dentro de `for k in d` não levanta (menor; ABERTO)
 O CPython levanta `RuntimeError`; o zenpy percorre as chaves que restam (os nós não mudam de sítio). Mais permissivo, sem
-valores errados. Fechar pediria no dict o mesmo teste por passo que o set passou a ter.
+valores errados.
 
 ### 142. `dict(zip(chaves))` e outros itens que não são pares davam `TypeError` (menor; CORRIGIDO na J36)
 O CPython levanta `ValueError: dictionary update sequence element #0 has length 1; 2 is required`, e `TypeError` só quando o
 item não é uma sequência. E um par que não fosse lista (`dict(["ab"])`, um range, um set de dois) dava erro. Teste: `tests/173`.
 
-### 143. Argumentos a mais em métodos de `str`/`list`/`dict`/`set` e nos módulos eram ignorados (bugs 136; CORRIGIDO na J36)
-Agora `TypeError`, incluindo `sort(x)` com `x` que não seja `"desc"`, `math.hypot(1, 2, 3)` e `random.randint(1, 2, 3)`.
-Também falham os argumentos que o zenpy não implementa e antes deitava fora, devolvendo um valor errado: `s.index(x, início)`,
-`s.rfind(x, início)`, `s.find(x, i, fim)`, `os.getenv(chave, omissão)`. Só os módulos da libzen verificam; os de um host ou
-plugin não mudam. Teste: `tests/174`.
+### 143. Argumentos a mais (bugs 136; CORRIGIDO EM PARTE na J36)
+Só onde o método já verificava a contagem, trocando o limite inferior por um intervalo no mesmo teste (nenhum ramo novo):
+`str.find`, `replace`, `pad_left`, `pad_right`, `index`, `rfind`, `rindex`, `center`, `ljust`, `rjust`, `zfill`, `partition`,
+`rpartition`; `dict.get`, `setdefault`, `pop`; `open`, `File()`, `File.seek`, `json.stringify`, `xml.stringify`,
+`struct.unpack_from`, `http.get`, `post`, `download`. Falham também os argumentos que o zenpy não implementa e antes deitava
+fora, devolvendo um valor errado (`s.index(x, início)`, `s.rfind(x, início)`, `s.find(x, i, fim)`). Teste: `tests/174`.
+ABERTO, porque não há teste nenhum a que juntar o limite: `str.len`, `sub`, `upper`, `lower`, `strip`/`lstrip`/`rstrip`,
+`reverse`, `title`, `capitalize`, `swapcase`, `is*`; `list.pop`, `len`, `slice`, `reverse`, `clear`, `join`, `sort`, `copy`;
+`dict.keys`, `values`, `items`, `size`, `clear`, `copy`; `set.size`, `clear`, `values`, `copy`, `symmetric_difference`;
+`math.random`, `math.prod`, as funções de `random` (menos `random` e `getrandbits`), `os.exit`, `File.read`. Também abertos
+`net.recv`, `recvfrom`, `tcp_listen` e `http.ping`: respondem a uma contagem errada com `None`/`False` sem erro, e apertar o
+teste faria falhar em silêncio uma chamada que hoje funciona.
 
 ### 144. `v[f()] = g()` avaliava `f()` antes de `g()` (bugs 133; CORRIGIDO na J36)
 Um alvo que precisa de mais do que uma carga (um índice, `a.b.c`, uma chamada) numa instrução em que um dos lados chama uma
 função segue o caminho das atribuições em cadeia: valor primeiro, depois o contentor e o índice, como no CPython. Só
-compilação; `self.x = f()` e instruções sem chamadas geram o mesmo código. Teste: `tests/175`.
+compilação; `self.x = f()` e instruções sem chamadas geram o mesmo código, e o bytecode de `v[i] = expr` não cresce: em 13
+formas fica igual ou uma instrução mais curto (`self.v[i] = min(a, 3)`: 9 -> 8). Teste: `tests/175`.
 
-### 145. `for i, x in enumerate(v)` e `for a, b in zip(xs, ys)` não viam o que o ciclo mudava (GRAVE; bugs 138; CORRIGIDO na J36)
-Os pares eram todos feitos no início. `for i, x in enumerate(v): v[i + 1] += x` dava `[1, 2, 2, 2]` em vez de `[1, 2, 3, 4]`,
-sem erro, e um `enumerate` de uma lista a que o ciclo acrescenta parava cedo; `enumerate(gerador_sem_fim)` não acabava.
-Escritos como o iterável inteiro de um `for`, passam por um opcode novo (`OP_ZIPNEXT`, bytecode 2.24) que avança os
-argumentos durante o ciclo, sem criar pares: um ciclo destes fica 3 vezes mais rápido. `zip`/`enumerate` usados como valor e
-dentro de compreensões continuam a construir a lista no início (ABERTO, raro). Testes: `tests/176`, `tests/177`.
+### 145. `for i, x in enumerate(v)` e `for a, b in zip(xs, ys)` não vêem o que o ciclo muda (GRAVE; bugs 138; ABERTO)
+Os pares são todos feitos no início. `for i, x in enumerate(v): v[i + 1] += x` dá `[1, 2, 2, 2]` em vez de `[1, 2, 3, 4]`,
+sem erro; um `enumerate` de uma lista a que o ciclo acrescenta pára cedo; `enumerate(gerador_sem_fim)` não acaba. Fechar pede
+um passo próprio no ciclo (um opcode novo no loop da VM). Houve uma versão na J36 (commit eef4b80, `OP_ZIPNEXT`, 3 vezes mais
+rápida nestes ciclos), retirada por decisão de não mexer no caminho quente.

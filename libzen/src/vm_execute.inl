@@ -90,11 +90,6 @@
 ** in flight and a handler in one of its frames, the loop resumes at the handler. */
 #define ERROR_EXIT() goto op_error
 
-/* A method of a builtin type given more arguments than it takes. */
-#define ZEN_METHOD_MAX(n_)                                                                      \
-    if (__builtin_expect(arg_count > (n_), 0))                                                  \
-    RT_ERROR("TypeError: %s() takes at most %d argument%s (%d given)", mname, (int)(n_), (int)(n_) == 1 ? "" : "s", arg_count)
-
 /* A native's results into the registers of the call. A count that does not
 ** fit what the call asks for (`a, b = s.split()`) is taken out of line. */
 #define COPY_NATIVE_RESULTS(dst_, src_, nret_, nresults_)                                    \
@@ -444,7 +439,6 @@
             &&lbl_OP_ADD, /* OP_ADD_AUG */
             &&lbl_OP_MULI, &&lbl_OP_MODI, &&lbl_OP_IDIVI, &&lbl_OP_ADDK, &&lbl_OP_SUBK, &&lbl_OP_MULK, &&lbl_OP_MODK, &&lbl_OP_IDIVK, &&lbl_OP_DIVK, &&lbl_OP_RSUBK, &&lbl_OP_DELFIELD, &&lbl_OP_CALLMOD, &&lbl_OP_LTKJMPIFNOT, &&lbl_OP_LEKJMPIFNOT, &&lbl_OP_GTKJMPIFNOT, &&lbl_OP_GEKJMPIFNOT,
             &&lbl_OP_SUB, &&lbl_OP_BAND, &&lbl_OP_BOR, &&lbl_OP_BXOR, /* OP_SUB_AUG, OP_BAND_AUG, OP_BOR_AUG, OP_BXOR_AUG */
-            &&lbl_OP_ZIPNEXT,
         };
 
         /* Same rule as s_opnames in debug.cpp, and worse when it breaks: a
@@ -916,7 +910,7 @@
                 ObjSet *diff = set_binop(&gc_, as_set(vb), as_set(vc), 2);
                 if (ZEN_OP(i) == OP_SUB_AUG)
                 {
-                    set_swap_contents(as_set(vb), diff);
+                    set_take(&gc_, as_set(vb), diff);
                     R[ZEN_A(i)] = vb;
                 }
                 else
@@ -2736,22 +2730,6 @@
             }
             R[ZEN_A(i)] = target->transfer_value;
             NEXT();
-        }
-
-        CASE(OP_ZIPNEXT)
-        {
-            ZEN_GC_SAFEPOINT(); /* the loop's back edge */
-            const uint32_t i = *ip;
-            const int32_t offset = (int32_t)ip[1];
-            ip += 2;
-            SAVE_IP();
-            const int step = zip_next(&R[ZEN_B(i)], ZEN_C(i), &R[ZEN_A(i)]);
-            LOAD_STATE();
-            if (step < 0)
-                ERROR_EXIT();
-            if (step > 0)
-                ip += offset;
-            DISPATCH();
         }
 
         CASE(OP_ITER)
@@ -6380,7 +6358,7 @@
                 ObjString *key = intern_string(&gc_, fname, flen, hash_string(fname, flen));
                 ObjNative *nat = new_native(&gc_, lib->functions[fi].fn,
                                             lib->functions[fi].arity, key,
-                                            zen_native_flags(lib, fi));
+                                            lib->functions[fi].flags);
                 map_set(&gc_, as_map(R[dest]), val_obj((Obj *)key), val_obj((Obj *)nat));
             }
             for (int ci = 0; ci < lib->num_constants; ci++)

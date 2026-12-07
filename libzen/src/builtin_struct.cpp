@@ -436,7 +436,7 @@ namespace zen
     /* struct.unpack_from(fmt, buffer, offset?) → list */
     static int nat_struct_unpack_from(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 2 || !is_string(args[0]) || !is_buffer(args[1]))
+        if ((unsigned)(nargs - 2) > 1u || !is_string(args[0]) || !is_buffer(args[1]))
         {
             vm->runtime_error("struct.unpack_from: expects (format, buffer [, offset])");
             return -1;
@@ -492,7 +492,7 @@ namespace zen
         {"unpack",      nat_struct_unpack,       2},
         {"calcsize",    nat_struct_calcsize,     1},
         {"pack_into",   nat_struct_pack_into,   -1},
-        {"unpack_from", nat_struct_unpack_from, -1, ZEN_NATIVE_MAX(3)},
+        {"unpack_from", nat_struct_unpack_from, -1},
     };
 
     const NativeLib zen_lib_struct = {

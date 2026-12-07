@@ -317,7 +317,7 @@ namespace zen
         {"remove",  nat_remove,  1},
         {"rename",  nat_rename,  2},
         {"getenv",  nat_getenv,  1},
-        {"exit",    nat_exit,   -1, ZEN_NATIVE_MAX(1)},
+        {"exit",    nat_exit,   -1},
         {"isdir",   nat_isdir,   1},
         {"isfile",  nat_isfile,  1},
         {nullptr, nullptr, 0}

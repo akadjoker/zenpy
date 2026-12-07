@@ -20,13 +20,32 @@ namespace zen
         return true;
     }
 
-    /* The keys of a dict, in table order. A walk never goes past the end the dict had
-    ** when it began (new keys are appended after free_head), so it finishes even if
-    ** the body adds an entry on every step; nodes below that end stay allocated
-    ** (map_clear keeps them). `pos` is 0 before the first step, then holds that end
-    ** above the next node to look at. 1: `out` set; 0: the end; -1: the end, and the
-    ** dict has grown since the walk began. */
-    static ZEN_ALWAYS_INLINE int iter_step_table(const ObjMap *t, int64_t &pos, Value &out)
+    /* Where a walk of the table that starts now has to stop. A dict appends new
+    ** keys after free_head; a set fills any free node, so only its capacity bounds
+    ** it. */
+    static inline uint32_t iter_table_begin(const ObjMap *m) { return (uint32_t)m->free_head; }
+    static inline uint32_t iter_table_begin(ObjSet *s)
+    {
+        s->walk_count = s->count;
+        return (uint32_t)s->capacity;
+    }
+
+    /* At the end of a walk: has a dict grown, or a set changed its size? A walk of the same set started inside the
+    ** loop records the size again, so the outer one then misses a change made before it. */
+    static inline bool iter_table_unchanged(const ObjMap *m, uint32_t end) { return (uint32_t)m->free_head == end; }
+    static inline bool iter_table_unchanged(const ObjSet *s, uint32_t end)
+    {
+        return (((uint32_t)s->capacity ^ end) | (uint32_t)(s->count ^ s->walk_count)) == 0;
+    }
+
+    /* the keys of a dict (ObjMap) or the items of a set (ObjSet), in table order.
+    ** A walk never goes past the end the table had when it began, so it finishes
+    ** even if the body adds an entry on every step; nodes below that end stay
+    ** allocated (map_clear and set_clear keep them). `pos` is 0 before the first
+    ** step, then holds that end above the next node to look at. 1: `out` set; 0:
+    ** the end; -1: the end, and the table has changed since the walk began. */
+    template <class Table>
+    static ZEN_ALWAYS_INLINE int iter_step_table(Table *t, int64_t &pos, Value &out)
     {
         for (;;)
         {
@@ -40,32 +59,13 @@ namespace zen
                 pos = (int64_t)(((uint64_t)end << 32) | (i + 1));
                 return 1;
             }
-            const uint32_t now = (uint32_t)t->free_head;
             if (pos != 0)
-                return now == end ? 0 : -1;
+                return iter_table_unchanged(t, end) ? 0 : -1;
+            const uint32_t now = iter_table_begin(t);
             if (now == 0)
                 return 0;
             pos = (int64_t)((uint64_t)now << 32); /* first step */
         }
-    }
-
-    /* The items of a set. `pos` holds the size the walk began with above the next node.
-    ** The bound is the live capacity, never one remembered: `s &= t` and friends
-    ** replace the node array. -1: the size is not the one the walk began with. */
-    static ZEN_ALWAYS_INLINE int iter_step_table(const ObjSet *t, int64_t &pos, Value &out)
-    {
-        uint32_t i = (uint32_t)pos;
-        const uint32_t size = (uint32_t)t->count;
-        if (__builtin_expect((uint32_t)((uint64_t)pos >> 32) != size, 0) && pos != 0)
-            return -1;
-        const uint32_t end = (uint32_t)t->capacity;
-        while (i < end && t->nodes[i].hash == 0xFFFFFFFFu)
-            i++;
-        if (i >= end)
-            return 0;
-        out = t->nodes[i].key;
-        pos = (int64_t)(((uint64_t)size << 32) | (i + 1));
-        return 1;
     }
 
     static inline bool iter_step_range(const ObjRange *r, int64_t &pos, Value &out)

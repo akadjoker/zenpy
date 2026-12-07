@@ -1166,19 +1166,6 @@ namespace zen
 #undef MAP_METHOD
     }
 
-    int zen_native_flags(const NativeLib *lib, int index)
-    {
-        static const char *const own[] = {"base", "math", "time", "struct", "numpy", "io", "os", "path", "json", "xml",
-                                          "net", "http", "image", "subprocess"};
-        const NativeReg &f = lib->functions[index];
-        if ((f.flags >> 8) != 0 || f.arity < 0)
-            return f.flags;
-        for (const char *name : own)
-            if (strcmp(lib->name, name) == 0)
-                return f.flags | ZEN_NATIVE_MAX(f.arity);
-        return f.flags;
-    }
-
     int VM::def_native(const char *name, NativeFn fn, int arity, int flags)
     {
         ObjString *s = intern_string(&gc_, name, (int)strlen(name),
@@ -1246,7 +1233,10 @@ namespace zen
                 return base;
             int idx = num_globals_++;
             ObjString *s = intern_string(&gc_, global_name, nlen, hash_string(global_name, nlen));
-            ObjNative *nat = new_native(&gc_, lib->functions[i].fn, lib->functions[i].arity, s, zen_native_flags(lib, i));
+            int nat_flags = lib->functions[i].flags;
+            if (is_base && (nat_flags >> 8) == 0 && lib->functions[i].arity >= 0)
+                nat_flags |= ZEN_NATIVE_MAX(lib->functions[i].arity);
+            ObjNative *nat = new_native(&gc_, lib->functions[i].fn, lib->functions[i].arity, s, nat_flags);
             global_names_[idx] = s;
             globals_[idx] = val_obj((Obj *)nat);
         }
@@ -1319,7 +1309,7 @@ namespace zen
                                                          hash_string(name, name_len));
                             ObjNative *nat = new_native(&gc_, lib->functions[fi].fn,
                                                         lib->functions[fi].arity, s,
-                                                        zen_native_flags(lib, fi));
+                                                        lib->functions[fi].flags);
                             globals_[i] = val_obj((Obj *)nat);
                             found = true;
                             break;
@@ -1358,7 +1348,7 @@ namespace zen
                                                          hash_string(name, name_len));
                             ObjNative *nat = new_native(&gc_, lib->functions[fi].fn,
                                                         lib->functions[fi].arity, s,
-                                                        zen_native_flags(lib, fi));
+                                                        lib->functions[fi].flags);
                             globals_[i] = val_obj((Obj *)nat);
                             found = true;
                             break;

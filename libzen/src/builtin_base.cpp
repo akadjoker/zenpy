@@ -46,9 +46,9 @@ namespace zen
 
     static void *base_file_ctor(VM *vm, int argc, Value *args)
     {
-        if (argc < 1 || !is_string(args[0]))
+        if ((unsigned)(argc - 1) > 1u || !is_string(args[0]))
         {
-            vm->runtime_error("File: expected string path");
+            vm->runtime_error("File() expects (path[, mode])");
             return nullptr;
         }
         const char *path = as_cstring(args[0]);
@@ -203,7 +203,7 @@ namespace zen
 
     static int nat_open(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 1 || !is_string(args[0]))
+        if ((unsigned)(nargs - 1) > 1u || !is_string(args[0]))
         {
             vm->runtime_error("open() expects path string and optional mode");
             return -1;

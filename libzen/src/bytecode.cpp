@@ -1031,7 +1031,6 @@ namespace
         case OP_CALL_GENERIC:
         case OP_CALLGLOBAL:
         case OP_FOR_NEXT:
-        case OP_ZIPNEXT:
         case OP_FOR_ITER:
         case OP_GETFIELD_IDXC:
         case OP_SETFIELD_IDXC:

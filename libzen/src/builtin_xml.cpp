@@ -156,9 +156,9 @@ namespace zen
     /* xml.stringify(node[, indent]) → text */
     static int nat_xml_stringify(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 1)
+        if ((unsigned)(nargs - 1) > 1u)
         {
-            vm->runtime_error("xml.stringify() expects a node");
+            vm->runtime_error("xml.stringify() expects (node[, indent])");
             return -1;
         }
         int indent = -1;

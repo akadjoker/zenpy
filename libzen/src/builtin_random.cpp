@@ -979,24 +979,23 @@ namespace zen
         {
             const char *name;
             NativeFn fn;
-            int max; /* positional arguments */
         };
 
         const RandomMethod random_methods[] = {
-            {"seed", rnd_seed, 2},
-            {"random", rnd_random, 0},
-            {"getrandbits", rnd_getrandbits, 1},
-            {"randrange", rnd_randrange, 3},
-            {"randint", rnd_randint, 2},
-            {"uniform", rnd_uniform, 2},
-            {"choice", rnd_choice, 1},
-            {"shuffle", rnd_shuffle, 1},
-            {"sample", rnd_sample, 2},
-            {"choices", rnd_choices, 2},
-            {"gauss", rnd_gauss, 2},
-            {"normalvariate", rnd_normalvariate, 2},
-            {"triangular", rnd_triangular, 3},
-            {"expovariate", rnd_expovariate, 1},
+            {"seed", rnd_seed},
+            {"random", rnd_random},
+            {"getrandbits", rnd_getrandbits},
+            {"randrange", rnd_randrange},
+            {"randint", rnd_randint},
+            {"uniform", rnd_uniform},
+            {"choice", rnd_choice},
+            {"shuffle", rnd_shuffle},
+            {"sample", rnd_sample},
+            {"choices", rnd_choices},
+            {"gauss", rnd_gauss},
+            {"normalvariate", rnd_normalvariate},
+            {"triangular", rnd_triangular},
+            {"expovariate", rnd_expovariate},
         };
 
         void random_lib_init(VM *vm)
@@ -1004,7 +1003,7 @@ namespace zen
             VM::ClassBuilder builder = vm->def_class("Random");
             builder.ctor(random_ctor).dtor(random_dtor);
             for (const RandomMethod &m : random_methods)
-                builder.method(m.name, m.fn, -1, ZEN_NATIVE_MAX(m.max));
+                builder.method(m.name, m.fn, -1);
             ObjClass *klass = builder.end(false);
             vm->module_define("Random", val_obj((Obj *)klass));
 
@@ -1019,7 +1018,7 @@ namespace zen
             {
                 const int len = (int)strlen(m.name);
                 ObjString *name = intern_string(gc, m.name, len, hash_string(m.name, len));
-                Value fn = val_obj((Obj *)new_native(gc, m.fn, -1, name, ZEN_NATIVE_MAX(m.max)));
+                Value fn = val_obj((Obj *)new_native(gc, m.fn, -1, name, 0));
                 vm->module_define(m.name, val_obj((Obj *)new_bound_method(gc, shared, fn)));
             }
         }

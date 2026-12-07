@@ -35,14 +35,12 @@ case SET_DELETE:
 }
 case SET_SIZE:
 {
-    ZEN_METHOD_MAX(0);
     /* set.size() → number of elements */
     R[base] = val_int(set->count);
     break;
 }
 case SET_CLEAR:
 {
-    ZEN_METHOD_MAX(0);
     /* set.clear() → remove all elements */
     set_clear(&gc_, set);
     R[base] = val_nil();
@@ -50,7 +48,6 @@ case SET_CLEAR:
 }
 case SET_VALUES:
 {
-    ZEN_METHOD_MAX(0);
     /* set.values() → array of all values */
     ObjArray *result = new_array(&gc_);
     R[base] = val_obj((Obj *)result);
@@ -63,7 +60,6 @@ case SET_VALUES:
 }
 case SET_DUMP:
 {
-    ZEN_METHOD_MAX(0);
     /* set.dump() → pretty-print contents recursively */
     dump_value_rec(receiver, 0);
     putchar('\n');
@@ -109,7 +105,6 @@ case SET_DIFFERENCE:
 case SET_SYMMETRIC_DIFFERENCE:
 case SET_COPY:
 {
-    ZEN_METHOD_MAX(vm_method == SET_COPY ? 0 : vm_method == SET_SYMMETRIC_DIFFERENCE ? 1 : 0x7F);
     int kind = vm_method == SET_UNION ? 0 : vm_method == SET_INTERSECTION ? 1 : vm_method == SET_DIFFERENCE ? 2 : vm_method == SET_SYMMETRIC_DIFFERENCE ? 3 : 4;
     gc_pause(&gc_);
     ObjSet *out = new_set(&gc_);

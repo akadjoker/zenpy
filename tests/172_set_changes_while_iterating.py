@@ -1,5 +1,5 @@
-# A set whose size changes inside its own `for` raises at the next step; `s &= t` and friends replace the
-# node table under the walk and must never be read past its end.
+# A set whose size changes inside its own `for` raises when the walk ends; `s &= t` and friends rewrite it in
+# place and must never be read past its end.
 def raises(f):
     try:
         f()

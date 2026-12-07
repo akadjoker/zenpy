@@ -114,7 +114,7 @@ namespace zen
         case OP_LTKJMPIFNOT: case OP_LEKJMPIFNOT: case OP_GTKJMPIFNOT: case OP_GEKJMPIFNOT:
         case OP_EQIJMPIFNOT: case OP_NEIJMPIFNOT:
         case OP_JMPIFNIL: case OP_JMPIFNOTNIL: case OP_JMPIFEQNIL: case OP_JMPIFNEQNIL:
-        case OP_FOR_ITER: case OP_FOR_NEXT: case OP_ZIPNEXT: case OP_FORPREP: case OP_FORLOOP:
+        case OP_FOR_ITER: case OP_FOR_NEXT: case OP_FORPREP: case OP_FORLOOP:
             jump_count_++; /* a data word that happens to look like one only makes callers more conservative */
             break;
         default:
@@ -556,13 +556,6 @@ namespace zen
     void Emitter::emit_for_next(int a, int b, int body_start, int line)
     {
         last_op_start_ = emit(ZEN_ENCODE(OP_FOR_NEXT, a, b, 0), line);
-        int word2_offset = func_->code_count;
-        emit((uint32_t)(int32_t)(body_start - (word2_offset + 1)), line);
-    }
-
-    void Emitter::emit_zip_next(int a, int b, int cfg, int body_start, int line)
-    {
-        last_op_start_ = emit(ZEN_ENCODE(OP_ZIPNEXT, a, b, cfg), line);
         int word2_offset = func_->code_count;
         emit((uint32_t)(int32_t)(body_start - (word2_offset + 1)), line);
     }

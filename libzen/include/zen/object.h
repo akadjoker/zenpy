@@ -446,6 +446,7 @@ namespace zen
         int32_t free_head;
         int32_t *buckets;
         SetNode *nodes;
+        int32_t walk_count; /* size when the last walk of the set began (iter_steps.h) */
     };
 
     inline bool is_set(Value v) { return is_obj_type(v, OBJ_SET); }

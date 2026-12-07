@@ -476,59 +476,6 @@ namespace zen
         return -1;
     }
 
-    int VM::zip_next(Value *slots, int cfg, Value *dst)
-    {
-        const int n = cfg & ZIP_COUNT_MASK;
-        const int first = (cfg & ZIP_COUNTS) ? 1 : 0;
-        Value *pos = slots + n, *item = slots + 2 * n;
-        if (is_nil(pos[n - 1]))
-        {
-            /* the first step: iter() of each argument, as zip() and enumerate() call it */
-            if (first)
-            {
-                if (!is_int(slots[0]) && !is_bool(slots[0]))
-                {
-                    runtime_error("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name(slots[0]));
-                    return -1;
-                }
-                slots[0] = val_int(to_integer(slots[0]));
-            }
-            for (int k = first; k < n; k++)
-            {
-                const Value s = slots[k];
-                if (!(is_array(s) || is_string(s) || is_map(s) || is_set(s) || is_range(s)) && !iter_of(s, &slots[k]))
-                    return -1;
-                pos[k] = val_int(0);
-            }
-        }
-        for (int k = first; k < n; k++)
-        {
-            int r;
-            while ((r = iter_step(&slots[k], &pos[k], &item[k])) == 2)
-                ;
-            if (r <= 0)
-                return r;
-        }
-        if (first)
-        {
-            item[0] = slots[0];
-            slots[0] = val_int(slots[0].as.integer + 1);
-        }
-        if (cfg & ZIP_SPREAD)
-        {
-            for (int k = 0; k < n; k++)
-                dst[k] = item[k];
-        }
-        else
-        {
-            ObjArray *pair = new_array(&gc_);
-            dst[0] = val_obj((Obj *)pair);
-            for (int k = 0; k < n; k++)
-                array_push(&gc_, pair, item[k]);
-        }
-        return 1;
-    }
-
     bool VM::iter_of(Value x, Value *out)
     {
         if (is_fiber(x) || (is_instance(x) && iterator_class_ && as_instance(x)->klass == iterator_class_))
@@ -820,16 +767,14 @@ namespace zen
         return out;
     }
 
-    /* `a |= b` and friends: `a` keeps its identity and takes the elements of the set the operator built. */
-    static void set_swap_contents(ObjSet *a, ObjSet *b)
+    /* `s |= t` and friends: `a` takes the items of `b`, a set just built, in its own node array. A `for` walking
+    ** `a` is bounded by the capacity it began with, so the array may grow but never shrink. */
+    static ZEN_NOINLINE void set_take(GC *gc, ObjSet *a, const ObjSet *b)
     {
-        const int32_t count = a->count, capacity = a->capacity, bucket_count = a->bucket_count, free_head = a->free_head;
-        int32_t *buckets = a->buckets;
-        SetNode *nodes = a->nodes;
-        a->count = b->count; a->capacity = b->capacity; a->bucket_count = b->bucket_count; a->free_head = b->free_head;
-        a->buckets = b->buckets; a->nodes = b->nodes;
-        b->count = count; b->capacity = capacity; b->bucket_count = bucket_count; b->free_head = free_head;
-        b->buckets = buckets; b->nodes = nodes;
+        set_clear(gc, a);
+        for (int32_t i = 0; i < b->capacity; i++)
+            if (b->nodes[i].hash != 0xFFFFFFFFu)
+                set_add(gc, a, b->nodes[i].key);
     }
 
     /* The operands | & ^ take: an int or a bool, as << and >> do. */
@@ -848,7 +793,7 @@ namespace zen
             ObjSet *result = set_binop(gc, as_set(b), as_set(c), kind);
             if (in_place)
             {
-                set_swap_contents(as_set(b), result);
+                set_take(gc, as_set(b), result);
                 *out = b;
             }
             else

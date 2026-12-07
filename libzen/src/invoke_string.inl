@@ -21,13 +21,11 @@ switch (vm_method)
 {
 case STR_LEN:
 {
-    ZEN_METHOD_MAX(0);
     R[base] = val_int(str->length);
     break;
 }
 case STR_SUB:
 {
-    ZEN_METHOD_MAX(2);
     /* str.sub(start, end?) → substring [start, end) */
     int32_t slen = str->length;
     int32_t start = 0, end = slen;
@@ -51,11 +49,10 @@ case STR_SUB:
 }
 case STR_FIND:
 {
-    ZEN_METHOD_MAX(2);
     /* str.find(needle[, start]) → index or -1 */
-    if (arg_count < 1 || !is_string(args[0]))
+    if ((unsigned)(arg_count - 1) > 1u || !is_string(args[0]))
     {
-        RT_ERROR("find() expects a string argument");
+        RT_ERROR("find() expects (sub[, start])");
     }
     ObjString *needle = as_string(args[0]);
     int start_at = (arg_count >= 2 && is_int(args[1])) ? (int)args[1].as.integer : 0;
@@ -78,7 +75,6 @@ case STR_FIND:
 }
 case STR_UPPER:
 {
-    ZEN_METHOD_MAX(0);
     /* str.upper() → new uppercase string */
     char *buf = (char *)malloc(str->length);
     for (int si = 0; si < str->length; si++)
@@ -89,7 +85,6 @@ case STR_UPPER:
 }
 case STR_LOWER:
 {
-    ZEN_METHOD_MAX(0);
     /* str.lower() → new lowercase string */
     char *buf = (char *)malloc(str->length);
     for (int si = 0; si < str->length; si++)
@@ -119,7 +114,6 @@ case STR_STRIP:
 case STR_LSTRIP:
 case STR_RSTRIP:
 {
-    ZEN_METHOD_MAX(1);
     /* str.strip() → whitespace; str.strip(chars) → any of those characters */
     const bool left = vm_method != STR_RSTRIP, right = vm_method != STR_LSTRIP;
     const char *set = " \t\n\r\v\f";
@@ -151,11 +145,10 @@ case STR_RSTRIP:
     } while (0)
 case STR_REPLACE:
 {
-    ZEN_METHOD_MAX(3);
     /* str.replace(old, new[, count]) → new string with occurrences replaced */
-    if (arg_count < 2 || !is_string(args[0]) || !is_string(args[1]))
+    if ((unsigned)(arg_count - 2) > 1u || !is_string(args[0]) || !is_string(args[1]))
     {
-        RT_ERROR("replace() expects (string, string)");
+        RT_ERROR("replace() expects (old, new[, count])");
     }
     int64_t replace_limit = (arg_count >= 3 && is_int(args[2])) ? args[2].as.integer : -1;
     ObjString *old_s = as_string(args[0]);
@@ -352,9 +345,8 @@ case STR_COUNT:
 }
 case STR_PAD_LEFT:
 {
-    ZEN_METHOD_MAX(2);
     /* str.pad_left(width [, char=' ']) → right-justify string in field of width */
-    if (arg_count < 1 || !is_int(args[0]))
+    if ((unsigned)(arg_count - 1) > 1u || !is_int(args[0]))
     {
         RT_ERROR("pad_left() expects (width[, char])");
     }
@@ -377,9 +369,8 @@ case STR_PAD_LEFT:
 }
 case STR_PAD_RIGHT:
 {
-    ZEN_METHOD_MAX(2);
     /* str.pad_right(width [, char=' ']) → left-justify string in field of width */
-    if (arg_count < 1 || !is_int(args[0]))
+    if ((unsigned)(arg_count - 1) > 1u || !is_int(args[0]))
     {
         RT_ERROR("pad_right() expects (width[, char])");
     }
@@ -419,7 +410,6 @@ case STR_CONTAINS:
 }
 case STR_REVERSE:
 {
-    ZEN_METHOD_MAX(0);
     /* str.reverse() → reversed string (byte-level, not UTF-8 aware) */
     char *buf = (char *)malloc(str->length);
     for (int ri = 0; ri < str->length; ri++)
@@ -476,7 +466,6 @@ case STR_TITLE:
 case STR_CAPITALIZE:
 case STR_SWAPCASE:
 {
-    ZEN_METHOD_MAX(0);
     bool title = vm_method == STR_TITLE, cap = vm_method == STR_CAPITALIZE;
     gc_pause(&gc_);
     ObjString *out = create_string(&gc_, str->chars, str->length);
@@ -503,7 +492,6 @@ case STR_ISSPACE:
 case STR_ISUPPER:
 case STR_ISLOWER:
 {
-    ZEN_METHOD_MAX(0);
     int kind = vm_method == STR_ISALPHA ? 0 : vm_method == STR_ISDIGIT ? 1 : vm_method == STR_ISALNUM ? 2 : vm_method == STR_ISSPACE ? 3 : vm_method == STR_ISUPPER ? 4 : 5;
     bool ok = str->length > 0, cased = false;
     for (int k = 0; k < str->length && ok; k++)
@@ -527,9 +515,8 @@ case STR_INDEX:
 case STR_RFIND:
 case STR_RINDEX:
 {
-    ZEN_METHOD_MAX(1);
-    if (arg_count < 1 || !is_string(args[0]))
-        RT_ERROR("%s() expects a string argument", mname);
+    if (arg_count != 1 || !is_string(args[0]))
+        RT_ERROR("%s() expects one string argument", mname);
     ObjString *needle = as_string(args[0]);
     bool from_right = mname[0] == 'r';
     int pos = -1;
@@ -556,9 +543,8 @@ case STR_LJUST:
 case STR_RJUST:
 case STR_ZFILL:
 {
-    ZEN_METHOD_MAX(vm_method == STR_ZFILL ? 1 : 2);
-    if (arg_count < 1 || !is_int(args[0]))
-        RT_ERROR("%s() expects a width", mname);
+    if ((unsigned)(arg_count - 1) > (unsigned)(vm_method != STR_ZFILL) || !is_int(args[0]))
+        RT_ERROR("%s() expects a width (and a fill character, except zfill)", mname);
     const int64_t width64 = args[0].as.integer;
     STR_SIZE_OK(width64 > str->length ? width64 : (int64_t)str->length);
     int width = (int)width64;
@@ -614,9 +600,8 @@ case STR_SPLITLINES:
 case STR_PARTITION:
 case STR_RPARTITION:
 {
-    ZEN_METHOD_MAX(1);
-    if (arg_count < 1 || !is_string(args[0]) || as_string(args[0])->length == 0)
-        RT_ERROR("%s() expects a non-empty separator", mname);
+    if (arg_count != 1 || !is_string(args[0]) || as_string(args[0])->length == 0)
+        RT_ERROR("%s() expects one non-empty separator", mname);
     ObjString *sep = as_string(args[0]);
     gc_pause(&gc_);
     ObjArray *result = new_array(&gc_);

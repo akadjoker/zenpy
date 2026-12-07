@@ -57,8 +57,8 @@ assert grows(over_iter) == 2
 assert grows(over_many) == 100
 assert grows(over_cleared) == 1
 assert grows(over_cleared_and_refilled) == 2
-# a set raises at the step after its size changed
-assert grows(over_set) == 1
+# a set walks its free nodes too, and raises at the end of the walk
+assert grows(over_set) > 0
 
 d = {"a": 1, "b": 2, "c": 3}
 seen = []

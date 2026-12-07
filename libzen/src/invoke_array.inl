@@ -37,7 +37,6 @@ case ARR_APPEND:
 }
 case ARR_POP:
 {
-    ZEN_METHOD_MAX(1);
     /* arr.pop() → remove+return last element; arr.pop(i) → at index i */
     if (arr_count(arr) == 0)
     {
@@ -60,7 +59,6 @@ case ARR_POP:
 }
 case ARR_LEN:
 {
-    ZEN_METHOD_MAX(0);
     /* arr.len() → length */
     R[base] = val_int(arr_count(arr));
     break;
@@ -108,7 +106,6 @@ case ARR_INSERT:
 }
 case ARR_SLICE:
 {
-    ZEN_METHOD_MAX(2);
     /* arr.slice(start, end?) → new array [start, end) */
     int32_t count = arr_count(arr);
     int32_t start = 0, end_idx = count;
@@ -138,7 +135,6 @@ case ARR_SLICE:
 }
 case ARR_REVERSE:
 {
-    ZEN_METHOD_MAX(0);
     /* arr.reverse() → in-place reverse, returns arr */
     array_reverse(arr);
     R[base] = receiver;
@@ -146,7 +142,6 @@ case ARR_REVERSE:
 }
 case ARR_CLEAR:
 {
-    ZEN_METHOD_MAX(0);
     /* arr.clear() → empty the array */
     array_clear(arr);
     R[base] = val_nil();
@@ -165,7 +160,6 @@ case ARR_CONTAINS:
 }
 case ARR_JOIN:
 {
-    ZEN_METHOD_MAX(1);
     /* arr.join(sep?) → string */
     const char *sep = "";
     int sep_len = 0;
@@ -248,14 +242,11 @@ case ARR_JOIN:
 }
 case ARR_SORT:
 {
-    ZEN_METHOD_MAX(1);
     /* arr.sort() / arr.sort("desc") / arr.sort(key=f, reverse=True): stable,
     ** in place, __lt__ on instances. */
     bool descending = false;
     if (arg_count >= 1 && is_string(args[0]) && as_string(args[0])->length == 4 && memcmp(as_string(args[0])->chars, "desc", 4) == 0)
         descending = true;
-    else if (arg_count == 1)
-        RT_ERROR("TypeError: sort() takes no positional arguments");
     Value keyfn = val_nil();
     if (kwmap)
     {
@@ -299,7 +290,6 @@ case ARR_INDEX:
 }
 case ARR_DUMP:
 {
-    ZEN_METHOD_MAX(0);
     /* arr.dump() → pretty-print contents recursively */
     dump_value_rec(receiver, 0);
     putchar('\n');
@@ -328,7 +318,6 @@ case ARR_EXTEND:
 }
 case ARR_COPY:
 {
-    ZEN_METHOD_MAX(0);
     gc_pause(&gc_);
     ObjArray *copy = new_array(&gc_);
     if (arr_count(arr) > 0)

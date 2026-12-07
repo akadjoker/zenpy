@@ -1367,6 +1367,7 @@ namespace zen
         s->free_head = -1;
         s->buckets = nullptr;
         s->nodes = nullptr;
+        s->walk_count = 0;
         return s;
     }
 

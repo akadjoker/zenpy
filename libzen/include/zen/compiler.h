@@ -428,8 +428,6 @@ namespace zen
         ** local, `global`, def or class shadows it) with positional
         ** arguments only — the shape for_statement lowers to FORPREP/FORLOOP. */
         bool builtin_range_call_ahead();
-        bool name_is_rebound(const Token &name);
-        int builtin_zip_call_ahead(bool *counts);
         void return_statement();
         void try_statement();
         void with_statement();

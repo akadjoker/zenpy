@@ -209,7 +209,7 @@ def compare(game, work, label, text, args, zbc):
         bad = "cpython rc=%d: %s" % (rc_py, err_py.strip()[-700:])
     # the comparison is against --strict; the plain run, which is what the engine uses, may only leave it
     # where a script already raised an error that the plain mode does not raise
-    for strict in (["--strict"], []):
+    for strict in (["--strict"],) if args.strict_only else (["--strict"], []):
         if bad or (not strict and lenient_excuse(out_py)):
             break
         rc_zen, out_zen, err_zen = execute([args.zen] + strict + [target], work, args.timeout)
@@ -221,8 +221,24 @@ def compare(game, work, label, text, args, zbc):
     return {"label": label, "bad": bad, "py": out_py}
 
 
+class OwnGame(Game):
+    """one of games/*.py: a `class Game(Node)` alone in a scene"""
+
+    def __init__(self, path):
+        self.path = path
+        self.name = os.path.basename(path)[:-3]
+        self.sources = {self.name: open(path, encoding="utf-8").read()}
+        self.trees = {m: ast.parse(s) for m, s in self.sources.items()}
+        base, variables = self.class_info(self.name, "Game")
+        self.scripts = {self.name: ("Game", base, sorted(set(variables)))}
+        script = "assets/scripts/%s.py" % self.name
+        self.main = "main"
+        self.scenes = {"main": {"class": "Node", "name": "Root", "children": [
+            {"class": base, "name": "Game", "properties": {"script": script}}]}}
+
+
 def run_one(path, args):
-    game = Game(path)
+    game = OwnGame(path) if args.own else Game(path)
     work = tempfile.mkdtemp(prefix="fakeengine_%s_" % game.name)
     game.prepare(work)
     results = []
@@ -246,22 +262,28 @@ def run_one(path, args):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--games", default="")
-    ap.add_argument("--frames", type=int, default=3000)
-    ap.add_argument("--every", type=int, default=100)
+    ap.add_argument("--own", action="store_true", help="the games in games/ (20000 frames, hashes every 1000)")
+    ap.add_argument("--frames", type=int, default=0)
+    ap.add_argument("--every", type=int, default=0)
     ap.add_argument("--detail", type=int, default=0)
     ap.add_argument("--zen", default=os.path.join(ROOT, "build_release", "bin", "zen"))
     ap.add_argument("--zbc", action="store_true")
+    ap.add_argument("--strict-only", action="store_true", help="skip the plain zen run (for the slow GC stress build)")
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--errors", action="store_true", help="list the script errors CPython itself raised")
     args = ap.parse_args()
     args.zen = os.path.abspath(args.zen)
+    args.frames = args.frames or (20000 if args.own else 3000)
+    args.every = args.every or (1000 if args.own else 100)
     paths = [os.path.join(CORPUS, g) for g in sorted(os.listdir(CORPUS))
              if os.path.isdir(os.path.join(CORPUS, g, "assets", "scripts"))
              and any(f.endswith(".py") for f in os.listdir(os.path.join(CORPUS, g, "assets", "scripts")))]
+    if args.own:
+        paths = [os.path.join(HERE, "games", f) for f in sorted(os.listdir(os.path.join(HERE, "games"))) if f.endswith(".py")]
     if args.games:
-        paths = [p for p in paths if os.path.basename(p) in args.games.split(",")]
+        paths = [p for p in paths if os.path.basename(p).replace(".py", "") in args.games.split(",")]
     total = failed = scripts = scripted = 0
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         for game, results, kept in pool.map(lambda p: run_one(p, args), paths):

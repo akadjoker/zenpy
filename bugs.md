@@ -2293,3 +2293,7 @@ de quem os importou já estavam certos. Teste: `tests/181` (+ `mod181_*`).
 saltos usavam outra função (`is_truthy_full`), que não conhecia `set` nem `range`. Também no main 123751d. Achado pelo jogo
 de plataformas da secção 2 (o herói "morria nos espinhos" no primeiro frame). Teste: `tests/182`.
 
+### 157. `sum()` de floats soma da esquerda para a direita; o CPython 3.12+ compensa o erro (menor; ABERTO, a decidir)
+`sum([0.1] * 10)`: `0.9999999999999999`, CPython 3.12 `1.0`; `sum([1e16, 1.0, -1e16])`: `0.0`, CPython `1.0`. Até ao 3.11 o
+CPython dava o mesmo que o zen. Achado pelo jogo de estratégia da secção 2 (o centro de um esquadrão).
+

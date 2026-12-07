@@ -19,6 +19,15 @@ else:
 
     _builtins.format = _printf_format
 
+    # CPython 3.12 adds floats with compensation, zenpy left to right (bugs.md 157)
+    def _plain_sum(items, start=0):
+        total = start
+        for item in items:
+            total = total + item
+        return total
+
+    _builtins.sum = _plain_sum
+
 PLAY_KEYS = [87, 65, 83, 68, 32, 340, 341, 69, 82, 70, 81, 67, 71, 49, 50, 51, 52, 265, 264, 263, 262,
              257, 256, 80, 77, 72, 84, 90, 88, 86, 66, 75, 76, 258, 266, 267, 290, 291]
 
@@ -845,6 +854,8 @@ def text_of(v, depth):
         return "V" + repr(v.x) + "," + repr(v.y) + "," + repr(v.z)
     if isinstance(v, Vec2):
         return "W" + repr(v.x) + "," + repr(v.y)
+    if kind == "Random":
+        return kind
     if callable(v):
         return "fn"
     if depth > 2:

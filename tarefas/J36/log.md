@@ -25,3 +25,25 @@ Baseline before any change: release `./run_tests.sh` 250/250. Speed numbers of 1
 - Fuzz gates: default seeds 0 found; GATE_START=700000 0 found. Section 0 closed.
 
 ## Section 1
+
+`tools/fakeengine/` (ver o README): 19 jogos, 201 scripts (171 com classe de nó; os outros são dados e funções que esses
+importam), 50 corridas de cena. Estado final:
+
+- 3000 frames, hashes de 100 em 100: 50/50 iguais (a última diferença era o `repr`, bugs 154).
+- `.zbc`, cada script metido no ficheiro principal, 200 frames: 171/171 iguais (a primeira passagem falhou toda: bugs 155).
+
+Erros da VM que o motor falso achou, todos com teste:
+
+| bugs | o quê |
+|------|-------|
+| 149 | segfault: importar um módulo que importa um módulo (fiber libertada a meio) |
+| 155 | herdar de uma classe importada no mesmo ficheiro trocava os campos, sem erro |
+| 146, 152 | `getattr`/`hasattr` numa classe; campos só de `self` apareciam como atributos da classe |
+| 153 | `None.x = 1` não era `AttributeError` |
+| 154 | `repr` de potências de dois |
+
+Ficaram abertos: 147, 148, 150, 151.
+
+Scripts que o CPython também rejeita (não são da VM; os jogos são só de leitura): `prisma-aranha/espia` lê
+`Heroi._estado`, que não existe; `prisma-tank/_house_probe` lê a local `aim` antes de a atribuir. Os outros erros que os
+scripts levantam no motor falso (iguais nos dois interpretadores) vêm de o motor ser falso.

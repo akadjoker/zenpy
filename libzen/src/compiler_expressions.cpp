@@ -2325,7 +2325,7 @@ namespace zen
             native_property_of(current_class_.start, current_class_.length, token_string(field));
 
         /* --- Fast path: self.field inside a method → OP_GETFIELD_IDX / OP_SETFIELD_IDX --- */
-        if (is_current_class_instance(obj) && !self_method_use && !self_property_use)
+        if (is_current_class_instance(obj) && !self_method_use && !self_property_use && !class_layout_open_)
         {
             ObjString *fname = token_string(field);
             int fidx = add_class_field(fname);

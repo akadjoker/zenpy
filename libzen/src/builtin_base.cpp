@@ -942,6 +942,66 @@ namespace zen
         return 0;
     }
 
+    /* For a class whose parent the compiler did not know (class_layout_open_). `(cls)` gives it the parent's
+    ** slots, which the parent's methods index; `(cls, name, value)` a class variable, in the slot of that name or a
+    ** new one. */
+    static int nat_class_open(VM *vm, Value *args, int nargs)
+    {
+        if (nargs < 1 || !is_class(args[0]))
+            return 0;
+        GC *gc = &vm->get_gc();
+        ObjClass *klass = as_class(args[0]);
+        const ObjClass *parent = klass->parent;
+        if (nargs == 1)
+        {
+            if (!parent || klass->num_fields != 0 || parent->num_fields == 0)
+                return 0;
+            const int32_t n = parent->num_fields;
+            klass->field_names = (ObjString **)zen_alloc(gc, sizeof(ObjString *) * (size_t)n);
+            for (int32_t i = 0; i < n; i++)
+            {
+                klass->field_names[i] = parent->field_names[i];
+                if (klass->field_names[i])
+                    gc_write_barrier(gc, (Obj *)klass, (Obj *)klass->field_names[i]);
+            }
+            klass->num_fields = n;
+            klass->first_dynamic_field = parent->first_dynamic_field;
+            return 0;
+        }
+        if (nargs != 3 || !is_string(args[1]))
+            return 0;
+        ObjString *name = as_string(args[1]);
+        int32_t slot = 0;
+        while (slot < klass->num_fields && klass->field_names[slot] != name)
+            slot++;
+        if (slot == klass->num_fields)
+        {
+            klass->field_names = (ObjString **)zen_realloc(gc, klass->field_names, sizeof(ObjString *) * slot,
+                                                           sizeof(ObjString *) * (slot + 1));
+            klass->field_names[slot] = name;
+            klass->num_fields = slot + 1;
+            gc_write_barrier(gc, (Obj *)klass, (Obj *)name);
+        }
+        if (slot >= klass->first_dynamic_field)
+            klass->first_dynamic_field = slot + 1;
+        if (slot >= klass->num_field_defaults)
+        {
+            const int32_t had = klass->num_field_defaults;
+            klass->field_defaults = (Value *)zen_realloc(gc, klass->field_defaults, sizeof(Value) * had,
+                                                         sizeof(Value) * (slot + 1));
+            for (int32_t i = had; i <= slot; i++)
+                klass->field_defaults[i] = val_unset_default();
+            klass->num_field_defaults = slot + 1;
+        }
+        const Value v = args[2];
+        if (is_string(v))
+            v.as.obj->flags |= OBJ_FLAG_SHARED;
+        klass->field_defaults[slot] = v;
+        if (v.type == VAL_OBJ)
+            gc_write_barrier(gc, (Obj *)klass, v.as.obj);
+        return 0;
+    }
+
     /* from module import *  (a script module): its public names become globals. */
     static int nat_import_star(VM *vm, Value *args, int nargs)
     {
@@ -2680,6 +2740,7 @@ namespace zen
         {"__kwupdate__", nat_kwupdate, 2},
         {"__unpack_check__", nat_unpack_check, 2},
         {"__import_star__", nat_import_star, 1},
+        {"__class_open__", nat_class_open, -1},
         {"collect", nat_collect, 0},
         {"gc_pause", nat_gc_pause, 0},
         {"gc_resume", nat_gc_resume, 0},

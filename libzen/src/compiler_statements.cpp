@@ -870,10 +870,15 @@ namespace zen
         }
 
         /* Initialise field index table: inherit from parent or start fresh */
-        if (parent_reg >= 0)
-            inherit_class_fields(parent_name_tok); /* copies parent fields + count */
-        else
+        const bool prev_layout_open = class_layout_open_;
+        class_layout_open_ = false;
+        if (parent_reg < 0)
             class_field_count_ = 0;
+        else if (!inherit_class_fields(parent_name_tok)) /* copies parent fields + count */
+        {
+            class_field_count_ = 0;
+            class_layout_open_ = true;
+        }
 
         /* The values are this class body's own - a subclass inherits the
         ** parent's field NAMES above, and the parent's values come with the
@@ -1240,9 +1245,41 @@ namespace zen
         if (!one_line)
             consume(TOK_DEDENT, "Expected end of class body.");
 
+        if (class_layout_open_)
+        {
+            /* The parent's slots are not known here: the class takes them when it is made, then each class
+            ** variable the parent's slot of its name, or a new one. */
+            const int helper = find_or_add_global("__class_open__", 14);
+            for (int di = -1; di < class_field_default_count_; di++)
+            {
+                const int fn = alloc_reg();
+                const int cls = alloc_reg();
+                state_->emitter.emit_abx(OP_GETGLOBAL, fn, helper, previous_.line);
+                emit_move(cls, class_reg);
+                int nargs = 1;
+                if (di >= 0)
+                {
+                    const ClassFieldDefault &def = class_field_defaults_[di];
+                    const ObjString *field = class_field_table_[def.field_index];
+                    const int name_ki = state_->emitter.add_string_constant(field->chars, field->length);
+                    const int name = alloc_reg();
+                    const int value = alloc_reg();
+                    state_->emitter.emit_abx(OP_LOADK, name, name_ki, previous_.line);
+                    if (def.reg >= 0)
+                        emit_move(value, def.reg);
+                    else
+                        state_->emitter.emit_abx(OP_LOADK, value, def.const_index, previous_.line);
+                    nargs = 3;
+                }
+                state_->emitter.emit_abc(OP_CALL, fn, nargs, 1, previous_.line);
+                for (int r = fn + nargs; r >= fn; r--)
+                    free_reg(r);
+            }
+        }
+
         /* Emit OP_CLASSFIELD for each field — pre-registers names in klass at creation time.
         ** This makes SETFIELD_IDX safe (only needs to grow inst->fields, not klass). */
-        for (int fi = 0; fi < class_field_count_; fi++)
+        for (int fi = 0; fi < class_field_count_ && !class_layout_open_; fi++)
         {
             int name_ki = state_->emitter.add_string_constant(
                 class_field_table_[fi]->chars, class_field_table_[fi]->length);
@@ -1261,7 +1298,7 @@ namespace zen
 
         /* Then the values the class body gave them, after every name is
         ** registered so the field index is already valid at runtime. */
-        for (int di = 0; di < class_field_default_count_; di++)
+        for (int di = 0; di < class_field_default_count_ && !class_layout_open_; di++)
         {
             const ClassFieldDefault &def = class_field_defaults_[di];
             if (def.field_index > 255) continue;
@@ -1303,6 +1340,7 @@ namespace zen
         save_class_fields(name);
 
         /* Restore previous class context */
+        class_layout_open_ = prev_layout_open;
         in_class_ = prev_in_class;
         class_has_parent_ = prev_has_parent;
         current_class_ = prev_class;
@@ -1608,6 +1646,7 @@ namespace zen
         /* Load the module into a temp register */
         int mod_reg = alloc_reg();
         emit_import(mod_reg, mod_path, mlen, line);
+        const bool script_module = !vm_->find_lib(mod_path);
 
         /* Loop over comma-separated names */
         do {
@@ -1631,6 +1670,8 @@ namespace zen
                 bound = previous_;
             }
             forget_free_refs(bound);
+            if (script_module)
+                note_imported_class(bound);
             int gidx = find_or_add_global(bound.start, bound.length);
             state_->emitter.emit_abx(OP_SETGLOBAL, dest, gidx, field_name.line);
             free_reg(dest);

@@ -2274,3 +2274,17 @@ Um `except AttributeError` não o apanhava. Teste: `tests/178`.
 `repr(2.0 ** -44)`: `5.6843418860808015e-14`, CPython `5.684341886080802e-14` (46 das 2098 potências). O valor era o mesmo.
 Achado pelo hash de estado de uma moto ao fim de 1158 frames. Teste: `tests/180`.
 
+### 155. Herdar de uma classe importada no mesmo ficheiro trocava os campos (CRÍTICO: valores errados sem erro; CORRIGIDO na J36)
+```python
+from base import Node            # ou `import base; Base = base.Node`
+class Auto(Node):
+    def go(self):
+        self.x = 5
+        return self.a              # zen: o `self.b` do pai; CPython: `self.a`
+```
+O compilador numera os campos; sem a classe do pai (ainda não importada) a filha numerava os seus por cima dos do pai. Agora,
+com o pai desconhecido ao compilar, `self.x` dessa classe (e das que a herdam) vai por nome, e um nativo (`__class_open__`)
+dá-lhe os slots do pai e põe as variáveis do corpo ao criar a classe. Nada muda no ciclo de execução nem nas classes com o pai
+conhecido. Não acontece nos 1587 scripts dos jogos (0 classes herdam de um nome vindo de `from`); os módulos que usam um nome
+de quem os importou já estavam certos. Teste: `tests/181` (+ `mod181_*`).
+

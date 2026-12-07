@@ -2255,3 +2255,18 @@ pela secção 1 (um nível do prisma-strike). Teste: `tests/179` (+ `mod179_*`).
 ### 150. `modulo.__name__` não existe (menor; ABERTO)
 `AttributeError` com a lista do que o módulo tem.
 
+### 151. Um atributo posto na instância não tapa um método com o mesmo nome (GRAVE: valor errado sem erro; ABERTO)
+```python
+p.shoot = outra
+p.shoot()          # zen: o método da classe; CPython: `outra`  (ler `p.shoot` está certo, `getattr(p, "shoot")()` também)
+```
+A chamada vai direta ao método. Honrar o atributo pede um teste em todas as chamadas de método: fora pela regra de não pôr
+ramos no caminho quente. Nos 1587 scripts dos jogos há 3 atribuições a um nome de método e as três são noutro objecto.
+
+### 152. `Cls.x` de um campo que só `self.x = ...` cria dava `None`; um método com esse nome ficava tapado (CORRIGIDO na J36)
+`Base` faz `self.name = n` e `Filho` define `def name(self)`: `Filho.name` era `None`. Agora um campo sem valor no corpo da
+classe não é atributo da classe (`AttributeError`, como o CPython) e o método com esse nome é encontrado. Teste: `tests/178`.
+
+### 153. `None.x = 1` era `RuntimeError` e não `AttributeError` (CORRIGIDO na J36)
+Um `except AttributeError` não o apanhava. Teste: `tests/178`.
+

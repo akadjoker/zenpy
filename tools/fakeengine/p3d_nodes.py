@@ -13,7 +13,15 @@ def node_new(class_name, name, script=None):
         node._e_script_path = script
         for var in W.script_vars.get(script, []):
             setattr(node, var, getattr(cls, var))
+        # a script method with the name of an engine property wins, as in the engine
+        for attr in dir(node):
+            if not attr.startswith("_") and callable(getattr(cls, attr, None)) and not callable(getattr(node, attr)):
+                delattr(node, attr)
     return node
+
+def name_of(node):
+    name = node.name
+    return name if isinstance(name, str) else node._e_name
 
 def flat(v):
     return Vec3(v.x, v.y, v.z)
@@ -39,19 +47,23 @@ class Node:
         self._e_owner = None
         self._e_defaults()
         self.name = name
+        self._e_name = name
 
     def _e_add(self, child):
-        base = child.name
+        base = name_of(child)
+        wanted = base
         n = 2
-        while self._e_child_named(child.name) is not None:
-            child.name = base + str(n)
+        while self._e_child_named(wanted) is not None:
+            wanted = base + str(n)
             n += 1
+        if wanted != base:
+            child._e_rename(wanted)
         child._e_parent = self
         self._e_children.append(child)
 
     def _e_child_named(self, name):
         for c in self._e_children:
-            if c.name == name:
+            if name_of(c) == name:
                 return c
         return None
 
@@ -63,11 +75,16 @@ class Node:
         child._e_ready_done = True
         return child
 
+    def _e_rename(self, name):
+        self._e_name = name
+        if isinstance(self.name, str):
+            self.name = name
+
     def get_name(self):
-        return self.name
+        return name_of(self)
 
     def set_name(self, name):
-        self.name = name
+        self._e_rename(name)
 
     def get_parent(self):
         return self._e_parent
@@ -198,7 +215,7 @@ class Node:
         parts = []
         node = self
         while node is not None and node is not W.root:
-            parts.append(node.name)
+            parts.append(name_of(node))
             node = node._e_parent
         parts.reverse()
         return "/root/" + "/".join(parts)
@@ -242,7 +259,7 @@ class Node:
         down = []
         n = node
         while n is not None and n not in mine:
-            down.append(n.name)
+            down.append(name_of(n))
             n = n._e_parent
         up = [".."] * (mine.index(n) if n is not None else len(mine))
         down.reverse()
@@ -3045,6 +3062,9 @@ class CollisionShape3D(Node3D):
 
     def get_hull_points(self):
         return []
+
+    def set_height_map_from_paged_terrain(self, terrain):
+        return W.rng.chance(0.3)
 
     def _e_defaults(self):
         setattr(self, "name", "")
@@ -7859,6 +7879,9 @@ class AnyNode(Node3D):
 
     def get_hull_points(self):
         return []
+
+    def set_height_map_from_paged_terrain(self, terrain):
+        return W.rng.chance(0.3)
 
     def import_animations(self, path, prefix=None):
         return W.rng.randint(0, 3)

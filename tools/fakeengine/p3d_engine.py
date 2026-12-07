@@ -1,8 +1,23 @@
 # The frame loop of the fake engine, its global functions and the state hashes. Runs the same under CPython and zenpy.
 import p3d_math as math
 from p3d_values import W, Rng, Vec2, Vec3, Vec4, Quat, Color, Aabb, Ray, RayHit, InputEvent
-from p3d_nodes import Node, node_new, CLASSES
+from p3d_nodes import Node, node_new, name_of, CLASSES
 from p3d_constants import KEY_ANY, MOUSE_ANY, EVENT_KEY, EVENT_MOUSE_MOTION, EVENT_MOUSE_BUTTON, EVENT_ACTION, MOUSE_MODE_VISIBLE
+
+# zenpy reads a first argument holding a `%` as a printf format (docs/zenpy_python_compat.md): give CPython the same
+try:
+    import builtins as _builtins
+except ImportError:
+    pass
+else:
+    _real_format = _builtins.format
+
+    def _printf_format(value, *args):
+        if isinstance(value, str) and "%" in value:
+            return value % args
+        return _real_format(value, *args)
+
+    _builtins.format = _printf_format
 
 PLAY_KEYS = [87, 65, 83, 68, 32, 340, 341, 69, 82, 70, 81, 67, 71, 49, 50, 51, 52, 265, 264, 263, 262,
              257, 256, 80, 77, 72, 84, 90, 88, 86, 66, 75, 76, 258, 266, 267, 290, 291]
@@ -328,7 +343,7 @@ def hud_load_font(path, baked_size):
 def hud_load_image(path):
     return 1 + len(path) % 31
 
-def hud_image(image, x, y, width=0, height=0, color=None, extra=None):
+def hud_image(image, x, y, width, height, degrees=0, u0=0, v0=0, u1=1, v1=1, color=None):
     W.count("hud_image")
 
 def hud_rect(x, y, width, height, color=None, filled=True):
@@ -581,6 +596,13 @@ class SceneTree:
     def _fail(self, node, hook, error):
         node._e_disabled = True
         W.errors.append("E %d %s %s %s" % (W.frame, node.get_path(), hook, type(error).__name__))
+        if W.trace:
+            print("T", node.get_path(), hook, error)
+            try:
+                import traceback
+                traceback.print_exc()
+            except ImportError:
+                pass
 
     def _call0(self, node, name):
         hook = hook_name(node, name)
@@ -653,7 +675,7 @@ class SceneTree:
             node = self._build(W.scenes[source], source)
             node._e_scene_path = source
             if "name" in data:
-                node.name = data["name"]
+                node._e_rename(data["name"])
         else:
             props = data.get("properties", {})
             class_name = data.get("class", "Node3D")
@@ -818,7 +840,7 @@ def text_of(v, depth):
     if kind == "set":
         return "s" + ",".join(sorted([text_of(x, depth + 1) for x in v]))
     if isinstance(v, Node):
-        return "@" + v.name
+        return "@" + name_of(v)
     if isinstance(v, Vec3):
         return "V" + repr(v.x) + "," + repr(v.y) + "," + repr(v.z)
     if isinstance(v, Vec2):

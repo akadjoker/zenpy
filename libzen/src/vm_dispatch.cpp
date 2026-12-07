@@ -1517,8 +1517,8 @@ namespace zen
         for (int32_t fi = 0; fi < klass->num_fields; fi++)
             if (klass->field_names[fi] == name)
             {
-                const Value v = fi < klass->num_field_defaults ? klass->field_defaults[fi] : val_nil();
-                if (is_missing_field(v))
+                const Value v = fi < klass->num_field_defaults ? klass->field_defaults[fi] : val_unset_default();
+                if (is_missing_field(v) || is_unset_default(v))
                     break;
                 *out = v;
                 return 1;

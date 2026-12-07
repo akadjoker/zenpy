@@ -3661,8 +3661,8 @@
                 {
                     if (klass->field_names[fi] == name)
                     {
-                        const Value v = fi < klass->num_field_defaults ? klass->field_defaults[fi] : val_nil_bare();
-                        if (is_missing_field(v))
+                        const Value v = fi < klass->num_field_defaults ? klass->field_defaults[fi] : val_unset_default();
+                        if (is_missing_field(v) || is_unset_default(v))
                             break;
                         R[ZEN_A(i)] = v;
                         goto getfield_done;
@@ -5347,7 +5347,7 @@
             {
                 klass->first_dynamic_field = field_idx + 1;
                 if (field_idx < klass->num_field_defaults)
-                    klass->field_defaults[field_idx] = val_nil();
+                    klass->field_defaults[field_idx] = val_unset_default();
             }
             NEXT();
         }
@@ -5370,7 +5370,7 @@
                     sizeof(Value) * old_n,
                     sizeof(Value) * new_n);
                 for (int fi = old_n; fi < new_n; fi++)
-                    klass->field_defaults[fi] = val_nil();
+                    klass->field_defaults[fi] = val_unset_default();
                 klass->num_field_defaults = new_n;
             }
             klass->field_defaults[field_idx] = K[ZEN_C(i)];
@@ -5402,7 +5402,7 @@
             {
                 klass->first_dynamic_field = field_idx + 1;
                 if (field_idx < klass->num_field_defaults)
-                    klass->field_defaults[field_idx] = val_nil();
+                    klass->field_defaults[field_idx] = val_unset_default();
             }
             NEXT();
         }
@@ -5425,7 +5425,7 @@
                     sizeof(Value) * old_n,
                     sizeof(Value) * new_n);
                 for (int fi = old_n; fi < new_n; fi++)
-                    klass->field_defaults[fi] = val_nil();
+                    klass->field_defaults[fi] = val_unset_default();
                 klass->num_field_defaults = new_n;
             }
             klass->field_defaults[field_idx] = R[ZEN_C(i)];

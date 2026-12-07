@@ -26,6 +26,7 @@ class Rng:
 
 class World:
     def __init__(self):
+        self.trace = False
         self.frame = 0
         self.delta = 1.0 / 60.0
         self.time_scale = 1.0

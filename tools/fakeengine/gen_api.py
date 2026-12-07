@@ -43,6 +43,8 @@ def parse_api():
                 head = line.split(" - ")[0]
                 for m in re.finditer(r"`([a-z_]\w*)\(([^`]*)\)`(?:\s*->\s*`([^`]+)`)?", head):
                     methods[cls].setdefault(m.group(1), (m.group(2), m.group(3) or ""))
+    # bound in ZenBindings.cpp but not in API.md
+    methods["CollisionShape3D"].setdefault("set_height_map_from_paged_terrain", ("terrain", "bool"))
     return parents, props, methods
 
 

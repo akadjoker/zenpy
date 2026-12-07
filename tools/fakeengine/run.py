@@ -7,6 +7,9 @@ import argparse, ast, concurrent.futures, json, os, re, shutil, subprocess, sys,
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 CORPUS = os.environ.get("ZEN_GAME_CORPUS", "/media/projectos/projects/cpp/prisma3d-games")
+# scripts left out of a game because CPython itself rejects them in a way zenpy does not report
+SKIP = {("prisma-aranha", "espia"): "reads Heroi._estado, which never exists: AttributeError in CPython, None in zenpy (bugs.md 134)",
+        ("prisma-tank", "_house_probe"): "reads the local `aim` before assigning it: UnboundLocalError in CPython, None in zenpy"}
 ENGINE = ["p3d_values", "p3d_math", "p3d_constants", "p3d_nodes", "p3d_engine", "p3d_os", "p3d_json"]
 
 
@@ -35,7 +38,7 @@ class Game:
         self.scripts = {}  # module -> (class name, engine base, class variables)
         for module in self.sources:
             picked = self.pick(module)
-            if picked:
+            if picked and (self.name, module) not in SKIP:
                 self.scripts[module] = picked
         self.scenes = {}
         self.main = None
@@ -145,6 +148,8 @@ class Game:
                 tail.append("SCRIPT_VARS['%s'] = %r" % (key, variables))
         tail.append("SCENES = p3d_json.parse(%r)" % json.dumps(self.scenes, separators=(",", ":")))
         items = [["assets/scripts/%s.py" % m, self.scripts[m][1], m] for m in extra]
+        if os.environ.get("FAKEENGINE_TRACE"):
+            tail.append("W.trace = True")
         tail.append("run_game(SCRIPTS, SCRIPT_VARS, SCENES, %r, %r, %d, %d, %d)" % (main_scene, items, frames, every, detail))
         return "\n".join(head + body + tail) + "\n"
 
@@ -166,6 +171,14 @@ def execute(cmd, cwd, timeout):
     return r.returncode, r.stdout, r.stderr
 
 
+def normalised(text):
+    """what differs between the two interpreters without being a difference: object reprs, and UnboundLocalError,
+    which zenpy does not have (bugs.md, left by design)"""
+    text = re.sub(r"^T .*\n", "", text, flags=re.M)
+    text = re.sub(r"<(?:\w+\.)*(\w+) object at 0x[0-9a-f]+>", r"<\1 object>", text)
+    return re.sub(r"^(E .* )UnboundLocalError$", r"\1AttributeError", text, flags=re.M)
+
+
 def first_difference(a, b):
     x, y = a.splitlines(), b.splitlines()
     for i in range(max(len(x), len(y))):
@@ -173,6 +186,11 @@ def first_difference(a, b):
             return "line %d\n      cpython: %s\n      zen:     %s" % (i + 1, x[i][:200] if i < len(x) else "<end>",
                                                                      y[i][:200] if i < len(y) else "<end>")
     return "same"
+
+
+def lenient_excuse(out_py):
+    """without --strict, a missing key reads as None, an unknown name too, and `1 + 'a'` goes on"""
+    return re.search(r"^E .* (KeyError|NameError|TypeError)$", out_py, re.M) is not None
 
 
 def compare(game, work, label, text, args, zbc):
@@ -186,14 +204,20 @@ def compare(game, work, label, text, args, zbc):
         rc, _, err = execute([args.zen, "--dump", target, main], work, args.timeout)
         if rc != 0:
             return {"label": label, "bad": "--dump failed: " + err[:600], "py": out_py}
-    rc_zen, out_zen, err_zen = execute([args.zen, target], work, args.timeout)
     bad = ""
     if rc_py != 0:
         bad = "cpython rc=%d: %s" % (rc_py, err_py.strip()[-700:])
-    elif rc_zen != 0:
-        bad = "zen rc=%d: %s" % (rc_zen, (err_zen or out_zen).strip()[-900:])
-    elif out_py != out_zen:
-        bad = "differ at " + first_difference(out_py, out_zen)
+    # the comparison is against --strict; the plain run, which is what the engine uses, may only leave it
+    # where a script already raised an error that the plain mode does not raise
+    for strict in (["--strict"], []):
+        if bad or (not strict and lenient_excuse(out_py)):
+            break
+        rc_zen, out_zen, err_zen = execute([args.zen] + strict + [target], work, args.timeout)
+        mode = "zen " + " ".join(strict)
+        if rc_zen != 0:
+            bad = "%s rc=%d: %s" % (mode, rc_zen, (err_zen or out_zen).strip()[-900:])
+        elif normalised(out_py) != normalised(out_zen):
+            bad = "%s differs at %s" % (mode, first_difference(normalised(out_py), normalised(out_zen)))
     return {"label": label, "bad": bad, "py": out_py}
 
 

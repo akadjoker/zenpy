@@ -91,3 +91,44 @@ def angle_delta(a, b):
 
 def lerp_angle(current, target, t):
     return current + angle_delta(current, target) * t
+
+def _like_zenpy():
+    """zenpy gives nan/inf where CPython raises (docs/zenpy_python_compat.md): give the same under CPython."""
+    nan = _math.nan
+    inf = _math.inf
+
+    def sqrt(x):
+        return nan if x < 0 else _math.sqrt(x)
+
+    def asin(x):
+        return nan if x < -1 or x > 1 else _math.asin(x)
+
+    def acos(x):
+        return nan if x < -1 or x > 1 else _math.acos(x)
+
+    def log(x, base=None):
+        if x < 0:
+            return nan
+        if x == 0:
+            return -inf
+        return _math.log(x) if base is None else _math.log(x, base)
+
+    def log10(x):
+        return nan if x < 0 else (-inf if x == 0 else _math.log10(x))
+
+    def log2(x):
+        return nan if x < 0 else (-inf if x == 0 else _math.log2(x))
+
+    def fmod(x, y):
+        return nan if y == 0 else _math.fmod(x, y)
+
+    def exp(x):
+        return inf if x > 709.78 else _math.exp(x)
+
+    return [sqrt, asin, acos, log, log10, log2, fmod, exp]
+
+try:
+    _math.sqrt(-1.0)
+except ValueError:
+    sqrt, asin, acos, log, log10, log2, fmod, exp = _like_zenpy()
+

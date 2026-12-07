@@ -535,6 +535,10 @@ namespace zen
             return current_fiber_ && current_fiber_->frame_count >= kMaxFiberDepth && reentry_stack_error();
         }
         bool reentry_stack_error();
+        /* A native destructor that calls script: it runs while the collector frees objects, so the call is
+        ** refused (a message on stderr, nil returned) and nothing in the VM is touched. */
+        bool host_call_refused() { return __builtin_expect(gc_.in_destructor != 0, 0) && refuse_host_call(); }
+        bool refuse_host_call();
         bool reentry_limit(ObjFiber *fiber); /* past kMaxFiberDepth frames: the frame table, then the C stack */
         void execute_plain(ObjFiber *fiber);   /* the interpreter loop */
         void execute_metered(ObjFiber *fiber); /* the same loop, counting instructions (vm_execute.inl) */

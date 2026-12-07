@@ -188,3 +188,16 @@ Every build and run: `systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwa
 - Check before the first section-1 commit: release and `--bytecode` 270/270; crazy (221) in release, `.zbc`, ASAN,
   1 MB stack and GC stress all 0 failed; generated 194 (then 207) 0 failed; ASAN suite 269/270, the one failure is
   test_embedding's new host-misuse test, which goes in the next commit with its fix.
+
+## Embedding misuse (test_embedding: test_host_misuse)
+- Cases: a handle used after unref (and twice released, negative, huge), a native that raises and returns a value,
+  call_fn of an int, call_global of a missing name or with too few arguments, invoke on None, compiling bad source
+  from inside a native, a native destructor that calls into the VM during a collection. Nested `run` was already
+  covered (Test 11).
+- crash (ASAN heap-use-after-free): the destructor case. A native destructor runs inside the sweep; calling script
+  there ran the VM on a half-swept heap. `GC::in_destructor` is raised around the destructor call;
+  call_fn/call_global (call_fn_bound), call_closure_from_cpp, invoke (both), run (both) and resume_fiber refuse while
+  it is set: "[zen] RuntimeError: a native destructor called into the VM; ignored" on stderr, nil returned, nothing
+  in the VM touched. One predicted-false branch per host call: speed gate worst +0.64% (unchanged).
+- The other cases already gave nil or the exception (the raised error wins over the returned value).
+- Release and ASAN suites 270/270 (test_embedding 337/337).

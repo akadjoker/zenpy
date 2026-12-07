@@ -3508,6 +3508,125 @@ static void test_sleep_stop()
     }
 }
 
+/* =========================================================
+** Host misuse: what a host gets wrong must give an error or nil, never a crash or a wrong value.
+** ========================================================= */
+static int g_misuse_dtor_calls = 0;
+static Value g_misuse_seen = {};
+
+static int native_raise_and_return(VM *vm, Value *args, int nargs)
+{
+    (void)nargs;
+    vm->runtime_error("ValueError: raised by the host");
+    args[0] = val_int(12345);
+    return 1;
+}
+
+static void *misuse_ctor(VM *vm, int argc, Value *args)
+{
+    (void)vm; (void)argc; (void)args;
+    return malloc(8);
+}
+
+/* Runs inside the sweep: calls back into the VM, as a careless host would. */
+static void misuse_dtor(VM *vm, void *data)
+{
+    free(data);
+    g_misuse_dtor_calls++;
+    Value arg = val_int(g_misuse_dtor_calls);
+    g_misuse_seen = vm->call_global("on_free", &arg, 1);
+    (void)vm->get_global("counter");
+}
+
+static int native_run_bad_source(VM *vm, Value *args, int nargs)
+{
+    (void)nargs;
+    Compiler compiler;
+    ObjFunc *fn = compiler.compile(&vm->get_gc(), vm, "def (:\n", "<bad>");
+    args[0] = val_bool(fn != nullptr);
+    return 1;
+}
+
+static void test_host_misuse()
+{
+    printf("\n[Test] host misuse of the embedding API\n");
+    VM vm;
+    vm.open_lib_globals(&zen_lib_base);
+
+    TEST("deref of a released or never-issued handle is nil");
+    run_source(vm, "cb = [1, 2, 3]\n");
+    const int h = vm.ref(vm.get_global("cb"));
+    vm.unref(h);
+    vm.unref(h);
+    run_source(vm, "cb = None\n");
+    vm.collect();
+    const int h2 = vm.ref(val_int(7));
+    CHECK(is_nil(vm.deref(-1)) && is_nil(vm.deref(1 << 30)) && is_nil(vm.deref(h2 + 1000)) &&
+          vm.deref(h2).type == VAL_INT && vm.deref(h2).as.integer == 7,
+          "a stale handle read something");
+    vm.unref(h2);
+    vm.unref(-5);
+    vm.unref(1 << 30);
+
+    TEST("a native that raises and returns a value: the error wins");
+    vm.def_native("raise_and_return", native_raise_and_return, 0);
+    run_source(vm,
+               "try:\n"
+               "    got = raise_and_return()\n"
+               "    where = 'returned'\n"
+               "except ValueError as e:\n"
+               "    where = 'caught'\n");
+    vm.clear_error();
+    Value where = vm.get_global("where");
+    CHECK(is_string(where) && strcmp(as_string(where)->chars, "caught") == 0, "the returned value was used");
+
+    TEST("calling what cannot be called gives nil and an error");
+    Value args[2] = {val_int(1), val_int(2)};
+    Value r1 = vm.call_fn(val_int(3), args, 1);
+    vm.clear_error();
+    Value r2 = vm.call_global("no_such_function", args, 2);
+    vm.clear_error();
+    run_source(vm, "def two(a, b):\n    return a + b\n");
+    Value r3 = vm.call_global("two", args, 1);
+    vm.clear_error();
+    Value r4 = vm.invoke(val_nil(), "anything", args, 0);
+    vm.clear_error();
+    Value r5 = vm.call_global("two", args, 2);
+    CHECK(is_nil(r1) && is_nil(r2) && is_nil(r3) && is_nil(r4) && r5.type == VAL_INT && r5.as.integer == 3,
+          "a bad call returned a value, or the good one after it failed");
+    vm.clear_error();
+
+    TEST("compiling bad source from inside a native");
+    vm.def_native("run_bad_source", native_run_bad_source, 0);
+    run_source(vm, "bad_ok = run_bad_source()\nafter_bad = 1\n");
+    Value bad = vm.get_global("bad_ok");
+    Value after = vm.get_global("after_bad");
+    CHECK(bad.type == VAL_BOOL && !bad.as.boolean && after.type == VAL_INT, "the script did not go on");
+    vm.clear_error();
+
+    TEST("a destructor that calls into the VM during a collection");
+    vm.def_class("Leaky").ctor(misuse_ctor).dtor(misuse_dtor).end();
+    run_source(vm,
+               "counter = 0\n"
+               "def on_free(n):\n"
+               "    global counter\n"
+               "    counter = counter + n\n"
+               "    return [n] * 100\n"
+               "for i in range(2000):\n"
+               "    x = Leaky()\n"
+               "x = None\n"
+               "junk = []\n"
+               "for i in range(20000):\n"
+               "    junk.append([i])\n");
+    vm.collect();
+    vm.clear_error();
+    run_source(vm, "still = len(junk)\n");
+    Value still = vm.get_global("still");
+    CHECK(g_misuse_dtor_calls > 0 && still.type == VAL_INT && still.as.integer == 20000,
+          "the VM broke after a destructor called into it");
+    g_misuse_seen = val_nil();
+}
+
 int main()
 {
     printf("=== Zen Embedding Tests (C++ <-> Script) ===\n");
@@ -3551,6 +3670,7 @@ int main()
     test_signal_damaged();
     test_strict_mode();
     test_sleep_stop();
+    test_host_misuse();
 
     printf("\n========================================\n");
     printf("Results: %d passed, %d failed\n", g_tests_passed, g_tests_failed);

@@ -44,6 +44,8 @@ namespace zen
         size_t limit;   /* the VM's memory limit in bytes, 0 = none (see VM::set_memory_limit) */
         size_t pause_saved_next_gc;
         int pause_depth;
+        /* Inside a native destructor the collector runs: script cannot (VM::host_call_refused). */
+        int in_destructor;
         size_t min_threshold; /* smallest heap that triggers a collection */
         float grow_factor;    /* next_gc = live bytes * grow_factor (>= 1.0) */
 

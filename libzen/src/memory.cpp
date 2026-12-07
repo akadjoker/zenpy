@@ -113,6 +113,7 @@ namespace zen
         gc->next_gc = gc->min_threshold;
         gc->pause_saved_next_gc = gc->min_threshold;
         gc->pause_depth = 0;
+        gc->in_destructor = 0;
         gc->vm = nullptr;
         gc->owner = nullptr;
         gc->extra_mark = nullptr;
@@ -2333,7 +2334,9 @@ namespace zen
                     dtor_src = dtor_src->parent;
                 if (dtor_src && dtor_src->native_dtor)
                 {
+                    gc->in_destructor++;
                     dtor_src->native_dtor((VM *)gc->owner, inst->native_data);
+                    gc->in_destructor--;
                     inst->native_data = nullptr;
                 }
             }

@@ -293,6 +293,8 @@ namespace zen
 
     void VM::run(ObjFunc *func)
     {
+        if (host_call_refused())
+            return;
         /* Wrap func num closure trivial (0 upvalues).
            Pause GC: zen_alloc below can trigger a collection which would reset
            func to WHITE (it is not yet a GC root) and sweep it. */
@@ -347,6 +349,8 @@ namespace zen
 
     void VM::run(ObjClosure *closure)
     {
+        if (host_call_refused())
+            return;
         /* Nested: inside another run(), or inside a script frame the host is
         ** executing through invoke()/call_fn() (a native that loads and runs a
         ** module). Restarting the main fiber here would wipe those frames. */
@@ -473,7 +477,7 @@ namespace zen
 
     Value VM::call_closure_from_cpp(ObjClosure *cl, Value *args, int nargs, const Value *self)
     {
-        if (reentry_too_deep())
+        if (host_call_refused() || reentry_too_deep())
             return val_nil();
         ObjFunc *func = cl->func;
         /* A bound method call: the receiver is parameter 0, ahead of the
@@ -632,8 +636,17 @@ namespace zen
         return call_fn_bound(fn, true, self, args, nargs);
     }
 
+    ZEN_NOINLINE bool VM::refuse_host_call()
+    {
+        fprintf(stderr, "[zen] RuntimeError: a native destructor called into the VM; ignored (it runs while the "
+                        "collector frees objects)\n");
+        return true;
+    }
+
     Value VM::call_fn_bound(Value callee, bool bound, Value bound_self, Value *args, int nargs)
     {
+        if (host_call_refused())
+            return val_nil();
         if (is_native(callee))
         {
             ObjNative *nat = as_native(callee);
@@ -1955,6 +1968,8 @@ namespace zen
 
     Value VM::resume_fiber(ObjFiber *fiber, Value val)
     {
+        if (host_call_refused())
+            return val_nil();
         had_error_ = false;
         if (fiber->state == FIBER_DONE || fiber->state == FIBER_ERROR)
         {
@@ -2628,6 +2643,8 @@ namespace zen
 
     Value VM::invoke(Value instance, const char *method_name, Value *args, int nargs)
     {
+        if (host_call_refused())
+            return val_nil();
         had_error_ = false;
         if (nargs < 0 || (nargs > 0 && !args))
         {
@@ -2728,6 +2745,8 @@ namespace zen
 
     Value VM::invoke(Value instance, int slot, Value *args, int nargs)
     {
+        if (host_call_refused())
+            return val_nil();
         had_error_ = false;
         if (!is_instance(instance))
         {

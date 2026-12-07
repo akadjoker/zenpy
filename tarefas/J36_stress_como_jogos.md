@@ -14,9 +14,13 @@ Found by Claude reviewing J35 or listed open in `bugs.md`. Each fix stays on a s
   `missing_arg_class` seed 772 of `GATE_START=700000 tools/fuzz/gate.sh`.
 - `s |= t`, `s -= t`, `s &= t`, `s ^= t` inside `for x in s:` change the set in place (J35) but do not raise
   `RuntimeError: set changed size during iteration` the way `s.add()` does.
-- bugs.md 133 (`v[f()] = g()` evaluates `f()` first), 135 (`obj.wrong_name(f())` calls `f()` before failing), 136 (extra
-  arguments to `str`/`list`/`dict`/`set` methods and module functions are ignored), 138 (`zip(a, b)` builds the pairs up
-  front; CPython reads the lists live).
+- No new branch on a hot path: the 1% gate does not see costs that add up task after task.
+  - bugs.md 133 (`v[f()] = g()` evaluates `f()` first): only if the bytecode for `v[i] = expr` does not grow; otherwise
+    open, with the instruction count.
+  - 136 (extra arguments to `str`/`list`/`dict`/`set` methods are ignored): only where a method already checks its argument
+    count (`< n` becomes `!= n`); a method with no check stays open.
+  - 135 (`obj.wrong_name(f())` calls `f()` first) and 138 (`zip` builds the pairs up front) stay open: the fix would touch
+    every method call and every zip loop.
 - After the fixes, run `GATE_START=700000 tools/fuzz/gate.sh` too (a seed range the generator was not tuned on): 0 found.
 
 ## 1. A fake engine in pure Python: the 201 prisma3d game scripts run for thousands of frames
@@ -54,7 +58,8 @@ every 500 frames. Each runs 20 000 frames with the monkey, hashes every 1000, CP
 
 ## Rules
 - J35's `tools/fuzz/gate.sh`, both corpora, release, `--bytecode`, ASAN and the GC stress run (alone) at the end.
-- `tools/speed_gate.sh main` under 1% in instructions per program (the numbers of main 123751d are already recorded in
+- `tools/speed_gate.sh main` under 1% in instructions per program, and in the report also against ee87e0e (cumulative
+  since J34: `git checkout ee87e0e && tools/speed_gate.sh --record`, then back) (the numbers of main 123751d are already recorded in
   `build_release/speed_gate/`; for another base: `git checkout <base> && tools/speed_gate.sh --record`, then back); a game of section 2 that is slower than Lua's twin by
   more than 1.5x goes in the report with its profile (no Lua twins needed except for the two slowest).
 - No `std` in new C++ code. Code comments: almost none, in English. No new build folders, no copies, no worktrees.

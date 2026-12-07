@@ -6,6 +6,19 @@ jogos fazem; criar baterias de testes já mostrou que não faz nada". The holes 
 running real scripts for hours, not by tests. So this task runs real game code, for many frames, under both CPython
 and zenpy, and compares the state of the game.
 
+## 0. First: what J35 left open (fix each with its test before section 1)
+Found by Claude reviewing J35 or listed open in `bugs.md`. Each fix stays on a slow path; if one costs speed in
+`tools/speed_gate.sh`, leave it open in `bugs.md` with the measured cost, as 134 and 139 are.
+- `dict(zip(keys))` (items of length 1): CPython raises `ValueError` (`dictionary update sequence element #0 has
+  length 1; 2 is required`), zenpy `TypeError`. `TypeError` only when the item is not a sequence. Mutant
+  `missing_arg_class` seed 772 of `GATE_START=700000 tools/fuzz/gate.sh`.
+- `s |= t`, `s -= t`, `s &= t`, `s ^= t` inside `for x in s:` change the set in place (J35) but do not raise
+  `RuntimeError: set changed size during iteration` the way `s.add()` does.
+- bugs.md 133 (`v[f()] = g()` evaluates `f()` first), 135 (`obj.wrong_name(f())` calls `f()` before failing), 136 (extra
+  arguments to `str`/`list`/`dict`/`set` methods and module functions are ignored), 138 (`zip(a, b)` builds the pairs up
+  front; CPython reads the lists live).
+- After the fixes, run `GATE_START=700000 tools/fuzz/gate.sh` too (a seed range the generator was not tuned on): 0 found.
+
 ## 1. A fake engine in pure Python: the 201 prisma3d game scripts run for thousands of frames
 J34 ran the game scripts only at module level; the per-frame method bodies never ran. The scripts are Godot-shaped:
 `class X(Node)`, `self.get_node(...)`, `self.get_tree()`, `Vec3`/`Vec2`, `position`/`rotation`, `delta`, `raycast`,
@@ -41,7 +54,8 @@ every 500 frames. Each runs 20 000 frames with the monkey, hashes every 1000, CP
 
 ## Rules
 - J35's `tools/fuzz/gate.sh`, both corpora, release, `--bytecode`, ASAN and the GC stress run (alone) at the end.
-- `tools/speed_gate.sh` under 1% in instructions per program; a game of section 2 that is slower than Lua's twin by
+- `tools/speed_gate.sh main` under 1% in instructions per program (the numbers of main 123751d are already recorded in
+  `build_release/speed_gate/`; for another base: `git checkout <base> && tools/speed_gate.sh --record`, then back); a game of section 2 that is slower than Lua's twin by
   more than 1.5x goes in the report with its profile (no Lua twins needed except for the two slowest).
 - No `std` in new C++ code. Code comments: almost none, in English. No new build folders, no copies, no worktrees.
   prisma3d, prisma3d-games and kinetix2d-games are read only. No subagents that build or run suites.

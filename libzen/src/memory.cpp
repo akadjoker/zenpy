@@ -2,6 +2,9 @@
 #include "name_tables.h"
 #include "vm.h"
 #include <cmath>
+#ifdef ZEN_DEBUG_STRESS_GC
+#include <stdlib.h>
+#endif
 
 namespace zen
 {
@@ -14,10 +17,27 @@ namespace zen
     ** Contabiliza bytes para trigger do GC.
     ** ========================================================= */
 
+#ifdef ZEN_DEBUG_STRESS_GC
+    /* ZEN_GC_STRESS_EVERY=N collects at one allocation in N, for scripts too big to collect at every one */
+    bool gc_stress_due()
+    {
+        static long every = 0;
+        static long count = 0;
+        if (every == 0)
+        {
+            const char *text = getenv("ZEN_GC_STRESS_EVERY");
+            every = text ? atol(text) : 1;
+            if (every < 1)
+                every = 1;
+        }
+        return ++count % every == 0;
+    }
+#endif
+
     void *zen_alloc(GC *gc, size_t size)
     {
 #ifdef ZEN_DEBUG_STRESS_GC
-        if (gc->pause_depth == 0 && gc->vm)
+        if (gc->pause_depth == 0 && gc->vm && gc_stress_due())
             gc_collect((VM *)gc->vm);
 #else
         if (gc->pause_depth == 0 && gc->vm && gc->bytes_allocated > gc->next_gc)
@@ -35,7 +55,7 @@ namespace zen
     void *zen_realloc(GC *gc, void *ptr, size_t old_size, size_t new_size)
     {
 #ifdef ZEN_DEBUG_STRESS_GC
-        if (gc->pause_depth == 0 && gc->vm)
+        if (gc->pause_depth == 0 && gc->vm && gc_stress_due())
             gc_collect((VM *)gc->vm);
 #else
         if (gc->pause_depth == 0 && gc->vm && gc->bytes_allocated > gc->next_gc)

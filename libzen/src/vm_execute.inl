@@ -195,7 +195,7 @@
 #define ZEN_GC_SAFEPOINT()                                                     \
     do                                                                         \
     {                                                                          \
-        if (gc_.pause_depth == 0)                                              \
+        if (gc_.pause_depth == 0 && gc_stress_due())                           \
         {                                                                      \
             SAVE_IP();                                                         \
             gc_collect(this);                                                  \

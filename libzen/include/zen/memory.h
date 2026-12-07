@@ -161,6 +161,9 @@ namespace zen
     /* GC control */
     void gc_init(GC *gc);
     void gc_collect(VM *vm);
+#ifdef ZEN_DEBUG_STRESS_GC
+    bool gc_stress_due();
+#endif
     /* Inline: called around every native call (hot path). */
     inline void gc_pause(GC *gc)
     {

@@ -2206,14 +2206,35 @@ namespace zen
             {
                 ct::Vector<Value> items;
                 if (!py_collect(vm, args[0], items, "dict")) return -1;
-                for (const Value &pair : items)
+                for (size_t n = 0; n < items.size(); n++)
                 {
-                    if (!is_array(pair) || arr_count(as_array(pair)) != 2)
+                    const Value pair = items[n];
+                    ct::Vector<Value> parts;
+                    const Value *kv;
+                    int len;
+                    if (is_array(pair))
                     {
-                        vm->runtime_error("dict(): each item must be a (key, value) pair");
+                        kv = as_array(pair)->data;
+                        len = arr_count(as_array(pair));
+                    }
+                    else if (is_string(pair) || is_map(pair) || is_set(pair) || is_range(pair) || is_fiber(pair) ||
+                             (is_instance(pair) && vm->instance_iterable(pair)))
+                    {
+                        if (!py_collect(vm, pair, parts, "dict")) return -1;
+                        kv = parts.data();
+                        len = (int)parts.size();
+                    }
+                    else
+                    {
+                        vm->runtime_error("TypeError: cannot convert dictionary update sequence element #%d to a sequence", (int)n);
                         return -1;
                     }
-                    map_set(gc, m, as_array(pair)->data[0], as_array(pair)->data[1]);
+                    if (len != 2)
+                    {
+                        vm->runtime_error("ValueError: dictionary update sequence element #%d has length %d; 2 is required", (int)n, len);
+                        return -1;
+                    }
+                    map_set(gc, m, kv[0], kv[1]);
                 }
             }
         }

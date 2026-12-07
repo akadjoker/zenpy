@@ -2195,3 +2195,7 @@ guarda agora o tamanho com que começou e usa a capacidade viva como fim: tamanh
 ### 141. `del d[k]` / `d.pop(k)` dentro de `for k in d` não levanta (menor; ABERTO)
 O CPython levanta `RuntimeError`; o zenpy percorre as chaves que restam (os nós não mudam de sítio). Mais permissivo, sem
 valores errados. Fechar pediria no dict o mesmo teste por passo que o set passou a ter.
+
+### 142. `dict(zip(chaves))` e outros itens que não são pares davam `TypeError` (menor; CORRIGIDO na J36)
+O CPython levanta `ValueError: dictionary update sequence element #0 has length 1; 2 is required`, e `TypeError` só quando o
+item não é uma sequência. E um par que não fosse lista (`dict(["ab"])`, um range, um set de dois) dava erro. Teste: `tests/173`.

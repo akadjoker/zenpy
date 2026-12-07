@@ -19,3 +19,5 @@ Baseline before any change: release `./run_tests.sh` 250/250. Speed numbers of 1
 - DONE bugs 138, and the same bug in `enumerate` (worse: `v[i+1] += x` gave wrong values silently): OP_ZIPNEXT,
   bytecode 2.24. 4M-step bench: 2.37G -> 1.17G instructions, 262 -> 80 ms. tests/176, 177; clean on ASAN and stress.
   Comprehensions and zip()/enumerate() as values still build the list first. bugs.md 145.
+- bugs 135 left OPEN: the check cannot sit on a slow path; one extra by-name lookup is ~75 instructions, +16% on a
+  loop of `o.m(f())` + `xs.append(f())`.

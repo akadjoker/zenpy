@@ -2144,7 +2144,7 @@ dentro de `{...}` de uma f-string dava a linha 1. Testes: `tests/170`, `diff/39`
 `push(a, b)` continua variádico). Os métodos de `str`/`list`/`dict`/`set` e as funções dos módulos continuam a ignorar
 argumentos a mais (ver 136). Teste: `tests/171`, `diff/40`.
 
-### 133. `v[f()] = g()` avalia `f()` antes de `g()` (menor; ABERTO)
+### 133. `v[f()] = g()` avalia `f()` antes de `g()` (menor; CORRIGIDO na J36, ver 144)
 O CPython avalia primeiro o lado direito e só depois o contentor e o índice. O compilador, de uma passagem, já tem o índice em
 registos quando vê o `=`; mudar a ordem exigiria reordenar código com saltos. Só se nota quando a chamada do índice muda o que o
 lado direito lê. Achado pela bateria (seed 2394).
@@ -2156,15 +2156,18 @@ lado direito lê. Achado pela bateria (seed 2394).
 
 ### 135. Em `obj.nome_errado(f())`, `f()` corre antes do erro (menor; ABERTO)
 O CPython procura o atributo primeiro e falha sem avaliar os argumentos. Só muda o que um programa que vai falhar imprime antes.
+Medido na J36: fechar pede uma procura do método antes dos argumentos em todas as chamadas que dão certo e têm uma chamada nos
+argumentos (`self.balas.append(Bala())`, `no.set_position(Vec3(...))`, cerca de 2600 linhas dos jogos). Uma procura por nome a
+mais custa ~75 instruções: +16% num ciclo de `o.m(f())` + `xs.append(f())`. Fica aberto.
 
-### 136. Argumentos a mais em métodos de `str`/`list`/`dict`/`set` e nas funções dos módulos são ignorados (menor; ABERTO)
+### 136. Argumentos a mais em métodos de `str`/`list`/`dict`/`set` e nas funções dos módulos são ignorados (menor; CORRIGIDO na J36, ver 143)
 `'x'.title(0)`, `xs.sort(0)` (aceita `"desc"` por desenho), `math.sqrt(4, 1)`. Falta a aridade máxima por método.
 
 ### 137. `len`, `range`, `super`, `iter`, `next` verificam os argumentos ao compilar (menor; ABERTO, aceite)
 `len(x, 0)` e `len()` são erro de compilação e o programa não corre; o CPython levanta `TypeError` em execução, depois de
 imprimir o que vem antes. O erro acontece mais cedo e é claro; o mutador evita estes nomes.
 
-### 138. Iterar uma lista que o ciclo muda (`zip(a, b)` com `b` alterada no corpo; menor; ABERTO)
+### 138. Iterar uma lista que o ciclo muda (`zip(a, b)` com `b` alterada no corpo; CORRIGIDO na J36, ver 145)
 `zip` constrói os pares no início; o CPython lê as listas ao vivo. O gerador copia as listas que usa (`list(v)`).
 
 ### 139. `val_nil()` deixava o payload sem inicializar: um `None` podia passar por nome por definir (GRAVE; CORRIGIDO na J35)

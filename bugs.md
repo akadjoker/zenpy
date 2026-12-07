@@ -2288,3 +2288,8 @@ dá-lhe os slots do pai e põe as variáveis do corpo ao criar a classe. Nada mu
 conhecido. Não acontece nos 1587 scripts dos jogos (0 classes herdam de um nome vindo de `from`); os módulos que usam um nome
 de quem os importou já estavam certos. Teste: `tests/181` (+ `mod181_*`).
 
+### 156. Um `set` vazio e um `range` vazio eram verdadeiros em `if`/`while`/`not`/`and`/`or` (CRÍTICO; CORRIGIDO na J36)
+`while abertos:` num A* nunca acabava e `if a & b:` corria sem nada em comum. `bool(s)`, `any` e `all` estavam certos: só os
+saltos usavam outra função (`is_truthy_full`), que não conhecia `set` nem `range`. Também no main 123751d. Achado pelo jogo
+de plataformas da secção 2 (o herói "morria nos espinhos" no primeiro frame). Teste: `tests/182`.
+

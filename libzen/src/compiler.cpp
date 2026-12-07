@@ -605,7 +605,7 @@ namespace zen
         switch (op)
         {
         case OP_ADD: case OP_ADD_AUG: constant = OP_ADDK; break;
-        case OP_SUB: constant = k_left ? OP_RSUBK : OP_SUBK; break;
+        case OP_SUB: case OP_SUB_AUG: constant = k_left ? OP_RSUBK : OP_SUBK; break;
         case OP_MUL: constant = OP_MULK; literal = OP_MULI; break;
         case OP_MOD: constant = OP_MODK; literal = OP_MODI; if (k_left || !divisor_ok) return false; break;
         case OP_IDIV: constant = OP_IDIVK; literal = OP_IDIVI; if (k_left || !divisor_ok) return false; break;
@@ -1488,12 +1488,12 @@ namespace zen
                 switch (op.type)
                 {
                 case TOK_PLUS_EQ:    arith = add_aug_opcode(rhs_start);  break;
-                case TOK_MINUS_EQ:   arith = OP_SUB;  break;
+                case TOK_MINUS_EQ:   arith = OP_SUB_AUG;  break;
                 case TOK_STAR_EQ:    arith = OP_MUL;  break;
                 case TOK_SLASH_EQ:   arith = OP_DIV;  break;
                 case TOK_PERCENT_EQ: arith = OP_MOD;  break;
                 case TOK_DSLASH_EQ:  arith = OP_IDIV; break;
-                case TOK_DSTAR_EQ:   arith = OP_POW;  break;   case TOK_AMP_EQ:   arith = OP_BAND;   break;   case TOK_PIPE_EQ:   arith = OP_BOR;   break;   case TOK_CARET_EQ:   arith = OP_BXOR;   break;   case TOK_LSHIFT_EQ:   arith = OP_SHL;   break;   case TOK_RSHIFT_EQ:   arith = OP_SHR;   break;
+                case TOK_DSTAR_EQ:   arith = OP_POW;  break;   case TOK_AMP_EQ:   arith = OP_BAND_AUG;   break;   case TOK_PIPE_EQ:   arith = OP_BOR_AUG;   break;   case TOK_CARET_EQ:   arith = OP_BXOR_AUG;   break;   case TOK_LSHIFT_EQ:   arith = OP_SHL;   break;   case TOK_RSHIFT_EQ:   arith = OP_SHR;   break;
                 default: break;
                 }
                 emit_arith(arith, reg, reg, rhs, rhs_start, previous_.line);
@@ -1543,15 +1543,15 @@ namespace zen
                 OpCode arith = add_aug_opcode(rhs_start);
                 switch (op.type)
                 {
-                case TOK_MINUS_EQ:   arith = OP_SUB;  break;
+                case TOK_MINUS_EQ:   arith = OP_SUB_AUG;  break;
                 case TOK_STAR_EQ:    arith = OP_MUL;  break;
                 case TOK_SLASH_EQ:   arith = OP_DIV;  break;
                 case TOK_PERCENT_EQ: arith = OP_MOD;  break;
                 case TOK_DSLASH_EQ:  arith = OP_IDIV; break;
                 case TOK_DSTAR_EQ:   arith = OP_POW;  break;
-                case TOK_AMP_EQ:     arith = OP_BAND; break;
-                case TOK_PIPE_EQ:    arith = OP_BOR;  break;
-                case TOK_CARET_EQ:   arith = OP_BXOR; break;
+                case TOK_AMP_EQ:     arith = OP_BAND_AUG; break;
+                case TOK_PIPE_EQ:    arith = OP_BOR_AUG;  break;
+                case TOK_CARET_EQ:   arith = OP_BXOR_AUG; break;
                 case TOK_LSHIFT_EQ:  arith = OP_SHL;  break;
                 case TOK_RSHIFT_EQ:  arith = OP_SHR;  break;
                 default: break;
@@ -1726,12 +1726,12 @@ namespace zen
             switch (op.type)
             {
             case TOK_PLUS_EQ:    arith = add_aug_opcode(rhs_start);  break;
-            case TOK_MINUS_EQ:   arith = OP_SUB;  break;
+            case TOK_MINUS_EQ:   arith = OP_SUB_AUG;  break;
             case TOK_STAR_EQ:    arith = OP_MUL;  break;
             case TOK_SLASH_EQ:   arith = OP_DIV;  break;
             case TOK_PERCENT_EQ: arith = OP_MOD;  break;
             case TOK_DSLASH_EQ:  arith = OP_IDIV; break;
-            case TOK_DSTAR_EQ:   arith = OP_POW;  break;   case TOK_AMP_EQ:   arith = OP_BAND;   break;   case TOK_PIPE_EQ:   arith = OP_BOR;   break;   case TOK_CARET_EQ:   arith = OP_BXOR;   break;   case TOK_LSHIFT_EQ:   arith = OP_SHL;   break;   case TOK_RSHIFT_EQ:   arith = OP_SHR;   break;
+            case TOK_DSTAR_EQ:   arith = OP_POW;  break;   case TOK_AMP_EQ:   arith = OP_BAND_AUG;   break;   case TOK_PIPE_EQ:   arith = OP_BOR_AUG;   break;   case TOK_CARET_EQ:   arith = OP_BXOR_AUG;   break;   case TOK_LSHIFT_EQ:   arith = OP_SHL;   break;   case TOK_RSHIFT_EQ:   arith = OP_SHR;   break;
             default: break;
             }
             emit_arith(arith, r, r, rhs, rhs_start, previous_.line);

@@ -24,9 +24,10 @@ case ARR_PUSH:
 case ARR_APPEND:
 {
     /* arr.push(val) → append, returns new length */
-    if (arg_count < 1)
+    if (arg_count < 1 || (vm_method == ARR_APPEND && arg_count != 1))
     {
-        RT_ERROR("push() expects at least 1 argument");
+        RT_ERROR(vm_method == ARR_APPEND ? "TypeError: list.append() takes exactly one argument (%d given)" : "push() expects at least 1 argument",
+                 arg_count);
     }
     for (int ai = 0; ai < arg_count; ai++)
         array_push(&gc_, arr, args[ai]);
@@ -64,21 +65,21 @@ case ARR_LEN:
 }
 case ARR_REMOVE:
 {
-    /* arr.remove(idx) → remove at index, return removed value */
-    if (arg_count != 1 || !is_int(args[0]))
+    /* arr.remove(x) → drop the first item equal to x (user __eq__ counts), None */
+    if (arg_count != 1)
     {
-        RT_ERROR("remove() expects 1 integer argument");
+        RT_ERROR("TypeError: list.remove() takes exactly one argument (%d given)", arg_count);
     }
-    int64_t idx = args[0].as.integer;
-    int32_t count = arr_count(arr);
-    if (idx < 0 || idx >= count)
+    const auto found = array_find(arr, args[0]);
+    ZEN_KEY_CHECK();
+    if (found < 0)
     {
-        RT_ERROR("remove() index out of bounds");
+        RT_ERROR("ValueError: list.remove(x): x not in list");
     }
-    Value removed = arr->data[idx];
-    memmove(&arr->data[idx], &arr->data[idx + 1], (size_t)(count - idx - 1) * sizeof(Value));
+    const int32_t count = arr_count(arr);
+    memmove(&arr->data[found], &arr->data[found + 1], (size_t)(count - found - 1) * sizeof(Value));
     arr->end--;
-    R[base] = removed;
+    R[base] = val_nil();
     break;
 }
 case ARR_INSERT:
@@ -90,10 +91,12 @@ case ARR_INSERT:
     }
     int64_t idx = args[0].as.integer;
     int32_t count = arr_count(arr);
-    if (idx < 0 || idx > count)
-    {
-        RT_ERROR("insert() index out of bounds");
-    }
+    if (idx < 0)
+        idx += count;
+    if (idx < 0)
+        idx = 0;
+    if (idx > count)
+        idx = count;
     array_push(&gc_, arr, val_nil()); /* ensure capacity, end++ */
     /* shift right */
     memmove(&arr->data[idx + 1], &arr->data[idx], (size_t)(count - idx) * sizeof(Value));

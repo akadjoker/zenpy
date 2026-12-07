@@ -348,7 +348,13 @@ namespace zen
         OP_LEKJMPIFNOT, /* if !(R[B] <= K[C]) */
         OP_GTKJMPIFNOT, /* if !(R[B] >  K[C]) */
         OP_GEKJMPIFNOT, /* if !(R[B] >= K[C]) */
-        OP_LAST = OP_GEKJMPIFNOT, /* s_opnames (debug.cpp) and dispatch_table (vm_execute.inl) are sized
+        /* `-=`, `&=`, `|=`, `^=`: the handlers of OP_SUB, OP_BAND, OP_BOR, OP_BXOR. Only a set on the left tells
+        ** them apart, it is changed in place and stays the value of R[A]. */
+        OP_SUB_AUG,
+        OP_BAND_AUG,
+        OP_BOR_AUG,
+        OP_BXOR_AUG,
+        OP_LAST = OP_BXOR_AUG, /* s_opnames (debug.cpp) and dispatch_table (vm_execute.inl) are sized
                             ** against this one and static_assert on it. Add new opcodes above,
                             ** and their entry to both tables. */
     };

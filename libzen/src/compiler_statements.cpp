@@ -2387,6 +2387,7 @@ namespace zen
 
     void Compiler::for_statement()
     {
+        const int for_line = previous_.line;
         begin_scope();
 
         /* Loop variable(s): `for v` and `for k, v` (plain names, no star): the
@@ -2704,7 +2705,7 @@ namespace zen
         for (int i = 0; i < loop.continue_count; i++)
             state_->emitter.patch_jump(loop.continues[i]);
         state_->emitter.patch_jump(entry_jump);
-        state_->emitter.emit_for_next(var_reg, iter_reg, loop_start, previous_.line);
+        state_->emitter.emit_for_next(var_reg, iter_reg, loop_start, for_line);
 
         /* Patch breaks */
         for (int i = 0; i < loop.break_count; i++)
@@ -3345,8 +3346,9 @@ namespace zen
 
     void Compiler::del_statement()
     {
-        /* `del obj.name`: the target ends in `. identifier`, found by a scan ahead. */
+        /* `del obj.name` ends in `. identifier` and `del a[k]` in `[ ... ]`: found by a scan ahead. */
         const char *last_dot = nullptr;
+        const char *last_open = nullptr;
         {
             const LexerState saved_lex = lexer_.save_state();
             const Token saved_cur = current_;
@@ -3354,10 +3356,13 @@ namespace zen
             int depth = 0;
             TokenType t1 = TOK_EOF, t2 = TOK_EOF;
             const char *dot_at = nullptr;
+            const char *open_at = nullptr;
+            bool closes_target = false;
             for (Token t = current_; t.type != TOK_EOF; t = lexer_.next_token())
             {
                 if (depth == 0 && (t.type == TOK_NEWLINE || t.type == TOK_SEMICOLON))
                     break;
+                const int before = depth;
                 if (t.type == TOK_LPAREN || t.type == TOK_LBRACKET || t.type == TOK_LBRACE)
                     depth++;
                 else if (t.type == TOK_RPAREN || t.type == TOK_RBRACKET || t.type == TOK_RBRACE)
@@ -3366,18 +3371,28 @@ namespace zen
                 t1 = t.type;
                 if (depth == 0 && t.type == TOK_DOT)
                     dot_at = t.start;
+                if (before == 0)
+                {
+                    if (t.type == TOK_LBRACKET)
+                        open_at = t.start;
+                    closes_target = false;
+                }
+                else if (depth == 0 && t.type == TOK_RBRACKET)
+                    closes_target = true;
             }
             if (t2 == TOK_DOT && t1 == TOK_IDENTIFIER)
                 last_dot = dot_at;
+            else if (closes_target)
+                last_open = open_at;
             lexer_.restore_state(saved_lex);
             current_ = saved_cur;
             previous_ = saved_prev;
         }
         if (last_dot)
         {
-            del_stop_dot_ = last_dot;
+            del_stop_at_ = last_dot;
             int obj = parse_precedence(PREC_CALL, -1);
-            del_stop_dot_ = nullptr;
+            del_stop_at_ = nullptr;
             consume(TOK_DOT, "Expected '.' in 'del' target.");
             consume(TOK_IDENTIFIER, "Expected attribute name after '.'.");
             const int name_ki = state_->emitter.add_string_constant(previous_.start, previous_.length);
@@ -3389,8 +3404,16 @@ namespace zen
             return;
         }
 
-        /* del name[key] — parse only the container (stop before '[') */
-        int container = parse_precedence(PREC_CALL + 1, -1);
+        /* `del target[key]`: the container is everything before the last '[' of the target */
+        int container;
+        if (last_open)
+        {
+            del_stop_at_ = last_open;
+            container = parse_precedence(PREC_CALL, -1);
+            del_stop_at_ = nullptr;
+        }
+        else
+            container = parse_precedence(PREC_CALL + 1, -1);
 
         consume(TOK_LBRACKET, "Expected '[' after 'del' target.");
         int key = subscript_tuple_tail(expression(-1));

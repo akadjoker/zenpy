@@ -189,6 +189,13 @@ namespace zen
                                nat->name ? nat->name->chars : "?");
             return -1;
         }
+        const int cap = nat->flags >> 8;
+        if (__builtin_expect(cap != 0 && nargs >= cap, 0))
+        {
+            vm->runtime_error("TypeError: %s() takes at most %d argument%s (%d given)", nat->name ? nat->name->chars : "?",
+                              cap - 1, cap == 2 ? "" : "s", nargs);
+            return -1;
+        }
         ObjFiber *fiber = vm->current_fiber();
         Value *saved_top = fiber->stack_top;
         const bool paused = !(nat->flags & ZEN_NATIVE_GC_SAFE);
@@ -585,7 +592,7 @@ namespace zen
             return;
         }
         for (; p < end; p++)
-            *p = val_nil();
+            *p = val_nil_bare();
     }
 
     static inline const char *val_type_str(Value v)
@@ -760,20 +767,39 @@ namespace zen
         return out;
     }
 
+    /* `a |= b` and friends: `a` keeps its identity and takes the elements of the set the operator built. */
+    static void set_swap_contents(ObjSet *a, ObjSet *b)
+    {
+        const int32_t count = a->count, capacity = a->capacity, bucket_count = a->bucket_count, free_head = a->free_head;
+        int32_t *buckets = a->buckets;
+        SetNode *nodes = a->nodes;
+        a->count = b->count; a->capacity = b->capacity; a->bucket_count = b->bucket_count; a->free_head = b->free_head;
+        a->buckets = b->buckets; a->nodes = b->nodes;
+        b->count = count; b->capacity = capacity; b->bucket_count = bucket_count; b->free_head = free_head;
+        b->buckets = buckets; b->nodes = nodes;
+    }
+
     /* The operands | & ^ take: an int or a bool, as << and >> do. */
     static inline bool is_bit_operand(Value v)
     {
         return v.type == VAL_INT || v.type == VAL_BOOL;
     }
 
-    /* | & ^ when the operands are not two ints. kind as in set_binop: 0 |, 1 &, 3 ^.
+    /* | & ^ when the operands are not two ints. kind as in set_binop: 0 |, 1 &, 3 ^. in_place: `|=` and friends.
     ** False: the operator does not take these types. */
-    static bool bitwise_slow(GC *gc, Value b, Value c, int kind, Value *out)
+    static bool bitwise_slow(GC *gc, Value b, Value c, int kind, Value *out, bool in_place)
     {
         if (is_set(b) && is_set(c))
         {
             gc_pause(gc);
-            *out = val_obj((Obj *)set_binop(gc, as_set(b), as_set(c), kind));
+            ObjSet *result = set_binop(gc, as_set(b), as_set(c), kind);
+            if (in_place)
+            {
+                set_swap_contents(as_set(b), result);
+                *out = b;
+            }
+            else
+                *out = val_obj((Obj *)result);
             gc_resume(gc);
             return true;
         }

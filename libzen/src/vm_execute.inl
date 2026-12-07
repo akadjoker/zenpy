@@ -128,6 +128,14 @@
         RT_ERROR("NameError: name '%s' is not defined", colon_ ? colon_ + 1 : gname_);      \
     } while (0)
 
+/* The same from a handler whose ip still points at its own instruction: a trace reads the line one word back. */
+#define UNDEFINED_GLOBAL_ERROR_HERE(gi_) \
+    do                                   \
+    {                                    \
+        ++ip;                            \
+        UNDEFINED_GLOBAL_ERROR(gi_);     \
+    } while (0)
+
 /* `if obj:` with an instance whose class has __bool__ or __len__ runs it; everything else is is_truthy_full. */
 #define ZEN_TRUTH(var_, value_)                                                              \
     do                                                                                       \
@@ -165,6 +173,15 @@
         SAVE_IP();                  \
         runtime_error(__VA_ARGS__); \
         ERROR_EXIT();               \
+    } while (0)
+
+/* A call with the wrong number of arguments is the caller's error: the frame already pushed for the callee goes first,
+** or the trace would name the callee at line 0. */
+#define ARG_COUNT_ERROR(...)        \
+    do                              \
+    {                               \
+        fiber->frame_count--;       \
+        RT_ERROR(__VA_ARGS__);      \
     } while (0)
 
 /* GC safe point: between two instructions every live value sits in a
@@ -421,6 +438,7 @@
             &&lbl_OP_ITER,
             &&lbl_OP_ADD, /* OP_ADD_AUG */
             &&lbl_OP_MULI, &&lbl_OP_MODI, &&lbl_OP_IDIVI, &&lbl_OP_ADDK, &&lbl_OP_SUBK, &&lbl_OP_MULK, &&lbl_OP_MODK, &&lbl_OP_IDIVK, &&lbl_OP_DIVK, &&lbl_OP_RSUBK, &&lbl_OP_DELFIELD, &&lbl_OP_CALLMOD, &&lbl_OP_LTKJMPIFNOT, &&lbl_OP_LEKJMPIFNOT, &&lbl_OP_GTKJMPIFNOT, &&lbl_OP_GEKJMPIFNOT,
+            &&lbl_OP_SUB, &&lbl_OP_BAND, &&lbl_OP_BOR, &&lbl_OP_BXOR, /* OP_SUB_AUG, OP_BAND_AUG, OP_BOR_AUG, OP_BXOR_AUG */
         };
 
         /* Same rule as s_opnames in debug.cpp, and worse when it breaks: a
@@ -575,7 +593,7 @@
             if (__builtin_expect(is_obj(v) && is_string(v), 0))
                 v.as.obj->flags |= OBJ_FLAG_SHARED;
             else if (__builtin_expect(v.type == VAL_NIL && is_undefined_global(v), 0))
-                UNDEFINED_GLOBAL_ERROR(ZEN_BX(i));
+                UNDEFINED_GLOBAL_ERROR_HERE(ZEN_BX(i));
             R[ZEN_A(i)] = v;
             NEXT();
         }
@@ -599,7 +617,7 @@
             uint32_t i = *ip;
             const Value v = globals_[ZEN_BX(i)];
             if (__builtin_expect(v.type == VAL_NIL && is_undefined_global(v), 0))
-                UNDEFINED_GLOBAL_ERROR(ZEN_BX(i));
+                UNDEFINED_GLOBAL_ERROR_HERE(ZEN_BX(i));
             R[ZEN_A(i)] = v;
             NEXT();
         }
@@ -875,6 +893,9 @@
             }
             NEXT();
         }
+#ifndef ZEN_COMPUTED_GOTO
+        case OP_SUB_AUG:
+#endif
         CASE(OP_SUB)
         {
             uint32_t i = *ip;
@@ -886,7 +907,14 @@
             else if (is_set(vb) && is_set(vc))
             {
                 gc_pause(&gc_);
-                R[ZEN_A(i)] = val_obj((Obj *)set_binop(&gc_, as_set(vb), as_set(vc), 2));
+                ObjSet *diff = set_binop(&gc_, as_set(vb), as_set(vc), 2);
+                if (ZEN_OP(i) == OP_SUB_AUG)
+                {
+                    set_swap_contents(as_set(vb), diff);
+                    R[ZEN_A(i)] = vb;
+                }
+                else
+                    R[ZEN_A(i)] = val_obj((Obj *)diff);
                 gc_resume(&gc_);
             }
             else if (is_instance(vb) || is_instance(vc))
@@ -1679,33 +1707,42 @@
 #undef ZEN_CONST_DEOPT
 
         /* --- Bitwise --- */
+#ifndef ZEN_COMPUTED_GOTO
+        case OP_BAND_AUG:
+#endif
         CASE(OP_BAND)
         {
             uint32_t i = *ip;
             Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
             if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))
                 R[ZEN_A(i)] = val_int(vb.as.integer & vc.as.integer);
-            else if (!bitwise_slow(&gc_, vb, vc, 1, &R[ZEN_A(i)]))
+            else if (!bitwise_slow(&gc_, vb, vc, 1, &R[ZEN_A(i)], ZEN_OP(i) == OP_BAND_AUG))
                 RT_ERROR("TypeError: unsupported operand type(s) for &: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
             NEXT();
         }
+#ifndef ZEN_COMPUTED_GOTO
+        case OP_BOR_AUG:
+#endif
         CASE(OP_BOR)
         {
             uint32_t i = *ip;
             Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
             if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))
                 R[ZEN_A(i)] = val_int(vb.as.integer | vc.as.integer);
-            else if (!bitwise_slow(&gc_, vb, vc, 0, &R[ZEN_A(i)]))
+            else if (!bitwise_slow(&gc_, vb, vc, 0, &R[ZEN_A(i)], ZEN_OP(i) == OP_BOR_AUG))
                 RT_ERROR("TypeError: unsupported operand type(s) for |: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
             NEXT();
         }
+#ifndef ZEN_COMPUTED_GOTO
+        case OP_BXOR_AUG:
+#endif
         CASE(OP_BXOR)
         {
             uint32_t i = *ip;
             Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
             if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))
                 R[ZEN_A(i)] = val_int(vb.as.integer ^ vc.as.integer);
-            else if (!bitwise_slow(&gc_, vb, vc, 3, &R[ZEN_A(i)]))
+            else if (!bitwise_slow(&gc_, vb, vc, 3, &R[ZEN_A(i)], ZEN_OP(i) == OP_BXOR_AUG))
                 RT_ERROR("TypeError: unsupported operand type(s) for ^: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
             NEXT();
         }
@@ -2098,12 +2135,18 @@
                 if (kclass)
                 {
                     Value kinit = (init_selector_ >= 0 && init_selector_ < kclass->vtable_size)
-                                      ? kclass->vtable[init_selector_] : val_nil();
+                                      ? kclass->vtable[init_selector_] : val_nil_bare();
                     if (is_closure(kinit))
                         kcl = as_closure(kinit);
                 }
                 if (!kcl)
-                    RT_ERROR("keyword arguments need a function the compiler can see (or a native function)");
+                {
+                    if (is_undefined_global(callee) && ZEN_OP(ip[-2]) == OP_CALLGLOBAL && (int)ZEN_A(ip[-2]) == a)
+                        UNDEFINED_GLOBAL_ERROR(ZEN_BX(ip[-1]));
+                    if (!is_class(callee) && !is_bound_method(callee))
+                        RT_ERROR("TypeError: '%s' object is not callable", zen_type_name_of(callee));
+                    RT_ERROR("TypeError: keyword arguments need a function the compiler can see (or a native function)");
+                }
                 if (!bind_keyword_args(kcl->func, &R[a + 1], &nargs, kwmap, fiber->stack_end))
                     ERROR_EXIT();
                 kwmap = nullptr;
@@ -2223,7 +2266,7 @@
                 {
                     int min_args = (-fn->arity) - 1;
                     if (nargs < min_args - fn->default_count)
-                        RT_ERROR("TypeError: expected at least %d args but got %d", min_args - fn->default_count, nargs);
+                        ARG_COUNT_ERROR("TypeError: expected at least %d args but got %d", min_args - fn->default_count, nargs);
                     FILL_VARARG_DEFAULTS(fn, new_frame->base + so, nargs, min_args);
                     int extra = nargs - min_args;
                     gc_pause(&gc_);
@@ -2238,9 +2281,9 @@
                     /* Apply defaults for missing trailing args */
                     int required = fn->arity - fn->default_count;
                     if (nargs < required)
-                        RT_ERROR("TypeError: expected at least %d args but got %d", required, nargs);
+                        ARG_COUNT_ERROR("TypeError: expected at least %d args but got %d", required, nargs);
                     if (nargs > fn->arity)
-                        RT_ERROR("TypeError: expected at most %d args but got %d", fn->arity, nargs);
+                        ARG_COUNT_ERROR("TypeError: expected at most %d args but got %d", fn->arity, nargs);
                     /* Extend stack first so writes are within bounds */
                     fiber->stack_top = new_frame->base + fn->num_regs;
                     for (int di = nargs; di < fn->arity; di++)
@@ -2288,7 +2331,7 @@
                 ** constructor is found at any depth, not just one level up. */
                 Value init_method = (init_selector_ >= 0 && init_selector_ < klass->vtable_size)
                                         ? klass->vtable[init_selector_]
-                                        : val_nil();
+                                        : val_nil_bare();
                 bool found = !is_nil(init_method);
 
                 /* Call native constructor if the class (or parent) has one;
@@ -2429,7 +2472,7 @@
             }
             if (is_undefined_global(R[a]))
             {
-                R[a] = val_nil();
+                R[a] = val_nil_bare();
                 R[a].as.integer = 0;
                 if (ZEN_OP(ip[-2]) == OP_CALLGLOBAL && (int)ZEN_A(ip[-2]) == a)
                     UNDEFINED_GLOBAL_ERROR(ZEN_BX(ip[-1]));
@@ -2509,7 +2552,7 @@
             {
                 int min_args = (-fn->arity) - 1;
                 if (nvalue < min_args - fn->default_count)
-                    RT_ERROR("TypeError: expected at least %d args but got %d", min_args - fn->default_count, nvalue);
+                    ARG_COUNT_ERROR("TypeError: expected at least %d args but got %d", min_args - fn->default_count, nvalue);
                 FILL_VARARG_DEFAULTS(fn, new_frame->base + ngeneric, nvalue, min_args);
                 int extra = nvalue - min_args;
                 gc_pause(&gc_);
@@ -2523,9 +2566,9 @@
             {
                 int required = fn->arity - fn->default_count;
                 if (nvalue < required)
-                    RT_ERROR("TypeError: expected at least %d args but got %d", required, nvalue);
+                    ARG_COUNT_ERROR("TypeError: expected at least %d args but got %d", required, nvalue);
                 if (nvalue > fn->arity)
-                    RT_ERROR("TypeError: expected at most %d args but got %d", fn->arity, nvalue);
+                    ARG_COUNT_ERROR("TypeError: expected at most %d args but got %d", fn->arity, nvalue);
                 fiber->stack_top = new_frame->base + fn->num_regs;
                 for (int di = nvalue; di < fn->arity; di++)
                     new_frame->base[ngeneric + di] = fn->defaults[di - required];
@@ -2649,7 +2692,7 @@
                 RT_ERROR("next() on a running generator");
             }
 
-            target->transfer_value = val_nil();
+            target->transfer_value = val_nil_bare();
             target->caller = fiber;
             target->state = FIBER_RUNNING;
             fiber->state = FIBER_SUSPENDED;
@@ -2658,7 +2701,7 @@
             if (target->yield_dest >= 0)
             {
                 CallFrame &tf = target->frames[target->frame_count - 1];
-                tf.base[target->yield_dest] = val_nil();
+                tf.base[target->yield_dest] = val_nil_bare();
                 target->yield_dest = -1;
             }
 
@@ -2716,12 +2759,12 @@
                 int ret_reg = frame->ret_reg;
                 fiber->frame_count--;
                 CallFrame *caller_frame = frame - 1;
-                caller_frame->base[ret_reg] = val_nil();
+                caller_frame->base[ret_reg] = val_nil_bare();
                 fiber->stack_top = caller_frame->base + caller_frame->func->num_regs;
                 LOAD_STATE_FROM(caller_frame);
                 DISPATCH();
             }
-            R[0] = val_nil();
+            R[0] = val_nil_bare();
             ret_word = ZEN_ENCODE(OP_RETURN, 0, 1, 0);
             goto op_return_slow;
         }
@@ -2770,7 +2813,7 @@
                 fiber->state = FIBER_DONE;
                 if (fiber->caller)
                 {
-                    Value rv = nresults > 0 ? R[a] : val_nil();
+                    Value rv = nresults > 0 ? R[a] : val_nil_bare();
                     if (__builtin_expect(is_string(rv), 0))
                         rv.as.obj->flags |= OBJ_FLAG_SHARED;
                     fiber->caller->transfer_value = rv;
@@ -2835,7 +2878,7 @@
             /* Nil-fill remaining */
             for (int j = copy_count; j < ret_count && ret_count > 0; j++)
             {
-                caller_base[ret_reg + j] = val_nil();
+                caller_base[ret_reg + j] = val_nil_bare();
             }
         ret_copied:
 
@@ -2959,7 +3002,7 @@
 
             if (target->state == FIBER_DONE)
             {
-                R[ZEN_A(i)] = val_nil();
+                R[ZEN_A(i)] = val_nil_bare();
                 DISPATCH();
             }
             if (target->state == FIBER_RUNNING)
@@ -3058,7 +3101,7 @@
                     RT_ERROR("await: cannot await running fiber");
                 }
 
-                target->transfer_value = val_nil();
+                target->transfer_value = val_nil_bare();
                 target->caller = fiber;
                 target->state = FIBER_RUNNING;
                 fiber->state = FIBER_SUSPENDED;
@@ -3067,7 +3110,7 @@
                 if (target->yield_dest >= 0)
                 {
                     CallFrame &tf = target->frames[target->frame_count - 1];
-                    tf.base[target->yield_dest] = val_nil();
+                    tf.base[target->yield_dest] = val_nil_bare();
                     target->yield_dest = -1;
                 }
 
@@ -3121,7 +3164,7 @@
                 }
 
                 /* Resume the fiber */
-                target->transfer_value = val_nil();
+                target->transfer_value = val_nil_bare();
                 target->caller = fiber;
                 target->state = FIBER_RUNNING;
                 fiber->state = FIBER_SUSPENDED;
@@ -3131,7 +3174,7 @@
                 {
                     CallFrame &tf = target->frames[target->frame_count - 1];
                     Value *target_regs = tf.base;
-                    target_regs[target->yield_dest] = val_nil();
+                    target_regs[target->yield_dest] = val_nil_bare();
                     target->yield_dest = -1;
                 }
 
@@ -3250,7 +3293,7 @@
                 }
 
                 /* Resume the fiber */
-                target->transfer_value = val_nil();
+                target->transfer_value = val_nil_bare();
                 target->caller = fiber;
                 target->state = FIBER_RUNNING;
                 fiber->state = FIBER_SUSPENDED;
@@ -3260,7 +3303,7 @@
                 {
                     CallFrame &tf = target->frames[target->frame_count - 1];
                     Value *target_regs = tf.base;
-                    target_regs[target->yield_dest] = val_nil();
+                    target_regs[target->yield_dest] = val_nil_bare();
                     target->yield_dest = -1;
                 }
 
@@ -3618,7 +3661,7 @@
                 {
                     if (klass->field_names[fi] == name)
                     {
-                        const Value v = fi < klass->num_field_defaults ? klass->field_defaults[fi] : val_nil();
+                        const Value v = fi < klass->num_field_defaults ? klass->field_defaults[fi] : val_nil_bare();
                         if (is_missing_field(v))
                             break;
                         R[ZEN_A(i)] = v;
@@ -3695,7 +3738,7 @@
                             sizeof(Value) * new_size);
                         gc_resume(&gc_);
                         for (int si = old_size; si < new_size; si++)
-                            klass->vtable[si] = val_nil();
+                            klass->vtable[si] = val_nil_bare();
                         klass->vtable_size = new_size;
                     }
                     klass->vtable[sel] = val;
@@ -3922,7 +3965,7 @@
                     }
                     gc_resume(&gc_);
                     for (int fi = old_n; fi < new_n; fi++)
-                        inst->fields[fi] = fi < inst->klass->num_field_defaults ? inst->klass->field_defaults[fi] : val_nil();
+                        inst->fields[fi] = fi < inst->klass->num_field_defaults ? inst->klass->field_defaults[fi] : val_nil_bare();
                     inst->num_fields = new_n;
                     inst->fields[field_idx] = R[ZEN_C(i)];
                 }
@@ -3974,7 +4017,7 @@
                         raise_key_error(key);
                         ERROR_EXIT();
                     }
-                    R[ZEN_A(i)] = val_nil();
+                    R[ZEN_A(i)] = val_nil_bare();
                 }
             }
             else if (is_buffer(container))
@@ -4440,7 +4483,7 @@
                    dynamic changes made to a parent after a child was made. */
                 Value mval = sel_slot < klass->vtable_size
                                  ? klass->vtable[sel_slot]
-                                 : val_nil();
+                                 : val_nil_bare();
                 ObjClass *search = klass->parent;
                 while (is_nil(mval) && search != nullptr)
                 {
@@ -4678,7 +4721,7 @@
             ObjInstance *inst = as_instance(receiver);
             ObjClass *klass = inst->klass;
 
-            Value mval = val_nil();
+            Value mval = val_nil_bare();
             ObjClass *search = klass;
             while (search != nullptr)
             {
@@ -5013,7 +5056,7 @@
             }
 
             /* Vtable lookup on static parent */
-            Value mval = val_nil();
+            Value mval = val_nil_bare();
             if (sel_slot < parent->vtable_size)
                 mval = parent->vtable[sel_slot];
 
@@ -5049,7 +5092,7 @@
                 {
                     RT_ERROR("TypeError: object.__init__() takes exactly one argument (the instance to initialize)");
                 }
-                R[base] = val_nil();
+                R[base] = val_nil_bare();
                 ip += 2; /* skip word2+word3 */
                 NEXT();
             }
@@ -5177,7 +5220,7 @@
                 if (nret > 0)
                     R[base] = R[base + 1];
                 else if (nret == 0)
-                    R[base] = val_nil();
+                    R[base] = val_nil_bare();
                 else
                 {
                     const char *mn = as_string(frame->func->constants[name_ki])->chars;
@@ -5423,7 +5466,7 @@
                     for (int si = 0; si < old_size; si++)
                         new_vt[si] = klass->vtable[si];
                     for (int si = old_size; si < new_size; si++)
-                        new_vt[si] = val_nil();
+                        new_vt[si] = val_nil_bare();
                     if (klass->vtable)
                         zen_free(&gc_, klass->vtable, sizeof(Value) * old_size);
                     klass->vtable = new_vt;
@@ -5981,7 +6024,7 @@
                 /* `x == None` on an instance consults __eq__, as OP_EQ does. */                  \
                 Value result;                                                                    \
                 SAVE_IP();                                                                       \
-                if (try_binary_operator(this, v, val_nil(), SLOT_EQ, SLOT_EQ, &result))          \
+                if (try_binary_operator(this, v, val_nil_bare(), SLOT_EQ, SLOT_EQ, &result))          \
                 {                                                                                \
                     if (had_error_)                                                              \
                         ERROR_EXIT();                                                                  \
@@ -6368,7 +6411,7 @@
                 if (!fatal_error_ && !is_nil(pending_exception_) && !handler_in_reach())
                 {
                     report_uncaught(pending_exception_);
-                    pending_exception_ = val_nil();
+                    pending_exception_ = val_nil_bare();
                     had_error_ = true;
                 }
                 return;
@@ -6381,7 +6424,7 @@
         {
             uint32_t i = *ip;
             if (__builtin_expect(is_undefined_global(R[ZEN_A(i)]), 0))
-                UNDEFINED_GLOBAL_ERROR(ZEN_BX(i));
+                UNDEFINED_GLOBAL_ERROR_HERE(ZEN_BX(i));
             NEXT();
         }
 
@@ -6451,6 +6494,7 @@
 
 #undef ERROR_EXIT
 #undef RT_ERROR
+#undef UNDEFINED_GLOBAL_ERROR_HERE
 #undef UNDEFINED_GLOBAL_ERROR
 #undef FILL_VARARG_DEFAULTS
 #undef ZEN_METER_TICK

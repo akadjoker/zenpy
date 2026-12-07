@@ -146,7 +146,7 @@ namespace zen
         "INVOKE_N",
         "ITER",
         "ADD_AUG",
-        "MULI", "MODI", "IDIVI", "ADDK", "SUBK", "MULK", "MODK", "IDIVK", "DIVK", "RSUBK", "DELFIELD", "CALLMOD", "LTKJMPIFNOT", "LEKJMPIFNOT", "GTKJMPIFNOT", "GEKJMPIFNOT",
+        "MULI", "MODI", "IDIVI", "ADDK", "SUBK", "MULK", "MODK", "IDIVK", "DIVK", "RSUBK", "DELFIELD", "CALLMOD", "LTKJMPIFNOT", "LEKJMPIFNOT", "GTKJMPIFNOT", "GEKJMPIFNOT", "SUB_AUG", "BAND_AUG", "BOR_AUG", "BXOR_AUG",
     };
 
     /* Indexed by OpCode: opcode_name() reads it as s_opnames[(int)op], so an
@@ -400,6 +400,10 @@ namespace zen
         case OP_ADD:  printf("R[%d] = R[%d] + R[%d]", a, b, c); break;
         case OP_ADD_AUG: printf("R[%d] = R[%d] += R[%d]", a, b, c); break;
         case OP_SUB:  printf("R[%d] = R[%d] - R[%d]", a, b, c); break;
+        case OP_SUB_AUG: printf("R[%d] = R[%d] -= R[%d]", a, b, c); break;
+        case OP_BAND_AUG: printf("R[%d] = R[%d] &= R[%d]", a, b, c); break;
+        case OP_BOR_AUG: printf("R[%d] = R[%d] |= R[%d]", a, b, c); break;
+        case OP_BXOR_AUG: printf("R[%d] = R[%d] ^= R[%d]", a, b, c); break;
         case OP_MUL:  printf("R[%d] = R[%d] * R[%d]", a, b, c); break;
         case OP_DIV:  printf("R[%d] = R[%d] / R[%d]", a, b, c); break;
         case OP_IDIV: printf("R[%d] = R[%d] // R[%d]", a, b, c); break;

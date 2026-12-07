@@ -11,7 +11,7 @@ print(s.center(21), s.ljust(20), s.rjust(20), "7".zfill(3))
 print("a\nb".splitlines(), s.rsplit(" "), s.partition(" "), s.rpartition(" "))
 a = [5,3,1]
 a.push(9); a.append(7); print(a.pop(), a.len())
-a.remove(0); a.insert(0, 4); print(a.slice(0,2), a.reverse(), a.contains(3))
+a.remove(5); a.insert(0, 4); print(a.slice(0,2), a.reverse(), a.contains(3))
 print(a.join("-"), a.sort(), a.index_of(3), a.count(3), a.copy(), a.extend([8]))
 a.clear(); print(a.len())
 m = {"x": 1, "y": 2}

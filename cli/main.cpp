@@ -78,6 +78,7 @@ static bool g_dis_only = false;
 static bool g_verbose = false;
 static const char *g_dump_path = nullptr;
 static bool g_strip_debug = false;
+static bool g_strict = false;
 static bool g_check_only = false; /* --check: compile, report errors, do not run */
 static const char *g_search_paths[16];
 static int g_num_search_paths = 0;
@@ -165,6 +166,7 @@ static int run_source(const char *source, size_t length, const char *filename,
     VM vm;
     register_default_libs(vm);
     install_args(vm, script_argc, script_argv);
+    vm.set_strict(g_strict);
 
     Compiler compiler;
     ObjFunc *fn = compiler.compile(&vm.get_gc(), &vm, source, length, filename);
@@ -226,6 +228,7 @@ static int run_bytecode(const uint8_t *data, size_t size, const char *filename,
     VM vm;
     register_default_libs(vm);
     install_args(vm, script_argc, script_argv);
+    vm.set_strict(g_strict);
 
     char err[256] = {0};
     ObjFunc *fn = load_bytecode_buffer(&vm, data, size, err, sizeof(err));
@@ -335,6 +338,10 @@ int main(int argc, char **argv)
         else if (strcmp(argv[i], "--check") == 0)
         {
             g_check_only = true;
+        }
+        else if (strcmp(argv[i], "--strict") == 0)
+        {
+            g_strict = true;
         }
         else if (strcmp(argv[i], "-v") == 0 || strcmp(argv[i], "--verbose") == 0)
         {

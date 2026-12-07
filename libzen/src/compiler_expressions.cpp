@@ -103,7 +103,7 @@ namespace zen
         /* Infix — keep parsing while the next operator binds tighter */
         for (;;)
         {
-            if (del_stop_dot_ && current_.start == del_stop_dot_)
+            if (del_stop_at_ && current_.start == del_stop_at_)
                 break;
             /* Generic call: fn<Type>(args).  Only treat '<' as generic syntax
             ** when (a) its complete shape is <Identifier[, Identifier]*>( and
@@ -696,6 +696,11 @@ namespace zen
                 /* A name declared inside the expression (:=, a comprehension) points into this text until
                 ** the compile ends: it goes to the GC heap, which the compiler holds paused. */
                 lexer_.init(intern_string(gc_, expr_buf, expr_len + 1)->chars, current_file_);
+                {
+                    LexerState at_line = lexer_.save_state();
+                    at_line.line = line;
+                    lexer_.restore_state(at_line);
+                }
                 advance(); /* prime current_ */
 
                 int expr_reg = expression(-1);
@@ -2391,11 +2396,11 @@ namespace zen
                     switch (op.type)
                     {
                     case TOK_PLUS_EQ:   arith = OP_ADD_AUG;  break;
-                    case TOK_MINUS_EQ:  arith = OP_SUB;  break;
+                    case TOK_MINUS_EQ:  arith = OP_SUB_AUG;  break;
                     case TOK_STAR_EQ:   arith = OP_MUL;  break;
                     case TOK_SLASH_EQ:  arith = OP_DIV;  break;
                     case TOK_DSLASH_EQ: arith = OP_IDIV; break;
-                    case TOK_DSTAR_EQ:  arith = OP_POW;  break;  case TOK_AMP_EQ:  arith = OP_BAND;  break;  case TOK_PIPE_EQ:  arith = OP_BOR;  break;  case TOK_CARET_EQ:  arith = OP_BXOR;  break;  case TOK_LSHIFT_EQ:  arith = OP_SHL;  break;  case TOK_RSHIFT_EQ:  arith = OP_SHR;  break;
+                    case TOK_DSTAR_EQ:  arith = OP_POW;  break;  case TOK_AMP_EQ:  arith = OP_BAND_AUG;  break;  case TOK_PIPE_EQ:  arith = OP_BOR_AUG;  break;  case TOK_CARET_EQ:  arith = OP_BXOR_AUG;  break;  case TOK_LSHIFT_EQ:  arith = OP_SHL;  break;  case TOK_RSHIFT_EQ:  arith = OP_SHR;  break;
                     default:            arith = OP_MOD;  break;
                     }
                     int tmp = alloc_reg();
@@ -2406,7 +2411,7 @@ namespace zen
                     note_field_class(fidx, false);
                     /* `self.hp -= 1`: the same ADDI/SUBI folding locals get. */
                     bool folded = false;
-                    if ((arith == OP_ADD_AUG || arith == OP_SUB) &&
+                    if ((arith == OP_ADD_AUG || arith == OP_SUB_AUG) &&
                         state_->emitter.current_offset() == rhs_start + 1)
                     {
                         Instruction li = state_->emitter.instruction_at(rhs_start);
@@ -2503,11 +2508,11 @@ namespace zen
             switch (op.type)
             {
             case TOK_PLUS_EQ:   arith = OP_ADD_AUG;  break;
-            case TOK_MINUS_EQ:  arith = OP_SUB;  break;
+            case TOK_MINUS_EQ:  arith = OP_SUB_AUG;  break;
             case TOK_STAR_EQ:   arith = OP_MUL;  break;
             case TOK_SLASH_EQ:  arith = OP_DIV;  break;
             case TOK_DSLASH_EQ: arith = OP_IDIV; break;
-            case TOK_DSTAR_EQ:  arith = OP_POW;  break;  case TOK_AMP_EQ:  arith = OP_BAND;  break;  case TOK_PIPE_EQ:  arith = OP_BOR;  break;  case TOK_CARET_EQ:  arith = OP_BXOR;  break;  case TOK_LSHIFT_EQ:  arith = OP_SHL;  break;  case TOK_RSHIFT_EQ:  arith = OP_SHR;  break;
+            case TOK_DSTAR_EQ:  arith = OP_POW;  break;  case TOK_AMP_EQ:  arith = OP_BAND_AUG;  break;  case TOK_PIPE_EQ:  arith = OP_BOR_AUG;  break;  case TOK_CARET_EQ:  arith = OP_BXOR_AUG;  break;  case TOK_LSHIFT_EQ:  arith = OP_SHL;  break;  case TOK_RSHIFT_EQ:  arith = OP_SHR;  break;
             default:            arith = OP_MOD;  break;
             }
             int name_ki = state_->emitter.add_string_constant(field.start, field.length);
@@ -2524,7 +2529,7 @@ namespace zen
             tuple_lit_end_ = -1;
             int rhs = expression(-1);
             bool folded = false;
-            if ((arith == OP_ADD_AUG || arith == OP_SUB) &&
+            if ((arith == OP_ADD_AUG || arith == OP_SUB_AUG) &&
                 state_->emitter.current_offset() == rhs_start + 1)
             {
                 Instruction li = state_->emitter.instruction_at(rhs_start);
@@ -2939,7 +2944,7 @@ namespace zen
                 arith = add_aug_opcode(rhs_start);
                 break;
             case TOK_MINUS_EQ:
-                arith = OP_SUB;
+                arith = OP_SUB_AUG;
                 break;
             case TOK_STAR_EQ:
                 arith = OP_MUL;
@@ -2957,13 +2962,13 @@ namespace zen
                 arith = OP_POW;
                 break;
                 case TOK_AMP_EQ:
-                arith = OP_BAND;
+                arith = OP_BAND_AUG;
                 break;
                 case TOK_PIPE_EQ:
-                arith = OP_BOR;
+                arith = OP_BOR_AUG;
                 break;
                 case TOK_CARET_EQ:
-                arith = OP_BXOR;
+                arith = OP_BXOR_AUG;
                 break;
                 case TOK_LSHIFT_EQ:
                 arith = OP_SHL;

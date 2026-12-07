@@ -198,6 +198,7 @@ namespace zen
             if (strstr(msg, "exhausted generator"))
                 return VM::EXC_STOP_ITERATION;
             if (strstr(msg, "unsupported operand") || strstr(msg, "not callable") || strstr(msg, "expects") ||
+                (strstr(msg, "takes") && strstr(msg, "argument")) || (strstr(msg, "expected") && strstr(msg, "argument")) || strstr(msg, "unexpected keyword") ||
                 strstr(msg, "must be") || strstr(msg, "requires") || strstr(msg, "has no len") ||
                 strstr(msg, "not iterable") || strstr(msg, "not subscriptable") || strstr(msg, "not supported between") ||
                 strstr(msg, "indices must be") || strstr(msg, "can only concatenate") || strstr(msg, "bad operand type") || strstr(msg, "argument unpacking") || strstr(msg, "must return") ||
@@ -206,6 +207,14 @@ namespace zen
             if (strstr(msg, "memory limit"))
                 return VM::EXC_MEMORY;
             return VM::EXC_RUNTIME;
+        }
+
+        const char *kind_name(VM::ExcKind kind)
+        {
+            for (const ExcSpec &spec : kSpecs)
+                if (spec.kind == kind)
+                    return spec.name;
+            return "RuntimeError";
         }
 
         void trace_text(VM *vm, ct::String &out)
@@ -530,7 +539,9 @@ namespace zen
         }
 
         char header[1100];
-        int hlen = snprintf(header, sizeof(header), "[zen runtime error] %s\n", msg);
+        const char *shown;
+        const ExcKind shown_kind = classify(msg, &shown);
+        int hlen = snprintf(header, sizeof(header), "[zen runtime error] %s: %s\n", kind_name(shown_kind), shown);
         emit_error_text(header, hlen);
 
         if (current_fiber_)

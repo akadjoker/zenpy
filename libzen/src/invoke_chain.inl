@@ -50,9 +50,9 @@
                 LOAD_STATE();
                 R[base] = result;
                 for (int ri = 1; ri < nresults; ri++)
-                    R[base + ri] = val_nil();
+                    R[base + ri] = val_nil_bare();
             }
             else
             {
-                RT_ERROR("cannot invoke method '%s' on this type", mname);
+                RT_ERROR("AttributeError: '%s' object has no attribute '%s'", zen_type_name_of(receiver), mname);
             }

@@ -2207,3 +2207,8 @@ Agora `TypeError`, incluindo `sort(x)` com `x` que não seja `"desc"`, `math.hyp
 Também falham os argumentos que o zenpy não implementa e antes deitava fora, devolvendo um valor errado: `s.index(x, início)`,
 `s.rfind(x, início)`, `s.find(x, i, fim)`, `os.getenv(chave, omissão)`. Só os módulos da libzen verificam; os de um host ou
 plugin não mudam. Teste: `tests/174`.
+
+### 144. `v[f()] = g()` avaliava `f()` antes de `g()` (bugs 133; CORRIGIDO na J36)
+Um alvo que precisa de mais do que uma carga (um índice, `a.b.c`, uma chamada) numa instrução em que um dos lados chama uma
+função segue o caminho das atribuições em cadeia: valor primeiro, depois o contentor e o índice, como no CPython. Só
+compilação; `self.x = f()` e instruções sem chamadas geram o mesmo código. Teste: `tests/175`.

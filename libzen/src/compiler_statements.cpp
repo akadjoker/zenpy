@@ -3598,12 +3598,28 @@ namespace zen
         bool listed = false;
         bool comma = false;
         bool malformed = false;
-        for (Token t = current_;; t = lexer_.next_token())
+        /* a single assignment: how many loads the target takes and whether either side calls */
+        int dots = 0, subscripts = 0;
+        bool lhs_calls = false, rhs_calls = false, lhs_ends_in_subscript = false, lhs_listed = false;
+        Token last = current_;
+        for (Token t = current_;; last = t, t = lexer_.next_token())
         {
             if (t.type == TOK_EOF || t.type == TOK_ERROR || t.type == TOK_NEWLINE || t.type == TOK_SEMICOLON)
                 break;
             if (depth == 0 && (t.type == TOK_COLON || t.type == TOK_LAMBDA))
                 break;
+            if (t.type == TOK_LPAREN)
+                (equals ? rhs_calls : lhs_calls) = true;
+            if (equals == 0 && depth == 0)
+            {
+                dots += t.type == TOK_DOT;
+                subscripts += t.type == TOK_LBRACKET;
+                if (t.type == TOK_EQ)
+                {
+                    lhs_ends_in_subscript = last.type == TOK_RBRACKET;
+                    lhs_listed = comma;
+                }
+            }
             if (depth == 0 && t.type == TOK_EQ)
             {
                 if (malformed || segment_tokens == 0)
@@ -3632,6 +3648,11 @@ namespace zen
         }
         lexer_.restore_state(ls);
         *equals_out = equals;
+        /* `v[f()] = g()`: Python runs the right-hand side first, then the container and the index. One pass has the
+        ** target's code before it sees the `=`, so such a statement takes the same route as a chain. */
+        if (equals == 1 && !lhs_listed && (lhs_calls || rhs_calls) &&
+            (lhs_ends_in_subscript || dots >= 2 || (dots == 1 && (subscripts > 0 || lhs_calls))))
+            return 2;
         if (equals < 2)
             return 0;
         if (listed)

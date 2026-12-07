@@ -2593,18 +2593,69 @@ namespace zen
             return;
         }
 
-        /* Iterable expression — R[iter_reg] */
-        int iter_reg = alloc_reg();
-        int iter_result = expression(iter_reg);
-        if (iter_result != iter_reg) emit_move(iter_reg, iter_result);
-        /* Whatever the iterable expression allocated above iter_reg (an
-        ** array literal's element temps, for one) is dead now; the index
-        ** MUST land in iter_reg + 1 or FOR_NEXT reads a stale register. */
-        state_->next_reg = iter_reg + 1;
+        /* `for ... in zip(a, b)` / `enumerate(a)`: the loop steps the arguments itself, OP_ZIPNEXT on 3n slots. */
+        bool zip_counts = false;
+        const int zip_n = builtin_zip_call_ahead(&zip_counts);
+        int iter_reg;
+        if (zip_n > 0)
+        {
+            advance(); /* zip / enumerate */
+            advance(); /* ( */
+            iter_reg = alloc_reg();
+            for (int k = 1; k < 3 * zip_n; k++)
+                alloc_reg();
+            auto argument = [&](int dst) {
+                const int r = expression(-1);
+                if (r != dst)
+                    emit_move(dst, r);
+                free_reg(r);
+            };
+            if (zip_counts)
+            {
+                argument(iter_reg + 1);
+                if (match(TOK_COMMA) && !check(TOK_RPAREN))
+                {
+                    if (check(TOK_IDENTIFIER) && peek_token().type == TOK_EQ)
+                    {
+                        advance(); /* start */
+                        advance(); /* = */
+                    }
+                    argument(iter_reg);
+                    match(TOK_COMMA);
+                }
+                else
+                    state_->emitter.emit_asbx(OP_LOADI, iter_reg, 0, previous_.line);
+            }
+            else
+            {
+                for (int k = 0; k < zip_n; k++)
+                {
+                    argument(iter_reg + k);
+                    match(TOK_COMMA);
+                }
+            }
+            consume(TOK_RPAREN, "Expected ')' after the arguments.");
+            for (int k = zip_n; k < 3 * zip_n; k++)
+                state_->emitter.emit_abc(OP_LOADNIL, iter_reg + k, 0, 0, previous_.line);
+            state_->next_reg = iter_reg + 3 * zip_n;
+        }
+        else
+        {
+            /* Iterable expression — R[iter_reg] */
+            iter_reg = alloc_reg();
+            int iter_result = expression(iter_reg);
+            if (iter_result != iter_reg) emit_move(iter_reg, iter_result);
+            /* Whatever the iterable expression allocated above iter_reg (an
+            ** array literal's element temps, for one) is dead now; the index
+            ** MUST land in iter_reg + 1 or FOR_NEXT reads a stale register. */
+            state_->next_reg = iter_reg + 1;
 
-        /* Index counter — R[iter_reg+1] (used by FOR_ITER for arrays) */
-        int idx_reg = alloc_reg(); /* must be iter_reg + 1 */
-        state_->emitter.emit_asbx(OP_LOADI, idx_reg, 0, previous_.line);
+            /* Index counter — R[iter_reg+1] (used by FOR_ITER for arrays) */
+            int idx_reg = alloc_reg(); /* must be iter_reg + 1 */
+            state_->emitter.emit_asbx(OP_LOADI, idx_reg, 0, previous_.line);
+        }
+        /* plain names that match the sources take the items directly, with no pair in between */
+        const bool zip_spread = zip_n > 1 && !general && var_count == zip_n;
 
         /* Loop variable(s) */
         int var_reg;
@@ -2686,8 +2737,9 @@ namespace zen
         ** are the registers OP_UNPACK writes. */
         else if (unpack)
         {
-            const int unpack_dst = unpack_base >= 0 ? unpack_base : var_reg + 1;
-            state_->emitter.emit_abc(OP_UNPACK, unpack_dst, var_reg, var_count, previous_.line);
+            if (!zip_spread)
+                state_->emitter.emit_abc(OP_UNPACK, unpack_base >= 0 ? unpack_base : var_reg + 1, var_reg, var_count,
+                                         previous_.line);
             if (unpack_copy) /* registers not consecutive: unpacked to the loop's own, copied out */
                 for (int vi = 0; vi < var_count; vi++)
                     if (unpack_outer[vi] >= 0)
@@ -2707,7 +2759,15 @@ namespace zen
         for (int i = 0; i < loop.continue_count; i++)
             state_->emitter.patch_jump(loop.continues[i]);
         state_->emitter.patch_jump(entry_jump);
-        state_->emitter.emit_for_next(var_reg, iter_reg, loop_start, for_line);
+        if (zip_n > 0)
+        {
+            const int dst = !zip_spread ? var_reg : unpack_base >= 0 ? unpack_base : var_reg + 1;
+            state_->emitter.emit_zip_next(dst, iter_reg,
+                                          zip_n | (zip_counts ? ZIP_COUNTS : 0) | (zip_spread ? ZIP_SPREAD : 0),
+                                          loop_start, for_line);
+        }
+        else
+            state_->emitter.emit_for_next(var_reg, iter_reg, loop_start, for_line);
 
         /* Patch breaks */
         for (int i = 0; i < loop.break_count; i++)
@@ -3248,26 +3308,96 @@ namespace zen
         state_->next_reg = saved_top;
     }
 
-    bool Compiler::builtin_range_call_ahead()
+    /* Anything that rebinds the name in this file makes it not the builtin: a local or enclosing local, a `global`
+    ** statement, a def or class of that name. A module-level `range = ...` assignment is not visible to a single pass
+    ** and is not supported. */
+    bool Compiler::name_is_rebound(const Token &name)
     {
-        if (!check(TOK_IDENTIFIER) || current_.length != 5 ||
-            memcmp(current_.start, "range", 5) != 0)
-            return false;
-        Token name = current_;
-        /* Anything that rebinds the name in this file makes it not the
-        ** builtin: a local or enclosing local, a `global range`, a def or
-        ** class called range. A module-level `range = ...` assignment is
-        ** not visible to a single pass and is not supported. */
         for (CompilerState *s = state_; s != nullptr; s = s->parent)
         {
             for (int i = s->local_count - 1; i >= 0; i--)
                 if (identifiers_equal(s->locals[i].name, name))
-                    return false;
+                    return true;
         }
-        if (is_declared_global(name))
-            return false;
-        if (find_signature(nullptr, 0, name.start, name.length) ||
-            find_sig_class(name.start, name.length))
+        return is_declared_global(name) || find_signature(nullptr, 0, name.start, name.length) ||
+               find_sig_class(name.start, name.length);
+    }
+
+    /* `zip(a, ...)` or `enumerate(a[, start])` as the whole iterable of a `for`: the number of sources OP_ZIPNEXT
+    ** steps, or 0 to call the builtin as in any other expression. */
+    int Compiler::builtin_zip_call_ahead(bool *counts)
+    {
+        if (!check(TOK_IDENTIFIER))
+            return 0;
+        const Token name = current_;
+        const bool zip = name.length == 3 && memcmp(name.start, "zip", 3) == 0;
+        *counts = name.length == 9 && memcmp(name.start, "enumerate", 9) == 0;
+        if ((!zip && !*counts) || name_is_rebound(name))
+            return 0;
+
+        LexerState saved_lex = lexer_.save_state();
+        Token saved_cur = current_;
+        Token saved_prev = previous_;
+        advance();
+        int args = 0;
+        bool ok = check(TOK_LPAREN);
+        if (ok)
+        {
+            advance();
+            int depth = 0;
+            bool at_start = true;
+            for (;; advance())
+            {
+                if (check(TOK_EOF) || check(TOK_NEWLINE) || check(TOK_ERROR))
+                {
+                    ok = false;
+                    break;
+                }
+                if (depth == 0 && check(TOK_RPAREN))
+                    break;
+                if (depth == 0 && at_start)
+                {
+                    args++;
+                    at_start = false;
+                    /* the one keyword taken here is enumerate's `start=` */
+                    if (check(TOK_STAR) || check(TOK_DSTAR) ||
+                        (check(TOK_IDENTIFIER) && peek_token().type == TOK_EQ &&
+                         !(*counts && args == 2 && current_.length == 5 && memcmp(current_.start, "start", 5) == 0)))
+                    {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (check(TOK_LPAREN) || check(TOK_LBRACKET) || check(TOK_LBRACE))
+                    depth++;
+                else if (check(TOK_RPAREN) || check(TOK_RBRACKET) || check(TOK_RBRACE))
+                    depth--;
+                else if (depth == 0 && check(TOK_FOR))
+                {
+                    ok = false; /* a generator expression */
+                    break;
+                }
+                else if (depth == 0 && check(TOK_COMMA))
+                    at_start = true;
+            }
+            if (ok)
+            {
+                advance();
+                ok = check(TOK_COLON);
+            }
+        }
+        lexer_.restore_state(saved_lex);
+        current_ = saved_cur;
+        previous_ = saved_prev;
+        if (!ok || args < 1 || args > (*counts ? 2 : 8))
+            return 0;
+        return *counts ? 2 : args;
+    }
+
+    bool Compiler::builtin_range_call_ahead()
+    {
+        if (!check(TOK_IDENTIFIER) || current_.length != 5 ||
+            memcmp(current_.start, "range", 5) != 0 || name_is_rebound(current_))
             return false;
 
         /* Shape: `range(` with plain positional arguments — no spread, no

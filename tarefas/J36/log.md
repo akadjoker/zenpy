@@ -16,3 +16,6 @@ Baseline before any change: release `./run_tests.sh` 250/250. Speed numbers of 1
   does); test 115 updated. 0 of 2190 scripts in prisma3d-games + kinetix2d-games mutate what they iterate.
 - DONE bugs 133 (assignment order): single assignments with a complex target and a call go RHS-first (compile time only).
   tests/175. bugs.md 144. Slice assignment `w[1:3] = x` is not supported by zen at all (compile error, also on main).
+- DONE bugs 138, and the same bug in `enumerate` (worse: `v[i+1] += x` gave wrong values silently): OP_ZIPNEXT,
+  bytecode 2.24. 4M-step bench: 2.37G -> 1.17G instructions, 262 -> 80 ms. tests/176, 177; clean on ASAN and stress.
+  Comprehensions and zip()/enumerate() as values still build the list first. bugs.md 145.

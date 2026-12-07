@@ -150,6 +150,10 @@ Functional programming utilities.
 | `map` | 2 | Transform an array: `map(func, array)`. |
 | `filter` | 2 | Filter an array: `filter(predicate, array)`. |
 
+Called as a value, `enumerate` and `zip` build their list at once. Written as the whole iterable of a `for` statement
+(`for i, x in enumerate(a):`, `for a, b in zip(xs, ys):`) they step their arguments as the loop runs, as in Python:
+a list the body changes is seen and a generator is pulled one item at a time. A comprehension still builds first.
+
 **Example:**
 ```python
 # Enumerate

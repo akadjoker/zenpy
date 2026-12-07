@@ -476,6 +476,59 @@ namespace zen
         return -1;
     }
 
+    int VM::zip_next(Value *slots, int cfg, Value *dst)
+    {
+        const int n = cfg & ZIP_COUNT_MASK;
+        const int first = (cfg & ZIP_COUNTS) ? 1 : 0;
+        Value *pos = slots + n, *item = slots + 2 * n;
+        if (is_nil(pos[n - 1]))
+        {
+            /* the first step: iter() of each argument, as zip() and enumerate() call it */
+            if (first)
+            {
+                if (!is_int(slots[0]) && !is_bool(slots[0]))
+                {
+                    runtime_error("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name(slots[0]));
+                    return -1;
+                }
+                slots[0] = val_int(to_integer(slots[0]));
+            }
+            for (int k = first; k < n; k++)
+            {
+                const Value s = slots[k];
+                if (!(is_array(s) || is_string(s) || is_map(s) || is_set(s) || is_range(s)) && !iter_of(s, &slots[k]))
+                    return -1;
+                pos[k] = val_int(0);
+            }
+        }
+        for (int k = first; k < n; k++)
+        {
+            int r;
+            while ((r = iter_step(&slots[k], &pos[k], &item[k])) == 2)
+                ;
+            if (r <= 0)
+                return r;
+        }
+        if (first)
+        {
+            item[0] = slots[0];
+            slots[0] = val_int(slots[0].as.integer + 1);
+        }
+        if (cfg & ZIP_SPREAD)
+        {
+            for (int k = 0; k < n; k++)
+                dst[k] = item[k];
+        }
+        else
+        {
+            ObjArray *pair = new_array(&gc_);
+            dst[0] = val_obj((Obj *)pair);
+            for (int k = 0; k < n; k++)
+                array_push(&gc_, pair, item[k]);
+        }
+        return 1;
+    }
+
     bool VM::iter_of(Value x, Value *out)
     {
         if (is_fiber(x) || (is_instance(x) && iterator_class_ && as_instance(x)->klass == iterator_class_))

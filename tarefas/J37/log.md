@@ -201,3 +201,14 @@ Every build and run: `systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwa
   in the VM touched. One predicted-false branch per host call: speed gate worst +0.64% (unchanged).
 - The other cases already gave nil or the exception (the raised error wins over the returned value).
 - Release and ASAN suites 270/270 (test_embedding 337/337).
+
+## .zbc: checksum
+- With the loader bounded, flip.py still had 730 failures out of 45162: the damaged file loaded and its garbage
+  instructions crashed at run time (rc -11, one `realloc(): invalid pointer`). Bytecode minor 25: the last 4 bytes are
+  the CRC-32 of the rest (`bytecode_crc32`, written by BytecodeWriter as it goes). From minor 25 the loader checks it
+  before reading anything ("damaged bytecode file (checksum mismatch)"); older files load as before. A CRC-32 catches
+  any change of up to 32 consecutive bits, so every single flipped byte, every cut and every 4-byte field.
+  flip.py: 45162 variants, 0 failed. A crafted file with a valid checksum is still trusted (no verifier of the
+  instructions): documented.
+- fuzz_zbc rewrites its input's last 4 bytes with the CRC before loading, so mutations reach the parser.
+- `--bytecode` suite 270/270, crazy `--zbc` 208/208, test_embedding 337/337.

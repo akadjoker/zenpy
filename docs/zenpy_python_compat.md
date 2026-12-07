@@ -212,3 +212,7 @@ shows the file, the line, the function, the line of source and a caret under the
 - A dict can be a dict key or set member, by identity (Python rejects it).
 - `type(x)` of a value that is not an instance is the type name as a string (`type([1]) == "list"`).
 - `dir(x)` lists the names the script gave (no dunders) and works only for modules, classes and instances.
+
+## Bytecode files (.zbc)
+From bytecode minor 25 a `.zbc` ends with the CRC-32 of the rest; a damaged or cut file is refused with an error
+before anything in it runs. A file built to pass the check is trusted: the VM does not verify the instructions.

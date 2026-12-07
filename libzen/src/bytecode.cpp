@@ -51,9 +51,10 @@ namespace
     class BytecodeWriter
     {
     public:
-        explicit BytecodeWriter(FILE *file) : file_(file), ok_(true) {}
+        explicit BytecodeWriter(FILE *file) : file_(file), ok_(true), crc_(0) {}
 
         bool ok() const { return ok_; }
+        uint32_t crc() const { return crc_; }
 
         bool write_raw(const void *data, size_t size)
         {
@@ -66,6 +67,7 @@ namespace
                 ok_ = false;
                 return false;
             }
+            crc_ = bytecode_crc32((const uint8_t *)data, size, crc_);
             return true;
         }
 
@@ -120,6 +122,7 @@ namespace
     private:
         FILE *file_;
         bool ok_;
+        uint32_t crc_;
     };
 
     class BytecodeReader
@@ -1469,6 +1472,27 @@ namespace
 
 } /* namespace */
 
+uint32_t bytecode_crc32(const uint8_t *data, size_t size, uint32_t crc)
+{
+    static uint32_t table[256];
+    static const bool ready = []()
+    {
+        for (uint32_t i = 0; i < 256; i++)
+        {
+            uint32_t c = i;
+            for (int k = 0; k < 8; k++)
+                c = (c & 1u) ? 0xedb88320u ^ (c >> 1) : c >> 1;
+            table[i] = c;
+        }
+        return true;
+    }();
+    (void)ready;
+    crc = ~crc;
+    for (size_t i = 0; i < size; i++)
+        crc = table[(crc ^ data[i]) & 0xffu] ^ (crc >> 8);
+    return ~crc;
+}
+
 bool is_bytecode_buffer(const uint8_t *data, size_t size)
 {
     return data && size >= sizeof(ZEN_BYTECODE_MAGIC) &&
@@ -1519,6 +1543,7 @@ bool dump_bytecode_file(VM *vm, ObjFunc *func, const char *path, bool strip_debu
               write_global_names(w, vm, strip_debug, stats, err, err_len) &&
               write_selectors(w, vm, stats, err, err_len) &&
               write_func(w, func, strip_debug, stats, err, err_len);
+    ok = ok && w.write_u32(w.crc());
 
     if (!ok || !w.ok())
     {
@@ -1601,6 +1626,23 @@ ObjFunc *load_bytecode_buffer(VM *vm, const uint8_t *data, size_t size, char *er
     {
         set_error(err, err_len, "unsupported bytecode flags 0x%x", (unsigned)flags);
         return nullptr;
+    }
+
+    if (minor >= 25)
+    {
+        const size_t header = sizeof(ZEN_BYTECODE_MAGIC) + 2 + 2 + 4;
+        const size_t body = size >= header + 4 ? size - 4 : 0;
+        const uint32_t stored = body ? (uint32_t)data[body] | ((uint32_t)data[body + 1] << 8u) |
+                                           ((uint32_t)data[body + 2] << 16u) | ((uint32_t)data[body + 3] << 24u)
+                                     : 0u;
+        if (!body || bytecode_crc32(data, body) != stored)
+        {
+            set_error(err, err_len, "damaged bytecode file (checksum mismatch)");
+            return nullptr;
+        }
+        r = BytecodeReader(data, body);
+        uint8_t skip[header];
+        r.read_raw(skip, sizeof(skip));
     }
 
     /* Disable GC for the entire load: objects created during read_global_names /

@@ -2308,3 +2308,6 @@ em 717 de 2000 pares aleatórios, `hypot` em 16. Achado pelo corredor da secçã
 são válidas. Agora é `TypeError`; a norma em N dimensões fica por fazer (`math.dist` já a calcula). Nenhum script dos jogos
 o faz. Teste `tests/183_hypot_argument_count.py`.
 
+### 160. `File.read()` sem tamanho devolve `""` em `/proc`, pipes e outros ficheiros sem tamanho (menor; ABERTO)
+O tamanho vem de um `seek` ao fim, que ali dá 0. `read(n)` funciona. Achado pela medida de memória da secção 3.
+\n

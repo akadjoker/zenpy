@@ -10,7 +10,7 @@ CORPUS = os.environ.get("ZEN_GAME_CORPUS", "/media/projectos/projects/cpp/prisma
 # scripts left out of a game because CPython itself rejects them in a way zenpy does not report
 SKIP = {("prisma-aranha", "espia"): "reads Heroi._estado, which never exists: AttributeError in CPython, None in zenpy (bugs.md 134)",
         ("prisma-tank", "_house_probe"): "reads the local `aim` before assigning it: UnboundLocalError in CPython, None in zenpy"}
-ENGINE = ["p3d_values", "p3d_math", "p3d_constants", "p3d_nodes", "p3d_engine", "p3d_os", "p3d_json"]
+ENGINE = ["p3d_values", "p3d_math", "p3d_constants", "p3d_nodes", "p3d_engine", "p3d_os", "p3d_json", "p3d_session"]
 
 
 def engine_classes():
@@ -129,7 +129,7 @@ class Game:
         extra = sorted(set(self.scripts) - covered)
         return [(os.path.basename(s).split(".")[0], s, extra if i == 0 else []) for i, (s, _) in enumerate(plan)]
 
-    def driver(self, main_scene, extra, frames, every, detail, inline=None):
+    def driver(self, main_scene, extra, frames, every, detail, inline=None, session="", with_gc=False, gc_floor=0):
         head = ["import p3d_math as math", "from p3d_constants import *", "from p3d_values import *",
                 "from p3d_nodes import *", "from p3d_engine import *", "import p3d_json", "import p3d_constants",
                 "import p3d_values", "import p3d_nodes", "import p3d_engine", "try:", "    import builtins",
@@ -150,7 +150,20 @@ class Game:
         items = [["assets/scripts/%s.py" % m, self.scripts[m][1], m] for m in extra]
         if os.environ.get("FAKEENGINE_TRACE"):
             tail.append("W.trace = True")
-        tail.append("run_game(SCRIPTS, SCRIPT_VARS, SCENES, %r, %r, %d, %d, %d)" % (main_scene, items, frames, every, detail))
+        game = "SCRIPTS, SCRIPT_VARS, SCENES, %r, %r" % (main_scene, items)
+        if session == "times":
+            tail.append("import p3d_session")
+            if gc_floor:
+                tail.append("gc_tune(%d, 2.0)" % (gc_floor << 20))
+            tail.append("p3d_session.run_timed(%s, %d, %r)" % (game, frames, with_gc))
+        elif session == "long":
+            tail.append("import p3d_session")
+            tail.append("def load_chaos(n):")
+            for n in range(10):
+                tail += ["    if n == %d:" % n, "        import chaos_v%d" % n, "        return chaos_v%d" % n]
+            tail.append("p3d_session.run_long(%s, %d, %d, load_chaos)" % (game, frames, every))
+        else:
+            tail.append("run_game(%s, %d, %d, %d)" % (game, frames, every, detail))
         return "\n".join(head + body + tail) + "\n"
 
     def prepare(self, work):
@@ -174,7 +187,7 @@ def execute(cmd, cwd, timeout):
 def normalised(text):
     """what differs between the two interpreters without being a difference: object reprs, and UnboundLocalError,
     which zenpy does not have (bugs.md, left by design)"""
-    text = re.sub(r"^T .*\n", "", text, flags=re.M)
+    text = re.sub(r"^[TM] .*\n", "", text, flags=re.M)
     text = re.sub(r"<(?:\w+\.)*(\w+) object at 0x[0-9a-f]+>", r"<\1 object>", text)
     return re.sub(r"^(E .* )UnboundLocalError$", r"\1AttributeError", text, flags=re.M)
 
@@ -218,7 +231,47 @@ def compare(game, work, label, text, args, zbc):
             bad = "%s rc=%d: %s" % (mode, rc_zen, (err_zen or out_zen).strip()[-900:])
         elif normalised(out_py) != normalised(out_zen):
             bad = "%s differs at %s" % (mode, first_difference(normalised(out_py), normalised(out_zen)))
+        if args.session == "long" and strict:
+            print("\n".join("    %s %s" % (game.name, line) for line in out_zen.splitlines() if line.startswith(("M ", "K "))),
+                  flush=True)
     return {"label": label, "bad": bad, "py": out_py}
+
+
+def frame_times(game, work, label, scene, extra, args):
+    """median, p99 and worst frame after the warm-up, and which of the stutters ran the collector"""
+    out = {}
+    for with_gc in (False, True):
+        main = "main_%s_%d.py" % (label, with_gc)
+        with open(os.path.join(work, main), "w", encoding="utf-8") as f:
+            f.write(game.driver(scene, extra, args.frames, args.every, 0, session="times", with_gc=with_gc, gc_floor=args.gc_floor))
+        rc, text, err = execute([args.zen, main], work, args.timeout)
+        if rc != 0:
+            return {"label": label, "bad": "zen rc=%d: %s" % (rc, (err or text).strip()[-600:]), "py": ""}
+        for line in text.splitlines():
+            key, _, rest = line.partition(" ")
+            if key in ("TIMES", "MARKS", "HEAP"):
+                out[key + str(int(with_gc))] = [int(v) for v in rest.split()]
+    warm = min(max(100, args.frames // 20), args.frames // 2)
+    times = out["TIMES0"][warm:]
+    marks = out["MARKS1"][warm:]
+    order = sorted(times)
+    median = order[len(order) // 2]
+    slow = [i for i, t in enumerate(times) if t > 3 * median]
+    # the marking run allocates for its own counting, so its collections fall on other frames: attribute within it
+    marked = out["TIMES1"][warm:]
+    middle = sorted(marked)[len(marked) // 2]
+    slow_marked = [i for i, t in enumerate(marked) if t > 3 * middle]
+    collected = [t for t, m in zip(marked, marks) if m]
+    most = max(marks) if marks else 0
+    worst = max(range(len(times)), key=lambda i: times[i])
+    row = ("median %8.3f  p99 %8.3f  worst %8.3f ms  stutters %5d | marking run: %5d stutters, %5d with GC;"
+           " GC frames %5d (median %8.3f ms, up to %3d collections in one)  worst at %6d  heap %6d kB" % (
+               median / 1000, order[len(order) * 99 // 100] / 1000, order[-1] / 1000, len(slow),
+               len(slow_marked), sum(1 for i in slow_marked if marks[i]), len(collected),
+               sorted(collected)[len(collected) // 2] / 1000 if collected else 0.0, most, worst + warm,
+               out["HEAP1"][0] // 1024))
+    return {"label": label, "bad": "", "py": "", "row": row, "slow": [i + warm for i in slow],
+            "times": out["TIMES0"], "marked": out["TIMES1"], "marks": out["MARKS1"]}
 
 
 class OwnGame(Game):
@@ -242,7 +295,18 @@ def run_one(path, args):
     work = tempfile.mkdtemp(prefix="fakeengine_%s_" % game.name)
     game.prepare(work)
     results = []
-    if args.zbc:
+    if args.session == "times":
+        for label, scene, extra in game.runs():
+            results.append(frame_times(game, work, label, scene, extra, args))
+    elif args.session == "long":
+        source = open(os.path.join(HERE, "chaos_script.py"), encoding="utf-8").read()
+        for n in range(10):
+            with open(os.path.join(work, "chaos_v%d.py" % n), "w", encoding="utf-8") as f:
+                f.write(source)
+        for label, scene, extra in game.runs():
+            text = game.driver(scene, extra, args.frames, args.every, 0, session="long")
+            results.append(compare(game, work, label, text, args, False))
+    elif args.zbc:
         main_scene = game.main or ""
         for module in sorted(game.scripts):
             text = game.driver(main_scene, [module], args.frames, args.every, args.detail, inline=module)
@@ -270,6 +334,8 @@ def main():
     ap.add_argument("--zbc", action="store_true")
     ap.add_argument("--strict-only", action="store_true", help="skip the plain zen run (for the slow GC stress build)")
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--gc-floor", type=int, default=0, help="with --session times: gc_tune() to this many MB first")
+    ap.add_argument("--session", choices=["times", "long"], default="", help="section 3: frame times, or long runs with chaos")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--errors", action="store_true", help="list the script errors CPython itself raised")
@@ -297,6 +363,14 @@ def main():
             print("%-20s scripts %2d (classes run %2d/%2d)  runs %2d  script errors %3d  %s" % (
                 game.name, len(game.sources), len(classes), len(game.scripts), len(results), len(errors),
                 "ok" if not bad else "FAIL %d  (%s)" % (len(bad), kept)), flush=True)
+            for r in results:
+                if r.get("row"):
+                    print("    %-14s %s" % (r["label"], r["row"]), flush=True)
+                    if args.keep:
+                        name = os.path.join(kept, "frames_%s.txt" % r["label"])
+                        with open(name, "w", encoding="utf-8") as f:
+                            f.write("".join("%d %d %d %d\n" % (i, *row)
+                                            for i, row in enumerate(zip(r["times"], r["marked"], r["marks"]))))
             for r in bad[:4]:
                 print("    %s: %s" % (r["label"], r["bad"]), flush=True)
             if args.errors:

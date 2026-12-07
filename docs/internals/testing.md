@@ -9,7 +9,7 @@
 | `tools/diff_cpython.py` | `tests/diff/*.py` chunk a chunk em CPython e Zen; o que difere é decisão ou bug (ver bugs.md ronda 5) |
 | `tests/65_python_semantics.py` | corre igual em CPython e Zen (`tools/diff_cpython.py --whole`) |
 | `tools/speed_report.sh <label>` | relatório completo de velocidade em `tests/manual/baseline/` |
-| `tools/speed_gate.sh <baseline.md> [%]` | falha se algum benchmark regredir mais do que o limiar face à baseline |
+| `tools/speed_gate.sh --record` / `tools/speed_gate.sh <base> [%]` | instruções por programa com `build_release`: `--record` no `main` grava `build_release/speed_gate/insn-<sha>.txt`; no ramo, falha se algum programa passar o limiar (1%) face a esses números |
 | `tests/manual/*` | bunnymark/texmark/quadtree raylib, algo_bench, glue_bench, microbench: medições, não asserts |
 | `tests/fuzz` | harness libFuzzer (clang) |
 

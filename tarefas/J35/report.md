@@ -14,8 +14,9 @@ Branch `j35-bateria` (a partir de `origin/main` a8417f0, J34 integrada), 15 comm
 3. `tools/fuzz/mutate.py` estraga um programa válido de uma maneira de cada vez (nome mal escrito, atributo em falta, contagem de
    argumentos errada, `str + int`, índice fora, chave em falta, `None.x`, `list.pop()` vazio, ...). Quando o CPython levanta, o
    zenpy tem de levantar a mesma classe na mesma linha; o zenpy a dar um valor onde o CPython levanta é um bug.
-4. `tools/fuzz/gate.sh`: 2000 seeds + 1000 mutantes, bem abaixo dos 10 minutos. `tools/speed_gate.sh` compila a base na sua pasta
-   (`build-speedgate/`, no `.gitignore`) e nunca faz `ninja -t clean` a outras pastas.
+4. `tools/fuzz/gate.sh`: 2000 seeds + 1000 mutantes, bem abaixo dos 10 minutos. `tools/speed_gate.sh` grava os números da base
+   (`--record`, no `main`, em `build_release/speed_gate/`) e compara o ramo com eles; só usa a `build_release`, nunca a limpa
+   (na revisão: a primeira versão criava a pasta `build-speedgate/`, contra a regra de não haver pastas de build novas).
 
 ## Linha do gate (a que fica em cada relatório de tarefa zenpy daqui para a frente)
 
@@ -70,7 +71,7 @@ bugs.md 128 a 139 tem cada um (corrigido ou aberto); `docs/zenpy_python_compat.m
 | ASAN (`build-asan`, `detect_leaks=0`) | 250/250 |
 | switch dispatch (`-DZEN_DISPATCH_MODE=1`, `build-stress` reconfigurado e reposto) `--bytecode` | 250/250 |
 | GC stress (`build/`, sozinho; `-DZEN_DEBUG_STRESS_GC` + ASAN) | 250/250, e 250/250 com `--bytecode` |
-| `tools/speed_gate.sh 08307db 1.0` (instruções por programa) | 30 programas, pior +0,86% (`game_frame`), limite 1%, ok |
+| `tools/speed_gate.sh 08307db 1.0` (instruções por programa) | 30 programas, pior +0,86% (`game_frame`), limite 1%, ok; na revisão, contra ee87e0e gravado: pior +0,83% |
 | `tools/fuzz/gate.sh` | 2000 seeds, 0; 1000 mutantes, 0 |
 
 Os 250 incluem os testes C++ (`test_embedding` 332/332, `test_bind`, `test_node_engine`) e o corpus de compilação.
@@ -80,6 +81,7 @@ Os 250 incluem os testes C++ (`test_embedding` 332/332, `test_bind`, `test_node_
     tools/fuzz/gate.sh                 # 2000 seeds + 1000 mutantes
     tools/fuzz/run.sh 500              # 500 seeds, diferenças em tests/fuzz/found/
     python3 -I tools/fuzz/reduce.py tests/fuzz/found/<ficheiro>.py -o /tmp/min.py
-    tools/speed_gate.sh 08307db 1.0
+    git checkout main && tools/speed_gate.sh --record
+    git checkout <ramo> && tools/speed_gate.sh main 1.0
 
-Sem `std` novo em C++; sem pastas de build, cópias ou worktrees novas além de `build-speedgate/`.
+Sem `std` novo em C++; sem pastas de build, cópias ou worktrees novas.

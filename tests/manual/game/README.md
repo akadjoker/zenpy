@@ -11,7 +11,9 @@ zen_plataform e OpenGL (os gráficos podem vir do animator):
 - `game.py`: sistemas (jogador, IA, golpes, projéteis, contacto, apanhar, vida, saída), slimes que vagueiam e
   perseguem, guardas com máquina de estados (patrulha, alerta, perseguição por A*, regresso), arqueiros que fogem e
   disparam, missão da Nell, gravar e carregar em JSON.
-- `headless.py`: um bot escolhe objetivos e joga 3600 frames; imprime o estado a cada 120 frames e os eventos, e
+- `bot.py`: o bot que escolhe objetivos e anda até lá por caminhos A* (usado pelo `headless.py` e pelo modo
+  automático da janela em `../game_gl`).
+- `headless.py`: o bot escolhe objetivos e joga 3600 frames; imprime o estado a cada 120 frames e os eventos, e
   verifica que carregar a gravação do frame 1500 e repetir as entradas dá o mesmo digest, tal como repetir tudo
   desde o início.
 

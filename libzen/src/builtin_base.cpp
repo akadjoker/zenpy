@@ -2361,7 +2361,7 @@ namespace zen
                 acc = py_array_from(vm, joined);
                 continue;
             }
-            if (!is_numeric_like(acc) || !is_numeric_like(x)) { vm->runtime_error("sum(): unsupported operand"); return -1; }
+            if (!is_numeric_like(acc) || !is_numeric_like(x)) { vm->runtime_error("TypeError: sum() adds numbers and lists only, not '%s' and '%s'; add objects with + in a loop", zen_type_name(acc), zen_type_name(x)); return -1; }
             if (ZEN_INTLIKE_V(acc) && ZEN_INTLIKE_V(x))
                 acc = val_int(to_integer(acc) + to_integer(x));
             else

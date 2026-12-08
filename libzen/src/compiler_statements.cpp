@@ -1246,6 +1246,22 @@ namespace zen
                         current_ = before_cur;
                         previous_ = before_prev;
                     }
+                    if (!literal && check(TOK_IDENTIFIER) && class_has_method(current_) &&
+                        find_global_slot(current_.start, current_.length) < 0)
+                    {
+                        /* `surface = area`: the body runs before the methods are bound, so the name is not defined
+                        ** there; say what is wrong instead of a NameError at load. A global of that name is what
+                        ** Python reads for an inherited method's name, so that case is left alone. */
+                        char msg[400];
+                        snprintf(msg, sizeof msg,
+                                 "'%.*s = %.*s' is not supported: a class variable cannot hold a method; define "
+                                 "'def %.*s(self, ...)' that returns self.%.*s(...)",
+                                 field_name.length < 80 ? field_name.length : 80, field_name.start,
+                                 current_.length < 80 ? current_.length : 80, current_.start,
+                                 field_name.length < 80 ? field_name.length : 80, field_name.start,
+                                 current_.length < 80 ? current_.length : 80, current_.start);
+                        error_at_current(msg);
+                    }
                     if (!literal)
                     {
                         value_reg = alloc_reg();
@@ -3688,7 +3704,17 @@ namespace zen
             container = parse_precedence(PREC_CALL + 1, -1);
 
         consume(TOK_LBRACKET, "Expected '[' after 'del' target.");
+        if (check(TOK_COLON))
+        {
+            error_at_current("'del' of a slice is not supported; use pop() in a loop or build a new list.");
+            return;
+        }
         int key = subscript_tuple_tail(expression(-1));
+        if (check(TOK_COLON))
+        {
+            error_at_current("'del' of a slice is not supported; use pop() in a loop or build a new list.");
+            return;
+        }
         consume(TOK_RBRACKET, "Expected ']' after index.");
         state_->emitter.emit_abc(OP_DELINDEX, container, key, 0, previous_.line);
         free_reg(key);

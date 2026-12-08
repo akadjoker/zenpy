@@ -555,10 +555,14 @@ case STR_ZFILL:
     STR_SIZE_OK(width64 > str->length ? width64 : (int64_t)str->length);
     int width = (int)width64;
     char fill = vm_method == STR_ZFILL ? '0' : ' ';
-    if (arg_count >= 2 && is_string(args[1]) && as_string(args[1])->length == 1)
+    if (arg_count >= 2)
+    {
+        if (!is_string(args[1]) || as_string(args[1])->length != 1)
+            RT_ERROR("TypeError: %s() fill character must be one byte (zenpy strings are UTF-8 bytes)", mname);
         fill = as_string(args[1])->chars[0];
+    }
     int padn = width > str->length ? width - str->length : 0;
-    int left = vm_method == STR_LJUST ? 0 : (vm_method == STR_RJUST || vm_method == STR_ZFILL) ? padn : padn / 2;
+    int left = vm_method == STR_LJUST ? 0 : (vm_method == STR_RJUST || vm_method == STR_ZFILL) ? padn : padn / 2 + (padn & width & 1); /* CPython's split of an odd padding */
     ObjString *res = new_string_uninit(&gc_, str->length + padn);
     char *p = res->chars;
     int k = 0;

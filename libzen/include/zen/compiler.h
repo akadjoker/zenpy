@@ -562,6 +562,7 @@ namespace zen
         int subscript_tuple_tail(int index);
         int result_reg(int dest, int left);
         int result_reg_after(int dest, int left, int right);
+        int refuse_slice_store(int reg, AssignLevel can_assign);
         int slice_expr(int obj, int dest, int start_reg);
         int array_literal(int dest);
         int map_literal(int dest);

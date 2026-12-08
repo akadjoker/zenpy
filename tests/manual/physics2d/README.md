@@ -37,10 +37,11 @@ Mensagens que enganavam (corrigidas):
   `tests/errors/class_var_*.py`, `tests/190_class_var_read_and_override.py`, e
   `tests/191_difficulty_module_variable.py` (a dificuldade numa variável do módulo, igual no CPython).
 
+Resolvido depois (ver `tests/manual/interp/README.md`): o alias de método `surface = area` dá agora um erro
+claro, e os `OP_*_OBJ` nunca emitidos correm o mesmo código que o opcode normal.
+
 Por decidir (não mexido):
 - `print` é uma instrução: `f = print` e `lambda: print(x)` dão "Expected expression".
-- `surface = area` (alias de um método no corpo da classe) dá "Expected method definition in class body".
-- `OP_MOD_OBJ` não é emitido pelo compilador e o seu caminho de recurso usa o `%` do C (truncado), não o do Python.
 
 Já conhecidos e recusados com erro claro (contornados nos programas): decoradores em métodos, genexpr entre
 parênteses como argumento, `*args` seguido de argumentos só por nome, `yield from`, `gen.send`,

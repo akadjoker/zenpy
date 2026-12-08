@@ -44,15 +44,15 @@ namespace zen
         OP_NEG, /* R[A] = -R[B]                            */
 
         /* --- Object operator overloads (compiler-selected cold path) --- */
-        OP_ADD_OBJ, /* R[A] = R[B].__add__(R[C])              */
-        OP_SUB_OBJ, /* R[A] = R[B].__sub__(R[C])              */
-        OP_MUL_OBJ, /* R[A] = R[B].__mul__(R[C])              */
-        OP_DIV_OBJ, /* R[A] = R[B].__div__(R[C])              */
-        OP_MOD_OBJ, /* R[A] = R[B].__mod__(R[C])              */
-        OP_NEG_OBJ, /* R[A] = R[B].__neg__()                  */
-        OP_EQ_OBJ,  /* R[A] = R[B].__eq__(R[C])               */
-        OP_LT_OBJ,  /* R[A] = R[B].__lt__(R[C])               */
-        OP_LE_OBJ,  /* R[A] = R[B].__le__(R[C])               */
+        OP_ADD_OBJ, /* never emitted; runs as OP_ADD (kept for numbering) */
+        OP_SUB_OBJ, /* never emitted; runs as OP_SUB (kept for numbering) */
+        OP_MUL_OBJ, /* never emitted; runs as OP_MUL (kept for numbering) */
+        OP_DIV_OBJ, /* never emitted; runs as OP_DIV (kept for numbering) */
+        OP_MOD_OBJ, /* never emitted; runs as OP_MOD (kept for numbering) */
+        OP_NEG_OBJ, /* never emitted; runs as OP_NEG (kept for numbering) */
+        OP_EQ_OBJ,  /* never emitted; runs as OP_EQ (kept for numbering) */
+        OP_LT_OBJ,  /* never emitted; runs as OP_LT (kept for numbering) */
+        OP_LE_OBJ,  /* never emitted; runs as OP_LE (kept for numbering) */
 
         /* --- Aritmética imediata (superinstruções) --- */
         OP_ADDI, /* R[A] = R[B] + (signed)C                 */

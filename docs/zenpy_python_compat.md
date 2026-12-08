@@ -141,6 +141,14 @@ shows the file, the line, the function, the line of source and a caret under the
   (`-2**63 // -1`), `divmod`, `abs(-2**63)`, `int("9" * 40)` and `1 << 64` raise `OverflowError`. An integer literal past
   64 bits is a compile error ("Integer literal too large"); `-9223372036854775808` is fine.
 - `sum()` of floats is plain addition (`sum([0.1] * 10)` is `0.9999999999999999`).
+- `sum()` adds numbers and lists only: a list of objects with `__add__`/`__radd__` is a `TypeError` (add them with `+`
+  in a loop).
+- Assigning to a slice (`xs[1:3] = ys`, `xs[:n] += ys`) and `del xs[i:j]` are compile errors: build a new list
+  (`xs = xs[:i] + new + xs[j:]`) or use `pop()`.
+- `obj.__class__` is a compile error: use `type(obj)` (`type(obj).__name__` for the name).
+- The fill character of `center`, `ljust` and `rjust` must be one byte: `"ab".center(6, "é")` is a `TypeError`.
+- A method alias in a class body (`surface = area`) is a compile error: define `surface` as a method that calls
+  `self.area()`.
 - A generator expression passed to a call is built as a list.
 - `os.path.join`, `basename` and `dirname` are those of the `path` module (`zenpy_path.md`): empty parts and
   trailing slashes are removed, and a name with no directory has `"."` as its `dirname`.

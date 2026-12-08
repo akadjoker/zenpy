@@ -2517,6 +2517,9 @@ namespace zen
                 checked_fidx = -1;
         }
 
+        if (field.length == 9 && memcmp(field.start, "__class__", 9) == 0)
+            error_at(field, "'.__class__' is not supported; use type(obj) (type(obj).__name__ for its name).");
+
         /* `Enemy.speed = v` / `Enemy.speed += v` on a script class compiled in this file: refused (see
         ** ZEN_CLASS_VAR_WRITE_MSG); a class reached through a variable is caught by the VM. */
         if (can_assign && origin.kind == ReceiverOrigin::GLOBAL && vm_ &&
@@ -2926,15 +2929,14 @@ namespace zen
 
     int Compiler::subscript_expr(int obj, int dest, AssignLevel can_assign)
     {
-        /* Slice: a[start:stop:step] — starts with ':' (no start) */
+        /* Slice: a[start:stop:step]. Storing into one (`xs[1:3] = ys`, `xs[:n] += ys`) is refused by name. */
         if (check(TOK_COLON))
-            return slice_expr(obj, dest, -1);
+            return refuse_slice_store(slice_expr(obj, dest, -1), can_assign);
 
         int index = expression(-1);
 
-        /* Slice after parsing start expr: a[start:...] */
         if (check(TOK_COLON))
-            return slice_expr(obj, dest, index);
+            return refuse_slice_store(slice_expr(obj, dest, index), can_assign);
 
         index = subscript_tuple_tail(index);
 
@@ -3074,6 +3076,17 @@ namespace zen
     ** start_reg == -1 → start omitted (None)
     ** R[base]=start, R[base+1]=stop, R[base+2]=step
     ** ========================================================= */
+
+    int Compiler::refuse_slice_store(int reg, AssignLevel can_assign)
+    {
+        if (can_assign && (check(TOK_EQ) || check(TOK_PLUS_EQ) || check(TOK_MINUS_EQ) || check(TOK_STAR_EQ) ||
+                           check(TOK_SLASH_EQ) || check(TOK_PERCENT_EQ) || check(TOK_DSLASH_EQ) ||
+                           check(TOK_DSTAR_EQ) || check(TOK_AMP_EQ) || check(TOK_PIPE_EQ) || check(TOK_CARET_EQ) ||
+                           check(TOK_LSHIFT_EQ) || check(TOK_RSHIFT_EQ)))
+            error_at_current("Assigning to a slice is not supported; build a new list "
+                             "(xs = xs[:i] + new + xs[j:]) or change items one by one.");
+        return reg;
+    }
 
     int Compiler::slice_expr(int obj, int dest, int start_reg)
     {

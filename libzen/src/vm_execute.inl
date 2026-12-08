@@ -638,6 +638,7 @@
 #ifndef ZEN_COMPUTED_GOTO
         case OP_ADD_AUG:
 #endif
+        CASE(OP_ADD_OBJ) /* never emitted; a loaded .zbc may still carry it */
         CASE(OP_ADD)
         {
             uint32_t i = *ip;
@@ -901,6 +902,7 @@
 #ifndef ZEN_COMPUTED_GOTO
         case OP_SUB_AUG:
 #endif
+        CASE(OP_SUB_OBJ) /* never emitted; a loaded .zbc may still carry it */
         CASE(OP_SUB)
         {
             uint32_t i = *ip;
@@ -949,6 +951,7 @@
             }
             NEXT();
         }
+        CASE(OP_MUL_OBJ) /* never emitted; a loaded .zbc may still carry it */
         CASE(OP_MUL)
         {
             uint32_t i = *ip;
@@ -1050,6 +1053,7 @@
             }
             NEXT();
         }
+        CASE(OP_DIV_OBJ) /* never emitted; a loaded .zbc may still carry it */
         CASE(OP_DIV)
         {
             uint32_t i = *ip;
@@ -1148,6 +1152,7 @@
             }
             NEXT();
         }
+        CASE(OP_MOD_OBJ) /* never emitted; a loaded .zbc may still carry it */
         CASE(OP_MOD)
         {
             uint32_t i = *ip;
@@ -1253,6 +1258,7 @@
             R[ZEN_A(i)] = val_float(pow(base_value, exp_value));
             NEXT();
         }
+        CASE(OP_NEG_OBJ) /* never emitted; a loaded .zbc may still carry it */
         CASE(OP_NEG)
         {
             uint32_t i = *ip;
@@ -1288,230 +1294,6 @@
             {
                 BAD_NEG_OPERAND();
             }
-            NEXT();
-        }
-
-        CASE(OP_ADD_OBJ)
-        {
-            uint32_t i = *ip;
-            uint8_t dst = ZEN_A(i);
-            Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
-            Value result;
-            SAVE_IP();
-            if (try_binary_operator(this, vb, vc, SLOT_ADD, SLOT_RADD, &result))
-            {
-                if (had_error_)
-                    ERROR_EXIT();
-                LOAD_STATE();
-                R[dst] = result;
-                NEXT();
-            }
-            /* Fallback: string concat with __str__ coercion for instances */
-            if (is_string(vb) || is_string(vc) || is_instance(vb) || is_instance(vc))
-            {
-                if (__builtin_expect(strict(), 0))
-                    RT_ERROR("TypeError: unsupported operand type(s) for +: '%s' and '%s'",
-                             zen_type_name_of(vb), zen_type_name_of(vc));
-                /* Coerce both sides to string, calling __str__ on instances */
-                Value sv = vb, sc = vc;
-                if (!is_string(sv))
-                {
-                    Value str_result;
-                    if (try_string_operator(this, sv, &str_result))
-                        sv = str_result;
-                    else
-                        sv = default_to_string(&gc_, sv);
-                    if (had_error_)
-                        ERROR_EXIT();
-                }
-                if (!is_string(sc))
-                {
-                    Value str_result;
-                    if (try_string_operator(this, sc, &str_result))
-                        sc = str_result;
-                    else
-                        sc = default_to_string(&gc_, sc);
-                    if (had_error_)
-                        ERROR_EXIT();
-                }
-                LOAD_STATE();
-                R[dst] = val_obj((Obj *)new_string_concat(&gc_, as_string(sv), as_string(sc)));
-            }
-            else
-            {
-                LOAD_STATE();
-                NUM_BINOP(+);
-            }
-            NEXT();
-        }
-        CASE(OP_SUB_OBJ)
-        {
-            uint32_t i = *ip;
-            uint8_t dst = ZEN_A(i);
-            Value result;
-            SAVE_IP();
-            if (try_binary_operator(this, R[ZEN_B(i)], R[ZEN_C(i)], SLOT_SUB, SLOT_RSUB, &result))
-            {
-                if (had_error_)
-                    ERROR_EXIT();
-                LOAD_STATE();
-                R[dst] = result;
-                NEXT();
-            }
-            LOAD_STATE();
-            NUM_BINOP(-);
-            NEXT();
-        }
-        CASE(OP_MUL_OBJ)
-        {
-            uint32_t i = *ip;
-            uint8_t dst = ZEN_A(i);
-            Value result;
-            SAVE_IP();
-            if (try_binary_operator(this, R[ZEN_B(i)], R[ZEN_C(i)], SLOT_MUL, SLOT_RMUL, &result))
-            {
-                if (had_error_)
-                    ERROR_EXIT();
-                LOAD_STATE();
-                R[dst] = result;
-                NEXT();
-            }
-            LOAD_STATE();
-            NUM_BINOP(*);
-            NEXT();
-        }
-        CASE(OP_DIV_OBJ)
-        {
-            uint32_t i = *ip;
-            uint8_t dst = ZEN_A(i);
-            Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
-            Value result;
-            SAVE_IP();
-            if (try_binary_operator(this, vb, vc, SLOT_DIV, SLOT_RDIV, &result))
-            {
-                if (had_error_)
-                    ERROR_EXIT();
-                LOAD_STATE();
-                R[dst] = result;
-                NEXT();
-            }
-            LOAD_STATE();
-            if (is_vec(vb) || is_vec(vc))
-                RT_ERROR("unsupported operand type(s) for /: '%s' and '%s'",
-                         zen_type_name_of(vb), zen_type_name_of(vc));
-            double divisor = to_number(vc);
-            if (divisor == 0.0)
-            {
-                RT_ERROR((is_float(vb) || is_float(vc)) ? "float division by zero" : "division by zero");
-            }
-            R[dst] = val_float(to_number(vb) / divisor);
-            NEXT();
-        }
-        CASE(OP_MOD_OBJ)
-        {
-            uint32_t i = *ip;
-            uint8_t dst = ZEN_A(i);
-            Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
-            Value result;
-            SAVE_IP();
-            if (try_binary_operator(this, vb, vc, SLOT_MOD, SLOT_RMOD, &result))
-            {
-                if (had_error_)
-                    ERROR_EXIT();
-                LOAD_STATE();
-                R[dst] = result;
-                NEXT();
-            }
-            LOAD_STATE();
-            if (is_vec(vb) || is_vec(vc))
-                RT_ERROR("unsupported operand type(s) for %%: '%s' and '%s'",
-                         zen_type_name_of(vb), zen_type_name_of(vc));
-            if (vb.type == VAL_INT && vc.type == VAL_INT)
-            {
-                int64_t divisor = vc.as.integer;
-                if (divisor == 0)
-                    RT_ERROR("integer modulo by zero");
-                else
-                    R[dst] = val_int(divisor == -1 ? 0 : vb.as.integer % divisor);
-            }
-            else
-            {
-                double a = to_number(vb), b = to_number(vc);
-                if (b == 0.0)
-                    RT_ERROR("float modulo by zero");
-                else
-                    R[dst] = val_float(a - (int64_t)(a / b) * b);
-            }
-            NEXT();
-        }
-        CASE(OP_NEG_OBJ)
-        {
-            uint32_t i = *ip;
-            uint8_t dst = ZEN_A(i);
-            Value result;
-            SAVE_IP();
-            if (!try_unary_operator(this, R[ZEN_B(i)], SLOT_NEG, &result))
-            {
-                LOAD_STATE();
-                RT_ERROR("object does not implement unary operator -");
-            }
-            if (had_error_)
-                ERROR_EXIT();
-            LOAD_STATE();
-            R[dst] = result;
-            NEXT();
-        }
-        CASE(OP_EQ_OBJ)
-        {
-            uint32_t i = *ip;
-            uint8_t dst = ZEN_A(i);
-            Value result;
-            SAVE_IP();
-            if (!try_binary_operator(this, R[ZEN_B(i)], R[ZEN_C(i)], SLOT_EQ, -1, &result))
-            {
-                LOAD_STATE();
-                R[dst] = val_bool(values_deep_equal(R[ZEN_B(i)], R[ZEN_C(i)]));
-                ZEN_KEY_CHECK();
-                NEXT();
-            }
-            if (had_error_)
-                ERROR_EXIT();
-            LOAD_STATE();
-            R[dst] = val_bool(is_truthy_full(result));
-            NEXT();
-        }
-        CASE(OP_LT_OBJ)
-        {
-            uint32_t i = *ip;
-            uint8_t dst = ZEN_A(i);
-            Value result;
-            SAVE_IP();
-            if (!try_binary_operator(this, R[ZEN_B(i)], R[ZEN_C(i)], SLOT_LT, -1, &result))
-            {
-                LOAD_STATE();
-                RT_ERROR("object does not implement operator <");
-            }
-            if (had_error_)
-                ERROR_EXIT();
-            LOAD_STATE();
-            R[dst] = val_bool(is_truthy_full(result));
-            NEXT();
-        }
-        CASE(OP_LE_OBJ)
-        {
-            uint32_t i = *ip;
-            uint8_t dst = ZEN_A(i);
-            Value result;
-            SAVE_IP();
-            if (!try_binary_operator(this, R[ZEN_B(i)], R[ZEN_C(i)], SLOT_LE, -1, &result))
-            {
-                LOAD_STATE();
-                RT_ERROR("object does not implement operator <=");
-            }
-            if (had_error_)
-                ERROR_EXIT();
-            LOAD_STATE();
-            R[dst] = val_bool(is_truthy_full(result));
             NEXT();
         }
 
@@ -1812,6 +1594,7 @@
         }
 
         /* --- Comparação --- */
+        CASE(OP_EQ_OBJ) /* never emitted; a loaded .zbc may still carry it */
         CASE(OP_EQ)
         {
             uint32_t i = *ip;
@@ -1841,6 +1624,7 @@
             }
             NEXT();
         }
+        CASE(OP_LT_OBJ) /* never emitted; a loaded .zbc may still carry it */
         CASE(OP_LT)
         {
             uint32_t i = *ip;
@@ -1860,6 +1644,7 @@
             }
             NEXT();
         }
+        CASE(OP_LE_OBJ) /* never emitted; a loaded .zbc may still carry it */
         CASE(OP_LE)
         {
             uint32_t i = *ip;

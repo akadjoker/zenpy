@@ -460,3 +460,74 @@ A pause is marking the live heap plus sweeping everything allocated since the la
 collections inside city's JSON-save frames (up to 14 in one frame): 39 frames over budget. A larger factor or floor
 makes each sweep longer: strategy goes from 0 to 111 frames over 16.7 ms and strike to 35 ms. Floor 8 MB is the same as
 4 MB within noise. Decision: keep max(2 x live, 4 MB); no code change. (run.py gains --gc-factor for this.)
+
+## City against its Lua twin (run_twins.py --frames 20000 --games city, machine idle, load next to each run)
+| tree | zen | lua | zen/lua |
+|---|---|---|---|
+| main bad91d1 (J37 start) | 8.83 / 8.88 s | 6.70 / 6.73 s | 1.32 / 1.32 |
+| b4beb74 (before section 2) | 7.46 / 7.44 / 7.42 s | 6.76 / 6.80 / 6.72 s | 1.10 / 1.09 / 1.10 |
+| a1325e2 (section 2 steps 1-3) | 7.37 / 7.39 / 7.38 s | 6.72 / 6.91 / 6.88 s | 1.10 / 1.07 / 1.07 |
+Loads 0.87-0.97. J36 gave 2.13x; main does not reproduce it today (1.32x). Sections 0/1 took 16 % off the twin (the
+int fast path of node_has_key and the out-of-line object compare in dict lookups); the collector steps take ~1 %
+(the twin has no engine and a small heap). The new number: 1.07-1.10x.
+
+## Step 4: where the bytes that trigger collections go (city, main_main_0.py, temporary counters, not committed)
+Per allocation site (return address of zen_alloc / zen_alloc_now / zen_realloc, addr2line), after steps 1-3:
+| site | bytes | calls | each |
+|---|---|---|---|
+| new_fiber: frames of a generator (256 x 56 B) | 2850 MB | 198764 | 14.3 KB |
+| new_fiber: stack of a generator (256 values) | 814 MB | 198764 | 4.1 KB |
+| array_push_slow (first push: 0 -> 8 slots) | 589 MB | 4358755 | 135 B |
+| new_array | 173 MB | 4336912 | 40 B |
+| new_fiber: the fiber object | 24 MB | 198764 | 120 B |
+| everything else | < 20 MB | | |
+Total 4463 MB in 1060 collections. The ~190-byte tuple is there (40 + 128 for the first growth to 8 slots: 17 % of
+the bytes), but 83 % are generator expressions: each one is a fiber with a 256-slot stack and 256 frames, 18.5 KB,
+freed only by the next collection, so every ~220 generator expressions cost a collection.
+The frames cannot be fewer: the call opcodes check kMaxFrames, not the fiber's capacity, and a generator relies on
+"no more frames than stack slots" (a no-argument recursion inside a generator reaches 253 levels; it is the stack
+that stops it). Instead a finished generator gives its stack and frames back at once: VM::execute, when the fiber it
+ran is DONE and marked OBJ_FLAG_RELEASE_DONE (set only on generators), closes its upvalues and frees both. Nothing
+reads a finished generator's stack (every resume path checks DONE first). new_fiber now also zeroes obj.flags (the
+arena does not zero blocks).
+Result: collections 1060 -> 196, city instructions 8.54 G -> 7.48 G. Test: tests/crazy/gen_release_done (closures
+made in a generator read its locals after it ended, nonlocal through a finished generator, finally, a generator
+that raised, 300000 generator expressions).
+The tuple: not changed. With the generators gone it is the next 17 %; one allocation per small list would touch every
+place that reallocates arr->data.
+
+## Table 4: step 4 (a finished generator frees its stack and frames), zen: a1325e2 +local args: 
+```
+zen: a1325e2 +local args: 
+load before own games: 0.92 1.67 1.76
+city                 scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    0.011  p99    9.689  worst   24.538 ms  over 16.7 ms    15  stutters  1917 | GC frames 1392, GC median 7.744 ms
+fighting             scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    0.133  p99    2.393  worst    2.704 ms  over 16.7 ms     0  stutters   562 | GC frames 567, GC median 2.166 ms
+roguelike            scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    0.088  p99    2.294  worst    2.825 ms  over 16.7 ms     0  stutters   752 | GC frames 435, GC median 2.137 ms
+strategy             scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    1.694  p99   11.151  worst   12.928 ms  over 16.7 ms     0  stutters   494 | GC frames 494, GC median 11.085 ms
+load after own games: 1.06 1.27 1.55
+load before prisma: 0.82 1.21 1.52
+prisma-shoter        scripts 20 (classes run  0/20)  runs  8  script errors   0  ok
+    arena          median    0.893  p99    5.676  worst    6.535 ms  over 16.7 ms     0  stutters    68 | GC frames 68, GC median 5.449 ms
+    _fire          median    0.836  p99    5.728  worst    6.218 ms  over 16.7 ms     0  stutters    52 | GC frames 53, GC median 5.680 ms
+    _fling         median    0.821  p99    5.676  worst    6.222 ms  over 16.7 ms     0  stutters    52 | GC frames 52, GC median 5.749 ms
+    _hits          median    0.833  p99    5.712  worst    6.165 ms  over 16.7 ms     0  stutters    52 | GC frames 53, GC median 5.684 ms
+    _kills         median    0.831  p99    5.683  worst    6.202 ms  over 16.7 ms     0  stutters    52 | GC frames 53, GC median 5.701 ms
+    _perf          median    0.823  p99    5.320  worst    5.754 ms  over 16.7 ms     0  stutters    56 | GC frames 56, GC median 5.318 ms
+    _pose          median    0.833  p99    5.664  worst    6.343 ms  over 16.7 ms     0  stutters    52 | GC frames 53, GC median 5.734 ms
+    socom_test     median    0.028  p99    0.046  worst    4.425 ms  over 16.7 ms     0  stutters     2 | GC frames 2, GC median 4.421 ms
+prisma-strike        scripts 19 (classes run  0/18)  runs  1  script errors   0  ok
+    m1_poder_aereo_ilha median    0.574  p99    0.811  worst   19.461 ms  over 16.7 ms     4  stutters     4 | GC frames 4, GC median 19.516 ms
+prisma-tank          scripts  7 (classes run  0/ 6)  runs  2  script errors   0  ok
+    batalha        median    1.515  p99    7.759  worst    8.214 ms  over 16.7 ms     0  stutters   142 | GC frames 143, GC median 7.287 ms
+    _stress        median    1.523  p99    7.753  worst    8.210 ms  over 16.7 ms     0  stutters   142 | GC frames 142, GC median 7.268 ms
+load after prisma: 1.04 1.12 1.41
+```
+Against Table 2: city p99 13.16 -> 9.69 ms, frames over 16.7 ms 19 -> 15, worst 27.5 -> 24.5, frames with a
+collection 1904 -> 1392. roguelike: collections 993 -> 435, each longer (GC median 1.44 -> 2.14 ms, p99 1.71 -> 2.29 ms;
+total GC time 1.43 s -> 0.93 s). The rest unchanged. In.
+Checks: release/bytecode/stress/ASAN suites 270/270; crazy release, .zbc, ASAN, 1 MB stack, GC stress 211/211;
+generated 299/299 in release and under GC stress; speed gate worst +0.65 %.

@@ -554,6 +554,7 @@ namespace zen
         /* --- Helpers internos --- */
         ObjUpvalue *capture_upvalue(ObjFiber *fiber, Value *local);
         void close_upvalues(ObjFiber *fiber, Value *last);
+        void release_fiber_stack(ObjFiber *fiber);
         bool call_value(ObjFiber *fiber, Value callee, int nargs, int nresults);
         /* self_slots = 1: the receiver already sits on the stack just below
         ** the nargs arguments (a bound-method call); arity counts the

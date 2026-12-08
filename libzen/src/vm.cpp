@@ -229,6 +229,8 @@ namespace zen
         ObjFiber *fiber = (ObjFiber *)zen_alloc(&gc_, sizeof(ObjFiber));
         fiber->obj.type = OBJ_FIBER;
         fiber->obj.color = gc_.born_val;
+        fiber->obj.interned = 0;
+        fiber->obj.flags = 0;
         fiber->obj.hash = 0;
 
         /* Initialize ALL fields BEFORE linking to GC list */
@@ -463,6 +465,20 @@ namespace zen
             return false;
         runtime_error("RecursionError: maximum recursion depth exceeded (C stack)");
         return true;
+    }
+
+    /* A finished generator never runs again: its ~18 KB of stack and frames go now instead of at the next collection
+    ** (a generator expression per frame made most of the bytes that triggered collections). */
+    ZEN_NOINLINE void VM::release_fiber_stack(ObjFiber *fiber)
+    {
+        close_upvalues(fiber, fiber->stack);
+        zen_free(&gc_, fiber->stack, sizeof(Value) * fiber->stack_capacity);
+        zen_free(&gc_, fiber->frames, sizeof(CallFrame) * fiber->frame_capacity);
+        fiber->stack = fiber->stack_top = fiber->stack_end = nullptr;
+        fiber->stack_capacity = 0;
+        fiber->frames = nullptr;
+        fiber->frame_capacity = 0;
+        fiber->frame_count = 0;
     }
 
     ZEN_NOINLINE bool VM::reentry_limit(ObjFiber *fiber)
@@ -2028,6 +2044,7 @@ namespace zen
         /* No more frames than stack slots: 2000 frames (112 KB) a generator ran 20000 live generators out of
         ** address space. */
         ObjFiber *gen = new_fiber(cl, stack, stack < kMaxFrames ? stack : kMaxFrames);
+        gen->obj.flags |= OBJ_FLAG_RELEASE_DONE;
         Value *base = gen->frames[0].base;
         if (self)
             base[0] = *self;

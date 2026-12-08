@@ -1864,6 +1864,8 @@ namespace zen
             execute_metered(fiber);
         else
             execute_plain(fiber);
+        if (__builtin_expect(fiber->state == FIBER_DONE, 0) && (fiber->obj.flags & OBJ_FLAG_RELEASE_DONE))
+            release_fiber_stack(fiber);
     }
 
 } /* namespace zen */

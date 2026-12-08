@@ -6,6 +6,7 @@
 */
 
 #include "compiler.h"
+#include "name_tables.h"
 
 namespace zen
 {
@@ -2514,6 +2515,24 @@ namespace zen
             checked_fidx = registry_field_index(receiver_class_name, receiver_class_len, token_string(field));
             if (checked_fidx > 255)
                 checked_fidx = -1;
+        }
+
+        /* `Enemy.speed = v` / `Enemy.speed += v` on a script class compiled in this file: refused (see
+        ** ZEN_CLASS_VAR_WRITE_MSG); a class reached through a variable is caught by the VM. */
+        if (can_assign && origin.kind == ReceiverOrigin::GLOBAL && vm_ &&
+            (check(TOK_EQ) || check(TOK_PLUS_EQ) || check(TOK_MINUS_EQ) || check(TOK_STAR_EQ) ||
+             check(TOK_SLASH_EQ) || check(TOK_PERCENT_EQ) || check(TOK_DSLASH_EQ) || check(TOK_DSTAR_EQ) ||
+             check(TOK_AMP_EQ) || check(TOK_PIPE_EQ) || check(TOK_CARET_EQ) || check(TOK_LSHIFT_EQ) ||
+             check(TOK_RSHIFT_EQ)))
+        {
+            const char *gname = vm_->global_name(origin.bx);
+            if (gname && script_class_field(gname, (int32_t)strlen(gname), token_string(field)))
+            {
+                char msg[512];
+                snprintf(msg, sizeof msg, ZEN_CLASS_VAR_WRITE_MSG, (int)strlen(gname), gname, field.length,
+                         field.start);
+                error_at(field, msg);
+            }
         }
 
         /* Assignment: obj.field = expr */

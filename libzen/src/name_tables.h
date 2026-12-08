@@ -4,6 +4,14 @@
 #include "vm.h"
 #include <cstring>
 
+/* Writing a class variable through its class (`Enemy.speed = 2`, `cls.speed += 1`, `setattr(Enemy, ...)`): the
+** compiler reports it when the receiver is a class it compiled, the VM when the store runs. Arguments: class name
+** and field name, each as (int length, const char *chars). */
+#define ZEN_CLASS_VAR_WRITE_MSG                                                                                    \
+    "AttributeError: cannot assign '%.*s.%.*s': a class variable is the starting value of that field in each new " \
+    "instance, so instances that already exist would not see the change; keep a shared setting in a module "     \
+    "variable or a config object"
+
 namespace zen
 {
     struct OperatorName

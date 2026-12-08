@@ -952,6 +952,48 @@ namespace zen
                 if (!class_layout_open_ && lookup_class_field(token_string(method_name)) >= 0 &&
                     !native_property_of(current_class_.start, current_class_.length, token_string(method_name)))
                     error_field_hides_method(method_name);
+                /* `a += b` always runs __add__ and binds a new object: an __iadd__ would never be called, and every
+                ** other name for `a` would silently keep the old value. Refused rather than ignored. */
+                {
+                    static const struct { const char *name, *op; } kInPlace[] = {
+                        {"__iadd__", "+="},       {"__isub__", "-="},      {"__imul__", "*="},
+                        {"__itruediv__", "/="},   {"__idiv__", "/="},      {"__ifloordiv__", "//="},
+                        {"__imod__", "%="},       {"__ipow__", "**="},     {"__imatmul__", "@="},
+                        {"__iand__", "&="},       {"__ior__", "|="},       {"__ixor__", "^="},
+                        {"__ilshift__", "<<="},   {"__irshift__", ">>="}};
+                    for (const auto &ip : kInPlace)
+                    {
+                        const size_t n = strlen(ip.name);
+                        if ((size_t)method_name.length == n && memcmp(method_name.start, ip.name, n) == 0)
+                        {
+                            char msg[256];
+                            snprintf(msg, sizeof msg,
+                                     "%s is not supported: zenpy runs '%s' through the binary operator and binds a new "
+                                     "object, so other names for the value would not change. Define only the binary "
+                                     "operator, or use a method.",
+                                     ip.name, ip.op);
+                            error_at(method_name, msg);
+                            break;
+                        }
+                    }
+                    /* Hooks the VM never calls: defining one would change nothing, silently. */
+                    static const struct { const char *name, *why; } kIgnored[] = {
+                        {"__ne__", "zenpy computes '!=' as 'not __eq__'; define __eq__ only"},
+                        {"__setattr__", "zenpy stores attributes directly; use a method to set them"},
+                        {"__getattribute__", "zenpy reads attributes directly; use a method"},
+                        {"__delattr__", "zenpy deletes attributes directly; use a method"}};
+                    for (const auto &ig : kIgnored)
+                    {
+                        const size_t n = strlen(ig.name);
+                        if ((size_t)method_name.length == n && memcmp(method_name.start, ig.name, n) == 0)
+                        {
+                            char msg[256];
+                            snprintf(msg, sizeof msg, "%s is not supported: %s.", ig.name, ig.why);
+                            error_at(method_name, msg);
+                            break;
+                        }
+                    }
+                }
 
                 /* Generic parameters are hidden leading method arguments,
                 ** after the implicit `self` receiver. */
@@ -1255,6 +1297,19 @@ namespace zen
                 }
 
                 end_statement();
+            }
+            else if (check(TOK_CLASS))
+            {
+                error_at_current("A class inside a class body is not supported; define it at module level.");
+                advance();
+            }
+            else if (check(TOK_AT))
+            {
+                error_at_current("Decorators on methods (@staticmethod, @classmethod, @property, ...) are not "
+                                 "supported inside a class; use a module-level function or a plain method.");
+                while (!check(TOK_NEWLINE) && !check(TOK_DEDENT) && !check(TOK_EOF))
+                    advance();
+                match(TOK_NEWLINE);
             }
             else
             {

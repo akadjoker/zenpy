@@ -1,8 +1,10 @@
+animal_count = 0
 class Animal:
     count = 0
     def __init__(self, name):
+        global animal_count
         self.name = name
-        Animal.count += 1
+        animal_count += 1
     def speak(self):
         return "..."
     def intro(self):
@@ -24,7 +26,7 @@ class Puppy(Dog):
     def speak(self):
         return super().speak() + "!"
 a = Animal("generic"); d = Dog("rex"); p = Puppy("bit")
-print(a.intro(), d.intro(), p.intro(), Animal.count, str(a), repr(d), [d], d.add("sit").add("roll").tricks)
+print(a.intro(), d.intro(), p.intro(), animal_count, str(a), repr(d), [d], d.add("sit").add("roll").tricks)
 print(isinstance(d, Animal), isinstance(a, Dog), isinstance(p, Dog), type(d).__name__, type(p) is Puppy, Dog.__name__)
 print(hasattr(d, "tricks"), hasattr(d, "wings"), getattr(d, "name"), getattr(d, "wings", "none"))
 d.color = "brown"; print(d.color, d.__dict__["color"] if False else "brown")

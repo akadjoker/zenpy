@@ -1671,19 +1671,16 @@ namespace zen
                 map_set(&gc_, mod, key, val);
             return 1;
         }
-        if (is_class(receiver)) /* a class variable the body declared, as `Cls.name = val` changes it */
+        if (is_class(receiver)) /* `setattr(Cls, name, v)` on a class variable: refused, see ZEN_CLASS_VAR_WRITE_MSG */
         {
             ObjClass *klass = as_class(receiver);
             ObjString *key = interned_name(&gc_, name);
             for (int32_t fi = 0; key && fi < klass->num_fields && fi < klass->num_field_defaults; fi++)
                 if (klass->field_names[fi] == key)
                 {
-                    if (is_string(val))
-                        val.as.obj->flags |= OBJ_FLAG_SHARED;
-                    klass->field_defaults[fi] = val;
-                    if (val.type == VAL_OBJ)
-                        gc_write_barrier(&gc_, (Obj *)klass, val.as.obj);
-                    return 1;
+                    runtime_error(ZEN_CLASS_VAR_WRITE_MSG, (int)klass->name->length, klass->name->chars,
+                                  (int)name->length, name->chars);
+                    return -1;
                 }
             return 0;
         }

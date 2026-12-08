@@ -1193,13 +1193,12 @@
             {
                 Value result;
                 SAVE_IP();
-                if (!try_binary_operator(this, vb, vc, SLOT_MOD, SLOT_RMOD, &result))
-                {
-                    if (!is_string(vb))
-                        BAD_OPERANDS("%");
-                    /* "fmt" % value and "fmt" % (a, b): printf-style formatting */
+                /* "fmt" % value and "fmt" % (a, b): printf-style formatting. A string on the left always formats,
+                ** as in Python: the right operand's __rmod__ is never asked ("%r" % obj is obj's repr). */
+                if (is_string(vb))
                     result = zen_percent_format(this, vb, vc);
-                }
+                else if (!try_binary_operator(this, vb, vc, SLOT_MOD, SLOT_RMOD, &result))
+                    BAD_OPERANDS("%");
                 if (had_error_)
                     ERROR_EXIT();
                 LOAD_STATE();
@@ -3784,17 +3783,13 @@
             if (is_class(receiver))
             {
                 ObjClass *klass = as_class(receiver);
-                /* Cls.field = v changes the value the class body gave the
-                ** field, which the next instances start with. */
+                /* `Cls.field = v` (and `cls.field += v`) is refused: the class variable is only the value each
+                ** new instance starts with, so the existing ones would keep the old value. */
                 for (int32_t fi = 0; fi < klass->num_fields; fi++)
                 {
                     if (klass->field_names[fi] == name && fi < klass->num_field_defaults)
-                    {
-                        klass->field_defaults[fi] = val;
-                        if (val.type == VAL_OBJ)
-                            gc_write_barrier(&gc_, (Obj *)klass, val.as.obj);
-                        goto setfield_done;
-                    }
+                        RT_ERROR(ZEN_CLASS_VAR_WRITE_MSG, (int)klass->name->length, klass->name->chars,
+                                 (int)name->length, name->chars);
                 }
                 /* Setting a method on a class object */
                 if (klass->sealed)

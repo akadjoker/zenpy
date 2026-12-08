@@ -72,15 +72,18 @@ setattr(e, "w", 5)
 assert e.w == 5 and getattr(e, "w") == 5 and hasattr(e, "w") and not hasattr(e, "h")
 
 
+# A shared counter lives in the module: writing Counted.count is refused (tests/errors/class_var_*.py).
+counted = 7
 class Counted:
     count = 7
     def __init__(self):
-        Counted.count += 1
+        global counted
+        counted += 1
     def hello(self, end):
         return "hi" + end
 Counted()
 Counted()
-assert Counted.count == 9 and Counted.hello(Counted(), "!") == "hi!"
+assert counted == 9 and Counted.count == 7 and Counted.hello(Counted(), "!") == "hi!"
 
 
 class Base:

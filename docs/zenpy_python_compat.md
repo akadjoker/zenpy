@@ -198,6 +198,11 @@ shows the file, the line, the function, the line of source and a caret under the
   no `<`, `>`, `=` or `!`); see `zenpy_struct.md`.
 - Each read of `obj.method` makes a new bound method and `==` is identity: `c.get == c.get` is `False`, and
   `c.get in callbacks` does not find a `c.get` stored before. Keep the value you stored and compare with it.
+- **A class variable cannot be written through its class.** It is the value each new instance's field starts with,
+  so `Enemy.speed = 2` would not reach the instances that already exist, nor a subclass's. `Enemy.speed = v` and
+  `Enemy.speed += v` are a compile error; `cls.speed = v`, `type(self).speed *= 2` and `setattr(Enemy, "speed", v)`
+  raise `AttributeError` when they run. Keep a shared setting in a module variable or a config object. Reading
+  `Enemy.speed` and redefining `speed` in a subclass work as in Python.
 - **An instance attribute never hides a method.** `self.shoot = f`, `p.shoot = f` or `setattr(p, "shoot", f)`, where
   `shoot` is a method of the class or of a parent, raises `AttributeError: 'P.shoot' is a method; zenpy instance
   attributes cannot hide methods` (Python would make `p.shoot()` call `f`). The compiler reports it when it sees both;

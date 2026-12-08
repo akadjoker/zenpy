@@ -2873,6 +2873,23 @@ namespace zen
         return false;
     }
 
+    bool Compiler::script_class_field(const char *cls, int32_t cls_len, ObjString *fname) const
+    {
+        if (in_class_ && name_eq(current_class_.start, current_class_.length, cls, cls_len))
+            return lookup_class_field(fname) >= 0;
+        for (int i = class_registry_count_ - 1; i >= 0; i--) /* the last binding of the name */
+        {
+            const ClassFieldRegistry &r = class_registry_[i];
+            if (!name_eq(r.name.start, r.name.length, cls, cls_len))
+                continue;
+            for (int j = 0; j < r.count; j++)
+                if (r.fields[j] == fname)
+                    return true;
+            return false;
+        }
+        return false;
+    }
+
     int Compiler::registry_field_index(const char *cls, int32_t cls_len, ObjString *fname) const
     {
         /* The class being compiled is not in the registry yet: its fields

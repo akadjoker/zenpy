@@ -28,14 +28,22 @@ try:
 except AttributeError:
     pass
 
-setattr(A, "i", 50)
-assert getattr(A, "i") == 50 and A.i == 50 and A().i == 50
+try:
+    setattr(A, "i", 50)  # zenpy: a class variable is not written through its class
+    assert False
+except AttributeError:
+    pass
+assert getattr(A, "i") == A.i == A().i
 name = "ow" + "n"
-setattr(B, name, [name])
-assert B().own == ["own"] and getattr(B, "own") == ["own"]
+try:
+    setattr(B, name, [name])
+    assert False
+except AttributeError:
+    pass
+assert B().own == 2 and getattr(B, "own") == 2
 o = B()
 o.i = 1
-assert o.i == 1 and getattr(A, "i") == 50
+assert o.i == 1 and getattr(A, "i") == A().i
 
 # a field only `self.x = ...` creates is not an attribute of the class; a method of that name is
 class Setup:

@@ -86,17 +86,26 @@ namespace zen
         else if (check(TOK_RECORD))
         {
             advance();
-            struct_declaration();
+            if (!check(TOK_IDENTIFIER))
+                error_at(previous_, "Expected a name after it."); /* the keyword used as a name: error_at says so */
+            else
+                struct_declaration();
         }
         else if (check(TOK_ENUM))
         {
             advance();
-            enum_declaration();
+            if (!check(TOK_IDENTIFIER))
+                error_at(previous_, "Expected a name after it."); /* the keyword used as a name: error_at says so */
+            else
+                enum_declaration();
         }
         else if (check(TOK_CONST))
         {
             advance();
-            const_declaration();
+            if (!check(TOK_IDENTIFIER))
+                error_at(previous_, "Expected a name after it."); /* the keyword used as a name: error_at says so */
+            else
+                const_declaration();
         }
         else if (check(TOK_AT))
         {
@@ -133,7 +142,10 @@ namespace zen
         else if (check(TOK_USING))
         {
             advance();
-            using_statement();
+            if (!check(TOK_IDENTIFIER))
+                error_at(previous_, "Expected a name after it."); /* the keyword used as a name: error_at says so */
+            else
+                using_statement();
         }
         else if (check(TOK_FROM))
         {
@@ -1827,15 +1839,24 @@ namespace zen
         }
         else if (match(TOK_MATCH))
         {
-            match_statement();
+            /* `match = 3`, `match.x`, `match += 1`: the keyword used as a name (error_at says so) */
+            if (check(TOK_EQ) || check(TOK_DOT) || check(TOK_NEWLINE) || check(TOK_COMMA) || check(TOK_PLUS_EQ) ||
+                check(TOK_MINUS_EQ) || check(TOK_STAR_EQ) || check(TOK_SLASH_EQ) || check(TOK_COLON))
+                error_at(previous_, "Expected the value to match after it.");
+            else
+                match_statement();
         }
         else if (match(TOK_WHILE))
         {
             while_statement();
+            if (check(TOK_ELSE))
+                error_at_current("'else' after a loop is not supported in zenpy; set a flag before the loop (found = False), set it where you break, and test it after.");
         }
         else if (match(TOK_FOR))
         {
             for_statement();
+            if (check(TOK_ELSE))
+                error_at_current("'else' after a loop is not supported in zenpy; set a flag before the loop (found = False), set it where you break, and test it after.");
         }
         else if (match(TOK_RETURN))
         {

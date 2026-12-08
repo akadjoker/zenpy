@@ -1890,7 +1890,7 @@ namespace zen
             }
             return true;
         }
-        vm->runtime_error("TypeError: '%s' object is not iterable", zen_type_name(v));
+        vm->runtime_error("TypeError: '%s' object is not iterable%s", zen_type_name(v), strcmp(zen_type_name(v), "File") == 0 ? "; read its lines with f.readlines() or f.read().splitlines()" : "");
         return false;
     }
 

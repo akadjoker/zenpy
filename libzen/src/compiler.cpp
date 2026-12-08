@@ -419,6 +419,17 @@ namespace zen
         had_error_ = true;
         error_count_++;
 
+        /* An error that lands on a word Python leaves free but zenpy reserves (`def match(...)`, `enum = 3`,
+        ** `f = print`) is almost always that word used as a name: say so instead of only "Expected ...". */
+        char kw_msg[640];
+        if (token.type == TOK_MATCH || token.type == TOK_ENUM || token.type == TOK_CONST || token.type == TOK_USING ||
+            token.type == TOK_RECORD || token.type == TOK_PRINT)
+        {
+            snprintf(kw_msg, sizeof kw_msg, "%s ('%.*s' is a keyword in zenpy: it cannot be a name; pick another one)",
+                     msg, token.length, token.start);
+            msg = kw_msg;
+        }
+
         /* Capture into POD buffer */
         if (err_count_ < kMaxErrorInfos) {
             err_info_[err_count_].line = token.line;

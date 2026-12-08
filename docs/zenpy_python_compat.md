@@ -146,6 +146,12 @@ shows the file, the line, the function, the line of source and a caret under the
 - Assigning to a slice (`xs[1:3] = ys`, `xs[:n] += ys`) and `del xs[i:j]` are compile errors: build a new list
   (`xs = xs[:i] + new + xs[j:]`) or use `pop()`.
 - `obj.__class__` is a compile error: use `type(obj)` (`type(obj).__name__` for the name).
+- `for ... else` and `while ... else` are compile errors: set a flag before the loop, set it where you `break`, and
+  test it after.
+- `match`, `enum`, `const`, `record`, `using` and `print` are keywords: they cannot be names (a method `match`, a
+  parameter `record`, `log = print`). The compile error says which word it is.
+- An open file is not iterable: `for line in f` is a `TypeError` that points to `f.readlines()` or
+  `f.read().splitlines()`.
 - The fill character of `center`, `ljust` and `rjust` must be one byte: `"ab".center(6, "é")` is a `TypeError`.
 - A method alias in a class body (`surface = area`) is a compile error: define `surface` as a method that calls
   `self.area()`.

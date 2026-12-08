@@ -387,7 +387,7 @@ namespace zen
             *out = r;
             return 1;
         }
-        runtime_error("TypeError: '%s' object is not iterable", zen_type_name(*src));
+        runtime_error("TypeError: '%s' object is not iterable%s", zen_type_name(*src), strcmp(zen_type_name(*src), "File") == 0 ? "; read its lines with f.readlines() or f.read().splitlines()" : "");
         return -1;
     }
 
@@ -473,7 +473,7 @@ namespace zen
             }
             return iter_instance_next(src, idx, out);
         }
-        runtime_error("TypeError: '%s' object is not iterable", zen_type_name(it));
+        runtime_error("TypeError: '%s' object is not iterable%s", zen_type_name(it), strcmp(zen_type_name(it), "File") == 0 ? "; read its lines with f.readlines() or f.read().splitlines()" : "");
         return -1;
     }
 
@@ -561,13 +561,13 @@ namespace zen
             }
             else if (!find_instance_method(x, "__getitem__", &fn))
             {
-                runtime_error("TypeError: '%s' object is not iterable", zen_type_name(x));
+                runtime_error("TypeError: '%s' object is not iterable%s", zen_type_name(x), strcmp(zen_type_name(x), "File") == 0 ? "; read its lines with f.readlines() or f.read().splitlines()" : "");
                 return false;
             }
         }
         else if (!(is_array(x) || is_string(x) || is_map(x) || is_set(x) || is_range(x)))
         {
-            runtime_error("TypeError: '%s' object is not iterable", zen_type_name(x));
+            runtime_error("TypeError: '%s' object is not iterable%s", zen_type_name(x), strcmp(zen_type_name(x), "File") == 0 ? "; read its lines with f.readlines() or f.read().splitlines()" : "");
             return false;
         }
         if (!iterator_class_)

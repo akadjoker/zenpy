@@ -1394,16 +1394,13 @@ namespace
             set_error(err, err_len, "invalid class vtable size");
             return nullptr;
         }
-        klass->vtable_size = vtable_size;
-        if (vtable_size > 0)
+        class_vtable_grow(gc, klass, vtable_size);
+        for (int32_t i = 0; i < vtable_size; i++)
         {
-            klass->vtable = (Value *)zen_alloc(gc, sizeof(Value) * (size_t)vtable_size);
-            for (int32_t i = 0; i < vtable_size; i++)
-            {
-                klass->vtable[i] = val_nil();
-                if (!read_value(vm, r, minor, &klass->vtable[i], err, err_len))
-                    return nullptr;
-            }
+            Value v = val_nil();
+            if (!read_value(vm, r, minor, &v, err, err_len))
+                return nullptr;
+            class_vtable_set(gc, klass, i, v);
         }
 
         if (minor >= 3)

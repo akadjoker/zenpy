@@ -55,7 +55,7 @@ def limits(asan, stack_kb=0):
 
 
 def run_zen(args, case, src):
-    env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0:allocator_may_return_null=1:max_allocation_size_mb=512:"
+    env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0:quarantine_size_mb=64:allocator_may_return_null=1:max_allocation_size_mb=512:"
                "hard_rss_limit_mb=%d" % ASAN_RSS_MB,
                UBSAN_OPTIONS="print_stacktrace=1")
     every = header(src, "stress-every") or (str(args.stress) if args.stress else None)

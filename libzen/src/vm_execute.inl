@@ -3825,7 +3825,7 @@
                             klass->vtable[si] = val_nil_bare();
                         klass->vtable_size = new_size;
                     }
-                    klass->vtable[sel] = val;
+                    class_vtable_set(&gc_, klass, sel, val);
                 }
                 goto setfield_done;
             }
@@ -5569,8 +5569,8 @@
                 }
                 for (int si = 0; si < p->vtable_size; si++)
                 {
-                    if (is_nil(klass->vtable[si]))
-                        klass->vtable[si] = p->vtable[si];
+                    if (is_nil(klass->vtable[si]) && !is_nil(p->vtable[si]))
+                        class_vtable_set(&gc_, klass, si, p->vtable[si]);
                 }
             }
             NEXT();

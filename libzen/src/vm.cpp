@@ -845,20 +845,7 @@ namespace zen
         Value m = map_get(k->methods, val_obj((Obj *)name), &found);
         if (!found)
             return;
-        if (slot >= k->vtable_size)
-        {
-            const int new_size = slot + 1;
-            Value *new_vt = (Value *)zen_alloc(gc, sizeof(Value) * new_size);
-            for (int i = 0; i < k->vtable_size; i++)
-                new_vt[i] = k->vtable[i];
-            for (int i = k->vtable_size; i < new_size; i++)
-                new_vt[i] = val_nil();
-            if (k->vtable)
-                zen_free(gc, k->vtable, sizeof(Value) * k->vtable_size);
-            k->vtable = new_vt;
-            k->vtable_size = new_size;
-        }
-        k->vtable[slot] = m;
+        class_vtable_set(gc, k, slot, m);
     }
 
     int VM::intern_selector(const char *name, int len)
@@ -2175,20 +2162,7 @@ namespace zen
         ** name+vtable path applies here. */
         int name_len = (int)strlen(name);
         int slot = vm_->intern_selector(name, name_len);
-        if (slot >= klass_->vtable_size)
-        {
-            int new_size = slot + 1;
-            Value *new_vt = (Value *)zen_alloc(&vm_->gc_, sizeof(Value) * new_size);
-            for (int i = 0; i < klass_->vtable_size; i++)
-                new_vt[i] = klass_->vtable[i];
-            for (int i = klass_->vtable_size; i < new_size; i++)
-                new_vt[i] = val_nil();
-            if (klass_->vtable)
-                zen_free(&vm_->gc_, klass_->vtable, sizeof(Value) * klass_->vtable_size);
-            klass_->vtable = new_vt;
-            klass_->vtable_size = new_size;
-        }
-        klass_->vtable[slot] = val_obj((Obj *)nat);
+        class_vtable_set(&vm_->gc_, klass_, slot, val_obj((Obj *)nat));
         return *this;
     }
 
@@ -2207,20 +2181,7 @@ namespace zen
 
         /* Also register in vtable: `e.__str__()` and `super().__str__()` call it by name */
         int slot = vm_->intern_selector(name, name_len);
-        if (slot >= klass_->vtable_size)
-        {
-            int new_size = slot + 1;
-            Value *new_vt = (Value *)zen_alloc(&vm_->gc_, sizeof(Value) * new_size);
-            for (int i = 0; i < klass_->vtable_size; i++)
-                new_vt[i] = klass_->vtable[i];
-            for (int i = klass_->vtable_size; i < new_size; i++)
-                new_vt[i] = val_nil();
-            if (klass_->vtable)
-                zen_free(&vm_->gc_, klass_->vtable, sizeof(Value) * klass_->vtable_size);
-            klass_->vtable = new_vt;
-            klass_->vtable_size = new_size;
-        }
-        klass_->vtable[slot] = val_obj((Obj *)nat);
+        class_vtable_set(&vm_->gc_, klass_, slot, val_obj((Obj *)nat));
         return *this;
     }
 
@@ -2290,25 +2251,7 @@ namespace zen
         /* Flatten parent vtable if parent exists */
         if (klass_->parent && klass_->parent->vtable_size > 0)
         {
-            ObjClass *p = klass_->parent;
-            if (klass_->vtable_size < p->vtable_size)
-            {
-                int new_size = p->vtable_size;
-                Value *new_vt = (Value *)zen_alloc(&vm_->gc_, sizeof(Value) * new_size);
-                for (int i = 0; i < klass_->vtable_size; i++)
-                    new_vt[i] = klass_->vtable[i];
-                for (int i = klass_->vtable_size; i < new_size; i++)
-                    new_vt[i] = val_nil();
-                if (klass_->vtable)
-                    zen_free(&vm_->gc_, klass_->vtable, sizeof(Value) * klass_->vtable_size);
-                klass_->vtable = new_vt;
-                klass_->vtable_size = new_size;
-            }
-            for (int i = 0; i < p->vtable_size; i++)
-            {
-                if (is_nil(klass_->vtable[i]))
-                    klass_->vtable[i] = p->vtable[i];
-            }
+            class_vtable_inherit(&vm_->gc_, klass_, klass_->parent);
         }
         if (klass_->parent)
         {

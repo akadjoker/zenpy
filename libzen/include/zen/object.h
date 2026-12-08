@@ -650,6 +650,11 @@ namespace zen
         bool sealed;
         /* Fields from this index on were added to instances at run time; delattr takes only those. */
         int32_t first_dynamic_field;
+        /* The vtable slots ever written (class_vtable_set): what the collector marks. At the end: the call paths
+        ** read the fields above, whose offsets moving cost the speed gate up to 5%. */
+        int32_t vtable_used_count;
+        int32_t vtable_used_cap;
+        int32_t *vtable_used;
     };
 
     struct ObjInstance

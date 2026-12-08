@@ -107,6 +107,11 @@ namespace zen
     ObjArray *string_rsplit(GC *gc, const ObjString *s, const ObjString *sep, int maxsplit);
     ObjMap *new_map(GC *gc);
     ObjClass *new_class(GC *gc, ObjString *name, ObjClass *parent);
+    /* The only ways to write a class's vtable: they keep vtable_used, the slots the collector marks. Neither collects. */
+    void class_vtable_grow(GC *gc, ObjClass *k, int32_t size);
+    void class_vtable_set(GC *gc, ObjClass *k, int32_t slot, Value v);
+    /* Fills k's empty slots from its parent p (methods k does not override). */
+    void class_vtable_inherit(GC *gc, ObjClass *k, ObjClass *p);
     ObjInstance *new_instance(GC *gc, ObjClass *klass);
     ObjRange *new_range(GC *gc, int64_t start, int64_t stop, int64_t step);
     ObjBoundMethod *new_bound_method(GC *gc, Value receiver, Value method);

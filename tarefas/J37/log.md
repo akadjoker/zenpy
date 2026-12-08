@@ -270,3 +270,49 @@ keep `ObjClass::vtable_used`, the slots the collector marks:
 - genbad 20262478: the generator wrote a call CPython rejects (generator defect, not Zen).
 - All 12 programs now match CPython (strict). Note: outside strict mode `d[missing]` is None, so an error in the
   `except KeyError` handler never happens: not a bug (checked).
+
+## fuzz_zen, the hour (fork mode, after the hash fix)
+1515546 inputs in 3675 s: 0 crashes, 0 OOM, 3 timeouts. All three are endless loops the mutation made, in CPython
+too: `i = i + 1` turned into `i = i + 0`; `c44 += 1` into `c4 =4+ 1`; a `while i < 5` whose increment was cut off.
+No hang in Zen (checked on the release binary, the text up to the first NUL as the harness sees it).
+
+## Table 1: step 1 (vtable: only the used slots are marked), zen: cec81da +local args: 
+```
+zen: cec81da +local args: 
+load before own games: 0.93 2.39 2.81
+city                 scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    0.011  p99   13.806  worst   28.533 ms  over 16.7 ms    31  stutters  1921 | GC frames 1904, GC median 7.772 ms
+fighting             scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    0.134  p99    2.458  worst    2.797 ms  over 16.7 ms     0  stutters   562 | GC frames 567, GC median 2.258 ms
+roguelike            scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    0.086  p99    1.783  worst    3.260 ms  over 16.7 ms     0  stutters  1152 | GC frames 993, GC median 1.517 ms
+strategy             scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    1.700  p99   11.202  worst   13.631 ms  over 16.7 ms     0  stutters   496 | GC frames 500, GC median 11.114 ms
+load after own games: 2.10 2.15 2.56
+load before prisma: 0.85 1.69 2.34
+prisma-shoter        scripts 20 (classes run  0/20)  runs  8  script errors   0  ok
+    arena          median    0.881  p99    5.732  worst    6.516 ms  over 16.7 ms     0  stutters    68 | GC frames 68, GC median 5.601 ms
+    _fire          median    0.824  p99    5.811  worst    6.290 ms  over 16.7 ms     0  stutters    52 | GC frames 53, GC median 5.852 ms
+    _fling         median    0.818  p99    5.791  worst    6.294 ms  over 16.7 ms     0  stutters    52 | GC frames 52, GC median 5.836 ms
+    _hits          median    0.824  p99    5.826  worst    6.287 ms  over 16.7 ms     0  stutters    52 | GC frames 53, GC median 5.835 ms
+    _kills         median    0.823  p99    5.882  worst    6.285 ms  over 16.7 ms     0  stutters    52 | GC frames 53, GC median 5.778 ms
+    _perf          median    0.815  p99    5.455  worst    5.898 ms  over 16.7 ms     0  stutters    56 | GC frames 56, GC median 5.411 ms
+    _pose          median    0.823  p99    5.799  worst    6.502 ms  over 16.7 ms     0  stutters    52 | GC frames 53, GC median 5.831 ms
+    socom_test     median    0.028  p99    0.044  worst    4.710 ms  over 16.7 ms     0  stutters     2 | GC frames 2, GC median 4.575 ms
+prisma-strike        scripts 19 (classes run  0/18)  runs  1  script errors   0  ok
+    m1_poder_aereo_ilha median    0.563  p99    0.794  worst   19.627 ms  over 16.7 ms     4  stutters     4 | GC frames 4, GC median 19.565 ms
+prisma-tank          scripts  7 (classes run  0/ 6)  runs  2  script errors   0  ok
+    batalha        median    1.510  p99    7.841  worst    8.221 ms  over 16.7 ms     0  stutters   142 | GC frames 143, GC median 7.317 ms
+    _stress        median    1.505  p99    7.842  worst    8.209 ms  over 16.7 ms     0  stutters   142 | GC frames 142, GC median 7.365 ms
+load after prisma: 1.25 1.47 2.10
+```
+Against Table 0: city frames over 16.7 ms 68 -> 31, GC median 8.53 -> 7.77 ms, p99 14.7 -> 13.8; batalha worst
+12.0 -> 8.2 ms, GC median 8.26 -> 7.32; strike m1 GC frame 23.2 -> 19.6 ms; the rest 2-6 % lower. In: it moves the
+table. Instructions: city 9.34 G -> 8.70 G. Speed gate worst +0.62 %.
+The first version (the class-method store moved to an out-of-line helper) cost +4.9 % on call_m_dyn and foreach
+in the gate: pure codegen of execute_plain, the same code inline costs nothing. The inline blocks stay, only their
+stores call class_vtable_set / the inheritance loop.
+Checks: stress suite 270/270 with gc_check_vtables after each collection (aborts with the class name), crazy under
+GC stress 209/209 + generated 299/299, test_embedding ASAN 337/337.
+crazy/run.py: ASAN quarantine 64 MB (fields_32768 under the stress binary peaked at 1.5 GB of quarantine, 180 MB
+without it: no leak).

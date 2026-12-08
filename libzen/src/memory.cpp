@@ -1770,6 +1770,9 @@ namespace zen
         cls->num_field_defaults = 0;
         cls->vtable = nullptr;
         cls->vtable_size = 0;
+        cls->vtable_used = nullptr;
+        cls->vtable_used_count = 0;
+        cls->vtable_used_cap = 0;
         for (int i = 0; i < kOperatorSlotCount; i++)
             cls->operator_slots[i] = val_nil();
         cls->native_ctor = nullptr;
@@ -1783,6 +1786,54 @@ namespace zen
         /* Allocate methods map AFTER all fields are safe for GC traversal */
         cls->methods = new_map(gc);
         return cls;
+    }
+
+    void class_vtable_grow(GC *gc, ObjClass *k, int32_t size)
+    {
+        if (size <= k->vtable_size)
+            return;
+        Value *vt = (Value *)zen_alloc_now(gc, sizeof(Value) * (size_t)size);
+        for (int32_t i = 0; i < k->vtable_size; i++)
+            vt[i] = k->vtable[i];
+        for (int32_t i = k->vtable_size; i < size; i++)
+            vt[i] = val_nil();
+        if (k->vtable)
+            zen_free(gc, k->vtable, sizeof(Value) * (size_t)k->vtable_size);
+        k->vtable = vt;
+        k->vtable_size = size;
+    }
+
+    void class_vtable_set(GC *gc, ObjClass *k, int32_t slot, Value v)
+    {
+        class_vtable_grow(gc, k, slot + 1);
+        /* every non-nil slot is in vtable_used already */
+        if (is_nil(k->vtable[slot]) && !is_nil(v))
+        {
+            if (k->vtable_used_count == k->vtable_used_cap)
+            {
+                const int32_t cap = k->vtable_used_cap < 8 ? 8 : k->vtable_used_cap * 2;
+                int32_t *used = (int32_t *)zen_alloc_now(gc, sizeof(int32_t) * (size_t)cap);
+                for (int32_t i = 0; i < k->vtable_used_count; i++)
+                    used[i] = k->vtable_used[i];
+                if (k->vtable_used)
+                    zen_free(gc, k->vtable_used, sizeof(int32_t) * (size_t)k->vtable_used_cap);
+                k->vtable_used = used;
+                k->vtable_used_cap = cap;
+            }
+            k->vtable_used[k->vtable_used_count++] = slot;
+        }
+        k->vtable[slot] = v;
+    }
+
+    void class_vtable_inherit(GC *gc, ObjClass *k, ObjClass *p)
+    {
+        class_vtable_grow(gc, k, p->vtable_size);
+        for (int32_t i = 0; i < p->vtable_used_count; i++)
+        {
+            const int32_t slot = p->vtable_used[i];
+            if (is_nil(k->vtable[slot]))
+                class_vtable_set(gc, k, slot, p->vtable[slot]);
+        }
     }
 
     ObjInstance *new_instance(GC *gc, ObjClass *klass)
@@ -2036,10 +2087,12 @@ namespace zen
             if (cls->field_defaults)
                 for (int32_t i = 0; i < cls->num_field_defaults; i++)
                     gc_mark_value(gc, cls->field_defaults[i]);
-            /* Mark vtable entries */
-            for (int32_t i = 0; i < cls->vtable_size; i++)
-                if (cls->vtable[i].type == VAL_OBJ)
-                    gc_mark_obj(gc, cls->vtable[i].as.obj);
+            for (int32_t i = 0; i < cls->vtable_used_count; i++)
+            {
+                const Value v = cls->vtable[cls->vtable_used[i]];
+                if (v.type == VAL_OBJ)
+                    gc_mark_obj(gc, v.as.obj);
+            }
             for (int32_t i = 0; i < kOperatorSlotCount; i++)
                 if (cls->operator_slots[i].type == VAL_OBJ)
                     gc_mark_obj(gc, cls->operator_slots[i].as.obj);
@@ -2319,6 +2372,8 @@ namespace zen
                 zen_free(gc, cls->field_defaults, sizeof(Value) * cls->num_field_defaults);
             if (cls->vtable)
                 zen_free(gc, cls->vtable, sizeof(Value) * cls->vtable_size);
+            if (cls->vtable_used)
+                zen_free(gc, cls->vtable_used, sizeof(int32_t) * (size_t)cls->vtable_used_cap);
             if (cls->props)
                 zen_free(gc, cls->props, sizeof(NativeProperty) * cls->num_props);
             break;
@@ -2403,6 +2458,29 @@ namespace zen
         gc->strings = new_table;
         gc->string_count = new_count;
     }
+
+#ifdef ZEN_DEBUG_STRESS_GC
+    /* A vtable slot written past class_vtable_set is not in vtable_used and would be swept while the class lives. */
+    static void gc_check_vtables(GC *gc)
+    {
+        for (Obj *o = gc->objects; o; o = o->gc_next)
+        {
+            if (o->type != OBJ_CLASS || o->color == gc->white_val)
+                continue;
+            const ObjClass *k = (const ObjClass *)o;
+            for (int32_t i = 0; i < k->vtable_size; i++)
+            {
+                const Value v = k->vtable[i];
+                if (v.type == VAL_OBJ && v.as.obj->color == gc->white_val)
+                {
+                    fprintf(stderr, "[zen gc] vtable slot %d of class '%s' is not marked\n", (int)i,
+                            k->name ? k->name->chars : "?");
+                    abort();
+                }
+            }
+        }
+    }
+#endif
 
     static void gc_sweep(GC *gc)
     {
@@ -2505,6 +2583,9 @@ namespace zen
 
         /* Trace references */
         gc_trace_refs(gc);
+#ifdef ZEN_DEBUG_STRESS_GC
+        gc_check_vtables(gc);
+#endif
 
         /* Sweep dead objects */
         gc_sweep(gc);

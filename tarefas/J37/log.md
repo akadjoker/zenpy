@@ -531,3 +531,16 @@ collection 1904 -> 1392. roguelike: collections 993 -> 435, each longer (GC medi
 total GC time 1.43 s -> 0.93 s). The rest unchanged. In.
 Checks: release/bytecode/stress/ASAN suites 270/270; crazy release, .zbc, ASAN, 1 MB stack, GC stress 211/211;
 generated 299/299 in release and under GC stress; speed gate worst +0.65 %.
+
+## The frames still over 16.7 ms (after step 4)
+- city, 15 frames: exactly the save frames (every 500 from frame 4000). Each runs 2-3 collections of ~7 ms (the live
+  heap is ~8 MB) because the save builds to_dict x3, json.dumps x3, json.loads and a whole new city while the old one
+  is still live: about twice the live heap in one frame. Frames without a collection average 0.1 ms.
+- prisma-strike m1, 4 frames: one collection of a 173 MB heap, 19 ms.
+Both need marking that is faster per live MB or a collector that splits the work (incremental, out of this task).
+The threshold cannot help: Table 3 (a larger factor or floor makes each pause longer).
+
+## Resume note (context)
+Done and pushed through ef8f346: sections 0, 1, 2 steps 1-4. Left: the final gates (script $T/final.sh -> final.txt:
+gate.sh default and 700000, corpora, diff_cpython, fakeengine 50 scenes / zbc / own / on the stress binary,
+long sessions 1M frames, speed gate vs ee87e0e) and report.md (Portuguese; section 2 table started).

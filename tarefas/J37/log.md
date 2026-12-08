@@ -355,3 +355,108 @@ not yet visited: find_interned skips a white string while a native destructor ru
 Test: tests/crazy/strtable_churn (strings dying and coming back across collections, lookups after removals).
 Checks: suites release/bytecode/stress 270/270, test_embedding ASAN 337/337, crazy release/stress/ASAN 210/210,
 generated under stress 299/299.
+
+## Step 3: the threshold policy (now max(2 x live, 4 MB)), tables with run.py --gc-factor / --gc-floor, zen: 0f59e72 +local
+### f15: --gc-factor 1.5
+```
+zen: 0f59e72 +local args: --gc-factor 1.5
+load before own games: 0.87 1.36 1.64
+city                 scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    0.011  p99   14.538  worst   28.340 ms  over 16.7 ms    39  stutters  1948 | GC frames 1950, GC median 8.266 ms
+fighting             scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    0.125  p99    1.456  worst    1.676 ms  over 16.7 ms     0  stutters  1124 | GC frames 1130, GC median 1.279 ms
+roguelike            scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    0.083  p99    1.085  worst    3.658 ms  over 16.7 ms     0  stutters  1922 | GC frames 1867, GC median 0.883 ms
+strategy             scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    1.688  p99    6.975  worst   11.659 ms  over 16.7 ms     0  stutters   966 | GC frames 996, GC median 6.522 ms
+load after own games: 1.02 1.18 1.49
+load before prisma: 0.79 1.12 1.47
+prisma-shoter        scripts 20 (classes run  0/20)  runs  8  script errors   0  ok
+    arena          median    0.890  p99    5.031  worst    5.388 ms  over 16.7 ms     0  stutters   136 | GC frames 137, GC median 4.847 ms
+    socom_test     median    0.028  p99    0.046  worst    4.331 ms  over 16.7 ms     0  stutters     3 | GC frames 4, GC median 3.234 ms
+prisma-strike        scripts 19 (classes run  0/18)  runs  1  script errors   0  ok
+    m1_poder_aereo_ilha median    0.572  p99    0.816  worst   18.201 ms  over 16.7 ms     1  stutters     7 | GC frames 8, GC median 10.735 ms
+prisma-tank          scripts  7 (classes run  0/ 6)  runs  2  script errors   0  ok
+    batalha        median    1.530  p99    7.308  worst    7.710 ms  over 16.7 ms     0  stutters   284 | GC frames 284, GC median 6.576 ms
+load after prisma: 1.05 1.10 1.38
+```
+### f3: --gc-factor 3
+```
+zen: 0f59e72 +local args: --gc-factor 3
+load before own games: 0.81 1.04 1.36
+city                 scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    0.012  p99   12.317  worst   23.212 ms  over 16.7 ms    15  stutters  1915 | GC frames 1761, GC median 7.756 ms
+fighting             scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    0.135  p99    3.322  worst    4.163 ms  over 16.7 ms     0  stutters   281 | GC frames 283, GC median 3.473 ms
+roguelike            scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    0.090  p99    2.488  worst    3.203 ms  over 16.7 ms     0  stutters   749 | GC frames 506, GC median 2.286 ms
+strategy             scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    1.671  p99   11.900  worst   22.015 ms  over 16.7 ms   111  stutters   248 | GC frames 248, GC median 15.955 ms
+load after own games: 1.14 1.11 1.26
+load before prisma: 0.89 1.06 1.24
+prisma-shoter        scripts 20 (classes run  0/20)  runs  8  script errors   0  ok
+    arena          median    0.886  p99    6.380  worst    8.158 ms  over 16.7 ms     0  stutters    34 | GC frames 34, GC median 6.711 ms
+    socom_test     median    0.028  p99    0.048  worst    4.388 ms  over 16.7 ms     0  stutters     1 | GC frames 1, GC median 4.329 ms
+prisma-strike        scripts 19 (classes run  0/18)  runs  1  script errors   0  ok
+    m1_poder_aereo_ilha median    0.583  p99    0.807  worst   35.309 ms  over 16.7 ms     2  stutters     2 | GC frames 2, GC median 35.619 ms
+prisma-tank          scripts  7 (classes run  0/ 6)  runs  2  script errors   0  ok
+    batalha        median    1.504  p99    8.294  worst    9.343 ms  over 16.7 ms     0  stutters    71 | GC frames 71, GC median 8.094 ms
+load after prisma: 1.11 1.08 1.18
+```
+### fl8: --gc-floor 8
+```
+zen: 0f59e72 +local args: --gc-floor 8
+load before own games: 0.86 1.02 1.16
+city                 scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    0.011  p99   13.202  worst   26.349 ms  over 16.7 ms    20  stutters  1926 | GC frames 1895, GC median 7.554 ms
+fighting             scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    0.133  p99    2.402  worst    2.694 ms  over 16.7 ms     0  stutters   562 | GC frames 564, GC median 2.202 ms
+roguelike            scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    0.086  p99    1.701  worst    3.021 ms  over 16.7 ms     0  stutters  1162 | GC frames 990, GC median 1.450 ms
+strategy             scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    1.692  p99   11.169  worst   13.215 ms  over 16.7 ms     0  stutters   496 | GC frames 499, GC median 11.067 ms
+load after own games: 1.20 1.13 1.17
+load before prisma: 0.94 1.08 1.15
+prisma-shoter        scripts 20 (classes run  0/20)  runs  8  script errors   0  ok
+    arena          median    0.891  p99    5.623  worst    6.344 ms  over 16.7 ms     0  stutters    68 | GC frames 67, GC median 5.475 ms
+    socom_test     median    0.028  p99    0.046  worst    4.391 ms  over 16.7 ms     0  stutters     2 | GC frames 2, GC median 4.371 ms
+prisma-strike        scripts 19 (classes run  0/18)  runs  1  script errors   0  ok
+    m1_poder_aereo_ilha median    0.572  p99    0.816  worst   19.348 ms  over 16.7 ms     4  stutters     4 | GC frames 4, GC median 19.152 ms
+prisma-tank          scripts  7 (classes run  0/ 6)  runs  2  script errors   0  ok
+    batalha        median    1.512  p99    7.731  worst    8.157 ms  over 16.7 ms     0  stutters   142 | GC frames 143, GC median 7.361 ms
+load after prisma: 1.07 1.09 1.14
+```
+### fl16: --gc-floor 16
+```
+zen: 0f59e72 +local args: --gc-floor 16
+load before own games: 0.83 1.04 1.12
+city                 scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    0.012  p99   11.932  worst   24.904 ms  over 16.7 ms    14  stutters  1912 | GC frames 1711, GC median 7.860 ms
+fighting             scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    0.133  p99    3.610  worst    4.829 ms  over 16.7 ms     0  stutters   226 | GC frames 224, GC median 4.021 ms
+roguelike            scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    0.090  p99    2.625  worst    3.563 ms  over 16.7 ms     0  stutters   691 | GC frames 416, GC median 2.548 ms
+strategy             scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    1.667  p99   11.804  worst   22.136 ms  over 16.7 ms   111  stutters   240 | GC frames 242, GC median 16.342 ms
+load after own games: 1.18 1.09 1.10
+load before prisma: 0.92 1.03 1.08
+prisma-shoter        scripts 20 (classes run  0/20)  runs  8  script errors   0  ok
+    arena          median    0.885  p99    5.558  worst    6.335 ms  over 16.7 ms     0  stutters    68 | GC frames 67, GC median 5.438 ms
+    socom_test     median    0.028  p99    0.045  worst    4.319 ms  over 16.7 ms     0  stutters     2 | GC frames 2, GC median 4.406 ms
+prisma-strike        scripts 19 (classes run  0/18)  runs  1  script errors   0  ok
+    m1_poder_aereo_ilha median    0.573  p99    0.811  worst   19.518 ms  over 16.7 ms     4  stutters     4 | GC frames 4, GC median 19.122 ms
+prisma-tank          scripts  7 (classes run  0/ 6)  runs  2  script errors   0  ok
+    batalha        median    1.523  p99    7.762  worst    8.254 ms  over 16.7 ms     0  stutters   142 | GC frames 143, GC median 7.294 ms
+load after prisma: 1.09 1.04 1.07
+```
+| setting | city >16.7 | strategy >16.7 / worst | strike m1 worst | city peak RSS |
+|---|---|---|---|---|
+| factor 2, floor 4 MB (Table 2) | 19 | 0 / 13.5 ms | 19.5 ms | 17.1 MB |
+| factor 1.5 | 39 | 0 / 11.7 ms | 18.2 ms | 14.3 MB |
+| factor 3 | 15 | 111 / 22.0 ms | 35.3 ms | 22.4 MB |
+| floor 8 MB | 20 | 0 / 13.2 ms | 19.3 ms | 17.2 MB |
+| floor 16 MB | 14 | 111 / 22.1 ms | 19.5 ms | 25.3 MB |
+A pause is marking the live heap plus sweeping everything allocated since the last one. A smaller factor runs more
+collections inside city's JSON-save frames (up to 14 in one frame): 39 frames over budget. A larger factor or floor
+makes each sweep longer: strategy goes from 0 to 111 frames over 16.7 ms and strike to 35 ms. Floor 8 MB is the same as
+4 MB within noise. Decision: keep max(2 x live, 4 MB); no code change. (run.py gains --gc-factor for this.)

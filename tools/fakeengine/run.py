@@ -6,6 +6,7 @@ import argparse, ast, concurrent.futures, json, os, re, shutil, subprocess, sys,
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
+GC_FACTOR = 2.0
 CORPUS = os.environ.get("ZEN_GAME_CORPUS", "/media/projectos/projects/cpp/prisma3d-games")
 # scripts left out of a game because CPython itself rejects them in a way zenpy does not report
 SKIP = {("prisma-aranha", "espia"): "reads Heroi._estado, which never exists: AttributeError in CPython, None in zenpy (bugs.md 134)",
@@ -153,8 +154,8 @@ class Game:
         game = "SCRIPTS, SCRIPT_VARS, SCENES, %r, %r" % (main_scene, items)
         if session == "times":
             tail.append("import p3d_session")
-            if gc_floor:
-                tail.append("gc_tune(%d, 2.0)" % (gc_floor << 20))
+            if gc_floor or GC_FACTOR != 2.0:
+                tail.append("gc_tune(%d, %r)" % ((gc_floor or 4) << 20, GC_FACTOR))
             tail.append("p3d_session.run_timed(%s, %d, %r)" % (game, frames, with_gc))
         elif session == "long":
             tail.append("import p3d_session")
@@ -339,12 +340,15 @@ def main():
     ap.add_argument("--strict-only", action="store_true", help="skip the plain zen run (for the slow GC stress build)")
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--gc-floor", type=int, default=0, help="with --session times: gc_tune() to this many MB first")
+    ap.add_argument("--gc-factor", type=float, default=2.0, help="with --session times: the next collection at live * this")
     ap.add_argument("--session", choices=["times", "long"], default="", help="section 3: frame times, or long runs with chaos")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--errors", action="store_true", help="list the script errors CPython itself raised")
     args = ap.parse_args()
     args.zen = os.path.abspath(args.zen)
+    global GC_FACTOR
+    GC_FACTOR = args.gc_factor
     args.frames = args.frames or (20000 if args.own else 3000)
     args.every = args.every or (1000 if args.own else 100)
     paths = [os.path.join(CORPUS, g) for g in sorted(os.listdir(CORPUS))

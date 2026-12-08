@@ -182,7 +182,9 @@ namespace zen
             if (s->obj.hash == hash && s->length == length &&
                 memcmp(s->chars, chars, length) == 0)
             {
-                return s;
+                /* inside a native destructor the sweep is half done: a dead string still in the table is not found */
+                if (__builtin_expect(gc->in_destructor == 0, 1) || s->obj.color != gc->white_val)
+                    return s;
             }
             idx = (idx + 1) & (gc->string_capacity - 1);
         }
@@ -2432,31 +2434,32 @@ namespace zen
     }
 
     /* Sweep: percorre TODOS os objectos, free os WHITE */
-    static void gc_rebuild_intern_table(GC *gc)
+    /* Takes a dead string out of the intern table (linear probing): the entries after it in its cluster move back
+    ** into the gap when their home slot allows, so no tombstone is left and lookups stay short. The sweep visits each
+    ** dead string anyway; the live ones are not touched (the table used to be rebuilt at every collection). */
+    static void intern_table_remove(GC *gc, ObjString *s)
     {
-        ObjString **old_table = gc->strings;
-        int old_capacity = gc->string_capacity;
-        ObjString **new_table = (ObjString **)checked(calloc((size_t)old_capacity, sizeof(ObjString *)), sizeof(ObjString *) * (size_t)old_capacity);
-        int new_count = 0;
-
-        for (int i = 0; i < old_capacity; i++)
+        const uint32_t mask = (uint32_t)(gc->string_capacity - 1);
+        uint32_t i = s->obj.hash & mask;
+        while (gc->strings[i] != s)
         {
-            ObjString *s = old_table[i];
-            if (!s || s->obj.color == gc->white_val)
-                continue;
-
-            uint32_t idx = s->obj.hash & (uint32_t)(old_capacity - 1);
-            while (new_table[idx] != nullptr)
-                idx = (idx + 1) & (uint32_t)(old_capacity - 1);
-            new_table[idx] = s;
-            new_count++;
+            if (gc->strings[i] == nullptr)
+                return;
+            i = (i + 1) & mask;
         }
-
-        /* old_table was calloc'd — free with free(), not arena.
-           bytes_allocated stays the same (same capacity). */
-        free(old_table);
-        gc->strings = new_table;
-        gc->string_count = new_count;
+        gc->string_count--;
+        for (uint32_t j = (i + 1) & mask; gc->strings[j] != nullptr; j = (j + 1) & mask)
+        {
+            const uint32_t home = gc->strings[j]->obj.hash & mask;
+            /* the entry at j may fill the gap at i unless its home lies cyclically in (i, j] */
+            const bool stays = i <= j ? (home > i && home <= j) : (home > i || home <= j);
+            if (!stays)
+            {
+                gc->strings[i] = gc->strings[j];
+                i = j;
+            }
+        }
+        gc->strings[i] = nullptr;
     }
 
 #ifdef ZEN_DEBUG_STRESS_GC
@@ -2484,7 +2487,6 @@ namespace zen
 
     static void gc_sweep(GC *gc)
     {
-        gc_rebuild_intern_table(gc);
 
         Obj **ptr = &gc->objects;
         while (*ptr)
@@ -2494,26 +2496,8 @@ namespace zen
                 Obj *dead = *ptr;
                 *ptr = dead->gc_next;
 
-                /* Remove da intern table se for string */
-                // if (dead->type == OBJ_STRING && dead->interned)
-                // {
-                //     ObjString *s = (ObjString *)dead;
-                //     uint32_t idx = s->obj.hash & (gc->string_capacity - 1);
-                //     while (gc->strings[idx] != s)
-                //     {
-                //         if (gc->strings[idx] == nullptr)
-                //             break;
-                //         idx = (idx + 1) & (gc->string_capacity - 1);
-                //     }
-                //     if (gc->strings[idx] == s)
-                //     {
-                //         gc->strings[idx] = nullptr;
-                //         gc->string_count--;
-                //         /* NOTA: tombstone simplificado — pode degradar.
-                //            Para produção: rehash periódico. */
-                //     }
-                // }
-
+                if (dead->type == OBJ_STRING && dead->interned)
+                    intern_table_remove(gc, (ObjString *)dead);
                 free_obj(gc, dead);
             }
             else

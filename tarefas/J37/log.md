@@ -316,3 +316,42 @@ Checks: stress suite 270/270 with gc_check_vtables after each collection (aborts
 GC stress 209/209 + generated 299/299, test_embedding ASAN 337/337.
 crazy/run.py: ASAN quarantine 64 MB (fields_32768 under the stress binary peaked at 1.5 GB of quarantine, 180 MB
 without it: no leak).
+
+## Table 2: step 2 (string table: dead strings leave it in the sweep, no rebuild per collection), zen: 6a1d12a +local args: 
+```
+zen: 6a1d12a +local args: 
+load before own games: 0.94 2.20 2.04
+city                 scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    0.011  p99   13.160  worst   27.450 ms  over 16.7 ms    19  stutters  1922 | GC frames 1904, GC median 7.385 ms
+fighting             scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    0.134  p99    2.401  worst    3.170 ms  over 16.7 ms     0  stutters   562 | GC frames 567, GC median 2.181 ms
+roguelike            scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    0.086  p99    1.709  worst    2.998 ms  over 16.7 ms     0  stutters  1149 | GC frames 993, GC median 1.435 ms
+strategy             scripts  1 (classes run  0/ 1)  runs  1  script errors   0  ok
+    main           median    1.695  p99   11.177  worst   13.478 ms  over 16.7 ms     0  stutters   496 | GC frames 500, GC median 10.999 ms
+load after own games: 2.23 1.96 1.94
+load before prisma: 0.96 1.45 1.73
+prisma-shoter        scripts 20 (classes run  0/20)  runs  8  script errors   0  ok
+    arena          median    0.883  p99    5.671  worst    6.514 ms  over 16.7 ms     0  stutters    68 | GC frames 68, GC median 5.478 ms
+    _fire          median    0.832  p99    5.741  worst    6.225 ms  over 16.7 ms     0  stutters    52 | GC frames 53, GC median 5.720 ms
+    _fling         median    0.824  p99    5.677  worst    6.143 ms  over 16.7 ms     0  stutters    52 | GC frames 52, GC median 5.675 ms
+    _hits          median    0.836  p99    5.684  worst    6.186 ms  over 16.7 ms     0  stutters    52 | GC frames 53, GC median 5.705 ms
+    _kills         median    0.829  p99    5.710  worst    6.205 ms  over 16.7 ms     0  stutters    52 | GC frames 53, GC median 5.733 ms
+    _perf          median    0.822  p99    5.337  worst    5.759 ms  over 16.7 ms     0  stutters    56 | GC frames 56, GC median 5.354 ms
+    _pose          median    0.828  p99    5.623  worst    6.341 ms  over 16.7 ms     0  stutters    52 | GC frames 53, GC median 5.656 ms
+    socom_test     median    0.028  p99    0.047  worst    4.399 ms  over 16.7 ms     0  stutters     2 | GC frames 2, GC median 4.464 ms
+prisma-strike        scripts 19 (classes run  0/18)  runs  1  script errors   0  ok
+    m1_poder_aereo_ilha median    0.572  p99    0.803  worst   19.459 ms  over 16.7 ms     4  stutters     4 | GC frames 4, GC median 19.067 ms
+prisma-tank          scripts  7 (classes run  0/ 6)  runs  2  script errors   0  ok
+    batalha        median    1.503  p99    7.727  worst    8.238 ms  over 16.7 ms     0  stutters   142 | GC frames 143, GC median 7.286 ms
+    _stress        median    1.512  p99    7.782  worst    8.150 ms  over 16.7 ms     0  stutters   142 | GC frames 142, GC median 7.251 ms
+load after prisma: 1.43 1.51 1.70
+```
+Against Table 1: city frames over 16.7 ms 31 -> 19, GC median 7.77 -> 7.39 ms, p99 13.8 -> 13.2; roguelike GC median
+1.52 -> 1.44; prisma 1-3 % lower. In. Instructions: city 8.70 G -> 8.54 G. Speed gate worst +0.65 %.
+The table was rebuilt from scratch at every collection (all live strings rehashed); now gc_sweep removes each dead
+interned string with backward-shift deletion (no tombstones). During the sweep the table still holds dead strings
+not yet visited: find_interned skips a white string while a native destructor runs (the only code that runs then).
+Test: tests/crazy/strtable_churn (strings dying and coming back across collections, lookups after removals).
+Checks: suites release/bytecode/stress 270/270, test_embedding ASAN 337/337, crazy release/stress/ASAN 210/210,
+generated under stress 299/299.

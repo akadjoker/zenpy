@@ -1247,43 +1247,7 @@ namespace zen
             {
             case 'd':
             case 'i':
-            {
-                if (arg_idx >= nargs)
-                {
-                    free(out);
-                    vm->runtime_error("TypeError: not enough arguments for format string (%%d)");
-                    return -1;
-                }
-                /* Replace 'd'/'i' with lld for int64_t */
-                spec[si - 1] = '\0';
-                char full[36];
-                snprintf(full, sizeof(full), "%slld", spec);
-                int64_t val = is_int(args[arg_idx]) ? args[arg_idx].as.integer
-                            : is_float(args[arg_idx]) ? (int64_t)args[arg_idx].as.number
-                            : is_bool(args[arg_idx]) ? (args[arg_idx].as.boolean ? 1 : 0)
-                            : 0;
-                FMT_TMP(full, (long long)val);
-                arg_idx++;
-                break;
-            }
             case 'u':
-            {
-                if (arg_idx >= nargs)
-                {
-                    free(out);
-                    vm->runtime_error("TypeError: not enough arguments for format string (%%u)");
-                    return -1;
-                }
-                spec[si - 1] = '\0';
-                char full[36];
-                snprintf(full, sizeof(full), "%sllu", spec);
-                uint64_t val = is_int(args[arg_idx]) ? (uint64_t)args[arg_idx].as.integer
-                             : is_float(args[arg_idx]) ? (uint64_t)args[arg_idx].as.number
-                             : 0;
-                FMT_TMP(full, (unsigned long long)val);
-                arg_idx++;
-                break;
-            }
             case 'x':
             case 'X':
             case 'o':
@@ -1294,13 +1258,46 @@ namespace zen
                     vm->runtime_error("TypeError: not enough arguments for format string (%%%c)", conv);
                     return -1;
                 }
-                spec[si - 1] = '\0';
-                char full[36];
-                snprintf(full, sizeof(full), "%sll%c", spec, conv);
-                uint64_t val = is_int(args[arg_idx]) ? (uint64_t)args[arg_idx].as.integer
-                             : is_float(args[arg_idx]) ? (uint64_t)args[arg_idx].as.number
+                int64_t sval = is_int(args[arg_idx]) ? args[arg_idx].as.integer
+                             : is_float(args[arg_idx]) ? (int64_t)args[arg_idx].as.number
+                             : is_bool(args[arg_idx]) ? (args[arg_idx].as.boolean ? 1 : 0)
                              : 0;
-                FMT_TMP(full, (unsigned long long)val);
+                bool f_left = false, f_plus = false, f_space = false, f_zero = false, f_alt = false;
+                int width = 0, prec = -1;
+                const char *q = spec + 1;
+                for (; *q == '-' || *q == '+' || *q == '0' || *q == ' ' || *q == '#'; q++)
+                {
+                    if (*q == '-') f_left = true;
+                    else if (*q == '+') f_plus = true;
+                    else if (*q == ' ') f_space = true;
+                    else if (*q == '0') f_zero = true;
+                    else f_alt = true;
+                }
+                for (; *q >= '0' && *q <= '9'; q++)
+                    width = width * 10 + (*q - '0');
+                if (*q == '.')
+                {
+                    prec = 0;
+                    for (q++; *q >= '0' && *q <= '9'; q++)
+                        prec = prec * 10 + (*q - '0');
+                }
+                bool neg = sval < 0;
+                uint64_t mag = neg ? (uint64_t)0 - (uint64_t)sval : (uint64_t)sval;
+                char digits[32];
+                const char *dfmt = conv == 'x' ? "%llx" : conv == 'X' ? "%llX" : conv == 'o' ? "%llo" : "%llu";
+                int dn = snprintf(digits, sizeof digits, dfmt, (unsigned long long)mag);
+                const char *sign = neg ? "-" : f_plus ? "+" : f_space ? " " : "";
+                const char *prefix = !f_alt || conv == 'u' || conv == 'd' || conv == 'i' ? "" : conv == 'x' ? "0x" : conv == 'X' ? "0X" : "0o";
+                int zeros = prec > dn ? prec - dn : 0;
+                int body = (int)strlen(sign) + (int)strlen(prefix) + zeros + dn;
+                if (!f_left && f_zero && width > body)
+                    zeros += width - body, body = width;
+                int pad = width > body ? width - body : 0;
+                if (zeros > 0)
+                    FMT_TMP("%*s%s%s%0*d%s%*s", f_left ? 0 : pad, "", sign, prefix, zeros, 0, digits,
+                            f_left ? pad : 0, "");
+                else
+                    FMT_TMP("%*s%s%s%s%*s", f_left ? 0 : pad, "", sign, prefix, digits, f_left ? pad : 0, "");
                 arg_idx++;
                 break;
             }
@@ -1694,6 +1691,11 @@ namespace zen
         GC *gc = &vm->get_gc();
         Value fn = args[0];
         Value src = args[1], idx = val_int(0), item;
+        if (is_nil(fn))
+        {
+            vm->runtime_error("TypeError: filter(None, xs) is not supported; use [x for x in xs if x]");
+            return -1;
+        }
 
         ObjArray *result = new_array(gc);
         Value call_arg[1];
@@ -2665,7 +2667,13 @@ namespace zen
             vm->runtime_error("ZeroDivisionError: 0.0 cannot be raised to a negative power");
             return -1;
         }
-        args[0] = val_float(pow(x, y));
+        const double r = pow(x, y);
+        if (std::isinf(r) && std::isfinite(x) && std::isfinite(y))
+        {
+            vm->runtime_error("OverflowError: (34, 'Numerical result out of range')");
+            return -1;
+        }
+        args[0] = val_float(r);
         return 1;
     }
 

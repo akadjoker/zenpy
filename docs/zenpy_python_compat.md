@@ -137,10 +137,20 @@ shows the file, the line, the function, the line of source and a caret under the
 
 - Strings are UTF-8 bytes: `len`, indexing, slicing, iteration and the position `index()` returns count bytes,
   `upper()`/`lower()` change ASCII only, and `ord()` of a lone byte of a longer character is not its code point.
-- Integer overflow is not uniform: `+`, `-` and `*` wrap around silently, `**` and `2 ** 63 - 1` become floats, `//`
+- Integer overflow is not uniform: `+`, `-` and `*` wrap around silently, `**` and `2 ** 63 - 1` become floats (an `OverflowError` past the double range), `//`
   (`-2**63 // -1`), `divmod`, `abs(-2**63)`, `int("9" * 40)` and `1 << 64` raise `OverflowError`. An integer literal past
   64 bits is a compile error ("Integer literal too large"); `-9223372036854775808` is fine.
 - `sum()` of floats is plain addition (`sum([0.1] * 10)` is `0.9999999999999999`).
+- `**` past 64 bits becomes a float, and a float result past the double range (`10.0 ** 400`, `10 ** 400`,
+  `math.exp(1000)`, `math.pow`, `sinh`, `cosh`, `exp2`, `expm1`) is an `OverflowError`, as in CPython.
+- Not there, each with a clear error: `yield from` (yield each item in a loop), `filter(None, xs)` (use
+  `[x for x in xs if x]`), `str.lower` and other methods taken from `str`/`list`/`dict`/`int`/`float` as functions
+  (`key=lambda s: s.lower()`), `startswith`/`endswith` with a tuple (test each one), `xs.extend(range(...))` (extend
+  takes a list or a string: `xs.extend(list(r))`), `os.getenv(name, default)` (`os.getenv(name)` returns `None`
+  when unset: `os.getenv(name) or default`).
+- Missing (an `AttributeError` or a `ValueError` says so): `int.bit_length()`, `str.expandtabs()`,
+  `str.isidentifier()`, `dict.popitem()`, a `*` width or precision in `%` formatting (`"%*d"`; build the format
+  string or use `str.format`). There is no `sys` module: read settings with `os.getenv`.
 - `sum()` adds numbers and lists only: a list of objects with `__add__`/`__radd__` is a `TypeError` (add them with `+`
   in a loop).
 - Assigning to a slice (`xs[1:3] = ys`, `xs[:n] += ys`) and `del xs[i:j]` are compile errors: build a new list

@@ -235,7 +235,9 @@ case STR_STARTSWITH:
 {
     if (arg_count != 1 || !is_string(args[0]))
     {
-        RT_ERROR("starts_with() expects a string");
+        if (arg_count == 1 && is_array(args[0]))
+            RT_ERROR("TypeError: startswith() takes one string, not a tuple of them; test each with 'or' or any(s.startswith(p) for p in ps)");
+        RT_ERROR("TypeError: startswith() takes one string argument (no start/end)");
     }
     ObjString *prefix = as_string(args[0]);
     bool match = (prefix->length <= str->length) &&
@@ -248,7 +250,9 @@ case STR_ENDSWITH:
 {
     if (arg_count != 1 || !is_string(args[0]))
     {
-        RT_ERROR("ends_with() expects a string");
+        if (arg_count == 1 && is_array(args[0]))
+            RT_ERROR("TypeError: endswith() takes one string, not a tuple of them; test each with 'or' or any(s.endswith(p) for p in ps)");
+        RT_ERROR("TypeError: endswith() takes one string argument (no start/end)");
     }
     ObjString *suffix = as_string(args[0]);
     bool match = (suffix->length <= str->length) &&

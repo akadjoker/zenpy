@@ -17,6 +17,7 @@
 #include "module.h"
 #include "vm.h"
 #include "memory.h"
+#include "text_internal.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -199,7 +200,11 @@ namespace zen
     {
         if (nargs != 1 || !is_string(args[0]))
         {
-            vm->runtime_error("os.getenv: expected string name");
+            if (nargs != 1)
+                vm->runtime_error("TypeError: os.getenv() takes only the name (it returns None when unset); "
+                                  "use os.getenv(name) or default");
+            else
+                vm->runtime_error("TypeError: os.getenv() name must be a string, not '%s'", zen_type_name(args[0]));
             return -1;
         }
         const char *val = getenv(as_cstring(args[0]));

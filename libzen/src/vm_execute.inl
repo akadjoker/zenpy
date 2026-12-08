@@ -1255,7 +1255,12 @@
                 BAD_OPERANDS("** or pow()");
             if (__builtin_expect(base_value == 0.0 && exp_value < 0.0, 0))
                 RT_ERROR("ZeroDivisionError: 0.0 cannot be raised to a negative power");
-            R[ZEN_A(i)] = val_float(pow(base_value, exp_value));
+            {
+                double powr = pow(base_value, exp_value);
+                if (__builtin_expect(std::isinf(powr), 0) && std::isfinite(base_value) && std::isfinite(exp_value))
+                    RT_ERROR("OverflowError: (34, 'Numerical result out of range')");
+                R[ZEN_A(i)] = val_float(powr);
+            }
             NEXT();
         }
         CASE(OP_NEG_OBJ) /* never emitted; a loaded .zbc may still carry it */
@@ -3551,6 +3556,14 @@
                     R[ZEN_A(i)] = bm;
                     goto getfield_done;
                 }
+            }
+            if (is_native(receiver) && as_native(receiver)->name)
+            {
+                const char *tn = as_native(receiver)->name->chars;
+                if (!strcmp(tn, "str") || !strcmp(tn, "list") || !strcmp(tn, "dict") || !strcmp(tn, "int") ||
+                    !strcmp(tn, "float"))
+                    RT_ERROR("AttributeError: '%s.%s' is not supported: %s is a function in zenpy, not a class; "
+                             "use a lambda (key=lambda s: s.%s())", tn, name->chars, tn, name->chars);
             }
             RT_ERROR("'%s' object has no attribute '%s'", zen_type_name_of(receiver), name->chars);
         getfield_done:

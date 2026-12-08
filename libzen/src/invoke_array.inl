@@ -314,7 +314,7 @@ case ARR_EXTEND:
 {
     if (arg_count != 1) RT_ERROR("extend() expects 1 argument");
     if (!is_array(args[0]) && !is_string(args[0]))
-        RT_ERROR("extend() expects a list or a string");
+        RT_ERROR("TypeError: extend() takes a list or a string; for a range or another iterable use xs.extend(list(it))");
     list_extend(&gc_, arr, args[0]);
     R[base] = val_nil();
     break;

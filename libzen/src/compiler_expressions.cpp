@@ -3118,6 +3118,7 @@ namespace zen
             int v = expression(stop_reg);
             if (v != stop_reg)
                 emit_move(stop_reg, v);
+            state_->next_reg = stop_reg + 1;
         }
 
         /* step */
@@ -3131,6 +3132,7 @@ namespace zen
                 int v = expression(step_reg);
                 if (v != step_reg)
                     emit_move(step_reg, v);
+                state_->next_reg = step_reg + 1;
             }
         }
         else
@@ -3559,6 +3561,9 @@ namespace zen
 
         /* Mark this function as a generator */
         state_->is_generator = true;
+
+        if (check(TOK_FROM))
+            error_at_current("'yield from' is not supported; yield each item: 'for x in g: yield x'.");
 
         /* Parse the value to yield */
         int val = expression(reg);

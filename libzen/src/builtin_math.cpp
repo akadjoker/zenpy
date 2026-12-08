@@ -77,6 +77,22 @@ namespace zen
         return 1;                                               \
     }
 
+#define MATH_1_RANGE(name, fn)                                                  \
+    static int nat_math_##name(VM *vm, Value *args, int nargs)                  \
+    {                                                                           \
+        double x[1];                                                            \
+        if (!math_numbers(vm, #name, args, nargs, 1, x))                        \
+            return -1;                                                          \
+        double r = fn(x[0]);                                                    \
+        if (__builtin_expect(std::isinf(r) && std::isfinite(x[0]), 0))         \
+        {                                                                       \
+            vm->runtime_error("OverflowError: math range error");               \
+            return -1;                                                          \
+        }                                                                       \
+        args[0] = val_float(r);                                                 \
+        return 1;                                                               \
+    }
+
     MATH_1(sin, ::sin)
     MATH_1(cos, ::cos)
     MATH_1(tan, ::tan)
@@ -86,7 +102,7 @@ namespace zen
     MATH_2(atan2, ::atan2)
     MATH_1(sqrt, ::sqrt)
     MATH_1(cbrt, ::cbrt)
-    MATH_1(exp, ::exp)
+    MATH_1_RANGE(exp, ::exp)
     static int nat_math_log(VM *vm, Value *args, int nargs)
     {
         double x[2];
@@ -125,7 +141,25 @@ namespace zen
 
     MATH_TO_INT(ceil, ::ceil)
     MATH_TO_INT(floor, ::floor)
-    MATH_2(pow, ::pow)
+    static int nat_math_pow(VM *vm, Value *args, int nargs)
+    {
+        double x[2];
+        if (!math_numbers(vm, "pow", args, nargs, 2, x))
+            return -1;
+        if (x[0] == 0.0 && x[1] < 0.0)
+        {
+            vm->runtime_error("ValueError: math domain error");
+            return -1;
+        }
+        double r = ::pow(x[0], x[1]);
+        if (__builtin_expect(std::isinf(r) && std::isfinite(x[0]) && std::isfinite(x[1]), 0))
+        {
+            vm->runtime_error("OverflowError: math range error");
+            return -1;
+        }
+        args[0] = val_float(r);
+        return 1;
+    }
     MATH_1(abs, ::fabs)
 
     static int nat_math_round(VM *vm, Value *args, int nargs)
@@ -405,15 +439,15 @@ namespace zen
 
 
     MATH_1(fabs, ::fabs)
-    MATH_1(sinh, ::sinh)
-    MATH_1(cosh, ::cosh)
+    MATH_1_RANGE(sinh, ::sinh)
+    MATH_1_RANGE(cosh, ::cosh)
     MATH_1(tanh, ::tanh)
     MATH_1(asinh, ::asinh)
     MATH_1(acosh, ::acosh)
     MATH_1(atanh, ::atanh)
     MATH_1(log1p, ::log1p)
-    MATH_1(expm1, ::expm1)
-    MATH_1(exp2, ::exp2)
+    MATH_1_RANGE(expm1, ::expm1)
+    MATH_1_RANGE(exp2, ::exp2)
     MATH_1(erf, ::erf)
     MATH_1(erfc, ::erfc)
     MATH_1(gamma, ::tgamma)

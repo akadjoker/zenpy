@@ -101,6 +101,12 @@ Ramo `j38-gui`, a partir de `origin/j37-estabilidade` (45645dd). Bugs só anotad
     métodos geradores recursivos, `try`/`finally` com `yield`, `return` sem valor, `next` à mão): certas.
     O bug 4 também acontece dentro de um gerador. O `__exit__` com três `None` e sem engolir a exceção
     é diferença documentada.
+  - Sondas de despacho (3 níveis de substituição, `super()` em cadeia, métodos guardados como valores,
+    funções em instâncias, chamadas polimórficas), formatação (f-strings com especificações
+    aninhadas, `__format__`, `str.format` com índices/atributos/keywords, `%` com todas as flags,
+    `format()`, arredondamentos), alvos de atribuição (`a[i][j] += f()`, `self.r.inner.x -= ...`,
+    encadeadas, desempacotar com `*` para atributos e itens, ordem de avaliação de argumentos, chaves
+    e valores) e lambdas com default dentro de compreensões em chamadas: certas.
 
 ## Números (bench.py, `taskset -c 2`, Release)
 
@@ -216,6 +222,16 @@ zenpy) correm iguais ao CPython; tudo contornado no lado do script, nada mexido 
    que falta o valor. Python dá `None`. É a forma normal de uma corrotina que só cede a vez
    (`while ...: ...; yield`). Não está no `docs/zenpy_python_compat.md` (o `test/complex-apps` anotou
    só o `yield t, e`). Contornado com `yield None`.
+
+9. **`self` não pode ser parâmetro de uma função que não é método** (`def f(self):` no módulo,
+   `lambda self: ...`, `def f(a, self=2)`): "Expected parameter name.", sem dizer que `self` é
+   reservado fora de um método. A doc (linha ~76) só fala do recetor dos métodos. Lacuna com mensagem
+   pouco clara; baixa.
+10. **Herança múltipla** (`class Icon(Hoverable, Draggable, Widget)`, os mixins de uma GUI): "Expected
+   ')' after parent class.", sem dizer que só há um pai. Está numa nota antiga do `bugs.md`, não no
+   `docs/zenpy_python_compat.md`. Lacuna com mensagem pouco clara; média para toolkits.
+11. Trocar um método de uma classe depois de criada (`A.size = f`) é `RuntimeError: class 'A' is closed;
+   methods cannot be changed at runtime`: mensagem clara, mas não está no `docs/zenpy_python_compat.md`.
 
 Lacunas já documentadas que os programas novos encontraram (erro claro, contornadas): `yield from`,
 expressão geradora fora de uma chamada, `record` como nome de atributo (`form.record`), `d[k]` de uma

@@ -170,6 +170,19 @@ count, find with start.
 
 ## Next
 
-- Keep writing demo apps, record bugs here (no VM changes).
-- When code changes are allowed: confirm the current branch, branch from it,
-  re-run apps/snippets, one fix per commit with cachegrind numbers + regression test.
+Notes only, no VM changes. Run every app on CPython and on a geradores build
+(`git archive origin/geradores | tar -x -C <scratch>/ger-src`, cmake Debug, `ninja -j2`).
+
+Planned apps (user asked 2026-12-09), all with OWN programs/graphics, no ROMs/BIOS:
+1. `18_snes.py` — 65816 core (M/X 8/16-bit regs via REP/SEP, 24-bit banks, direct
+   page, emulation mode XCE, MVN/MVP, new addressing modes) + an assembler with
+   `.a8/.a16/.i8/.i16`, + PPU mode 1 subset (4bpp bitplane tiles, 15-bit CGRAM,
+   OAM sprites, scroll, DMA WRAM→VRAM). Headless frames + checksums.
+2. `19_zx_spectrum.py` — Z80 core (main + CB/DD/ED/FD prefixes, flags incl.
+   half-carry/parity, IX/IY+d), ULA screen 256×192 bitmap + 8×8 attributes + flash,
+   48K first, then 128K paging + AY register model.
+3. Later: 68000 (Neo Geo-style sprite video), random-program differential fuzzer,
+   bytecode round-trip of all apps, complexity scaling (n/2n/4n) hunt.
+
+When code changes are allowed again: confirm the current branch, branch from it,
+re-run apps/snippets, one fix per commit with cachegrind numbers + regression test.

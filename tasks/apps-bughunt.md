@@ -4,6 +4,28 @@
 The user's latest work may not be pushed yet; the last local fetch is 2026-12-02
 and SSH to GitHub was timing out on 2026-12-09.
 
+## Verify first on the up-to-date machine
+
+The user suspects several of these are already fixed in commits made in the last
+two days that are **not pushed yet** (home PC). Before anything else, on that
+machine and branch:
+
+```bash
+git fetch origin test/complex-apps && git checkout origin/test/complex-apps -- tests/apps
+# build zen (Debug/ASAN for the x* checks), then:
+tests/apps/bugs/check.sh path/to/bin/zen
+```
+
+- `bNN_*.py` = bugs, `gNN_*.py` = gaps: FIXED when zen prints exactly what CPython prints.
+- `xNN_*.py` = memory safety: OK only when zen stops with a clean `zen runtime error`
+  (run with the ASAN/UBSan build to see sanitizer reports).
+- The script also diffs every app `tests/apps/NN_*.py` against CPython.
+- Update the tables below with the result and delete what is already fixed.
+
+Baseline on `origin/geradores` (2026-12-09): 0 fixed / 14 open, x03 and x04 open;
+apps SAME: 01, 09, 11, 12, 13, 15, 16, 17, 18, 19 (the rest differ only by bug 1
+and/or tuple printing).
+
 ## Context — read first
 
 - This branch (`test/complex-apps`) was started from `perf/selector-dispatch-string`

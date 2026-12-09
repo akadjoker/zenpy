@@ -25,12 +25,14 @@ imprimir o mesmo nos dois.
 | `graph.py` | editor de grafos de nós: portas, fios em Bézier, pan/zoom, seleção por retângulo, undo por comandos, avaliação, JSON |
 | `richtext.py` | texto rico (markdown simples): blocos, estilos inline, quebra de linha, links, seleção, procurar |
 | `charts.py` | `DatePicker` (contas de datas, grelha do mês, intervalo com Shift) e `LineChart` (eixos com passos 1/2/5, hover, zoom) |
+| `anim.py` | animações como geradores: easing (registadas por decorador), tween, delay, sequence, parallel, repeat, `Animator` |
 | `headless5.py` | os widgets do `views.py` |
 | `headless6.py` | o motor de fórmulas sozinho e a folha conduzida por teclas e cliques |
 | `headless7.py` | validadores, ligação nos dois sentidos, batch, submit |
 | `headless8.py` | o editor de grafos: ligar, ciclos, arrastar, zoom, retângulo, apagar/undo, JSON |
 | `headless9.py` | o texto rico: parser, larguras, link, seleção, procurar, documento de 300 secções |
 | `headless10.py` | o calendário (4 anos dia a dia ida e volta) e o gráfico |
+| `headless11.py` | animações em widgets e objetos, cancelar, recomeçar, uma que falha, 2000 geradores vivos |
 | `repros/` | bugs do zen que os testes encontraram, um ficheiro por bug, `ok` em cada linha no CPython |
 | `window_shot.py` | `window.py` com um menu, diálogo ou combo já abertos, para screenshots |
 | `bench.py` | 1000 botões, varrimento de hover, resizes, escrita, lista de 100 mil linhas |
@@ -72,6 +74,7 @@ o rato pára 500 ms num widget e devolve quantos ms faltam; o host dorme no máx
     python3 gui/headless8.py > /tmp/py8.txt; zen gui/headless8.py | diff /tmp/py8.txt -
     python3 gui/headless9.py > /tmp/py9.txt; zen gui/headless9.py | diff /tmp/py9.txt -
     python3 gui/headless10.py > /tmp/py10.txt; zen gui/headless10.py | diff /tmp/py10.txt -
+    python3 gui/headless11.py > /tmp/py11.txt; zen gui/headless11.py | diff /tmp/py11.txt -
     time python3 gui/bench.py; time zen gui/bench.py
 
 A janela (da raiz do zenpy; usa o libzen daqui e o primeiro zen_plataform que encontrar ao lado do zenpy,

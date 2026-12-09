@@ -87,9 +87,20 @@ Ramo `j38-gui`, a partir de `origin/j37-estabilidade` (45645dd). Bugs só anotad
     (passos 1/2/5 com `log10`/`floor`, rótulos com casas decimais pelo passo, 3 séries, ponto mais
     próximo, zoom por arrasto, duplo clique repõe). `headless10.py`: igual em Release, ASAN e GC stress
     `EVERY=1` (15,7 s).
+  - `anim.py`: animações como geradores conduzidos por `next()` (7 curvas de easing registadas por um
+    decorador de função, tween por atributo ou por setter, delay, sequence/parallel/repeat feitos à mão
+    sem `yield from`, `Animator` com nomes, recomeço, paragem, falhas apanhadas, animações que começam
+    outras). `headless11.py`: igual em Release e ASAN; GC stress `EVERY=1` igual até aos 2000
+    geradores vivos, onde passa dos 500 s (cada gerador tem a sua pilha de 256 registos); `EVERY=50`
+    igual no programa inteiro (15 s).
   - Sondas dirigidas (scratchpad): closures sem default dentro de argumentos de chamadas (18 formas,
     aninhadas, keywords, `*args`, walrus, compreensões, métodos) e `def` com default em blocos: certas.
     Lambdas com default em atributos e itens: erradas (ponto 4).
+  - Sondas de exceções (callbacks com `finally`, `return`/`break`/`continue` no `finally`, `raise` sem
+    argumento, `except` com tuplo, 50 níveis desenrolados) e de geradores (closures entre `yield`s,
+    métodos geradores recursivos, `try`/`finally` com `yield`, `return` sem valor, `next` à mão): certas.
+    O bug 4 também acontece dentro de um gerador. O `__exit__` com três `None` e sem engolir a exceção
+    é diferença documentada.
 
 ## Números (bench.py, `taskset -c 2`, Release)
 
@@ -196,6 +207,15 @@ zenpy) correm iguais ao CPython; tudo contornado no lado do script, nada mexido 
    mais frequente do lado do script.
 6. `__call__` numa classe não existe (`'A' object is not callable`). Está no `bugs.md` em "Em falta,
    não proposto", mas **não** no `docs/zenpy_python_compat.md`. Contornado com um método `validate()`.
+
+7. **Geradores sem `send`, `close` e `throw`, e `type(g).__name__` é `object`**, por isso a mensagem
+   é `'object' object has no attribute 'send'` (não diz que é um gerador). Não está no
+   `docs/zenpy_python_compat.md`. Lacuna (média para corrotinas); a mensagem devia dizer `generator`.
+   O `anim.py` só usa `next()`.
+8. **`yield` sozinho (sem valor) não compila**: "Expected expression." na linha do `yield`, sem dizer
+   que falta o valor. Python dá `None`. É a forma normal de uma corrotina que só cede a vez
+   (`while ...: ...; yield`). Não está no `docs/zenpy_python_compat.md` (o `test/complex-apps` anotou
+   só o `yield t, e`). Contornado com `yield None`.
 
 Lacunas já documentadas que os programas novos encontraram (erro claro, contornadas): `yield from`,
 expressão geradora fora de uma chamada, `record` como nome de atributo (`form.record`), `d[k]` de uma

@@ -307,6 +307,43 @@ def printable(s, newlines):
     return "".join(out)
 
 
+class UndoStack:
+    # Undo/redo for the text widgets. A state is whatever the widget gives (taken before each
+    # edit); edits of the same group in a row (typing, Backspace, Delete) are one undo step.
+    def __init__(self):
+        self.done = []
+        self.undone = []
+        self.group = ""          # group of the last edit; "" once the cursor moved
+        self.limit = 200
+
+    def push(self, state, group):
+        self.undone = []
+        if group != "" and group == self.group:
+            return               # same run of typing: the state before the run stays
+        self.done.append(state)
+        if len(self.done) > self.limit:
+            self.done.pop(0)
+
+    def undo(self, current):
+        self.group = ""
+        if len(self.done) == 0:
+            return None
+        self.undone.append(current)
+        return self.done.pop()
+
+    def redo(self, current):
+        self.group = ""
+        if len(self.undone) == 0:
+            return None
+        self.done.append(current)
+        return self.undone.pop()
+
+    def clear(self):
+        self.done = []
+        self.undone = []
+        self.group = ""
+
+
 class LineEdit(Widget):
     def __init__(self, text="", parent=None):
         Widget.__init__(self, parent)
@@ -318,6 +355,7 @@ class LineEdit(Widget):
         self.placeholder = ""
         self.focusable = True
         self.dragging = False
+        self.undo_stack = UndoStack()
         self.text_changed = Signal()
         self.return_pressed = Signal()
 
@@ -329,6 +367,7 @@ class LineEdit(Widget):
         self.cursor = len(self.text)
         self.anchor = self.cursor
         self.scroll = 0
+        self.undo_stack.clear()
         self.fix_scroll()
         self.update()
         self.text_changed.emit(self.text)
@@ -348,6 +387,7 @@ class LineEdit(Widget):
         n = len(self.text)
         self.anchor = max(0, min(n, a))
         self.cursor = max(0, min(n, b))
+        self.undo_stack.group = ""
         self.fix_scroll()
         self.update()
 
@@ -358,6 +398,7 @@ class LineEdit(Widget):
         self.cursor = max(0, min(len(self.text), c))
         if not extend:
             self.anchor = self.cursor
+        self.undo_stack.group = ""
         self.fix_scroll()
         self.update()
 
@@ -432,15 +473,36 @@ class LineEdit(Widget):
     def focus_out(self):
         self.dragging = False
 
-    def edit(self, text, cursor):
+    def edit(self, text, cursor, group=""):
+        # group: "type", "back", "del" join a run of edits into one undo step
+        if self.has_selection():
+            self.undo_stack.group = ""   # replacing a selection starts a new step
+        self.undo_stack.push([self.text, self.cursor, self.anchor], group)
         self.text = text
         self.cursor = cursor
         self.anchor = cursor
+        self.undo_stack.group = group
         self.fix_scroll()
         self.update()
         self.text_changed.emit(text)
 
-    def insert(self, s):
+    def restore(self, st):
+        if st is None:
+            return
+        self.text = st[0]
+        self.cursor = st[1]
+        self.anchor = st[2]
+        self.fix_scroll()
+        self.update()
+        self.text_changed.emit(self.text)
+
+    def undo(self):
+        self.restore(self.undo_stack.undo([self.text, self.cursor, self.anchor]))
+
+    def redo(self):
+        self.restore(self.undo_stack.redo([self.text, self.cursor, self.anchor]))
+
+    def insert(self, s, group=""):
         # replaces the selection with s (cut to max_len)
         r = self.selection()
         t = self.text
@@ -448,7 +510,7 @@ class LineEdit(Widget):
         s = s[:max(0, room)]
         if len(s) == 0 and r[0] == r[1]:
             return
-        self.edit(t[:r[0]] + s + t[r[1]:], r[0] + len(s))
+        self.edit(t[:r[0]] + s + t[r[1]:], r[0] + len(s), group)
 
     def copy(self):
         if self.has_selection():
@@ -477,6 +539,10 @@ class LineEdit(Widget):
                 self.cut()
             elif k == 118:
                 self.paste()
+            elif k == 122 and shift or k == 121:
+                self.redo()
+            elif k == 122:
+                self.undo()
             else:
                 ev.ignore()     # other Ctrl+letters are application shortcuts
             return
@@ -503,17 +569,19 @@ class LineEdit(Widget):
                 self.insert("")
             elif c > 0:
                 a = word_left(t, c) if ctrl else c - 1
-                self.edit(t[:a] + t[c:], a)
+                self.edit(t[:a] + t[c:], a, "" if ctrl else "back")
         elif k == KEY_DELETE:
             if self.has_selection():
                 self.insert("")
             elif c < len(t):
                 b = word_right(t, c) if ctrl else c + 1
-                self.edit(t[:c] + t[b:], c)
+                self.edit(t[:c] + t[b:], c, "" if ctrl else "del")
         elif k == KEY_ENTER:
             self.return_pressed.emit()
         elif len(ev.text) > 0 and ev.key >= 32 and ev.key < 127:
-            self.insert(ev.text)
+            if c > 0 and t[c - 1] == " " and ev.text != " ":
+                self.undo_stack.group = ""    # a word and its spaces are one undo step
+            self.insert(ev.text, "type")
         else:
             ev.ignore()
 

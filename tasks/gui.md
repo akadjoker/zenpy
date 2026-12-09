@@ -40,6 +40,19 @@ Ramo `j38-gui`, a partir de `origin/j37-estabilidade` (45645dd). Bugs só anotad
   `headless.py` dá os mesmos digests de antes, o `headless2.py` só muda os digests pelo separador Notes.
   Host compilado; janela não aberta (testar à mão: Notes, seleção, Ctrl+C/V entre a janela e outra app,
   tooltip no OK das definições).
+- Janela vista (2026-12-09, fim do dia) com `gui_host --shot` e scripts de preparação (sem sessão X
+  isolada): seleção multi-linha no Notes, colar 60 linhas com Tab (scroll e barra certos) e a tooltip
+  do OK saem certos. Falta à mão: Ctrl+C/V entre a janela e outra app (sem xclip nesta máquina).
+- Undo/redo e Shift+clique: `UndoStack` (`widgets.py`) no LineEdit e no TextEdit; Ctrl+Z, Ctrl+Y e
+  Ctrl+Shift+Z. Uma palavra escrita com os espaços a seguir é um passo, uma série de Backspace ou
+  Delete é um passo, escrever por cima de uma seleção é um passo e o undo devolve a seleção; mexer o
+  cursor fecha o passo; 200 passos no máximo. O TextEdit guarda as listas de linhas sem copiar (o
+  `insert` nunca altera uma lista, faz outra). O host manda os mods no clique (`key_mods`, o evento
+  do rato do zen_plataform não os traz) e o `mouse_press` põe-nos no `Event`. `headless4.py`: zen
+  igual ao CPython em Release, ASAN (sem relatórios) e GC stress `EVERY=7` (557 s: 10 mil linhas com
+  300 edições). `headless.py`..`headless3.py` iguais ao commit anterior; bench 0,20 s no zen
+  (0,37 s no CPython). O CMake do host procura o zen_plataform ao lado do zenpy (já não falha sem
+  `-DZEN_PLATFORM_DIR`).
 - Binários: o `bin/zen` do zenpy é velho (não compila o `widgets.py`: "Default value must be a
   constant"). Os do j37 estavam no scratchpad da sessão anterior (`zen-rel`, `zen-asan`, `zen-stress`).
 
@@ -89,8 +102,8 @@ Escrito de propósito à volta de lacunas já conhecidas (ver `tasks/apps-bughun
 
 ## Próximo
 
-- Ver na janela (com o utilizador): Notes, seleção, clipboard entre apps, tooltip.
-- Undo/redo, mods no evento do rato (Shift+clique), scroll gradual ao arrastar para fora.
+- À mão na janela: Ctrl+C/V entre a janela e outra app, Shift+clique e Ctrl+Z com teclado real.
+- Scroll gradual ao arrastar a seleção para fora do campo.
 - `host_draw_list(frame)` nativo em vez do ciclo `present()` em zenpy.
 - Texto UTF-8 no LineEdit (as strings do zen contam bytes).
 - Ver o pico de memória do coletor com frames (`app.frames` por coleta).

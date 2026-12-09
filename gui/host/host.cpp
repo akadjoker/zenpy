@@ -329,9 +329,12 @@ int main(int argc, char **argv)
             }
             else if (ev.type == EVENT_MOUSE_BUTTON)
             {
-                Value a[4] = { val_int(ev.data.mouse.x), val_int(ev.data.mouse.y), val_int(ev.data.mouse.button + 1),
-                               val_bool(ev.data.mouse.down) };
-                call(vm, "gui_mouse_button", a, 4);
+                /* the mouse event has no modifiers: read the ones held now (Shift+click) */
+                int km = key_mods(g_win);
+                int mods = ((km & KEYMOD_SHIFT) ? 1 : 0) | ((km & KEYMOD_CTRL) ? 2 : 0);
+                Value a[5] = { val_int(ev.data.mouse.x), val_int(ev.data.mouse.y), val_int(ev.data.mouse.button + 1),
+                               val_bool(ev.data.mouse.down), val_int(mods) };
+                call(vm, "gui_mouse_button", a, 5);
             }
             else if (ev.type == EVENT_MOUSE_WHEEL)
             {

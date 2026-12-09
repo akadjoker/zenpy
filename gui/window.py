@@ -61,9 +61,9 @@ def gui_mouse_move(x, y):
     app.mouse_move(x, y)
 
 
-def gui_mouse_button(x, y, button, down):
+def gui_mouse_button(x, y, button, down, mods=0):
     if down:
-        app.mouse_press(x, y, button)
+        app.mouse_press(x, y, button, mods)
     else:
         app.mouse_release(x, y, button)
 

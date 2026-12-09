@@ -9,8 +9,8 @@ imprimir o mesmo nos dois.
 | `draw.py` | display list (lista plana: opcode + campos), `Painter`, métricas de texto, `digest` |
 | `core.py` | `Signal`, `Event`, `Widget`, `Application` (encaminha o input, foco, hover, grab, constrói frames) |
 | `layout.py` | `HBox`/`VBox` (`BoxLayout`), `GridLayout` com spans e stretch, `Spacer` |
-| `widgets.py` | `Panel`, `Label`, `Button`, `CheckBox`, `Slider`, `ProgressBar`, `LineEdit` (seleção, clipboard), `ListView` (virtual) |
-| `textedit.py` | `TextEdit`: várias linhas, seleção, clipboard, virtual (só pinta as linhas à vista), barra de scroll |
+| `widgets.py` | `Panel`, `Label`, `Button`, `CheckBox`, `Slider`, `ProgressBar`, `LineEdit` (seleção, clipboard, undo), `ListView` (virtual), `UndoStack` |
+| `textedit.py` | `TextEdit`: várias linhas, seleção, clipboard, undo, virtual (só pinta as linhas à vista), barra de scroll |
 | `menus.py` | `Action`, `Menu` (submenus, checkáveis, separadores), `MenuBar`, `ComboBox`, atalhos |
 | `containers.py` | `ScrollBar`, `ScrollArea`, `TabWidget`, `Dialog` (modal, arrasta-se pelo título), `message_box` |
 | `settings_demo.py` | a página de definições |
@@ -18,6 +18,7 @@ imprimir o mesmo nos dois.
 | `headless.py` | conduz as definições com input simulado e imprime estado e digest de cada frame |
 | `headless2.py` | o mesmo para a `app_demo` (menus, atalhos, modal, scroll, combo) |
 | `headless3.py` | seleção e clipboard no LineEdit, duplo/triplo clique, TextEdit (10 mil linhas), tooltips, com relógio à mão |
+| `headless4.py` | undo/redo (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z) e Shift+clique nos dois campos de texto |
 | `window_shot.py` | `window.py` com um menu, diálogo ou combo já abertos, para screenshots |
 | `bench.py` | 1000 botões, varrimento de hover, resizes, escrita, lista de 100 mil linhas |
 | `window.py` + `host/` | a janela a sério: zen_plataform + GL (r2d para formas, fonte do zen_ui para texto) |
@@ -51,9 +52,11 @@ o rato pára 500 ms num widget e devolve quantos ms faltam; o host dorme no máx
     python3 gui/headless.py > /tmp/py.txt; zen gui/headless.py | diff /tmp/py.txt -
     python3 gui/headless2.py > /tmp/py2.txt; zen gui/headless2.py | diff /tmp/py2.txt -
     python3 gui/headless3.py > /tmp/py3.txt; zen gui/headless3.py | diff /tmp/py3.txt -
+    python3 gui/headless4.py > /tmp/py4.txt; zen gui/headless4.py | diff /tmp/py4.txt -
     time python3 gui/bench.py; time zen gui/bench.py
 
-A janela (da raiz do zenpy; usa o libzen daqui e o zen_plataform ao lado do zenpy, ou `-DZEN_PLATFORM_DIR=`):
+A janela (da raiz do zenpy; usa o libzen daqui e o primeiro zen_plataform que encontrar ao lado do zenpy,
+`zen/zen_plataform` ou a cópia do `animator`, `Kinetix2D`, ...; outro com `-DZEN_PLATFORM_DIR=`):
 
     cmake -S gui/host -B build-gui -G Ninja
     ninja -C build-gui -j2 gui_host
@@ -67,7 +70,6 @@ crashar o xdg-desktop-portal-gnome da sessão real.
 
 ## Falta
 
-- Undo/redo nos campos de texto; Shift+clique precisa dos mods no evento do rato (o host não os manda).
 - Arrastar a seleção para lá da borda salta logo para o fim (sem scroll gradual com relógio).
 - Input só ASCII: as strings do zen contam bytes, o LineEdit ainda anda byte a byte.
 - O host percorre a display list em zenpy (`present`); um `host_draw_list(frame)` nativo tira esse ciclo.

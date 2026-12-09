@@ -756,12 +756,13 @@ class Application:
         if target is not None:
             target.mouse_move(ev)
 
-    def mouse_press(self, x, y, button):
+    def mouse_press(self, x, y, button, mods=0):
         self.do_layout()
         self.hide_tip()
         self.buttons |= 1 << button
         ev = Event(x, y)
         ev.button = button
+        ev.mods = mods
         target = self.widget_at(x, y)
         if len(self.popups) > 0:
             k = self.transient_start()

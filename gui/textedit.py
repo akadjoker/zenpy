@@ -7,7 +7,7 @@ from core import Widget, Signal, KEY_ENTER, KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOW
 from core import KEY_HOME, KEY_END, KEY_BACKSPACE, KEY_DELETE, KEY_PAGE_UP, KEY_PAGE_DOWN
 from core import MOD_SHIFT, MOD_CTRL
 from widgets import FIELD, FOCUS, PANEL_BORDER, TEXT, TEXT_DIM, SEL
-from widgets import word_left, word_right, word_at, printable
+from widgets import word_left, word_right, word_at, printable, UndoStack
 from containers import ScrollBar, SB
 
 PAD = 4
@@ -28,6 +28,7 @@ class TextEdit(Widget):
         self.read_only = False
         self.tab_inserts = False   # Tab types spaces instead of moving the focus
         self.dragging = False
+        self.undo_stack = UndoStack()   # states share the line lists: insert never changes one
         self.line_h = line_h() + 2
         self.text_changed = Signal()
         self.vbar = ScrollBar(True, self)
@@ -53,6 +54,7 @@ class TextEdit(Widget):
         self.top = 0
         self.left = 0
         self.goal_x = -1
+        self.undo_stack.clear()
         self.sync_bar()
         self.update()
         self.text_changed.emit()
@@ -141,6 +143,7 @@ class TextEdit(Widget):
         if not extend:
             self.arow = row
             self.acol = col
+        self.undo_stack.group = ""
         if not keep_goal:
             self.goal_x = -1
         self.scroll_to_cursor()
@@ -154,10 +157,39 @@ class TextEdit(Widget):
 
     # --- editing -----------------------------------------------------------------
 
-    def insert(self, s):
-        # replaces the selection with s (which may hold newlines)
+    def state(self):
+        return [self.lines, self.row, self.col, self.arow, self.acol]
+
+    def restore(self, st):
+        if st is None or self.read_only:
+            return
+        self.lines = st[0]
+        self.row = st[1]
+        self.col = st[2]
+        self.arow = st[3]
+        self.acol = st[4]
+        self.goal_x = -1
+        self.sync_bar()
+        self.scroll_to_cursor()
+        self.update()
+        self.text_changed.emit()
+
+    def undo(self):
+        if not self.read_only:
+            self.restore(self.undo_stack.undo(self.state()))
+
+    def redo(self):
+        if not self.read_only:
+            self.restore(self.undo_stack.redo(self.state()))
+
+    def insert(self, s, group="", before=None):
+        # replaces the selection with s (which may hold newlines). group: "type", "back",
+        # "del" join a run of edits into one undo step
         if self.read_only:
             return
+        if s == "" and not self.has_selection():
+            return
+        self.undo_stack.push(self.state() if before is None else before, group)
         r = self.selection()
         head = self.lines[r[0]][:r[1]]
         tail = self.lines[r[2]][r[3]:]
@@ -177,12 +209,14 @@ class TextEdit(Widget):
         self.lines = self.lines[:r[0]] + new + self.lines[r[2] + 1:]
         self.sync_bar()
         self.move(row, col, False)
+        self.undo_stack.group = group
         self.text_changed.emit()
 
     def delete_back(self, ctrl):
         if self.has_selection():
             self.insert("")
             return
+        before = self.state()
         if self.col > 0:
             c = word_left(self.lines[self.row], self.col) if ctrl else self.col - 1
             self.arow = self.row
@@ -192,12 +226,13 @@ class TextEdit(Widget):
             self.acol = len(self.lines[self.row - 1])
         else:
             return
-        self.insert("")
+        self.insert("", "" if ctrl else "back", before)
 
     def delete_forward(self, ctrl):
         if self.has_selection():
             self.insert("")
             return
+        before = self.state()
         line = self.lines[self.row]
         if self.col < len(line):
             self.arow = self.row
@@ -207,7 +242,7 @@ class TextEdit(Widget):
             self.acol = 0
         else:
             return
-        self.insert("")
+        self.insert("", "" if ctrl else "del", before)
 
     def copy(self):
         if self.has_selection():
@@ -348,6 +383,10 @@ class TextEdit(Widget):
                 self.cut()
             elif k == 118:
                 self.paste()
+            elif k == 122 and shift or k == 121:
+                self.redo()
+            elif k == 122:
+                self.undo()
             else:
                 ev.ignore()
             return
@@ -405,6 +444,9 @@ class TextEdit(Widget):
         elif k == KEY_TAB and self.tab_inserts and not self.read_only:
             self.insert("    ")
         elif len(ev.text) > 0 and k >= 32 and k < 127:
-            self.insert(ev.text)
+            c = self.col
+            if self.has_selection() or (c > 0 and line[c - 1] == " " and ev.text != " "):
+                self.undo_stack.group = ""    # a word and its spaces are one undo step
+            self.insert(ev.text, "type")
         else:
             ev.ignore()

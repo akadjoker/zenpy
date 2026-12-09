@@ -19,6 +19,12 @@ imprimir o mesmo nos dois.
 | `headless2.py` | o mesmo para a `app_demo` (menus, atalhos, modal, scroll, combo) |
 | `headless3.py` | seleção e clipboard no LineEdit, duplo/triplo clique, TextEdit (10 mil linhas), tooltips, com relógio à mão |
 | `headless4.py` | undo/redo (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z) e Shift+clique nos dois campos de texto |
+| `views.py` | `RadioButton` + `ButtonGroup`, `SpinBox`, `Splitter`, `TreeView` (virtual), `TableView` (ordena por coluna) |
+| `sheet.py` | folha de cálculo: fórmulas, dependências, ciclos, copiar/colar com referências deslocadas, undo; `SheetView` |
+| `forms.py` | formulários ligados a um registo: `Field`, validadores, `Form`, `with form.batch()` |
+| `headless5.py` | os widgets do `views.py` |
+| `headless6.py` | o motor de fórmulas sozinho e a folha conduzida por teclas e cliques |
+| `headless7.py` | validadores, ligação nos dois sentidos, batch, submit |
 | `window_shot.py` | `window.py` com um menu, diálogo ou combo já abertos, para screenshots |
 | `bench.py` | 1000 botões, varrimento de hover, resizes, escrita, lista de 100 mil linhas |
 | `window.py` + `host/` | a janela a sério: zen_plataform + GL (r2d para formas, fonte do zen_ui para texto) |
@@ -53,6 +59,9 @@ o rato pára 500 ms num widget e devolve quantos ms faltam; o host dorme no máx
     python3 gui/headless2.py > /tmp/py2.txt; zen gui/headless2.py | diff /tmp/py2.txt -
     python3 gui/headless3.py > /tmp/py3.txt; zen gui/headless3.py | diff /tmp/py3.txt -
     python3 gui/headless4.py > /tmp/py4.txt; zen gui/headless4.py | diff /tmp/py4.txt -
+    python3 gui/headless5.py > /tmp/py5.txt; zen gui/headless5.py | diff /tmp/py5.txt -
+    python3 gui/headless6.py > /tmp/py6.txt; zen gui/headless6.py | diff /tmp/py6.txt -
+    python3 gui/headless7.py > /tmp/py7.txt; zen gui/headless7.py | diff /tmp/py7.txt -
     time python3 gui/bench.py; time zen gui/bench.py
 
 A janela (da raiz do zenpy; usa o libzen daqui e o primeiro zen_plataform que encontrar ao lado do zenpy,

@@ -56,6 +56,23 @@ Ramo `j38-gui`, a partir de `origin/j37-estabilidade` (45645dd). Bugs só anotad
 - Binários: o `bin/zen` do zenpy é velho (não compila o `widgets.py`: "Default value must be a
   constant"). Os do j37 estavam no scratchpad da sessão anterior (`zen-rel`, `zen-asan`, `zen-stress`).
 
+- Mais widgets e dois programas por cima (2026-12-09, noite; binários de `build_release`, `build-asan`,
+  `build-stress` da árvore do j37 com as alterações por fazer commit):
+  - `views.py`: `RadioButton` + `ButtonGroup` (setas andam no grupo e saltam o desativado), `SpinBox`
+    (botões, roda, teclas, texto lido no Enter com sufixo, texto mau repõe o valor), `Splitter`
+    (arrastar a pega, mínimos, o último painel absorve o resize), `TreeView` (virtual, gerador das
+    linhas visíveis, abrir/fechar por teclas e duplo clique, o atual sai de um ramo fechado),
+    `TableView` (ordenar por coluna com `sort(key=..., reverse=...)` estável, a linha atual segue os
+    dados). `headless5.py`.
+  - `sheet.py`: folha de cálculo (lexer, parser de precedência, `$A$1`, intervalos, funções, erros como
+    valores, ordem topológica das dependências, `#CYCLE!`, copiar/colar com referências deslocadas,
+    undo/redo, editor por cima da célula). `headless6.py`.
+  - `forms.py`: formulários ligados a um registo (schema de `Field`, validadores com herança e
+    `super()`, `**kw`, `*validators`, `__lt__`/`__eq__`/`__hash__`, `with form.batch()` com
+    `__enter__`/`__exit__` e saída por exceção, `ValidationError`). `headless7.py`.
+  - `headless5..7`: zen igual ao CPython em Release, Debug ASAN (sem relatórios) e GC stress
+    `EVERY=1` (2,4 s, 2,3 s, 2,1 s). `headless..headless4` continuam iguais.
+
 ## Números (bench.py, `taskset -c 2`, Release)
 
 | versão do toolkit | CPython 3 | zen j37 Release |
@@ -74,7 +91,8 @@ lixo por frame à espera da coleta seguinte, não uma fuga. Por ver: o pico com 
 
 ## Bugs e lacunas do zen que a GUI encontrou
 
-Um bug novo (2, parser): o toolkit (~2700 linhas de zenpy) corre igual ao CPython; contornado na VM só:
+Bugs novos: 2 (parser) e 4 (compilador, valor errado sem erro). O toolkit e os programas (~4700 linhas de
+zenpy) correm iguais ao CPython; tudo contornado no lado do script, nada mexido na VM:
 
 1. `del xs[:]` é erro de compilação ("'del' of a slice is not supported"). Documentado em
    `docs/zenpy_python_compat.md`; contornado com `xs.clear()`. Lacuna, baixa.
@@ -90,6 +108,46 @@ Um bug novo (2, parser): o toolkit (~2700 linhas de zenpy) corre igual ao CPytho
    Contornado no `core.py` com uma variável (`near`). Média: é o estilo normal do PEP 8.
 3. `lista.__setitem__` não existe (AttributeError). Contornado com uma função em vez de lambda.
    Lacuna, baixa.
+4. **Bug do compilador (GRAVE, valor errado sem erro): o default não literal de uma `lambda` escrita
+   dentro dos argumentos de uma chamada, numa função, lê lixo.** Encontrado no `forms.py`
+   (`ed.text_changed.connect(lambda t, name=f.name: self.pull(name))` -> `pull(None)`). Repro:
+
+       def call(fn):
+           return fn(1)
+
+       def a1(n):
+           return call(lambda t, name=n: name)      # zen: <object>   CPython: a
+
+       def a2(n):
+           return call(lambda t, a=n, b=n + "!": a + b)   # zen: TypeError 'function' + 'int'
+
+       def a5(n):
+           out = []
+           out.append(lambda t, name=n: name)
+           return out[0](1)                          # zen: 1 (o argumento t)   CPython: a
+
+       def ok(n):
+           def inner(t, name=n):
+               return name
+           return call(inner)                        # certo nos dois
+
+   Certo no nível do módulo, numa atribuição (`f = lambda t, name=n: name`) e quando a lambda só é
+   chamada depois de a função que a criou retornar. Causa provável: `param_default`
+   (`compiler_statements.cpp` ~496) põe o valor num local escondido com `add_local` no registo livre
+   seguinte da função de fora; dentro dos argumentos de uma chamada esse registo fica na janela da
+   chamada, e o frame do chamado (ou os temporários seguintes) escrevem por cima antes de o upvalue
+   fechar. Parente do bug 41 do `bugs.md` (o mesmo local escondido, na compreensão), que a J31 fechou
+   só para as compreensões. Vem do `b81e7a4` (defaults não literais, 2026-11-29), não das alterações do
+   j37 por fazer commit. Contornado no `forms.py` com um método `slot(name)` que devolve a lambda.
+5. `"%s" % [x]` espalha a lista (`"%s" % [1]` dá `1`, `"%s" % [1, 2]` é TypeError). Está no `bugs.md`
+   como diferença de desenho (tuplos são listas) mas **não** no `docs/zenpy_python_compat.md`; o caso
+   de uma lista de um elemento é valor errado sem erro. Contornado com `% (xs,)`.
+6. `__call__` numa classe não existe (`'A' object is not callable`). Está no `bugs.md` em "Em falta,
+   não proposto", mas **não** no `docs/zenpy_python_compat.md`. Contornado com um método `validate()`.
+
+Lacunas já documentadas que os programas novos encontraram (erro claro, contornadas): `yield from`,
+expressão geradora fora de uma chamada, `record` como nome de atributo (`form.record`), `d[k]` de uma
+chave que falta é `None` fora do strict, tuplos impressos como listas.
 
 Escrito de propósito à volta de lacunas já conhecidas (ver `tasks/apps-bughunt.md` no ramo
 `test/complex-apps`), para não as encontrar outra vez:

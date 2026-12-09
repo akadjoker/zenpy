@@ -30,6 +30,9 @@ and SSH to GitHub was timing out on 2026-12-09.
 | 06_pipelines | generators, decorators, closures, inheritance | bug 5 + tuple printing |
 | 07_gc_world | GC stress through a workload (trees, cycles, churn) | only tuple printing |
 | 08_raycaster | DDA raycaster, floor casting, sprites, doors (tuple-key dict), FNV checksum | differs (bug 1) |
+| 09_sector_portals | Build-style sectors/portals, per-column clipping, near-plane clip, waypoint nav through 5 sectors, 600 frames | identical |
+| 10_rpg_sim | value objects, __lt__ sort, class attrs, 3-level super(), generator turns | identical after working around gaps 7–10 (only tuple printing) |
+| 11_stack_vm | lexer + Pratt parser + bytecode compiler + stack VM in the guest language (526k steps) | identical |
 
 ## Open bugs on `origin/geradores`
 
@@ -97,6 +100,18 @@ defaults in `def`; GC not marking `ObjFunc::source`; indices and slices with 2**
 ## Known gaps (not bugs, recorded only)
 
 Tuples print as lists; `__repr__` (only `__str__`).
+
+Found by 10_rpg_sim on geradores (original version kept in the scratchpad as
+`10_rpg_sim_decorators.py`; the committed app works around them):
+
+7. Class body fields must be literals: `registry = {}` → "A class body field must be a
+   number, string, True, False or None."
+8. Decorators on methods: `@property`, `@x.setter`, `@staticmethod`, `@classmethod` →
+   "Expected method definition in class body." (plain `@deco` on functions works).
+9. User `__hash__` / `__eq__` are ignored for dict/set keys:
+   `P(1) in {P(1): "a"}` → False (`P(1) == P(1)` is True). Instances are keyed by
+   identity (and, today, all hash to 0 — bug 2).
+10. `yield t, e` (bare tuple) → "Expected '=' in multi-assign."; `yield (t, e)` works.
 
 ## Next
 

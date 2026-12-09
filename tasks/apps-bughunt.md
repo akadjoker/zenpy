@@ -36,6 +36,8 @@ and SSH to GitHub was timing out on 2026-12-09.
 | 12_event_ui | event bus, closures in loops (late binding / default capture), nonlocal, stateful decorators, self-unsubscribing handlers, state machine | identical after working around bug 11 |
 | 13_generators | recursive generators, infinite pipelines stopped early, round-robin of live generators, genexprs in builtins | identical |
 | 14_strings_json | JSON encoder/decoder in the guest language, string methods, strings at the SSO/heap boundary (14–17 chars), f-string specs | identical after gaps 12–14 + bug 13 (only tuple printing) |
+| 16_chip8 | CHIP-8 emulator + assembler: dict-of-bound-method dispatch, XOR sprites, BCD, timers, keypad; 3 own programs | identical |
+| 17_mos6502 | 6502 emulator + 2-pass assembler: addressing modes, N/V/Z/C, decimal ADC/SBC, stack, JMP ($xxFF) bug; sieve, 16-bit mul, sort, BCD | identical after working around bug 14 |
 | 15_numbers | float repr, round half-even, divmod/floor with negatives, modular pow, bit ops, fixed point, Mandelbrot checksum | identical (tuple printing avoided) |
 
 ## Open bugs on `origin/geradores`
@@ -108,6 +110,18 @@ print(["a\nb", "q's", "t\tx", "back\\s"])
 The container repr writes the raw characters: real newline/tab, single backslash,
 and `'q's'` (not even a valid literal). Same for dict keys/values. Misleading in logs
 and breaks anything that round-trips printed output.
+
+### 14. Multi-line list/dict literal + postfix inside a block fails to compile — medium
+```python
+if 1:
+    c = [1,
+         2][0]          # also {...}["k"] and {...}.get("k")
+    print(c)
+# zen (main and geradores): [line 4] Error at '': Expected expression.
+```
+Only inside an indented block, only when the bracketed literal spans lines AND is
+followed by `[...]` or `.attr`. Top level works; multi-line `(...)` and calls work.
+Probably the NEWLINE/INDENT handling after the closing bracket. Found by 17_mos6502.
 
 ### Not re-checked on geradores
 - `str.replace` / `str.join` size in `int` (overflow → short malloc) on the old base;

@@ -1111,17 +1111,29 @@ namespace zen
         if (values_equal(nk, key))
             return 1;
         if (nk.type != VAL_OBJ || key.type != VAL_OBJ)
-            return 0;
+        {
+            /* an int (or float, bool) key against an instance whose __eq__ may say they are equal */
+            const Value o = nk.type == VAL_OBJ ? nk : key;
+            if (o.type != VAL_OBJ || o.as.obj->type != OBJ_INSTANCE)
+                return 0;
+        }
         return node_key_objects(t, nk, key);
     }
 
+    /* At least one of a, b is an object. An instance with __eq__ decides against any key (another
+    ** instance, an int, a string), the stored key a first, as Python asks the stored key first. */
     static bool keys_equal_objects(Value a, Value b)
     {
-        if (a.as.obj->type == OBJ_ARRAY)
+        if (a.type == VAL_OBJ && b.type == VAL_OBJ && a.as.obj->type == OBJ_ARRAY)
             return b.as.obj->type == OBJ_ARRAY && array_key_equal((ObjArray *)a.as.obj, (ObjArray *)b.as.obj, 0);
-        return a.as.obj->type == OBJ_INSTANCE && b.as.obj->type == OBJ_INSTANCE &&
-               !is_nil(((ObjInstance *)a.as.obj)->klass->operator_slots[kSlotEq]) &&
-               instance_key_equal((ObjInstance *)a.as.obj, b); /* the class has __eq__ */
+        for (int k = 0; k < 2; k++)
+        {
+            const Value x = k ? b : a;
+            if (x.type == VAL_OBJ && x.as.obj->type == OBJ_INSTANCE &&
+                !is_nil(((ObjInstance *)x.as.obj)->klass->operator_slots[kSlotEq]))
+                return instance_key_equal((ObjInstance *)x.as.obj, k ? a : b);
+        }
+        return false;
     }
 
     /* ===== MAP (chained hash table with node pool) ===== */

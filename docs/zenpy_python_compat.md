@@ -96,6 +96,9 @@ def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after i
   `__truediv__` (or `__div__`), `__floordiv__`, `__mod__` and `__pow__`; there is no `__rtruediv__`, `__rfloordiv__`
   or `__rpow__`.
 - `del d[k]` of a missing key is a `KeyError` and `xs.index(v)` of a missing value a `ValueError`, in both modes.
+  `list.index` takes only the value, without `start`/`end`: search a slice, `xs[i:].index(v) + i`.
+- `*`/`**` unpacking goes into call arguments and assignment targets only: `[0, *xs]`, `(a, *b)`, `{*s}` and
+  `{**d, 'k': 1}` are compile errors that say so (`[0] + list(xs)`; `m = dict(d); m.update({'k': 1})`).
 - A statement ends at the end of its line, at `;`, or at the end of its block: `x = 1 2` or `retrun x` are errors.
   A decorator takes a line of its own.
 - `=`, `+=` and friends are statements: `if x = 5:`, `y = (x = 7)` or `y = x += 1` are errors. `x = y = 0` works,
@@ -158,8 +161,11 @@ shows the file, the line, the function, the line of source and a caret under the
   takes a list or a string: `xs.extend(list(r))`), `os.getenv(name, default)` (`os.getenv(name)` returns `None`
   when unset: `os.getenv(name) or default`).
 - Missing (an `AttributeError` or a `ValueError` says so): `int.bit_length()`, `str.expandtabs()`,
-  `str.isidentifier()`, `dict.popitem()`, a `*` width or precision in `%` formatting (`"%*d"`; build the format
-  string or use `str.format`). There is no `sys` module: read settings with `os.getenv`.
+  `str.isidentifier()`, `str.istitle()`, `dict.popitem()`, a `*` width or precision in `%` formatting (`"%*d"`; build the format
+  string or use `str.format`), `set.update`/`pop`/`intersection_update`/`difference_update` (`s = s | t`),
+  `frozenset`, `dict.fromkeys`, `str.format_map`/`casefold`/`removeprefix`/`translate`/`maketrans`;
+  `issubset`/`issuperset`/`isdisjoint` take a set, not a list. There is no `sys` module: read settings with `os.getenv`.
+  Nor `collections`: for `defaultdict`/`Counter` write `d[k] = d.get(k, 0) + 1` or `d.setdefault(k, []).append(v)`.
 - `sum()` adds numbers and lists only: a list of objects with `__add__`/`__radd__` is a `TypeError` (add them with `+`
   in a loop).
 - Assigning to a slice (`xs[1:3] = ys`, `xs[:n] += ys`) and `del xs[i:j]` are compile errors: build a new list
@@ -258,6 +264,10 @@ shows the file, the line, the function, the line of source and a caret under the
   it is an instance at all (`TypeError: A.set() needs an instance of A as self, got B`): the method reads its fields by
   the class's slots. A value that is not an instance can still be passed, as for a class used as a namespace of functions.
 - A dict can be a dict key or set member, by identity (Python rejects it).
+- `hash(n)` of an int is `n` and `hash(obj)` is what `obj.__hash__()` returns, as in Python, so an instance that
+  equals `2` and hashes as `hash(2)` finds the key `2` of a dict or set, and the other way round. CPython turns
+  `hash(-1)` into `-2` (and reduces ints past 2**61); Zen does not. `hash` of a string or tuple is Zen's own number.
+- `abs(obj)` does not call `__abs__` (a `TypeError` says so): call the method, `obj.__abs__()`.
 - `type(x)` of a value that is not an instance is the type name as a string (`type([1]) == "list"`).
   A range prints as `range(0, 5)`, `type(range(5)).__name__` is `"range"` and `isinstance(r, range)` works.
 - `dir(x)` lists the names the script gave (no dunders) and works only for modules, classes and instances.

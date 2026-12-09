@@ -430,16 +430,27 @@ case STR_REVERSE:
 }
 case STR_JOIN:
 {
-    /* sep.join(array) → join elements with sep */
-    if (arg_count != 1 || !is_array(args[0]))
+    /* sep.join(iterable) → join elements with sep. Any other iterable (a string,
+    ** a set, a dict, a range, a generator) becomes a list first; the GC stays
+    ** paused until the result exists, since nothing roots that list. */
+    if (arg_count != 1)
     {
-        RT_ERROR("join() expects an array argument");
+        RT_ERROR("TypeError: str.join() takes exactly one argument (%d given)", arg_count);
     }
-    ObjArray *arr = as_array(args[0]);
+    gc_pause(&gc_);
+    Value join_src = args[0];
+    if (!is_array(join_src) && !zen_spread_to_array(this, join_src, &join_src))
+    {
+        gc_resume(&gc_);
+        SAVE_IP();
+        ERROR_EXIT();
+    }
+    ObjArray *arr = as_array(join_src);
     int32_t arr_len = arr_count(arr);
     if (arr_len == 0)
     {
         R[base] = val_obj((Obj *)create_string(&gc_, "", 0));
+        gc_resume(&gc_);
         break;
     }
     /* Calculate total length */
@@ -448,12 +459,23 @@ case STR_JOIN:
     {
         if (!is_string(arr->data[ji]))
         {
-            RT_ERROR("join() array elements must be strings");
+            gc_resume(&gc_);
+            RT_ERROR("TypeError: sequence item %d: expected str instance, %s found", (int)ji, zen_type_name(arr->data[ji]));
         }
         total64 += as_string(arr->data[ji])->length;
     }
     total64 += (int64_t)str->length * (arr_len - 1); /* separators */
-    STR_SIZE_OK(total64);
+    if (total64 > 0x7FFFFFFF)
+    {
+        gc_resume(&gc_);
+        RT_ERROR("MemoryError: string too large");
+    }
+    SAVE_IP();
+    if (!check_alloc((size_t)total64))
+    {
+        gc_resume(&gc_);
+        ERROR_EXIT();
+    }
     int32_t total = (int32_t)total64;
     char *buf = (char *)checked(malloc(total), (size_t)(total));
     char *wp = buf;
@@ -470,6 +492,7 @@ case STR_JOIN:
     }
     R[base] = val_obj((Obj *)create_string(&gc_, buf, total));
     free(buf);
+    gc_resume(&gc_);
     break;
 }
 case STR_TITLE:

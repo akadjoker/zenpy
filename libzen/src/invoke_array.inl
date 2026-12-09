@@ -275,7 +275,8 @@ case ARR_INDEX:
     /* arr.index_of(val) → index or -1; arr.index(val) → ValueError when missing */
     if (arg_count != 1)
     {
-        RT_ERROR("index_of() expects 1 argument");
+        RT_ERROR("TypeError: %s() takes exactly one argument (no start/end: search a slice, xs[i:].index(v) + i)",
+                 vm_method == ARR_INDEX ? "index" : "index_of");
     }
     const auto found = array_find(arr, args[0]);
     ZEN_KEY_CHECK();

@@ -1803,24 +1803,35 @@ namespace zen
     /* The VM that is running on this thread: the dict and set code has no VM to call __hash__ and __eq__ with. */
     static thread_local VM *active_vm = nullptr;
 
-    uint32_t instance_key_hash(ObjInstance *inst)
+    bool instance_hash_value(ObjInstance *inst, int64_t *out)
     {
         VM *vm = active_vm;
         if (!vm)
-            return 0;
+            return false;
         Value r = vm->invoke_operator(val_obj((Obj *)inst), VM::SLOT_HASH, nullptr, 0);
         if (vm->had_error())
         {
             vm->key_error_ = true;
-            return 0;
+            return false;
         }
         if (!is_int(r))
         {
             vm->runtime_error("TypeError: __hash__ method should return an integer");
             vm->key_error_ = true;
-            return 0;
+            return false;
         }
-        return (uint32_t)((uint64_t)r.as.integer * 2654435761u);
+        *out = r.as.integer;
+        return true;
+    }
+
+    /* The key hash of the int __hash__ returns: an instance equal to 2 whose __hash__ is hash(2)
+    ** finds the key 2, and the other way round, as in Python. */
+    uint32_t instance_key_hash(ObjInstance *inst)
+    {
+        int64_t h;
+        if (!instance_hash_value(inst, &h))
+            return 0;
+        return value_key_hash(val_int(h));
     }
 
     bool instance_key_equal(ObjInstance *a, Value other)

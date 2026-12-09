@@ -290,7 +290,16 @@ namespace zen
         case TOK_AWAIT:
             return await_expr(dest);
         default:
-            error("Expected expression.");
+            if (previous_.type == TOK_STAR || previous_.type == TOK_DSTAR)
+                /* [0, *xs], {**d, 'k': 1}, {*s}, (a, *b): unpacking goes only into
+                ** call arguments and assignment targets */
+                error(previous_.type == TOK_STAR
+                          ? "'*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a list, "
+                            "tuple or set: join them with + ([0] + list(xs)) or a loop."
+                          : "'**' unpacking works in a call (f(**d)), not inside a dict: copy it and update "
+                            "(m = dict(d); m.update({'k': 1})).");
+            else
+                error("Expected expression.");
             return dest >= 0 ? dest : alloc_reg();
         }
     }

@@ -777,6 +777,8 @@ namespace zen
 
     /* A dict key or set member that is an instance whose class has __hash__ / __eq__ (vm_dispatch.cpp). */
     uint32_t instance_key_hash(ObjInstance *inst);
+    /* inst.__hash__() checked to be an int; false (with key_error_ set) when it raised or was not one. */
+    bool instance_hash_value(ObjInstance *inst, int64_t *out);
     bool instance_key_equal(ObjInstance *a, Value other); /* a's class has __eq__ */
     /* Containers nested too deep to compare: RecursionError on the running VM. */
     void deep_compare_too_deep();

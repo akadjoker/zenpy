@@ -2301,7 +2301,16 @@ namespace zen
         }
         else if (is_float(v)) args[0] = val_float(fabs(v.as.number));
         else if (is_bool(v)) args[0] = val_int(v.as.boolean ? 1 : 0);
-        else { vm->runtime_error("TypeError: bad operand type for abs(): '%s'", zen_type_name(v)); return -1; }
+        else
+        {
+            Value m;
+            if (is_instance(v) && vm->find_instance_method(v, "__abs__", &m))
+                vm->runtime_error("TypeError: bad operand type for abs(): '%s' (abs() does not call __abs__ in zenpy: "
+                                  "call the method, x.__abs__())", zen_type_name(v));
+            else
+                vm->runtime_error("TypeError: bad operand type for abs(): '%s'", zen_type_name(v));
+            return -1;
+        }
         return 1;
     }
 
@@ -2874,9 +2883,37 @@ namespace zen
             vm->runtime_error("TypeError: unhashable type: '%s'", zen_type_name(bad));
             return -1;
         }
+        /* As in Python, a number that equals an int hashes as that int, and hash(obj) is what
+        ** obj.__hash__() returns (CPython turns -1 into -2 and reduces past 2**61; Zen does not). */
+        if (is_int(v))
+            return 1;
+        if (is_bool(v))
+        {
+            args[0] = val_int(v.as.boolean ? 1 : 0);
+            return 1;
+        }
+        if (is_float(v))
+        {
+            const double d = v.as.number;
+            if (d >= -9223372036854775808.0 && d < 9223372036854775808.0 && d == (double)(int64_t)d)
+            {
+                args[0] = val_int((int64_t)d);
+                return 1;
+            }
+        }
+        if (is_instance(v) && !is_nil(as_instance(v)->klass->operator_slots[VM::SLOT_HASH]))
+        {
+            int64_t ih;
+            if (!instance_hash_value(as_instance(v), &ih))
+            {
+                vm->key_error_ = false;
+                return -1;
+            }
+            args[0] = val_int(ih);
+            return 1;
+        }
         uint32_t h;
-        bool identity = is_obj(v) && !is_string(v) && !is_array(v) &&
-                        !(is_instance(v) && !is_nil(as_instance(v)->klass->operator_slots[VM::SLOT_HASH]));
+        bool identity = is_obj(v) && !is_string(v) && !is_array(v);
         if (identity)
             h = (uint32_t)((uintptr_t)v.as.obj >> 4) * 2654435761u;
         else

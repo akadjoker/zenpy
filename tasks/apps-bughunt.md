@@ -39,6 +39,7 @@ and SSH to GitHub was timing out on 2026-12-09.
 | 16_chip8 | CHIP-8 emulator + assembler: dict-of-bound-method dispatch, XOR sprites, BCD, timers, keypad; 3 own programs | identical |
 | 17_mos6502 | 6502 emulator + 2-pass assembler: addressing modes, N/V/Z/C, decimal ADC/SBC, stack, JMP ($xxFF) bug; sieve, 16-bit mul, sort, BCD | identical after working around bug 14 |
 | 18_snes | 65816 (M/X widths, banks, DP, XCE, MVN/MVP, 16-bit BCD, sr/[dp],y modes) + assembler with range checks + PPU mode 1 (4bpp bitplanes, CGRAM, OAM, scroll, brightness) + DMA; 24 frames | identical (2.9 s Debug) |
+| 19_zx_spectrum | Z80 (main/CB/ED/DD/FD/DDCB, full flags, shadow regs, IM 1/IM 2) + assembler generated as the inverse of a disassembler (796 templates) + ULA screen/attrs/flash/border + 128K paging + AY regs; own font; 48K and 128K runs | identical after bug 14 (×2) and gap 16 (6.4 s Debug) |
 | 15_numbers | float repr, round half-even, divmod/floor with negatives, modular pow, bit ops, fixed point, Mandelbrot checksum | identical (tuple printing avoided) |
 
 ## Open bugs on `origin/geradores`
@@ -122,7 +123,8 @@ if 1:
 ```
 Only inside an indented block, only when the bracketed literal spans lines AND is
 followed by `[...]` or `.attr`. Top level works; multi-line `(...)` and calls work.
-Probably the NEWLINE/INDENT handling after the closing bracket. Found by 17_mos6502.
+Probably the NEWLINE/INDENT handling after the closing bracket. Found by 17_mos6502,
+hit again twice in 19_zx_spectrum (decode tables written as `[...multi-line...][y]`).
 
 ### Not re-checked on geradores
 - `str.replace` / `str.join` size in `int` (overflow → short malloc) on the old base;
@@ -161,7 +163,9 @@ Found by 14_strings_json / 15_numbers:
 13. `str.expandtabs`, `str.encode` missing.
 14. `json` module has `stringify`/`parse`, not `dumps`/`loads`; and `hasattr(module, name)`
     returns False even for existing functions (`hasattr(json, "stringify")`).
-15. `sum([0.1] * 10)` → 0.9999999999999999; CPython ≥ 3.12 uses compensated summation
+16. `match` is a hard keyword: `def match(...)` → "Expected function name." In Python it
+    is a soft keyword (valid as a name). `case` and `type` work as names.
+17. `sum([0.1] * 10)` → 0.9999999999999999; CPython ≥ 3.12 uses compensated summation
     and prints 1.0 (older CPython matched zen).
 
 Checked OK on geradores (no action): f-string specs (`>5`, `^5`, `03d`, `.3f`, `,`,
@@ -179,7 +183,7 @@ Planned apps (user asked 2026-12-09), all with OWN programs/graphics, no ROMs/BI
    page, emulation mode XCE, MVN/MVP, new addressing modes) + an assembler with
    `.a8/.a16/.i8/.i16`, + PPU mode 1 subset (4bpp bitplane tiles, 15-bit CGRAM,
    OAM sprites, scroll, DMA WRAM→VRAM). Headless frames + checksums.
-2. `19_zx_spectrum.py` — Z80 core (main + CB/DD/ED/FD prefixes, flags incl.
+2. DONE `19_zx_spectrum.py` — Z80 core (main + CB/DD/ED/FD prefixes, flags incl.
    half-carry/parity, IX/IY+d), ULA screen 256×192 bitmap + 8×8 attributes + flash,
    48K first, then 128K paging + AY register model.
 3. Later: 68000 (Neo Geo-style sprite video), random-program differential fuzzer,

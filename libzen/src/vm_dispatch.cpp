@@ -3224,10 +3224,10 @@ namespace zen
             Value arg = R[b];
             if (is_int(arg))
             {
-                int32_t count = arg.as.integer;
-                if (count < 0)
+                int64_t count = arg.as.integer;
+                if (count < 0 || count > INT32_MAX)
                 {
-                    RT_ERROR("buffer size must be non-negative");
+                    RT_ERROR("buffer size must be in 0..2**31-1");
                 }
                 ObjBuffer *buf = new_buffer(&gc_, btype, count);
                 R[a] = val_obj((Obj *)buf);
@@ -3660,11 +3660,11 @@ namespace zen
                 {
                     RT_ERROR("array index must be integer");
                 }
-                int32_t idx = (int32_t)key.as.integer;
+                int64_t idx = key.as.integer; /* int64: 2**32 must not wrap to 0 */
                 ObjArray *arr = as_array(container);
                 if (idx < 0)
                     idx += arr_count(arr);
-                if ((uint32_t)idx >= (uint32_t)arr_count(arr))
+                if ((uint64_t)idx >= (uint64_t)arr_count(arr))
                 {
                     RT_ERROR("array index out of bounds");
                 }
@@ -3684,10 +3684,10 @@ namespace zen
                     RT_ERROR("buffer index must be integer");
                 }
                 ObjBuffer *buf = as_buffer(container);
-                int32_t idx = (int32_t)key.as.integer;
+                int64_t idx = key.as.integer; /* int64: 2**32 must not wrap to 0 */
                 if (idx < 0)
                     idx += buf->count;
-                if ((uint32_t)idx >= (uint32_t)buf->count)
+                if ((uint64_t)idx >= (uint64_t)buf->count)
                 {
                     RT_ERROR("buffer index out of bounds");
                 }
@@ -3705,10 +3705,10 @@ namespace zen
                     RT_ERROR("string index must be integer");
                 }
                 ObjString *s = as_string(container);
-                int32_t idx = (int32_t)key.as.integer;
+                int64_t idx = key.as.integer; /* int64: 2**32 must not wrap to 0 */
                 if (idx < 0)
                     idx += s->length;
-                if ((uint32_t)idx >= (uint32_t)s->length)
+                if ((uint64_t)idx >= (uint64_t)s->length)
                 {
                     RT_ERROR("string index out of bounds");
                 }
@@ -3826,11 +3826,11 @@ namespace zen
                 {
                     RT_ERROR("array index must be integer");
                 }
-                int32_t idx = key.as.integer;
+                int64_t idx = key.as.integer; /* int64: 2**32 must not wrap to 0 */
                 ObjArray *arr = as_array(container);
                 if (idx < 0)
                     idx += arr_count(arr);
-                if ((uint32_t)idx < (uint32_t)arr_count(arr))
+                if ((uint64_t)idx < (uint64_t)arr_count(arr))
                 {
                     arr->data[idx] = val;
                 }
@@ -3851,10 +3851,10 @@ namespace zen
                     RT_ERROR("buffer index must be integer");
                 }
                 ObjBuffer *buf = as_buffer(container);
-                int32_t idx = key.as.integer;
+                int64_t idx = key.as.integer; /* int64: 2**32 must not wrap to 0 */
                 if (idx < 0)
                     idx += buf->count;
-                if ((uint32_t)idx >= (uint32_t)buf->count)
+                if ((uint64_t)idx >= (uint64_t)buf->count)
                 {
                     RT_ERROR("buffer index out of bounds");
                 }
@@ -3888,10 +3888,10 @@ namespace zen
                     RT_ERROR("array index must be integer");
                 }
                 ObjArray *arr = as_array(container);
-                int32_t idx = (int32_t)key.as.integer;
+                int64_t idx = key.as.integer; /* int64: 2**32 must not wrap to 0 */
                 if (idx < 0)
                     idx += arr_count(arr);
-                if ((uint32_t)idx >= (uint32_t)arr_count(arr))
+                if ((uint64_t)idx >= (uint64_t)arr_count(arr))
                 {
                     RT_ERROR("del: index out of bounds");
                 }
@@ -3920,18 +3920,22 @@ namespace zen
             Value vstop = R[base + 1];
             Value vstep = R[base + 2];
 
-            int32_t step = is_int(vstep) ? (int32_t)vstep.as.integer : 1;
+            int64_t step = is_int(vstep) ? vstep.as.integer : 1;
             if (step == 0)
             {
                 RT_ERROR("slice step cannot be zero");
             }
+            /* Lengths are int32: a larger stride takes one element at most;
+            ** clamping keeps `k += step` from overflowing int64. */
+            if (step > ((int64_t)1 << 40)) step = (int64_t)1 << 40;
+            if (step < -((int64_t)1 << 40)) step = -((int64_t)1 << 40);
 
             if (is_array(container))
             {
                 ObjArray *src = as_array(container);
-                int32_t len = arr_count(src);
-                int32_t start = is_int(vstart) ? (int32_t)vstart.as.integer : (step > 0 ? 0 : len - 1);
-                int32_t stop = is_int(vstop) ? (int32_t)vstop.as.integer : (step > 0 ? len : -len - 1);
+                int64_t len = arr_count(src);
+                int64_t start = is_int(vstart) ? vstart.as.integer : (step > 0 ? 0 : len - 1);
+                int64_t stop = is_int(vstop) ? vstop.as.integer : (step > 0 ? len : -len - 1);
                 /* Normalize negative indices */
                 if (start < 0)
                     start += len;
@@ -3956,21 +3960,21 @@ namespace zen
                 R[dst] = val_obj((Obj *)result); /* root before push triggers GC */
                 if (step > 0)
                 {
-                    for (int32_t k = start; k < stop; k += step)
+                    for (int64_t k = start; k < stop; k += step)
                         array_push(&gc_, as_array(R[dst]), src->data[k]);
                 }
                 else
                 {
-                    for (int32_t k = start; k > stop; k += step)
+                    for (int64_t k = start; k > stop; k += step)
                         array_push(&gc_, as_array(R[dst]), src->data[k]);
                 }
             }
             else if (is_string(container))
             {
                 ObjString *src = as_string(container);
-                int32_t len = src->length;
-                int32_t start = is_int(vstart) ? (int32_t)vstart.as.integer : (step > 0 ? 0 : len - 1);
-                int32_t stop = is_int(vstop) ? (int32_t)vstop.as.integer : (step > 0 ? len : -len - 1);
+                int64_t len = src->length;
+                int64_t start = is_int(vstart) ? vstart.as.integer : (step > 0 ? 0 : len - 1);
+                int64_t stop = is_int(vstop) ? vstop.as.integer : (step > 0 ? len : -len - 1);
                 if (start < 0)
                     start += len;
                 if (stop < 0)
@@ -3993,24 +3997,24 @@ namespace zen
                 int32_t count = 0;
                 if (step > 0)
                 {
-                    for (int32_t k = start; k < stop; k += step)
+                    for (int64_t k = start; k < stop; k += step)
                         count++;
                 }
                 else
                 {
-                    for (int32_t k = start; k > stop; k += step)
+                    for (int64_t k = start; k > stop; k += step)
                         count++;
                 }
                 char *buf = (char *)zen_alloc_now(&gc_, (size_t)(count + 1));
                 int32_t wi = 0;
                 if (step > 0)
                 {
-                    for (int32_t k = start; k < stop; k += step)
+                    for (int64_t k = start; k < stop; k += step)
                         buf[wi++] = src->chars[k];
                 }
                 else
                 {
-                    for (int32_t k = start; k > stop; k += step)
+                    for (int64_t k = start; k > stop; k += step)
                         buf[wi++] = src->chars[k];
                 }
                 buf[wi] = '\0';

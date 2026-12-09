@@ -741,7 +741,7 @@ namespace zen
                 data[mid] = data[hi];
                 data[hi] = t;
             }
-            int32_t pivot = data[hi].as.integer;
+            int64_t pivot = data[hi].as.integer;
             int32_t i = lo - 1, j = hi;
             for (;;)
             {

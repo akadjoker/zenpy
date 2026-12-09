@@ -213,8 +213,17 @@ if (sel_slot == bsel_.str_replace)
         else
         {
             int replaced = 0;
-            int new_len = str->length + occurrences * (new_s->length - old_s->length);
-            char *buf = (char *)malloc(new_len);
+            int64_t new_len64 = (int64_t)str->length + (int64_t)occurrences * (new_s->length - old_s->length);
+            if (new_len64 > 0x7FFFFFFF)
+            {
+                RT_ERROR("replace() result too large");
+            }
+            int new_len = (int)new_len64;
+            char *buf = (char *)malloc(new_len > 0 ? new_len : 1);
+            if (!buf)
+            {
+                RT_ERROR("replace(): out of memory");
+            }
             char *wp = buf;
             sp = str->chars;
             while (sp < ep)
@@ -270,7 +279,7 @@ if (sel_slot == bsel_.str_char_at)
     {
         RT_ERROR("char_at() expects an integer");
     }
-    int32_t idx = args[0].as.integer;
+    int64_t idx = args[0].as.integer;
     if (idx < 0 || idx >= str->length)
     {
         R[base] = val_nil();
@@ -288,7 +297,7 @@ if (sel_slot == bsel_.str_byte_at)
     {
         RT_ERROR("byte_at() expects an integer");
     }
-    int32_t idx = args[0].as.integer;
+    int64_t idx = args[0].as.integer;
     if (idx < 0 || idx >= str->length)
     {
         R[base] = val_int(0);
@@ -306,18 +315,26 @@ if (sel_slot == bsel_.str_repeat)
     {
         RT_ERROR("repeat() expects an integer");
     }
-    int32_t n = (int32_t)args[0].as.integer;
+    int64_t n = args[0].as.integer;
     if (n <= 0 || str->length == 0)
     {
         R[base] = val_obj((Obj *)create_string(&gc_, "", 0));
         break;
     }
-    int32_t new_len = str->length * n;
-    char *buf = (char *)malloc(new_len);
-    for (int ri = 0; ri < n; ri++)
-        memcpy(buf + ri * str->length, str->chars, str->length);
-    R[base] = val_obj((Obj *)create_string(&gc_, buf, new_len));
-    free(buf);
+    /* Same contract as `s * n` (OP_MUL): int64 size, capped, built in place.
+    ** The int32 product used to overflow into a short malloc + heap overflow. */
+    int64_t total64 = (int64_t)str->length * n;
+    if (total64 > 0x7FFFFFFF)
+    {
+        RT_ERROR("string repetition too large");
+    }
+    int total = (int)total64;
+    ObjString *result = new_string_uninit(&gc_, total); /* receiver stays rooted in R[base] */
+    char *dst = result->chars;
+    for (int64_t ri = 0; ri < n; ri++, dst += str->length)
+        memcpy(dst, str->chars, str->length);
+    result->obj.hash = hash_string(result->chars, total);
+    R[base] = val_obj((Obj *)result);
     break;
 }
 if (sel_slot == bsel_.str_count)
@@ -354,21 +371,25 @@ if (sel_slot == bsel_.str_pad_left)
     {
         RT_ERROR("pad_left() expects (width[, char])");
     }
-    int32_t width = (int32_t)args[0].as.integer;
+    int64_t width = args[0].as.integer;
     char pad_ch = ' ';
     if (arg_count >= 2 && is_string(args[1]) && as_string(args[1])->length > 0)
         pad_ch = as_string(args[1])->chars[0];
-    int32_t pad = width - str->length;
+    int64_t pad = width - str->length;
     if (pad <= 0)
     {
         R[base] = receiver;
         break;
     }
-    char *buf = (char *)malloc(width);
-    memset(buf, pad_ch, pad);
-    memcpy(buf + pad, str->chars, str->length);
-    R[base] = val_obj((Obj *)create_string(&gc_, buf, width));
-    free(buf);
+    if (width > 0x7FFFFFFF)
+    {
+        RT_ERROR("pad_left() width too large");
+    }
+    ObjString *res = new_string_uninit(&gc_, (int)width); /* receiver stays rooted in R[base] */
+    memset(res->chars, pad_ch, (size_t)pad);
+    memcpy(res->chars + pad, str->chars, str->length);
+    res->obj.hash = hash_string(res->chars, (int)width);
+    R[base] = val_obj((Obj *)res);
     break;
 }
 if (sel_slot == bsel_.str_pad_right)
@@ -378,21 +399,25 @@ if (sel_slot == bsel_.str_pad_right)
     {
         RT_ERROR("pad_right() expects (width[, char])");
     }
-    int32_t width = (int32_t)args[0].as.integer;
+    int64_t width = args[0].as.integer;
     char pad_ch = ' ';
     if (arg_count >= 2 && is_string(args[1]) && as_string(args[1])->length > 0)
         pad_ch = as_string(args[1])->chars[0];
-    int32_t pad = width - str->length;
+    int64_t pad = width - str->length;
     if (pad <= 0)
     {
         R[base] = receiver;
         break;
     }
-    char *buf = (char *)malloc(width);
-    memcpy(buf, str->chars, str->length);
-    memset(buf + str->length, pad_ch, pad);
-    R[base] = val_obj((Obj *)create_string(&gc_, buf, width));
-    free(buf);
+    if (width > 0x7FFFFFFF)
+    {
+        RT_ERROR("pad_right() width too large");
+    }
+    ObjString *res = new_string_uninit(&gc_, (int)width); /* receiver stays rooted in R[base] */
+    memcpy(res->chars, str->chars, str->length);
+    memset(res->chars + str->length, pad_ch, (size_t)pad);
+    res->obj.hash = hash_string(res->chars, (int)width);
+    R[base] = val_obj((Obj *)res);
     break;
 }
 if (sel_slot == bsel_.str_contains)
@@ -437,17 +462,26 @@ if (sel_slot == bsel_.str_join)
         break;
     }
     /* Calculate total length */
-    int32_t total = 0;
+    int64_t total64 = 0;
     for (int32_t ji = 0; ji < arr_len; ji++)
     {
         if (!is_string(arr->data[ji]))
         {
             RT_ERROR("join() array elements must be strings");
         }
-        total += as_string(arr->data[ji])->length;
+        total64 += as_string(arr->data[ji])->length;
     }
-    total += str->length * (arr_len - 1); /* separators */
-    char *buf = (char *)malloc(total);
+    total64 += (int64_t)str->length * (arr_len - 1); /* separators */
+    if (total64 > 0x7FFFFFFF)
+    {
+        RT_ERROR("join() result too large");
+    }
+    int32_t total = (int32_t)total64;
+    char *buf = (char *)malloc(total > 0 ? total : 1);
+    if (!buf)
+    {
+        RT_ERROR("join(): out of memory");
+    }
     char *wp = buf;
     for (int32_t ji = 0; ji < arr_len; ji++)
     {
@@ -555,7 +589,10 @@ if (sel_slot == bsel_.str_center || sel_slot == bsel_.str_ljust || sel_slot == b
 {
     if (arg_count < 1 || !is_int(args[0]))
         RT_ERROR("%s() expects a width", mname);
-    int width = (int)args[0].as.integer;
+    int64_t width64 = args[0].as.integer;
+    if (width64 > 0x7FFFFFFF)
+        RT_ERROR("%s() width too large", mname);
+    int width = (int)width64;
     char fill = sel_slot == bsel_.str_zfill ? '0' : ' ';
     if (arg_count >= 2 && is_string(args[1]) && as_string(args[1])->length == 1)
         fill = as_string(args[1])->chars[0];

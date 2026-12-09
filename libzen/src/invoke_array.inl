@@ -64,7 +64,7 @@ if (sel_slot == bsel_.arr_remove)
     {
         RT_ERROR("remove() expects 1 integer argument");
     }
-    int32_t idx = args[0].as.integer;
+    int64_t idx = args[0].as.integer;
     int32_t count = arr_count(arr);
     if (idx < 0 || idx >= count)
     {
@@ -83,12 +83,17 @@ if (sel_slot == bsel_.arr_insert)
     {
         RT_ERROR("insert() expects (int, value)");
     }
-    int32_t idx = args[0].as.integer;
+    /* Python: negative counts from the end, out-of-range clamps. */
+    int64_t idx = args[0].as.integer;
     int32_t count = arr_count(arr);
-    if (idx < 0 || idx > count)
+    if (idx < 0)
     {
-        RT_ERROR("insert() index out of bounds");
+        idx += count;
+        if (idx < 0)
+            idx = 0;
     }
+    else if (idx > count)
+        idx = count;
     array_push(&gc_, arr, val_nil()); /* ensure capacity, end++ */
     /* shift right */
     memmove(&arr->data[idx + 1], &arr->data[idx], (size_t)(count - idx) * sizeof(Value));

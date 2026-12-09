@@ -22,9 +22,13 @@ imprimir o mesmo nos dois.
 | `views.py` | `RadioButton` + `ButtonGroup`, `SpinBox`, `Splitter`, `TreeView` (virtual), `TableView` (ordena por coluna) |
 | `sheet.py` | folha de cálculo: fórmulas, dependências, ciclos, copiar/colar com referências deslocadas, undo; `SheetView` |
 | `forms.py` | formulários ligados a um registo: `Field`, validadores, `Form`, `with form.batch()` |
+| `graph.py` | editor de grafos de nós: portas, fios em Bézier, pan/zoom, seleção por retângulo, undo por comandos, avaliação, JSON |
+| `richtext.py` | texto rico (markdown simples): blocos, estilos inline, quebra de linha, links, seleção, procurar |
 | `headless5.py` | os widgets do `views.py` |
 | `headless6.py` | o motor de fórmulas sozinho e a folha conduzida por teclas e cliques |
 | `headless7.py` | validadores, ligação nos dois sentidos, batch, submit |
+| `headless8.py` | o editor de grafos: ligar, ciclos, arrastar, zoom, retângulo, apagar/undo, JSON |
+| `headless9.py` | o texto rico: parser, larguras, link, seleção, procurar, documento de 300 secções |
 | `window_shot.py` | `window.py` com um menu, diálogo ou combo já abertos, para screenshots |
 | `bench.py` | 1000 botões, varrimento de hover, resizes, escrita, lista de 100 mil linhas |
 | `window.py` + `host/` | a janela a sério: zen_plataform + GL (r2d para formas, fonte do zen_ui para texto) |
@@ -62,6 +66,8 @@ o rato pára 500 ms num widget e devolve quantos ms faltam; o host dorme no máx
     python3 gui/headless5.py > /tmp/py5.txt; zen gui/headless5.py | diff /tmp/py5.txt -
     python3 gui/headless6.py > /tmp/py6.txt; zen gui/headless6.py | diff /tmp/py6.txt -
     python3 gui/headless7.py > /tmp/py7.txt; zen gui/headless7.py | diff /tmp/py7.txt -
+    python3 gui/headless8.py > /tmp/py8.txt; zen gui/headless8.py | diff /tmp/py8.txt -
+    python3 gui/headless9.py > /tmp/py9.txt; zen gui/headless9.py | diff /tmp/py9.txt -
     time python3 gui/bench.py; time zen gui/bench.py
 
 A janela (da raiz do zenpy; usa o libzen daqui e o primeiro zen_plataform que encontrar ao lado do zenpy,

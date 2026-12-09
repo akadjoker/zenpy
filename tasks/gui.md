@@ -72,6 +72,16 @@ Ramo `j38-gui`, a partir de `origin/j37-estabilidade` (45645dd). Bugs só anotad
     `__enter__`/`__exit__` e saída por exceção, `ValidationError`). `headless7.py`.
   - `headless5..7`: zen igual ao CPython em Release, Debug ASAN (sem relatórios) e GC stress
     `EVERY=1` (2,4 s, 2,3 s, 2,1 s). `headless..headless4` continuam iguais.
+  - `graph.py`: editor de grafos de nós (portas, fios em Bézier com hit test, pan e zoom em float à
+    volta do rato, retângulo de seleção, Shift+clique, comandos de undo, Kahn com desempate por id,
+    ciclos recusados, `json.dumps`/`loads` ida e volta, cadeia de 200 nós até `inf`). `headless8.py`:
+    igual em Release e ASAN; GC stress `EVERY=50` igual (29 s); `EVERY=1` passa dos 600 s na cadeia
+    de 200 nós (`upstream` recursivo em cada ligação), iguais as 34 linhas até lá.
+  - `richtext.py`: markdown simples (títulos, listas com níveis e números, citações, código, negrito,
+    itálico, código inline, links, escapes), quebra de linha por largura com estilos de larguras
+    diferentes, palavras cortadas por caracteres, links com hover e clique, seleção por arrasto entre
+    blocos, procurar com realce, documento gerado de 300 secções. `headless9.py`: igual em Release,
+    ASAN e GC stress `EVERY=7` (82 s).
 
 ## Números (bench.py, `taskset -c 2`, Release)
 
@@ -91,7 +101,7 @@ lixo por frame à espera da coleta seguinte, não uma fuga. Por ver: o pico com 
 
 ## Bugs e lacunas do zen que a GUI encontrou
 
-Bugs novos: 2 (parser) e 4 (compilador, valor errado sem erro). O toolkit e os programas (~4700 linhas de
+Bugs novos: 4 (compilador, valor errado sem erro); o 2 (parser) não se reproduz com os binários atuais. O toolkit e os programas (~4700 linhas de
 zenpy) correm iguais ao CPython; tudo contornado no lado do script, nada mexido na VM:
 
 1. `del xs[:]` é erro de compilação ("'del' of a slice is not supported"). Documentado em
@@ -106,6 +116,11 @@ zenpy) correm iguais ao CPython; tudo contornado no lado do script, nada mexido 
            return 1
 
    Contornado no `core.py` com uma variável (`near`). Média: é o estilo normal do PEP 8.
+   **Não se reproduz (2026-12-09, noite)** com o `build_release` da árvore do j37: o repro acima, a
+   forma original do `core.py` (posta numa cópia, `headless3` igual) e variantes (`while`, `elif`,
+   `return`, método, `is`, índices) compilam e dão o valor do CPython. A correção do lexer para
+   parênteses em linhas de continuação (`4f4910a`, 2/12) já está no HEAD; o binário com que foi visto
+   seria mais velho. Fica fechado salvo novo repro.
 3. `lista.__setitem__` não existe (AttributeError). Contornado com uma função em vez de lambda.
    Lacuna, baixa.
 4. **Bug do compilador (GRAVE, valor errado sem erro): o default não literal de uma `lambda` escrita
@@ -139,9 +154,19 @@ zenpy) correm iguais ao CPython; tudo contornado no lado do script, nada mexido 
    fechar. Parente do bug 41 do `bugs.md` (o mesmo local escondido, na compreensão), que a J31 fechou
    só para as compreensões. Vem do `b81e7a4` (defaults não literais, 2026-11-29), não das alterações do
    j37 por fazer commit. Contornado no `forms.py` com um método `slot(name)` que devolve a lambda.
+   Também nos builtins que recebem uma função, o caso mais comum:
+
+       def scaled(xs, k):
+           return list(map(lambda v, f=k * 2: v * f, xs))   # zen: [[1, 2], [1, 2, 1, 2]]  (f é xs)
+       def pick(xs, lo):
+           return list(filter(lambda v, m=lo: v > m, xs))    # zen: TypeError '<' list e int
+
+   (`sorted(xs, key=lambda p, c=cx: ...)` saiu certo por acaso do registo.)
 5. `"%s" % [x]` espalha a lista (`"%s" % [1]` dá `1`, `"%s" % [1, 2]` é TypeError). Está no `bugs.md`
    como diferença de desenho (tuplos são listas) mas **não** no `docs/zenpy_python_compat.md`; o caso
-   de uma lista de um elemento é valor errado sem erro. Contornado com `% (xs,)`.
+   de uma lista de um elemento é valor errado sem erro. Contornado com `% (xs,)`. Apanhou dois dos
+   quatro programas novos (`"block=%s" % view.block()`, `"selected=%s" % sorted(ids)`): é a armadilha
+   mais frequente do lado do script.
 6. `__call__` numa classe não existe (`'A' object is not callable`). Está no `bugs.md` em "Em falta,
    não proposto", mas **não** no `docs/zenpy_python_compat.md`. Contornado com um método `validate()`.
 

@@ -46,6 +46,9 @@ def gui_start(w, h):
     draw.set_metrics(host_text_w("M"), host_text_h())
     draw.set_measure(host_text_w)
     app = Application(w, h)
+    app.clock = host_time_ms
+    app.clip_get = host_clip_get
+    app.clip_set = host_clip_set
     demo = Demo(app)
     host_title("zenpy gui")
 
@@ -81,5 +84,7 @@ def gui_frame():
     if demo.quitting:
         host_quit()
         return
+    wait = app.tick()
     if app.build_frame():
         present(app.frame)
+    host_wake_in(wait)

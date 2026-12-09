@@ -1,11 +1,12 @@
 # A main window with everything: menu bar with submenus and shortcuts, tabs, the settings
-# page, a scroll area with a long form, combo boxes and message boxes. Used by headless2.py
+# page, a scroll area with a long form, combo boxes, message boxes, a text editor and tooltips. Used by headless2.py
 # (tests) and window.py (on screen).
 
 from layout import VBox, HBox, GridLayout
 from widgets import Panel, Label, Button, CheckBox, LineEdit, ListView, Slider, BG, PANEL, TEXT_DIM
 from menus import MenuBar, ComboBox
 from containers import ScrollArea, TabWidget, message_box
+from textedit import TextEdit
 from settings_demo import Settings, log
 
 FORM_ROWS = 60
@@ -60,6 +61,12 @@ class Demo:
         self.tabs.add_tab(self.make_form(), "Form")
         self.log_view = ListView([])
         self.tabs.add_tab(self.log_view, "Log")
+        self.notes = TextEdit("Notes\n\nSelect with Shift+arrows or the mouse; double click a word,\n"
+                              "triple click a line. Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V.\n")
+        self.notes.tooltip = "Plain text, no wrapping"
+        self.tabs.add_tab(self.notes, "Notes")
+        self.settings.ok.tooltip = "Apply the settings"
+        self.settings.full.tooltip = "Use the whole screen"
         self.tabs.current_changed.connect(lambda i: note("tab " + str(i)))
         pad = Panel(None, BG, 0)
         pl = VBox(0, 6)

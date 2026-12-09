@@ -9,13 +9,15 @@ imprimir o mesmo nos dois.
 | `draw.py` | display list (lista plana: opcode + campos), `Painter`, métricas de texto, `digest` |
 | `core.py` | `Signal`, `Event`, `Widget`, `Application` (encaminha o input, foco, hover, grab, constrói frames) |
 | `layout.py` | `HBox`/`VBox` (`BoxLayout`), `GridLayout` com spans e stretch, `Spacer` |
-| `widgets.py` | `Panel`, `Label`, `Button`, `CheckBox`, `Slider`, `ProgressBar`, `LineEdit`, `ListView` (virtual) |
+| `widgets.py` | `Panel`, `Label`, `Button`, `CheckBox`, `Slider`, `ProgressBar`, `LineEdit` (seleção, clipboard), `ListView` (virtual) |
+| `textedit.py` | `TextEdit`: várias linhas, seleção, clipboard, virtual (só pinta as linhas à vista), barra de scroll |
 | `menus.py` | `Action`, `Menu` (submenus, checkáveis, separadores), `MenuBar`, `ComboBox`, atalhos |
 | `containers.py` | `ScrollBar`, `ScrollArea`, `TabWidget`, `Dialog` (modal, arrasta-se pelo título), `message_box` |
 | `settings_demo.py` | a página de definições |
 | `app_demo.py` | janela principal: menus, separadores (definições, formulário de 60 linhas em scroll, log), diálogos |
 | `headless.py` | conduz as definições com input simulado e imprime estado e digest de cada frame |
 | `headless2.py` | o mesmo para a `app_demo` (menus, atalhos, modal, scroll, combo) |
+| `headless3.py` | seleção e clipboard no LineEdit, duplo/triplo clique, TextEdit (10 mil linhas), tooltips, com relógio à mão |
 | `window_shot.py` | `window.py` com um menu, diálogo ou combo já abertos, para screenshots |
 | `bench.py` | 1000 botões, varrimento de hover, resizes, escrita, lista de 100 mil linhas |
 | `window.py` + `host/` | a janela a sério: zen_plataform + GL (r2d para formas, fonte do zen_ui para texto) |
@@ -38,10 +40,17 @@ O scroll não volta a fazer layout nem a pintar: `translate()` desloca posiçõe
 
 O host desenha só quando há frame novo e dorme em `platform_wait_events` o resto do tempo.
 
+Tempo e clipboard vêm do host (`app.clock`, `app.clip_get`/`clip_set`); sem host, `app.time_ms`
+anda à mão e o clipboard fica em memória. `app.tick()` mostra a tooltip (`widget.tooltip`) quando
+o rato pára 500 ms num widget e devolve quantos ms faltam; o host dorme no máximo isso
+(`host_wake_in`). Duplo e triplo clique: `ev.clicks`, para cliques no mesmo widget a menos de
+400 ms e 4 px.
+
 ## Correr
 
     python3 gui/headless.py > /tmp/py.txt; zen gui/headless.py | diff /tmp/py.txt -
     python3 gui/headless2.py > /tmp/py2.txt; zen gui/headless2.py | diff /tmp/py2.txt -
+    python3 gui/headless3.py > /tmp/py3.txt; zen gui/headless3.py | diff /tmp/py3.txt -
     time python3 gui/bench.py; time zen gui/bench.py
 
 A janela (da raiz do zenpy; usa o libzen daqui e o zen_plataform ao lado do zenpy, ou `-DZEN_PLATFORM_DIR=`):
@@ -51,14 +60,14 @@ A janela (da raiz do zenpy; usa o libzen daqui e o zen_plataform ao lado do zenp
     build-gui/gui_host [--font builtin|ttf] [--size 640x480] [--shot out.png]
 
 Escape vai primeiro ao script (fecha menus e diálogos) e só fecha a janela se ninguém o usar.
-Ctrl+letra e F1..F12 chegam como atalhos.
+Ctrl+letra e F1..F12 chegam como atalhos; o campo com o foco usa primeiro Ctrl+A/C/X/V.
 
 Não usar o `run_x11_isolated.sh` do zen_plataform nesta máquina: o gnome-shell aninhado faz
 crashar o xdg-desktop-portal-gnome da sessão real.
 
 ## Falta
 
-- Tooltips e duplo clique (precisam de um relógio vindo do host).
-- TextEdit de várias linhas, seleção de texto e clipboard no LineEdit.
+- Undo/redo nos campos de texto; Shift+clique precisa dos mods no evento do rato (o host não os manda).
+- Arrastar a seleção para lá da borda salta logo para o fim (sem scroll gradual com relógio).
 - Input só ASCII: as strings do zen contam bytes, o LineEdit ainda anda byte a byte.
 - O host percorre a display list em zenpy (`present`); um `host_draw_list(frame)` nativo tira esse ciclo.

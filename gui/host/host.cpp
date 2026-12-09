@@ -4,8 +4,9 @@
 **
 **   gui_host [--dir DIR] [--script FILE] [--shot out.png] [--frames N] [--size WxH] [--font builtin|ttf]
 **
-** Frames are drawn on demand: the loop sleeps in platform_wait_events until input arrives, and
-** the window is redrawn only when the script built a new frame.
+** Frames are drawn on demand: the loop sleeps in platform_wait_events until input arrives (or
+** until the time the script asked for with host_wake_in), and the window is redrawn only when
+** the script built a new frame.
 */
 #include "platform.h"
 #include "zen_2d.h"
@@ -120,6 +121,14 @@ static int text_w(const char *s) { return zui_text_width(g_font, s, -1); }
 static int text_h() { return zui_font_height(g_font); }
 static void quit() { g_quit = true; }
 static void set_title(const char *s) { window_set_title(g_win, s); }
+
+/* Timers and clipboard for the toolkit: the script's clock (Application.now), and how long
+** the loop may sleep before gui_frame has to run again (tooltips). */
+static int g_wake_ms = -1;
+static int time_ms() { return (int)(time_seconds() * 1000.0); }
+static void wake_in(int ms) { g_wake_ms = ms; }
+static const char *clip_get() { return clipboard_get(); }
+static void clip_set(const char *s) { clipboard_set(s); }
 
 static bool save_shot(const char *path)
 {
@@ -278,6 +287,10 @@ int main(int argc, char **argv)
     bind::def_fn<&text_h>(vm, "host_text_h", ZEN_NATIVE_GC_SAFE);
     bind::def_fn<&quit>(vm, "host_quit", ZEN_NATIVE_GC_SAFE);
     bind::def_fn<&set_title>(vm, "host_title", ZEN_NATIVE_GC_SAFE);
+    bind::def_fn<&time_ms>(vm, "host_time_ms", ZEN_NATIVE_GC_SAFE);
+    bind::def_fn<&wake_in>(vm, "host_wake_in", ZEN_NATIVE_GC_SAFE);
+    bind::def_fn<&clip_get>(vm, "host_clip_get");
+    bind::def_fn<&clip_set>(vm, "host_clip_set", ZEN_NATIVE_GC_SAFE);
 
     Compiler compiler;
     ObjFunc *fn = compiler.compile(&vm.get_gc(), &vm, source, script_name);
@@ -295,7 +308,7 @@ int main(int argc, char **argv)
     while (!window_should_close(g_win) && !g_quit)
     {
         if (!shot)
-            platform_wait_events(-1);
+            platform_wait_events(g_wake_ms < 0 ? -1.0 : g_wake_ms / 1000.0);
         window_begin_frame(g_win);
         int w, h;
         window_get_framebuffer_size(g_win, &w, &h);
@@ -363,6 +376,7 @@ int main(int argc, char **argv)
             break;
 
         g_drew = false;
+        g_wake_ms = -1;
         if (!call(vm, "gui_frame", nullptr, 0))
         {
             rc = 1;

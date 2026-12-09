@@ -2,7 +2,7 @@
 
 from draw import text_width, line_h, char_w, elide, fit_chars
 from core import Widget, Signal, KEY_ENTER, KEY_SPACE, KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN
-from core import KEY_HOME, KEY_END, KEY_BACKSPACE, KEY_DELETE, KEY_PAGE_UP, KEY_PAGE_DOWN
+from core import KEY_HOME, KEY_END, KEY_BACKSPACE, KEY_DELETE, KEY_PAGE_UP, KEY_PAGE_DOWN, MOD_SHIFT, MOD_CTRL
 
 # Theme (0xAARRGGBB)
 BG = 0xFF2B2D31
@@ -255,15 +255,69 @@ class ProgressBar(Widget):
         p.text_in(self.x, self.y, self.w, self.h, TEXT, str(pct) + "%", 1)
 
 
+def is_word_char(ch):
+    return (ch >= "a" and ch <= "z") or (ch >= "A" and ch <= "Z") or (ch >= "0" and ch <= "9") or ch == "_"
+
+
+def word_left(t, c):
+    # start of the word before c (skipping spaces first)
+    while c > 0 and not is_word_char(t[c - 1]):
+        c -= 1
+    while c > 0 and is_word_char(t[c - 1]):
+        c -= 1
+    return c
+
+
+def word_right(t, c):
+    n = len(t)
+    while c < n and not is_word_char(t[c]):
+        c += 1
+    while c < n and is_word_char(t[c]):
+        c += 1
+    return c
+
+
+def word_at(t, c):
+    # [start, end] of the word (or run of other chars) at c
+    n = len(t)
+    if n == 0:
+        return [0, 0]
+    if c >= n:
+        c = n - 1
+    w = is_word_char(t[c])
+    a = c
+    while a > 0 and is_word_char(t[a - 1]) == w:
+        a -= 1
+    b = c
+    while b < n and is_word_char(t[b]) == w:
+        b += 1
+    return [a, b]
+
+
+def printable(s, newlines):
+    # pasted text: printable ASCII only; newlines kept or turned into spaces
+    out = []
+    for ch in s:
+        if ch == "\n":
+            out.append("\n" if newlines else " ")
+        elif ch == "\t":
+            out.append("    ")
+        elif ch >= " " and ch <= "~":
+            out.append(ch)
+    return "".join(out)
+
+
 class LineEdit(Widget):
     def __init__(self, text="", parent=None):
         Widget.__init__(self, parent)
         self.text = text
         self.cursor = len(text)
+        self.anchor = self.cursor  # the other end of the selection (== cursor: none)
         self.scroll = 0          # first visible char
         self.max_len = 256
         self.placeholder = ""
         self.focusable = True
+        self.dragging = False
         self.text_changed = Signal()
         self.return_pressed = Signal()
 
@@ -273,10 +327,39 @@ class LineEdit(Widget):
     def set_text(self, text):
         self.text = text[:self.max_len]
         self.cursor = len(self.text)
+        self.anchor = self.cursor
         self.scroll = 0
         self.fix_scroll()
         self.update()
         self.text_changed.emit(self.text)
+
+    def has_selection(self):
+        return self.anchor != self.cursor
+
+    def selection(self):
+        return [min(self.anchor, self.cursor), max(self.anchor, self.cursor)]
+
+    def selected_text(self):
+        r = self.selection()
+        return self.text[r[0]:r[1]]
+
+    def select(self, a, b):
+        # anchor at a, cursor at b
+        n = len(self.text)
+        self.anchor = max(0, min(n, a))
+        self.cursor = max(0, min(n, b))
+        self.fix_scroll()
+        self.update()
+
+    def select_all(self):
+        self.select(0, len(self.text))
+
+    def move(self, c, extend):
+        self.cursor = max(0, min(len(self.text), c))
+        if not extend:
+            self.anchor = self.cursor
+        self.fix_scroll()
+        self.update()
 
     def fix_scroll(self):
         # keep the cursor inside the field: scroll is the first char shown
@@ -296,68 +379,143 @@ class LineEdit(Widget):
         ty = self.y + (self.h - line_h()) // 2
         if len(self.text) == 0 and not self.focused:
             p.text(self.x + 4, ty, TEXT_DIM, elide(self.placeholder, self.w - 8))
-        else:
-            n = fit_chars(self.text, self.scroll, self.w - 8)
-            p.text(self.x + 4, ty, TEXT, self.text[self.scroll:self.scroll + n])
+            return
+        s = self.scroll
+        n = fit_chars(self.text, s, self.w - 8)
+        if self.focused and self.has_selection():
+            r = self.selection()
+            a = max(r[0], s)
+            b = min(r[1], s + n)
+            if a < b:
+                sx = self.x + 4 + text_width(self.text[s:a])
+                p.rect(sx, ty, text_width(self.text[a:b]), line_h(), SEL)
+        p.text(self.x + 4, ty, TEXT, self.text[s:s + n])
         if self.focused:
-            cx = self.x + 4 + text_width(self.text[self.scroll:self.cursor])
+            cx = self.x + 4 + text_width(self.text[s:self.cursor])
             p.rect(cx, ty, 1, line_h(), TEXT)
 
-    def mouse_press(self, ev):
-        if ev.button != 1:
-            ev.ignore()
-            return
-        # nearest char boundary to the click
-        rel = ev.x - self.x - 4
+    def pos_at(self, px):
+        # nearest char boundary to window x px (left of the field: before the first shown char)
+        rel = px - self.x - 4
         pos = self.scroll
+        if rel < 0:
+            return max(0, pos - 1)
         while pos < len(self.text):
             a = text_width(self.text[self.scroll:pos])
             b = text_width(self.text[self.scroll:pos + 1])
             if rel < (a + b) // 2:
                 break
             pos += 1
-        self.cursor = pos
-        self.update()
+        return pos
+
+    def mouse_press(self, ev):
+        if ev.button != 1:
+            ev.ignore()
+            return
+        pos = self.pos_at(ev.x)
+        if ev.clicks == 2:
+            r = word_at(self.text, pos)
+            self.select(r[0], r[1])
+        elif ev.clicks >= 3:
+            self.select_all()
+        else:
+            self.move(pos, (ev.mods & MOD_SHIFT) != 0)
+            self.dragging = True
+
+    def mouse_move(self, ev):
+        if self.dragging:
+            self.move(self.pos_at(ev.x), True)
+
+    def mouse_release(self, ev):
+        self.dragging = False
+
+    def focus_out(self):
+        self.dragging = False
 
     def edit(self, text, cursor):
         self.text = text
         self.cursor = cursor
+        self.anchor = cursor
         self.fix_scroll()
         self.update()
         self.text_changed.emit(text)
+
+    def insert(self, s):
+        # replaces the selection with s (cut to max_len)
+        r = self.selection()
+        t = self.text
+        room = self.max_len - (len(t) - (r[1] - r[0]))
+        s = s[:max(0, room)]
+        if len(s) == 0 and r[0] == r[1]:
+            return
+        self.edit(t[:r[0]] + s + t[r[1]:], r[0] + len(s))
+
+    def copy(self):
+        if self.has_selection():
+            self.app.set_clipboard_text(self.selected_text())
+
+    def cut(self):
+        if self.has_selection():
+            self.copy()
+            self.insert("")
+
+    def paste(self):
+        self.insert(printable(self.app.clipboard_text(), False))
 
     def key_press(self, ev):
         k = ev.key
         t = self.text
         c = self.cursor
+        shift = (ev.mods & MOD_SHIFT) != 0
+        ctrl = (ev.mods & MOD_CTRL) != 0
+        if ctrl and k >= 97 and k <= 122:
+            if k == 97:
+                self.select_all()
+            elif k == 99:
+                self.copy()
+            elif k == 120:
+                self.cut()
+            elif k == 118:
+                self.paste()
+            else:
+                ev.ignore()     # other Ctrl+letters are application shortcuts
+            return
         if k == KEY_LEFT:
-            self.cursor = max(0, c - 1)
+            if ctrl:
+                self.move(word_left(t, c), shift)
+            elif self.has_selection() and not shift:
+                self.move(self.selection()[0], False)
+            else:
+                self.move(c - 1, shift)
         elif k == KEY_RIGHT:
-            self.cursor = min(len(t), c + 1)
+            if ctrl:
+                self.move(word_right(t, c), shift)
+            elif self.has_selection() and not shift:
+                self.move(self.selection()[1], False)
+            else:
+                self.move(c + 1, shift)
         elif k == KEY_HOME:
-            self.cursor = 0
+            self.move(0, shift)
         elif k == KEY_END:
-            self.cursor = len(t)
+            self.move(len(t), shift)
         elif k == KEY_BACKSPACE:
-            if c > 0:
-                self.edit(t[:c - 1] + t[c:], c - 1)
-            return
+            if self.has_selection():
+                self.insert("")
+            elif c > 0:
+                a = word_left(t, c) if ctrl else c - 1
+                self.edit(t[:a] + t[c:], a)
         elif k == KEY_DELETE:
-            if c < len(t):
-                self.edit(t[:c] + t[c + 1:], c)
-            return
+            if self.has_selection():
+                self.insert("")
+            elif c < len(t):
+                b = word_right(t, c) if ctrl else c + 1
+                self.edit(t[:c] + t[b:], c)
         elif k == KEY_ENTER:
             self.return_pressed.emit()
-            return
         elif len(ev.text) > 0 and ev.key >= 32 and ev.key < 127:
-            if len(t) + len(ev.text) <= self.max_len:
-                self.edit(t[:c] + ev.text + t[c:], c + len(ev.text))
-            return
+            self.insert(ev.text)
         else:
             ev.ignore()
-            return
-        self.fix_scroll()
-        self.update()
 
 
 class ListView(Widget):

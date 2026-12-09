@@ -9,7 +9,7 @@
 # the old one in place; the frame is rebuilt only when the structure changed (geometry,
 # tree, visibility) or a block changed length.
 
-from draw import Painter, CMD_CLIP, CMD_RECT, translate_cmds
+from draw import Painter, CMD_CLIP, CMD_RECT, translate_cmds, text_width, line_h
 
 # Keys (the host maps its key codes to these).
 KEY_BACKSPACE = 8
@@ -34,6 +34,9 @@ MOD_CTRL = 2
 BIG = 1 << 30
 INDEX_MIN = 32      # children before a container builds a spatial index for hit tests
 INDEX_CELL = 64     # its cell size in pixels
+TIP_DELAY = 500     # ms the mouse rests on a widget before its tooltip shows
+DOUBLE_MS = 400     # ms between presses that count as a double (triple) click
+DOUBLE_PX = 4       # and how far the mouse may move between them
 
 
 class Signal:
@@ -61,6 +64,7 @@ class Event:
         self.text = ""
         self.mods = 0
         self.delta = 0
+        self.clicks = 1          # 2 for a double click, 3 for a triple one
         self.accepted = True
 
     def ignore(self):
@@ -91,6 +95,7 @@ class Widget:
         self.max_h = BIG
         self.stretch = 0
         self.name = ""
+        self.tooltip = ""
         self.queued = False     # in app.dirty_widgets
         self.fpos = 0           # where the cache sits in app.frame
         self.flen = 0
@@ -311,6 +316,21 @@ class Widget:
         pass
 
 
+class ToolTip(Widget):
+    # The text box Application shows over everything when the mouse rests on a widget.
+    def __init__(self):
+        Widget.__init__(self)
+        self.text = ""
+
+    def size_hint(self):
+        return [text_width(self.text) + 12, line_h() + 6]
+
+    def paint(self, p):
+        p.rect(self.x, self.y, self.w, self.h, 0xFF111214)
+        p.frame(self.x, self.y, self.w, self.h, 1, 0xFF5C5F66)
+        p.text(self.x + 6, self.y + 3, 0xFFDBDEE1, self.text)
+
+
 class Application:
     def __init__(self, w, h):
         self.w = w
@@ -332,6 +352,81 @@ class Application:
         self.repaints = 0      # widgets repainted since start
         self.frames = 0        # frames built since start
         self.rebuilds = 0      # full builds among them
+        self.clock = None      # host function -> ms; None = time_ms, moved by hand (tests)
+        self.time_ms = 0
+        self.clip_get = None   # host clipboard; None = clip_text, in memory
+        self.clip_set = None
+        self.clip_text = ""
+        self.mouse_x = 0
+        self.mouse_y = 0
+        self.buttons = 0       # bit per button held
+        self.last_press = [0, 0, 0, None, 0, 0]   # time, x, y, widget, button, clicks
+        self.tip = ToolTip()
+        self.tip_for = None    # widget whose tooltip is showing
+        self.tip_done = False  # shown or cancelled for the current hover: wait for the next one
+        self.hover_since = 0
+
+    # --- clock and clipboard ---------------------------------------------------
+
+    def now(self):
+        if self.clock is not None:
+            return self.clock()
+        return self.time_ms
+
+    def clipboard_text(self):
+        if self.clip_get is not None:
+            return self.clip_get()
+        return self.clip_text
+
+    def set_clipboard_text(self, s):
+        self.clip_text = s
+        if self.clip_set is not None:
+            self.clip_set(s)
+
+    # --- tooltips -------------------------------------------------------------
+
+    def tick(self):
+        # Timers. Shows the tooltip once the mouse has rested on a widget that has one.
+        # Returns the ms until tick has something to do again, -1 for nothing.
+        w = self.hover
+        if w is None or self.tip_done or self.grab is not None or self.buttons != 0:
+            return -1
+        t = ""
+        while w is not None and t == "":
+            t = w.tooltip
+            w = w.parent
+        if t == "":
+            return -1
+        left = self.hover_since + TIP_DELAY - self.now()
+        if left > 0:
+            return left
+        self.show_tip(self.hover, t)
+        return -1
+
+    def show_tip(self, w, text):
+        tip = self.tip
+        tip.text = text
+        tip.attach(self)
+        sh = tip.hint()
+        x = max(0, min(self.mouse_x, self.w - sh[0]))
+        y = self.mouse_y + 20
+        if y + sh[1] > self.h:
+            y = self.mouse_y - 4 - sh[1]
+        tip.x = -1
+        tip.set_geometry(x, max(0, y), sh[0], sh[1])
+        tip.update()
+        self.tip_for = w
+        self.tip_done = True
+        self.structure_dirty = True
+        self.needs_frame = True
+
+    def hide_tip(self):
+        self.tip_done = True
+        if self.tip_for is not None:
+            self.tip_for = None
+            self.tip.attach(None)
+            self.structure_dirty = True
+            self.needs_frame = True
 
     def set_root(self, widget):
         self.root = widget
@@ -433,6 +528,10 @@ class Application:
             self.hover = None
         if self.is_inside(self.focus, widget):
             self.focus = None
+        if self.is_inside(self.tip_for, widget):
+            self.hide_tip()
+        if self.is_inside(self.last_press[3], widget):
+            self.last_press[3] = None
         self.needs_frame = True
 
     def is_inside(self, w, ancestor):
@@ -489,6 +588,8 @@ class Application:
             if e[1]:
                 out += [CMD_RECT, 0, 0, self.w, self.h, 0x80000000]
             self.emit_tree(e[0], out, 0, 0, self.w, self.h)
+        if self.tip_for is not None:
+            self.emit_tree(self.tip, out, 0, 0, self.w, self.h)
         self.frame = out
         self.frames += 1
         self.rebuilds += 1
@@ -630,6 +731,9 @@ class Application:
             return
         old = self.hover
         self.hover = w
+        self.hide_tip()
+        self.tip_done = False
+        self.hover_since = self.now()
         if old is not None:
             old.hovered = False
             old.leave()
@@ -641,6 +745,8 @@ class Application:
 
     def mouse_move(self, x, y):
         self.do_layout()
+        self.mouse_x = x
+        self.mouse_y = y
         ev = Event(x, y)
         if self.grab is not None:
             self.grab.mouse_move(ev)
@@ -652,6 +758,8 @@ class Application:
 
     def mouse_press(self, x, y, button):
         self.do_layout()
+        self.hide_tip()
+        self.buttons |= 1 << button
         ev = Event(x, y)
         ev.button = button
         target = self.widget_at(x, y)
@@ -670,12 +778,19 @@ class Application:
             f = f.parent
         if f is not None:
             self.set_focus(f)
+        t = self.now()
+        lp = self.last_press
+        near = abs(x - lp[1]) <= DOUBLE_PX and abs(y - lp[2]) <= DOUBLE_PX
+        if lp[3] is target and lp[4] == button and t - lp[0] <= DOUBLE_MS and near:
+            ev.clicks = lp[5] + 1
+        self.last_press = [t, x, y, target, button, ev.clicks]
         g = self.bubble(target, ev, 0)
         self.grab = g if g is not None and g.app is self else None
 
     def mouse_release(self, x, y, button):
         ev = Event(x, y)
         ev.button = button
+        self.buttons &= ~(1 << button)
         g = self.grab
         self.grab = None
         if g is not None:
@@ -684,6 +799,7 @@ class Application:
 
     def wheel(self, x, y, delta):
         self.do_layout()
+        self.hide_tip()
         ev = Event(x, y)
         ev.delta = delta
         self.bubble(self.enabled_target(self.widget_at(x, y)), ev, 1)
@@ -691,6 +807,7 @@ class Application:
     def key_press(self, key, text, mods):
         # True when something used the key.
         self.do_layout()
+        self.hide_tip()
         ev = Event(0, 0)
         ev.key = key
         ev.text = text

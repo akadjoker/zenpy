@@ -30,6 +30,19 @@ Ramo `j38-gui`, a partir de `origin/j37-estabilidade` (45645dd). Bugs só anotad
   dar segfault ~20 vezes e reiniciaram a extensão DING da sessão real; o utilizador viu o editor crashar.
   Não voltar a usar esse script aqui.
 
+- Texto e relógio (2026-12-09, noite): `LineEdit` com seleção (Shift+setas, Ctrl+setas por palavra,
+  arrastar, duplo clique = palavra, triplo = tudo), Ctrl+A/C/X/V, Ctrl+Backspace/Delete por palavra;
+  `TextEdit` (`textedit.py`) de várias linhas, virtual, com barra de scroll, coluna-alvo em Cima/Baixo,
+  seleção multi-linha, colar com mudanças de linha; tooltips (`widget.tooltip`, `app.tick()`), duplo
+  clique (`ev.clicks`). O host dá o relógio (`time_seconds`), o clipboard do zen_plataform e acorda
+  para a tooltip (`host_wake_in`). `headless3.py` (19 frames): zen igual ao CPython em Release, ASAN
+  (sem relatórios) e GC stress `EVERY=7` (64 s). `headless.py` e `headless2.py` iguais ao CPython; o
+  `headless.py` dá os mesmos digests de antes, o `headless2.py` só muda os digests pelo separador Notes.
+  Host compilado; janela não aberta (testar à mão: Notes, seleção, Ctrl+C/V entre a janela e outra app,
+  tooltip no OK das definições).
+- Binários: o `bin/zen` do zenpy é velho (não compila o `widgets.py`: "Default value must be a
+  constant"). Os do j37 estavam no scratchpad da sessão anterior (`zen-rel`, `zen-asan`, `zen-stress`).
+
 ## Números (bench.py, `taskset -c 2`, Release)
 
 | versão do toolkit | CPython 3 | zen j37 Release |
@@ -37,6 +50,7 @@ Ramo `j38-gui`, a partir de `origin/j37-estabilidade` (45645dd). Bugs só anotad
 | frame reconstruído inteiro a cada mudança, hit test linear | 5.18 s | 4.61 s |
 | patch no sítio + índice espacial | 0.35 s | **0.20 s** |
 | + popups, `relayout_tree` com `lgen` | 0.36 s | 0.22 s |
+| + seleção, TextEdit, tooltips | 0.36 s | 0.23 s |
 
 O perfil (cProfile) da primeira versão: 80% em `emit_tree` (montar 19k elementos por frame), 17% em
 `widget_at` (1000 filhos por movimento). Os digests de todos os frames são iguais antes e depois.
@@ -47,10 +61,22 @@ lixo por frame à espera da coleta seguinte, não uma fuga. Por ver: o pico com 
 
 ## Bugs e lacunas do zen que a GUI encontrou
 
-Nenhum bug novo: o toolkit (~1900 linhas de zenpy) correu igual ao CPython sem contornar nada da VM, exceto:
+Um bug novo (2, parser): o toolkit (~2700 linhas de zenpy) corre igual ao CPython; contornado na VM só:
 
 1. `del xs[:]` é erro de compilação ("'del' of a slice is not supported"). Documentado em
    `docs/zenpy_python_compat.md`; contornado com `xs.clear()`. Lacuna, baixa.
+2. **Bug do parser:** dentro de uma função, uma condição entre parênteses partida em linhas não
+   compila ("Expected ':' before block"); no nível do módulo compila. Repro:
+
+       def g(a):
+           if (a > 0
+                   and a < 4):
+               return 2
+           return 1
+
+   Contornado no `core.py` com uma variável (`near`). Média: é o estilo normal do PEP 8.
+3. `lista.__setitem__` não existe (AttributeError). Contornado com uma função em vez de lambda.
+   Lacuna, baixa.
 
 Escrito de propósito à volta de lacunas já conhecidas (ver `tasks/apps-bughunt.md` no ramo
 `test/complex-apps`), para não as encontrar outra vez:
@@ -63,8 +89,8 @@ Escrito de propósito à volta de lacunas já conhecidas (ver `tasks/apps-bughun
 
 ## Próximo
 
-- Seleção e clipboard no LineEdit (o zen_plataform tem `clipboard_get/set`), TextEdit, tooltips e duplo
-  clique (relógio do host).
+- Ver na janela (com o utilizador): Notes, seleção, clipboard entre apps, tooltip.
+- Undo/redo, mods no evento do rato (Shift+clique), scroll gradual ao arrastar para fora.
 - `host_draw_list(frame)` nativo em vez do ciclo `present()` em zenpy.
 - Texto UTF-8 no LineEdit (as strings do zen contam bytes).
 - Ver o pico de memória do coletor com frames (`app.frames` por coleta).

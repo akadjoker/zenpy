@@ -473,14 +473,7 @@ namespace zen
         {
             if (sp.type && strchr("eEfFgG%", sp.type))
                 ok = format_float(vm, to_number(v), sp, out);
-            else if (!sp.type && is_bool(v))
-            {
-                ct::String text;
-                zen_append_value(vm, text, v, false);
-                Spec ns = sp;
-                ok = format_string(vm, val_obj((Obj *)vm->make_string(text.c_str(), (int)text.size())), ns, out);
-            }
-            else
+            else /* a bool with a spec formats as the int it is: format(True, ">5") is "    1" */
             {
                 ok = format_integer(vm, v, sp, out);
             }

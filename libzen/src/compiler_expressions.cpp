@@ -273,6 +273,9 @@ namespace zen
                 tuple_lit_end_ = state_->emitter.current_offset();
                 return result;
             }
+            if (check(TOK_FOR))
+                error_at_current("a generator expression is only supported as the argument of a call (sum(x for x in xs)); "
+                                 "use a list comprehension [x for x in xs] or a generator function.");
             consume(TOK_RPAREN, "Expected ')' after expression.");
             return r;
         }

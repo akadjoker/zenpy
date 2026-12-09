@@ -485,7 +485,8 @@ case STR_SWAPCASE:
     {
         unsigned char ch = (unsigned char)p[k];
         if (title)
-            p[k] = (char)(isalpha(ch) ? (start ? toupper(ch) : tolower(ch)) : ch), start = !isalpha(ch);
+            /* a byte of a multi-byte character is part of the word (its case stays) */
+            p[k] = (char)(isalpha(ch) ? (start ? toupper(ch) : tolower(ch)) : ch), start = !isalpha(ch) && ch < 0x80;
         else if (cap)
             p[k] = (char)(k == 0 ? toupper(ch) : tolower(ch));
         else
@@ -565,7 +566,11 @@ case STR_ZFILL:
             RT_ERROR("TypeError: %s() fill character must be one byte (zenpy strings are UTF-8 bytes)", mname);
         fill = as_string(args[1])->chars[0];
     }
-    int padn = width > str->length ? width - str->length : 0;
+    /* the width counts characters, as in Python and in f"{s:>8}" */
+    int chars = 0;
+    for (int k = 0; k < str->length; k++)
+        chars += ((unsigned char)str->chars[k] & 0xC0) != 0x80;
+    int padn = width > chars ? width - chars : 0;
     int left = vm_method == STR_LJUST ? 0 : (vm_method == STR_RJUST || vm_method == STR_ZFILL) ? padn : padn / 2 + (padn & width & 1); /* CPython's split of an odd padding */
     ObjString *res = new_string_uninit(&gc_, str->length + padn);
     char *p = res->chars;

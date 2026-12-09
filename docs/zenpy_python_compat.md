@@ -142,6 +142,10 @@ shows the file, the line, the function, the line of source and a caret under the
 
 - Strings are UTF-8 bytes: `len`, indexing, slicing, iteration and the position `index()` returns count bytes,
   `upper()`/`lower()` change ASCII only, and `ord()` of a lone byte of a longer character is not its code point.
+  Widths count characters, as in Python: `"%6s"`, `"%.2s"`, `ljust`/`rjust`/`center`/`zfill`, `format()` and f-strings.
+  `"%c" % 233` is the character `é` (UTF-8). `title()` does not start a new word after an accented letter
+  (`"ação".title()` is `Ação`), but it does not uppercase one (`"órgão".title()` is `órgão`).
+  `str.encode`/`bytes.decode` do not exist, and `startswith`/`endswith` take no start/end (`s[i:].startswith(p)`).
 - Integer overflow is not uniform: `+`, `-` and `*` wrap around silently, `**` and `2 ** 63 - 1` become floats (an `OverflowError` past the double range), `//`
   (`-2**63 // -1`), `divmod`, `abs(-2**63)`, `int("9" * 40)` and `1 << 64` raise `OverflowError`. An integer literal past
   64 bits is a compile error ("Integer literal too large"); `-9223372036854775808` is fine.
@@ -170,7 +174,12 @@ shows the file, the line, the function, the line of source and a caret under the
 - The fill character of `center`, `ljust` and `rjust` must be one byte: `"ab".center(6, "é")` is a `TypeError`.
 - A method alias in a class body (`surface = area`) is a compile error: define `surface` as a method that calls
   `self.area()`.
-- A generator expression passed to a call is built as a list.
+- A generator expression passed to a call is built as a list. Anywhere else (`g = (x for x in xs)`, or in its own
+  parentheses inside a call) it is a compile error: use a list comprehension or a generator function.
+- `%d`/`%i`/`%u` of something that is not a number, `%x`/`%o` of a float and `%f`/`%e`/`%g` of a non-number are a
+  `TypeError`, as in Python (it used to print 0).
+- Outside strict mode `+` of a string and something else converts the other side (`"a" + None` is `"anil"`,
+  `1 + "a"` is `"1a"`); with `set_strict` (`zen --strict`) it is the `TypeError` Python gives.
 - `os.path.join`, `basename` and `dirname` are those of the `path` module (`zenpy_path.md`): empty parts and
   trailing slashes are removed, and a name with no directory has `"."` as its `dirname`.
 - A `for` over a dict that gains keys goes through the keys it had at the start and then raises `RuntimeError`
@@ -250,6 +259,7 @@ shows the file, the line, the function, the line of source and a caret under the
   the class's slots. A value that is not an instance can still be passed, as for a class used as a namespace of functions.
 - A dict can be a dict key or set member, by identity (Python rejects it).
 - `type(x)` of a value that is not an instance is the type name as a string (`type([1]) == "list"`).
+  A range prints as `range(0, 5)`, `type(range(5)).__name__` is `"range"` and `isinstance(r, range)` works.
 - `dir(x)` lists the names the script gave (no dunders) and works only for modules, classes and instances.
 
 ## Bytecode files (.zbc)

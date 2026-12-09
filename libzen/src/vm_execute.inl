@@ -690,6 +690,13 @@
                             for (int fi = 0; fi < fiber->frame_count; fi++) {
                                 CallFrame &cf = fiber->frames[fi];
                                 int nr = cf.func->num_regs;
+                                /* A caller's window runs past its callee's base
+                                ** into registers that returned calls left
+                                ** behind: dead, never read again. */
+                                if (fi + 1 < fiber->frame_count) {
+                                    const long upto = (long)(fiber->frames[fi + 1].base - cf.base);
+                                    if (upto >= 0 && upto < nr) nr = (int)upto;
+                                }
                                 for (int ri = 0; ri < nr; ri++) {
                                     Value *slot = &cf.base[ri];
                                     if (slot == &R[ZEN_A(i)]) continue;

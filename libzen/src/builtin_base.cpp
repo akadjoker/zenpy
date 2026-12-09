@@ -814,6 +814,7 @@ namespace zen
             case OBJ_FUNC: case OBJ_CLOSURE: case OBJ_NATIVE: case OBJ_BOUND_METHOD:
                 name = "function"; break;
             case OBJ_BUFFER: name = "buffer"; break;
+            case OBJ_RANGE:  name = "range"; break;
             case OBJ_FIBER:  name = "generator"; break;
             default: name = "object"; break;
             }
@@ -850,6 +851,7 @@ namespace zen
             if (!strcmp(n, "list") || !strcmp(n, "tuple")) return is_array(obj);
             if (!strcmp(n, "dict")) return is_map(obj);
             if (!strcmp(n, "set")) return is_set(obj);
+            if (!strcmp(n, "range")) return is_range(obj);
             if (!strcmp(n, "object")) return 1;
             if (!strcmp(n, "Vec2")) return is_vec2(obj);
             if (!strcmp(n, "Vec3")) return is_vec3(obj);
@@ -1096,6 +1098,39 @@ namespace zen
         return 1;
     }
 
+    /* "%-8.3s" of UTF-8 text as Python counts it: precision and width in
+    ** characters (code points), not bytes. spec is "%[flags][width][.prec]x".
+    ** Returns the byte length of the text part and the pads to put around it. */
+    static void pct_text_layout(const char *spec, const char *sv, int sl, int *take, int *lpad, int *rpad)
+    {
+        const char *q = spec + 1;
+        bool left = false;
+        while (*q == '-' || *q == '+' || *q == '0' || *q == ' ' || *q == '#')
+            left |= *q++ == '-';
+        int64_t width = 0, prec = -1;
+        while (*q >= '0' && *q <= '9' && width < 0x7FFFFFFF)
+            width = width * 10 + (*q++ - '0');
+        if (*q == '.')
+        {
+            prec = 0;
+            for (q++; *q >= '0' && *q <= '9' && prec < 0x7FFFFFFF; q++)
+                prec = prec * 10 + (*q - '0');
+        }
+        int bytes = 0;
+        int64_t chars = 0;
+        while (bytes < sl && (prec < 0 || chars < prec))
+        {
+            bytes++;
+            while (bytes < sl && ((unsigned char)sv[bytes] & 0xC0) == 0x80)
+                bytes++;
+            chars++;
+        }
+        const int64_t pad = width > chars ? width - chars : 0;
+        *take = bytes;
+        *lpad = left ? 0 : (int)pad;
+        *rpad = left ? (int)pad : 0;
+    }
+
     /* consumed: how many of args the printf-style form used, nargs when it is not that form. percent: `fmt % args`,
     ** always the printf-style form. */
     static int format_impl(VM *vm, Value *args, int nargs, int *consumed, bool percent = false)
@@ -1259,6 +1294,18 @@ namespace zen
                     vm->runtime_error("TypeError: not enough arguments for format string (%%%c)", conv);
                     return -1;
                 }
+                {
+                    const Value a = args[arg_idx];
+                    const bool hex_oct = conv == 'x' || conv == 'X' || conv == 'o';
+                    if (!(is_int(a) || is_bool(a) || (is_float(a) && !hex_oct)))
+                    {
+                        free(out);
+                        vm->runtime_error(hex_oct ? "TypeError: %%%c format: an integer is required, not %s"
+                                                  : "TypeError: %%%c format: a real number is required, not %s",
+                                          conv, zen_type_name(a));
+                        return -1;
+                    }
+                }
                 int64_t sval = is_int(args[arg_idx]) ? args[arg_idx].as.integer
                              : is_float(args[arg_idx]) ? (int64_t)args[arg_idx].as.number
                              : is_bool(args[arg_idx]) ? (args[arg_idx].as.boolean ? 1 : 0)
@@ -1314,8 +1361,15 @@ namespace zen
                     vm->runtime_error("TypeError: not enough arguments for format string (%%%c)", conv);
                     return -1;
                 }
+                if (!is_float(args[arg_idx]) && !is_int(args[arg_idx]) && !is_bool(args[arg_idx]))
+                {
+                    free(out);
+                    vm->runtime_error("TypeError: must be real number, not %s", zen_type_name(args[arg_idx]));
+                    return -1;
+                }
                 double val = is_float(args[arg_idx]) ? args[arg_idx].as.number
                            : is_int(args[arg_idx]) ? (double)args[arg_idx].as.integer
+                           : is_bool(args[arg_idx]) ? (args[arg_idx].as.boolean ? 1.0 : 0.0)
                            : 0.0;
                 FMT_TMP(spec, val);
                 arg_idx++;
@@ -1346,10 +1400,18 @@ namespace zen
                     arg_idx++;
                     continue;
                 }
-                spec[si - 1] = 's';
-                FMT_TMP(spec, sv);
+                {
+                    int take, lpad, rpad;
+                    pct_text_layout(spec, sv, sl, &take, &lpad, &rpad);
+                    if ((int64_t)lpad + take + rpad > 0x7FFFFFFF || !grow(lpad + take + rpad))
+                        goto too_large;
+                    memset(out + len, ' ', (size_t)lpad);
+                    memcpy(out + len + lpad, sv, (size_t)take);
+                    memset(out + len + lpad + take, ' ', (size_t)rpad);
+                    len += lpad + take + rpad;
+                }
                 arg_idx++;
-                break;
+                continue;
             }
             case 'c':
             {
@@ -1359,10 +1421,53 @@ namespace zen
                     vm->runtime_error("TypeError: not enough arguments for format string (%%c)");
                     return -1;
                 }
-                int ch = is_int(args[arg_idx]) ? (int)args[arg_idx].as.integer : '?';
-                FMT_TMP(spec, ch);
+                /* one character: a code point as UTF-8, or a one-character string */
+                char cb[5];
+                const char *cv = cb;
+                int cl = 0;
+                Value a = args[arg_idx];
+                if (is_int(a))
+                {
+                    const int64_t cp = a.as.integer;
+                    if (cp < 0 || cp >= 0x110000)
+                    {
+                        free(out);
+                        vm->runtime_error("OverflowError: %%c arg not in range(0x110000)");
+                        return -1;
+                    }
+                    if (cp < 0x80) cb[cl++] = (char)cp;
+                    else if (cp < 0x800) { cb[cl++] = (char)(0xC0 | (cp >> 6)); cb[cl++] = (char)(0x80 | (cp & 0x3F)); }
+                    else if (cp < 0x10000) { cb[cl++] = (char)(0xE0 | (cp >> 12)); cb[cl++] = (char)(0x80 | ((cp >> 6) & 0x3F)); cb[cl++] = (char)(0x80 | (cp & 0x3F)); }
+                    else { cb[cl++] = (char)(0xF0 | (cp >> 18)); cb[cl++] = (char)(0x80 | ((cp >> 12) & 0x3F)); cb[cl++] = (char)(0x80 | ((cp >> 6) & 0x3F)); cb[cl++] = (char)(0x80 | (cp & 0x3F)); }
+                }
+                else
+                {
+                    int chars = 0;
+                    if (is_string(a))
+                        for (int k = 0; k < as_string(a)->length; k++)
+                            chars += ((unsigned char)as_string(a)->chars[k] & 0xC0) != 0x80;
+                    if (chars != 1)
+                    {
+                        free(out);
+                        vm->runtime_error("TypeError: %%c requires int or char");
+                        return -1;
+                    }
+                    cv = as_string(a)->chars;
+                    cl = as_string(a)->length;
+                }
+                spec[si - 1] = 'c';
+                spec[si] = '\0';
+                int take, lpad, rpad;
+                pct_text_layout(spec, cv, cl, &take, &lpad, &rpad);
+                take = cl; /* a precision does not cut %c */
+                if ((int64_t)lpad + take + rpad > 0x7FFFFFFF || !grow(lpad + take + rpad))
+                    goto too_large;
+                memset(out + len, ' ', (size_t)lpad);
+                memcpy(out + len + lpad, cv, (size_t)take);
+                memset(out + len + lpad + take, ' ', (size_t)rpad);
+                len += lpad + take + rpad;
                 arg_idx++;
-                break;
+                continue;
             }
             default:
                 free(out);
@@ -2139,6 +2244,14 @@ namespace zen
             { out += as_instance(bm->receiver)->klass->name->chars; out += '.'; }
             out += mn ? mn->chars : "?";
             out += '>';
+        }
+        else if (is_range(v))
+        {
+            const ObjRange *r = (const ObjRange *)v.as.obj;
+            char rb[80];
+            if (r->step == 1) snprintf(rb, sizeof rb, "range(%lld, %lld)", (long long)r->start, (long long)r->stop);
+            else snprintf(rb, sizeof rb, "range(%lld, %lld, %lld)", (long long)r->start, (long long)r->stop, (long long)r->step);
+            out += rb;
         }
         else out += "<object>";
     }

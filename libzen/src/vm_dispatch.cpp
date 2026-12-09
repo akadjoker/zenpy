@@ -1050,6 +1050,13 @@ namespace zen
             case OBJ_CLASS:
                 printf("<class %s>", ((ObjClass *)obj)->name->chars);
                 break;
+            case OBJ_RANGE:
+            {
+                const ObjRange *r = (const ObjRange *)obj;
+                if (r->step == 1) printf("range(%lld, %lld)", (long long)r->start, (long long)r->stop);
+                else printf("range(%lld, %lld, %lld)", (long long)r->start, (long long)r->stop, (long long)r->step);
+                break;
+            }
             default:
                 printf("<object>");
                 break;
@@ -1379,6 +1386,12 @@ namespace zen
             if (len >= (int)sizeof big)
                 len = (int)sizeof big - 1;
             return val_obj((Obj *)new_string(gc, big, len));
+        }
+        else if (is_range(v))
+        {
+            const ObjRange *r = (const ObjRange *)v.as.obj;
+            if (r->step == 1) len = snprintf(buf, sizeof(buf), "range(%lld, %lld)", (long long)r->start, (long long)r->stop);
+            else len = snprintf(buf, sizeof(buf), "range(%lld, %lld, %lld)", (long long)r->start, (long long)r->stop, (long long)r->step);
         }
         else
             len = snprintf(buf, sizeof(buf), "<object>");

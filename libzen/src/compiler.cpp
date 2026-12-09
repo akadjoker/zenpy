@@ -439,6 +439,7 @@ namespace zen
     int Compiler::condition(CondJump *jumps, int &n)
     {
         n = 0;
+        int cond_start = state_->emitter.current_offset();
         int reg = parse_precedence(PREC_AND + 1, -1);
         if (had_error_)
             return reg;
@@ -449,6 +450,7 @@ namespace zen
             if (check(TOK_IF) && current_.line == previous_.line)
             {
                 advance();
+                ternary_left_start_ = cond_start; /* ternary_expr() moves the true value after its test */
                 reg = infix_rule(previous_, reg, -1);
             }
             return reg;

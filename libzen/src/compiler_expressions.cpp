@@ -62,6 +62,7 @@ namespace zen
         ** operator or access that follows writes `dest` itself, so copying
         ** the local into `dest` first would only add a MOVE (and lose the
         ** local's static type on the way). */
+        int expr_start = state_->emitter.current_offset();
         int prefix_dest = dest;
         if (dest >= 0 && token.type == TOK_IDENTIFIER && local_operand_reads_in_place(token))
             prefix_dest = -1;
@@ -150,6 +151,7 @@ namespace zen
             pending_subscript_receiver_valid_ = bare_name && op.type == TOK_LBRACKET;
             pending_subscript_receiver_ = token;
             bare_name = false;
+            ternary_left_start_ = expr_start;
             reg = infix_rule(op, reg, dest);
             /* Only a call can leave "this was ClassName(...)" standing. */
             if (op.type != TOK_LPAREN)
@@ -944,16 +946,20 @@ namespace zen
 
     /* =========================================================
     ** Ternary: true_val if condition else false_val
-    ** `left` already holds true_val (evaluated before `if` token)
+    ** `left` was emitted before the `if` token; it is moved after the test
     ** ========================================================= */
 
     int Compiler::ternary_expr(int true_val, int dest)
     {
+        /* Single pass: the true value's code [left_start, true_end) is
+        ** already emitted. Emit the condition and its JMPIFNOT after it,
+        ** then rotate so they come first — `a if c else b` must not
+        ** evaluate `a` when c is false (`x / y if y else 0`). Same
+        ** instruction count on the true path, fewer on the false path. */
+        int left_start = ternary_left_start_;
+        ternary_left_start_ = -1; /* consumed: a caller that forgets to set it gets no rotation */
+        int true_end = state_->emitter.current_offset();
         int reg = (dest >= 0) ? dest : alloc_reg();
-
-        /* Move true_val into result reg */
-        if (true_val != reg)
-            emit_move(reg, true_val);
 
         /* condition */
         int cond = parse_precedence(PREC_OR, -1);
@@ -961,6 +967,19 @@ namespace zen
         /* JMPIFNOT: if cond is false, jump to else branch */
         int jump_to_else = state_->emitter.emit_jump(OP_JMPIFNOT, cond, previous_.line);
         free_reg(cond);
+        if (left_start >= 0 && true_end > left_start)
+        {
+            int cond_end = state_->emitter.current_offset();
+            state_->emitter.rotate_code(left_start, true_end, cond_end);
+            jump_to_else = left_start + (cond_end - true_end) - 1;
+            /* Offsets recorded for peepholes no longer describe the code. */
+            last_cmp_.valid = false;
+            cmp_chain_end_ = -1;
+        }
+
+        /* Move true_val into result reg */
+        if (true_val != reg)
+            emit_move(reg, true_val);
 
         /* Jump over else branch (taken when condition is true) */
         int jump_over_else = state_->emitter.emit_jump(OP_JMP, 0, previous_.line);

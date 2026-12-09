@@ -621,6 +621,10 @@ namespace zen
         ** short-circuit jump lands there expecting the boolean already in
         ** its register, so no branch fusion may replace the last compare. */
         int cmp_chain_end_;
+        /* Bytecode offset where the left operand of the infix operator
+        ** being dispatched began; ternary_expr() moves that code after
+        ** the condition so `a if c else b` evaluates `a` only when c. */
+        int ternary_left_start_ = -1;
         /* Set by call_expr() when the expression just parsed was exactly a
         ** `ClassName(...)` constructor call; cleared by every other rule. */
         bool last_expr_ctor_valid_;

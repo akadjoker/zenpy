@@ -3,6 +3,7 @@
 
 #include "memory.h"
 #include "opcodes.h"
+#include <algorithm>
 
 namespace zen
 {
@@ -83,6 +84,14 @@ namespace zen
         int last_line() const { return last_line_; }
         Instruction instruction_at(int offset) const { return func_->code[offset]; }
         int line_at(int offset) const { return func_->lines[offset]; }
+        /* Swap the adjacent blocks [first, middle) and [middle, last) in
+        ** place (code and line table). Only valid when every jump inside
+        ** each block stays inside it — sBx offsets are relative. */
+        void rotate_code(int first, int middle, int last)
+        {
+            std::rotate(func_->code + first, func_->code + middle, func_->code + last);
+            std::rotate(func_->lines + first, func_->lines + middle, func_->lines + last);
+        }
         /* Offset of the first word of the most recently emitted instruction
         ** (multi-word instructions add their data words through emit()
         ** itself, which leaves this on the head word). So the last emitted

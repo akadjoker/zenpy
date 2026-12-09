@@ -1744,7 +1744,7 @@ namespace zen
         while (check(TOK_COMMA) && var_count < 8)
         {
             advance(); /* consume comma */
-            consume(TOK_IDENTIFIER, "Expected variable name in for-unpack.");
+            if (!match(TOK_UNDERSCORE)) consume(TOK_IDENTIFIER, "Expected variable name in for-unpack.");
             var_names[var_count++] = previous_;
         }
 

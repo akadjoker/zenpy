@@ -1013,6 +1013,39 @@ namespace zen
                 state_->emitter.emit_abc(OP_SETUPVAL, r, upval, 0, previous_.line);
                 return r;
             }
+            /* Augmented assignment through a `nonlocal` binding:
+            ** GETUPVAL r; <rhs>; ARITH r, r, rhs; SETUPVAL r. */
+            if (can_assign && (check(TOK_PLUS_EQ) || check(TOK_MINUS_EQ) ||
+                              check(TOK_STAR_EQ) || check(TOK_SLASH_EQ) ||
+                              check(TOK_PERCENT_EQ) || check(TOK_DSLASH_EQ) ||
+                              check(TOK_DSTAR_EQ) || check(TOK_AMP_EQ) || check(TOK_PIPE_EQ) || check(TOK_CARET_EQ) || check(TOK_LSHIFT_EQ) || check(TOK_RSHIFT_EQ)))
+            {
+                Token op = current_;
+                advance();
+                state_->emitter.emit_abc(OP_GETUPVAL, r, upval, 0, op.line);
+                int rhs = expression(-1);
+                OpCode arith = OP_ADD;
+                switch (op.type)
+                {
+                case TOK_PLUS_EQ:    arith = OP_ADD;  break;
+                case TOK_MINUS_EQ:   arith = OP_SUB;  break;
+                case TOK_STAR_EQ:    arith = OP_MUL;  break;
+                case TOK_SLASH_EQ:   arith = OP_DIV;  break;
+                case TOK_PERCENT_EQ: arith = OP_MOD;  break;
+                case TOK_DSLASH_EQ:  arith = OP_IDIV; break;
+                case TOK_DSTAR_EQ:   arith = OP_POW;  break;
+                case TOK_AMP_EQ:     arith = OP_BAND; break;
+                case TOK_PIPE_EQ:    arith = OP_BOR;  break;
+                case TOK_CARET_EQ:   arith = OP_BXOR; break;
+                case TOK_LSHIFT_EQ:  arith = OP_SHL;  break;
+                case TOK_RSHIFT_EQ:  arith = OP_SHR;  break;
+                default: break;
+                }
+                state_->emitter.emit_abc(arith, r, r, rhs, previous_.line);
+                free_reg(rhs);
+                state_->emitter.emit_abc(OP_SETUPVAL, r, upval, 0, previous_.line);
+                return r;
+            }
             state_->emitter.emit_abc(OP_GETUPVAL, r, upval, 0, previous_.line);
             return r;
         }

@@ -33,6 +33,8 @@ and SSH to GitHub was timing out on 2026-12-09.
 | 09_sector_portals | Build-style sectors/portals, per-column clipping, near-plane clip, waypoint nav through 5 sectors, 600 frames | identical |
 | 10_rpg_sim | value objects, __lt__ sort, class attrs, 3-level super(), generator turns | identical after working around gaps 7–10 (only tuple printing) |
 | 11_stack_vm | lexer + Pratt parser + bytecode compiler + stack VM in the guest language (526k steps) | identical |
+| 12_event_ui | event bus, closures in loops (late binding / default capture), nonlocal, stateful decorators, self-unsubscribing handlers, state machine | identical after working around bug 11 |
+| 13_generators | recursive generators, infinite pipelines stopped early, round-robin of live generators, genexprs in builtins | identical |
 
 ## Open bugs on `origin/geradores`
 
@@ -83,6 +85,17 @@ On `main`: compile error ("A lambda default must be a number, string, ..."); on
 struct.unpack("<Q", struct.pack("<Q", 10**15))   # zen: (2764472320,)
 ```
 `builtin_struct.cpp:206` `uint64_t v = (uint64_t)(unsigned)val.as.integer;`
+
+### 11. `list.remove(x)` removes by INDEX, not by value — high (silent)
+```python
+xs = [10, 3, 5, 7]
+xs.remove(3)
+print(xs)            # zen: [10, 3, 5]   CPython: [10, 5, 7]
+["a", "b"].remove("a")   # zen: "remove() expects 1 integer argument"
+```
+`invoke_array.inl` `arr_remove`: "arr.remove(idx) → remove at index". Same name as
+Python's `list.remove(value)` with different semantics: any ported code that removes
+ints is silently wrong. Found by 12_event_ui (`handlers.remove(fn)`).
 
 ### Not re-checked on geradores
 - `str.replace` / `str.join` size in `int` (overflow → short malloc) on the old base;

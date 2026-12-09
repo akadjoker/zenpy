@@ -46,7 +46,7 @@ if (sel_slot == bsel_.buf_tolist)
     for (int32_t idx = 0; idx < buf->count; idx++) {
         double v = buffer_get(buf, idx);
         if (buf->btype < BUF_FLOAT32)
-            array_push(&gc_, as_array(R[base]), val_int((int32_t)v));
+            array_push(&gc_, as_array(R[base]), val_int((int64_t)v));
         else
             array_push(&gc_, as_array(R[base]), val_float(v));
     }

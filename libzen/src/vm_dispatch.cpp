@@ -1336,14 +1336,23 @@ namespace zen
                 if (vb.type == VAL_INT && vc.type == VAL_INT)
                 {
                     int64_t b = vb.as.integer, c = vc.as.integer;
-                    if (c == 0)
+                    int64_t q;
+                    /* One unsigned compare catches both c == 0 and c == -1. */
+                    if (__builtin_expect((uint64_t)c + 1u <= 1u, 0))
                     {
-                        RT_ERROR("floor division by zero");
+                        if (c == 0)
+                        {
+                            RT_ERROR("floor division by zero");
+                        }
+                        q = (int64_t)(0u - (uint64_t)b); /* INT64_MIN / -1 traps in hardware; wrap like the other int ops */
                     }
-                    int64_t q = b / c;
-                    if ((b ^ c) < 0 && q * c != b)
-                        q--; /* floor toward -inf */
-                    R[ZEN_A(i)] = val_int((int32_t)q);
+                    else
+                    {
+                        q = b / c;
+                        if ((b ^ c) < 0 && q * c != b)
+                            q--; /* floor toward -inf */
+                    }
+                    R[ZEN_A(i)] = val_int(q);
                 }
                 else
                 {
@@ -1374,14 +1383,19 @@ namespace zen
             {
                 if (vb.type == VAL_INT && vc.type == VAL_INT)
                 {
-                    int32_t divisor = vc.as.integer;
-                    if (divisor == 0)
-                        RT_ERROR("modulo by zero");
+                    int64_t divisor = vc.as.integer;
+                    /* One unsigned compare catches both 0 and -1 (INT64_MIN % -1 traps in hardware). */
+                    if (__builtin_expect((uint64_t)divisor + 1u <= 1u, 0))
+                    {
+                        if (divisor == 0)
+                            RT_ERROR("modulo by zero");
+                        else
+                            R[ZEN_A(i)] = val_int(0);
+                    }
                     else
                     {
-
-                        int64_t r = vb.as.integer % (int64_t)divisor;
-                        R[ZEN_A(i)] = val_int(r != 0 && (r ^ (int64_t)divisor) < 0 ? r + divisor : r);
+                        int64_t r = vb.as.integer % divisor;
+                        R[ZEN_A(i)] = val_int(r != 0 && (r ^ divisor) < 0 ? r + divisor : r);
                     }
                 }
                 else
@@ -1633,11 +1647,16 @@ namespace zen
             LOAD_STATE();
             if (vb.type == VAL_INT && vc.type == VAL_INT)
             {
-                int32_t divisor = vc.as.integer;
+                int64_t divisor = vc.as.integer;
                 if (divisor == 0)
                     RT_ERROR("modulo by zero");
+                else if (divisor == -1)
+                    R[dst] = val_int(0);
                 else
-                    R[dst] = val_int(vb.as.integer % divisor);
+                {
+                    int64_t r = vb.as.integer % divisor;
+                    R[dst] = val_int(r != 0 && (r ^ divisor) < 0 ? r + divisor : r);
+                }
             }
             else
             {
@@ -1645,7 +1664,12 @@ namespace zen
                 if (b == 0.0)
                     RT_ERROR("modulo by zero");
                 else
-                    R[dst] = val_float(a - (int64_t)(a / b) * b);
+                {
+                    double r = fmod(a, b);
+                    if (r != 0.0 && ((r < 0.0) != (b < 0.0)))
+                        r += b;
+                    R[dst] = val_float(r);
+                }
             }
             NEXT();
         }

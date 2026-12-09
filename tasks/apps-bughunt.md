@@ -1,75 +1,105 @@
-# Bug hunt with complex apps (branch `test/complex-apps`)
+# Bugs found with complex test apps (2026-12-09)
 
-Entry point for a fresh context. Read this first, then `git log --oneline -8`.
+**Status: notes only. No VM code changes until the up-to-date branch is known.**
+The user's latest work may not be pushed yet; the last local fetch is 2026-12-02
+and SSH to GitHub was timing out on 2026-12-09.
 
-## Method
+## Context — read first
 
-- Apps live in `tests/apps/NN_*.py`, written in the Python subset that runs
-  identically on CPython and zen. Check: `diff <(python3 f) <(bin/zen f)`.
-- Debug ASAN/UBSan build: `cmake -S . -B <scratch>/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug`,
-  then `ninja -j2 -C <scratch>/asan zen`. Release: same with `-DCMAKE_BUILD_TYPE=Release`
-  into `<scratch>/rel`. **Both write `bin/zen`, last build wins.** Always `-j2`.
-- Regression suite: `./run_tests.sh` (27_io and 28_os already failed before this work).
-- No code change without numbers: cachegrind Ir, base vs new release binary
-  (`valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null bin ...`).
-  Ternary microbench used: `tests/apps/bench_ternary.py` is NOT committed; it is in
-  the commit message of 4c5c419.
-- Priority from the user: performance and lightness first. Only add Python
-  compatibility when it costs nothing at runtime. Gaps that would cost performance
-  are only recorded (list below), not implemented.
-- Do not run in python3 anything that allocates huge memory (e.g. `[1]*2**32`).
+- This branch (`test/complex-apps`) was started from `perf/selector-dispatch-string`
+  (2026-09-08), 80 commits behind `origin/main`. That was a mistake: several
+  "fixes" here duplicate work already on `main`. **Do not merge the code commits on
+  this branch.** Only `tests/apps/*.py` and this file are worth keeping.
+- Bugs are checked against `origin/geradores` (newest branch in the local fetch; it
+  contains hash-string, python-normal, split-rapido, leve, plugins-linguagem,
+  desempacotar; `subprocess` is separate). Built Debug (ASAN/UBSan) from a
+  `git archive` export into the scratchpad, `ninja -j2`. Its `run_tests.sh`: 107/107.
 
-## Fixed (each one commit + regression test)
+## How the apps are checked
 
-| commit | bug | test |
+`tests/apps/NN_*.py` use the Python subset and must print the same as CPython:
+`diff <(python3 f) <(zen f)`.
+
+| app | what it exercises | on geradores |
 |---|---|---|
-| 1d79df6 | GC did not mark `ObjFunc::source` → traceback printed freed memory as file name, relative import read it | tests/67 |
-| c87f0bf | `nonlocal c; c += 1` compile error; `for a, _ in` rejected | tests/66 |
-| 4c5c419 | `a if c else b` evaluated `a` before testing `c` (rotate bytecode; -20.7% Ir on ternary bench) | tests/68 |
-| 7a4d806 | tuple dict/set keys never matched (arrays hashed 0 + identity compare); all non-string objects hashed 0 → set of instances O(n²). +0.78% Ir on str-key dict bench, instance set 1.08 s → 0 | tests/70 |
-| 30cfb0d | int32 truncation in `//` result, `%` divisor, `INT64_MIN // -1` / `% -1` SIGFPE, struct q/Q/I, def int defaults, buffer tolist (0 Ir cost: 0 and -1 share one unsigned compare) | tests/69 |
+| 01_lisp_interp | tokenizer, recursive parser, env chain, closures, TCO loop | identical |
+| 02_physics2d | Vec operator overloading, spatial grid with tuple keys | differs (bug 1) |
+| 03_graphs | heap, Dijkstra, BFS, topo sort, DSU, Tarjan | only tuple printing |
+| 04_sudoku | backtracking, sets, nonlocal, permutations | only tuple printing |
+| 05_text | strings, f-string specs, ciphers, RLE | only tuple printing |
+| 06_pipelines | generators, decorators, closures, inheritance | bug 5 + tuple printing |
+| 07_gc_world | GC stress through a workload (trees, cycles, churn) | only tuple printing |
+| 08_raycaster | DDA raycaster, floor casting, sprites, doors (tuple-key dict), FNV checksum | differs (bug 1) |
 
-## Open — next to fix
+## Open bugs on `origin/geradores`
 
-- Index/slice truncate to int32 (vm_dispatch.cpp, grep `(int32_t)key.as.integer`,
-  `int32_t idx = key.as.integer`, slice `start/stop/step`): `xs[4294967296]` returns
-  `xs[0]`, `xs[4294967296] = 1` overwrites `xs[0]`, `xs[0:4294967297]` returns `[10]`,
-  same for strings. Python: IndexError / clamp. Also check 3203 (`int32_t count`).
-  Fix idea at zero cost: compare as int64 against count (one compare, same as now).
-- `def f(): return x, y` then `print(f())` prints only the first value (multi-return
-  is not a tuple when it escapes into print?) — investigate.
-- Release vs ASAN binaries for measuring live in the scratchpad; rebuild with `-j2`.
+### 1. Tuple dict/set keys are never found — high
+```python
+d = {}
+d[(7, 3)] = 0.0
+print(d[(7, 3)], (7, 3) in d)      # zen: None False   CPython: 0.0 True
+```
+Cause: tuples are `ObjArray`; arrays have `obj.hash == 0` and `objects_equal()`
+compares them by identity (`memory.cpp`, `hash_value` VAL_OBJ: `h = v.as.obj->hash`).
+Breaks every grid-keyed dict (`grid[(x, y)]`), common in games. Apps 02 and 08.
+A measured fix existed on this branch (commit 7a4d806): content hash for arrays,
+out-of-line slow path, +0.78% Ir on a str-key dict microbench.
 
-## Apps status (diff vs CPython)
+### 2. Set/dict of instances is O(n²) — high (performance)
+```python
+class A: pass
+s = set()
+for i in range(20000): s.add(A())     # ~5 s Debug, 1.08 s Release
+```
+Same cause: every non-string object hashes to 0 → one bucket. Fix idea: identity
+hash from the address (GC is non-moving), only when `hash == 0`.
 
-| app | status |
-|---|---|
-| 01_lisp_interp | identical |
-| 02_physics2d | blocked by `cx, cy = key` (unpack from a variable) |
-| 03_graphs | blocked by `a, b = var`-style unpack |
-| 04_sudoku | blocked by `r, c = empty[j]` |
-| 05_text | differs: dict.items() gives lists; f-string format specs ignored |
-| 06_pipelines | uses next(), tuple printing |
-| 07_gc_world | uses next() |
-| 08_raycaster | identical (56 frames, checksums) |
+### 3. `str.repeat(n)` heap overflow — high (memory safety)
+```python
+"ab".repeat(1073741825)
+# UBSan: signed integer overflow: 1073741825 * 2 cannot be represented in type 'int'
+# ASAN: requested allocation size 0xffffffff80000002
+```
+`invoke_string.inl:273` `int32_t new_len = str->length * n;` → `malloc(new_len)` +
+memcpy of `n` copies, no NULL check. `s * n` (OP_MUL) already does it right.
 
-Decide per gap: rewrite the app around it, or implement if free at runtime
-(unpack from a variable is probably free: same UNPACK as the call path).
+### 4. `pad_left` / `pad_right` width — medium
+`invoke_string.inl:315,339` `int32_t width = (int32_t)args[0].as.integer;` then
+`malloc(width)` without NULL check: 2**32+5 becomes 5; 2**31-1 asks 2 GB unchecked.
 
-## Known gaps (recorded, not implemented)
+### 5. Lambda default `k=k` in a comprehension takes the last value — high
+```python
+adders = [lambda x, k=k: x + k for k in range(5)]
+print([f(10) for f in adders])     # zen: [14, 14, 14, 14, 14]   CPython: [10, 11, 12, 13, 14]
+```
+On `main`: compile error ("A lambda default must be a number, string, ..."); on
+`geradores` it compiles but the default is not captured per lambda. Not investigated.
 
-- `__repr__` not supported (only `__str__`); lists of instances print `<C instance>`.
-- f-string format specs `:5d`, `:x`, `:.1%`, `!r`; `format(x, spec)`; `%` formatting.
-- `next()` builtin missing; `globals()` missing.
-- `a, b = variable` / `a, b = xs[i]`: "Multi-assign right-hand side must be a call or tuple".
-- `dict.items()` yields lists, tuples returned from functions print as lists.
-- tests/diff/*.py all differ from CPython already (they document gaps).
+### 6. `struct.pack("<Q", x)` truncates to 32 bits — medium
+```python
+struct.unpack("<Q", struct.pack("<Q", 10**15))   # zen: (2764472320,)
+```
+`builtin_struct.cpp:206` `uint64_t v = (uint64_t)(unsigned)val.as.integer;`
 
-## Next apps
+### Not re-checked on geradores
+- `str.replace` / `str.join` size in `int` (overflow → short malloc) on the old base;
+  both rewritten on geradores — check there.
+- `OP_ITER_ELEM` map branch scans nodes from 0 per index → O(n²) if `for k in d`
+  uses it (old base).
+- `array_sort_int` (public API, no callers) kept the pivot in `int32_t`.
 
-- 09: sector/portal renderer (Build-engine style: sectors with floor/ceiling
-  heights, portal walls, per-column ytop/ybot clipping), original map, ASCII + FNV checksum.
-- More GC stress through real workloads; error paths (runtime errors inside
-  generators, deep recursion limits).
-- If graphics are needed for a demo: `/media/ctw04578/data/projects/zen/animator`
-  draws pixel-art assets. VM tests stay headless.
+## Already fixed on main/geradores (found again here, nothing to do)
+
+`nonlocal c; c += 1`; `for a, _ in`; `a if c else b` evaluating `a` first;
+`//` and `%` with int64 and `INT64_MIN // -1` SIGFPE; struct 'I'/'q' unpack; int
+defaults in `def`; GC not marking `ObjFunc::source`; indices and slices with 2**32.
+
+## Known gaps (not bugs, recorded only)
+
+Tuples print as lists; `__repr__` (only `__str__`).
+
+## Next
+
+- Keep writing demo apps, record bugs here (no VM changes).
+- When code changes are allowed: confirm the current branch, branch from it,
+  re-run apps/snippets, one fix per commit with cachegrind numbers + regression test.

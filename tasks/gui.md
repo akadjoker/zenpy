@@ -82,6 +82,14 @@ Ramo `j38-gui`, a partir de `origin/j37-estabilidade` (45645dd). Bugs só anotad
     diferentes, palavras cortadas por caracteres, links com hover e clique, seleção por arrasto entre
     blocos, procurar com realce, documento gerado de 300 secções. `headless9.py`: igual em Release,
     ASAN e GC stress `EVERY=7` (82 s).
+  - `charts.py`: `DatePicker` (bissextos, Zeller, número do dia e volta, somar dias/meses com o dia
+    cortado ao fim do mês, grelha de 6 semanas, intervalo com Shift, título muda o mês) e `LineChart`
+    (passos 1/2/5 com `log10`/`floor`, rótulos com casas decimais pelo passo, 3 séries, ponto mais
+    próximo, zoom por arrasto, duplo clique repõe). `headless10.py`: igual em Release, ASAN e GC stress
+    `EVERY=1` (15,7 s).
+  - Sondas dirigidas (scratchpad): closures sem default dentro de argumentos de chamadas (18 formas,
+    aninhadas, keywords, `*args`, walrus, compreensões, métodos) e `def` com default em blocos: certas.
+    Lambdas com default em atributos e itens: erradas (ponto 4).
 
 ## Números (bench.py, `taskset -c 2`, Release)
 
@@ -162,6 +170,25 @@ zenpy) correm iguais ao CPython; tudo contornado no lado do script, nada mexido 
            return list(filter(lambda v, m=lo: v > m, xs))    # zen: TypeError '<' list e int
 
    (`sorted(xs, key=lambda p, c=cx: ...)` saiu certo por acaso do registo.)
+   **E em atribuições a um atributo ou a um item** (2026-12-09, mais tarde), o padrão normal de
+   callbacks numa GUI:
+
+       def to_attr(n):
+           w = W()
+           w.cb = lambda t, v=n: t + v
+           return w.cb(1)          # zen: '1\x01<default>' (o marcador interno do default chega ao script)
+       def to_item(n):
+           fs = [None]
+           fs[0] = lambda t, v=n: t + v
+           return fs[0](1)         # zen: 2   CPython: 6
+
+   (`self.on_click = lambda ev, who=n: ...` no `__init__` saiu certo.) Repro com os 8 casos, que no
+   CPython imprime `ok` em todas as linhas: `gui/repros/b4_lambda_default.py`. Causa comum provável: o
+   local escondido do default é criado no registo livre seguinte quando há temporários vivos por baixo
+   (a janela da chamada, ou o objeto/índice do alvo da atribuição); quando esses temporários se
+   libertam, o registo volta a ser usado e o upvalue aberto lê o que lá ficar. Certos: `def` com
+   default dentro de `for`/`try`/`with`/`if`/`while`, lambda com default numa atribuição a um nome,
+   num literal de lista/dict que não é argumento, numa condicional e num `return`.
 5. `"%s" % [x]` espalha a lista (`"%s" % [1]` dá `1`, `"%s" % [1, 2]` é TypeError). Está no `bugs.md`
    como diferença de desenho (tuplos são listas) mas **não** no `docs/zenpy_python_compat.md`; o caso
    de uma lista de um elemento é valor errado sem erro. Contornado com `% (xs,)`. Apanhou dois dos

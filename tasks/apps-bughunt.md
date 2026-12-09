@@ -35,6 +35,8 @@ and SSH to GitHub was timing out on 2026-12-09.
 | 11_stack_vm | lexer + Pratt parser + bytecode compiler + stack VM in the guest language (526k steps) | identical |
 | 12_event_ui | event bus, closures in loops (late binding / default capture), nonlocal, stateful decorators, self-unsubscribing handlers, state machine | identical after working around bug 11 |
 | 13_generators | recursive generators, infinite pipelines stopped early, round-robin of live generators, genexprs in builtins | identical |
+| 14_strings_json | JSON encoder/decoder in the guest language, string methods, strings at the SSO/heap boundary (14–17 chars), f-string specs | identical after gaps 12–14 + bug 13 (only tuple printing) |
+| 15_numbers | float repr, round half-even, divmod/floor with negatives, modular pow, bit ops, fixed point, Mandelbrot checksum | identical (tuple printing avoided) |
 
 ## Open bugs on `origin/geradores`
 
@@ -97,6 +99,16 @@ print(xs)            # zen: [10, 3, 5]   CPython: [10, 5, 7]
 Python's `list.remove(value)` with different semantics: any ported code that removes
 ints is silently wrong. Found by 12_event_ui (`handlers.remove(fn)`).
 
+### 13. Strings inside containers print without escaping — medium
+```python
+print(["a\nb", "q's", "t\tx", "back\\s"])
+# zen: ['a<newline>b', 'q's', 't<TAB>x', 'back\s']
+# CPython: ['a\nb', "q's", 't\tx', 'back\\s']
+```
+The container repr writes the raw characters: real newline/tab, single backslash,
+and `'q's'` (not even a valid literal). Same for dict keys/values. Misleading in logs
+and breaks anything that round-trips printed output.
+
 ### Not re-checked on geradores
 - `str.replace` / `str.join` size in `int` (overflow → short malloc) on the old base;
   both rewritten on geradores — check there.
@@ -125,6 +137,22 @@ Found by 10_rpg_sim on geradores (original version kept in the scratchpad as
    `P(1) in {P(1): "a"}` → False (`P(1) == P(1)` is True). Instances are keyed by
    identity (and, today, all hash to 0 — bug 2).
 10. `yield t, e` (bare tuple) → "Expected '=' in multi-assign."; `yield (t, e)` works.
+
+Found by 14_strings_json / 15_numbers:
+
+11. (see bug 11 above — that one is a bug, not a gap)
+12. `str.split(sep, maxsplit)` → "split() expects zero args or a string separator";
+    `str.startswith(prefix, start)` → "starts_with() expects a string".
+13. `str.expandtabs`, `str.encode` missing.
+14. `json` module has `stringify`/`parse`, not `dumps`/`loads`; and `hasattr(module, name)`
+    returns False even for existing functions (`hasattr(json, "stringify")`).
+15. `sum([0.1] * 10)` → 0.9999999999999999; CPython ≥ 3.12 uses compensated summation
+    and prints 1.0 (older CPython matched zen).
+
+Checked OK on geradores (no action): f-string specs (`>5`, `^5`, `03d`, `.3f`, `,`,
+`x`, `08b`, `.0%`, `+.2f`, `g`, `.2e`, `!r`, `=`), `%` formatting, `str.format`,
+`format()`, partition/rpartition, title/swapcase/center/zfill/rjust, replace with
+count, find with start.
 
 ## Next
 

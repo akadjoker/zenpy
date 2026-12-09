@@ -384,6 +384,7 @@ namespace zen
         {
             Token hidden;
             int param_reg;
+            int outer_reg; /* the hidden local's register in the function that holds the def/lambda; -1: a global */
         };
         static const int kMaxDynamicDefaults = 32;
         bool simple_default(Value &value, bool &is_string_constant);

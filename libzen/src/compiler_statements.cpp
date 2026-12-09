@@ -490,10 +490,12 @@ namespace zen
         /* Evaluate in the function that holds the def, not in the one being built. */
         CompilerState *child = state_;
         state_ = child->parent;
+        int outer_reg = -1;
         if (state_->scope_depth > 0)
         {
             skip_regs_used_in_loop();
             int reg = add_local(hidden);
+            outer_reg = reg;
             int v = expression(reg);
             if (v != reg)
                 emit_move(reg, v);
@@ -512,6 +514,7 @@ namespace zen
 
         dyn[dyn_count].hidden = hidden;
         dyn[dyn_count].param_reg = param_reg;
+        dyn[dyn_count].outer_reg = outer_reg;
         dyn_count++;
         value.type = VAL_INT;
         value.as.integer = default_marker_constant();
@@ -579,6 +582,9 @@ namespace zen
             }
             if (p.is_vararg)
                 error("Only **kw may follow *args.");
+            if (check(TOK_SELF))
+                error_at_current("'self' is the receiver of a method and cannot be the parameter of a function outside "
+                                 "a class; use another name ('obj').");
             consume(TOK_IDENTIFIER, "Expected parameter name.");
             int param_reg = declare_param(previous_);
             if (p.name_count < kMaxLocals)
@@ -891,6 +897,9 @@ namespace zen
             parent_name_tok = previous_;
             parent_reg = alloc_reg();
             named_variable(parent_name_tok, parent_reg, kNoAssign);
+            if (check(TOK_COMMA))
+                error_at_current("A class has one parent class: there is no multiple inheritance (mixins); "
+                                 "chain them (class B(A), class C(B)) or keep the helper as a field.");
             consume(TOK_RPAREN, "Expected ')' after parent class.");
         }
 

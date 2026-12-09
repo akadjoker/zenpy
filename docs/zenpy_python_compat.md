@@ -76,6 +76,11 @@ def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after i
   `this`, `cls`, `me` all work, and `self` too. A method is always called with the object in front, so a
   method written without a receiver (`def area(w, h)` in a class, which used to mean `self` plus `w` and `h`)
   now takes `w` as the object: write `def area(self, w, h)`. The receiver takes no default and no `*`.
+- `self` is only the receiver of a method: a function outside a class or a lambda cannot have a parameter called
+  `self` (a compile error says so; call it `obj`).
+- A class has one parent: `class C(A, B)` (mixins) is a compile error that says there is no multiple inheritance.
+  A class is closed once it is defined: `A.method = f` is `RuntimeError: class 'A' is closed`, and an instance is
+  not callable (`__call__` is not there: `'V' object is not callable`); give the class a method and call it.
 
 ## Assignments and expressions
 
@@ -190,6 +195,8 @@ shows the file, the line, the function, the line of source and a caret under the
 - Deleting keys of a dict while a `for` walks it is allowed: the walk skips them and ends (Python raises).
 - A key's `__eq__` that adds to or removes from the dict or set it is being looked up in raises `RuntimeError:
   dictionary changed size during a key comparison` (CPython restarts the lookup).
+- A generator has `next()` and `for`, not `send`, `close` or `throw` (an `AttributeError` on a `'generator'`
+  object). `yield` takes a value: a bare `yield` is a compile error that says to write `yield None`.
 - A generator runs on its own 256-register stack: recursion inside a generator stops near 60 levels with
   `RecursionError` (Python: 1000). Generators resumed inside generators stop when the thread's C stack is nearly used
   up, also with `RecursionError`.
@@ -207,6 +214,9 @@ shows the file, the line, the function, the line of source and a caret under the
   compiles); the limit is hit by one expression nested very deep next to very many locals.
 - Tuples are lists: `print((1, 2))` writes `[1, 2]`, `type((1,))` is `list`. As a dict key or set member a list hashes and
   compares by value, as a tuple does (`d[(x, y)]`, `(x, y) in s`); mutating it after is not detected.
+- For the same reason a list on the right of `%` is the list of arguments: `"%s" % [1]` is `1` and `"%s" % [1, 2]` is
+  a `TypeError` (not all arguments converted). To print a list put it in a tuple: `"%s" % (xs,)`, or use an
+  f-string.
 - Because of that, `+=` cannot tell a tuple from a list. With a tuple literal on the right (`t += (x,)`) it builds a
   new value, as for a tuple in Python (so `xs += (a, b)` on a list does not change the other names of `xs`). With
   anything else on the right (`t += u`, `t += (x,) * n`) it extends in place: another name for the same tuple sees

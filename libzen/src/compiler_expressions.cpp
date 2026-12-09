@@ -3564,6 +3564,8 @@ namespace zen
 
         if (check(TOK_FROM))
             error_at_current("'yield from' is not supported; yield each item: 'for x in g: yield x'.");
+        if (check(TOK_NEWLINE) || check(TOK_SEMICOLON) || check(TOK_RPAREN) || check(TOK_DEDENT) || check(TOK_EOF))
+            error_at_current("'yield' needs a value here: write 'yield None'.");
 
         /* Parse the value to yield */
         int val = expression(reg);
@@ -3660,6 +3662,9 @@ namespace zen
                 }
                 if (params.is_vararg)
                     error("Only **kw may follow *args.");
+                if (check(TOK_SELF))
+                    error_at_current("'self' is the receiver of a method and cannot be the parameter of a lambda; "
+                                     "use another name ('obj').");
                 consume(TOK_IDENTIFIER, "Expected parameter name.");
                 const int param_reg = declare_param(previous_);
                 if (params.name_count < kMaxLocals)
@@ -3716,6 +3721,17 @@ namespace zen
 
         int ki = state_->emitter.add_constant(val_obj((Obj *)fn));
         state_->emitter.emit_abx(OP_CLOSURE, reg, ki, previous_.line);
+        /* A default that is not a literal waits in a hidden local of this function, read by the lambda as an
+        ** upvalue. Inside the arguments of a call (or the target of `x.a = ` / `x[i] = `) that local sits above
+        ** live temporaries: the call's frame or the next temporaries wrote over it while the upvalue was still
+        ** open, and the lambda read garbage. The value is taken once, here, so close it now: above the lowest
+        ** hidden register there are only this expression's temporaries and this lambda's other defaults. */
+        int lowest_hidden = -1;
+        for (int i = 0; i < params.dyn_count; i++)
+            if (params.dyn[i].outer_reg >= 0 && (lowest_hidden < 0 || params.dyn[i].outer_reg < lowest_hidden))
+                lowest_hidden = params.dyn[i].outer_reg;
+        if (lowest_hidden >= 0)
+            state_->emitter.emit_abc(OP_CLOSE, lowest_hidden, 0, 0, previous_.line);
         return reg;
     }
 

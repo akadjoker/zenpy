@@ -148,7 +148,7 @@ zenpy) correm iguais ao CPython; tudo contornado no lado do script, nada mexido 
    seria mais velho. Fica fechado salvo novo repro.
 3. `lista.__setitem__` não existe (AttributeError). Contornado com uma função em vez de lambda.
    Lacuna, baixa.
-4. **Bug do compilador (GRAVE, valor errado sem erro): o default não literal de uma `lambda` escrita
+4. **[CORRIGIDO na J39]** **Bug do compilador (GRAVE, valor errado sem erro): o default não literal de uma `lambda` escrita
    dentro dos argumentos de uma chamada, numa função, lê lixo.** Encontrado no `forms.py`
    (`ed.text_changed.connect(lambda t, name=f.name: self.pull(name))` -> `pull(None)`). Repro:
 
@@ -206,31 +206,31 @@ zenpy) correm iguais ao CPython; tudo contornado no lado do script, nada mexido 
    libertam, o registo volta a ser usado e o upvalue aberto lê o que lá ficar. Certos: `def` com
    default dentro de `for`/`try`/`with`/`if`/`while`, lambda com default numa atribuição a um nome,
    num literal de lista/dict que não é argumento, numa condicional e num `return`.
-5. `"%s" % [x]` espalha a lista (`"%s" % [1]` dá `1`, `"%s" % [1, 2]` é TypeError). Está no `bugs.md`
+5. **[doc na J39]** `"%s" % [x]` espalha a lista (`"%s" % [1]` dá `1`, `"%s" % [1, 2]` é TypeError). Está no `bugs.md`
    como diferença de desenho (tuplos são listas) mas **não** no `docs/zenpy_python_compat.md`; o caso
    de uma lista de um elemento é valor errado sem erro. Contornado com `% (xs,)`. Apanhou dois dos
    quatro programas novos (`"block=%s" % view.block()`, `"selected=%s" % sorted(ids)`): é a armadilha
    mais frequente do lado do script.
-6. `__call__` numa classe não existe (`'A' object is not callable`). Está no `bugs.md` em "Em falta,
+6. **[doc na J39]** `__call__` numa classe não existe (`'A' object is not callable`). Está no `bugs.md` em "Em falta,
    não proposto", mas **não** no `docs/zenpy_python_compat.md`. Contornado com um método `validate()`.
 
-7. **Geradores sem `send`, `close` e `throw`, e `type(g).__name__` é `object`**, por isso a mensagem
+7. **[mensagem clara e doc na J39]** **Geradores sem `send`, `close` e `throw`, e `type(g).__name__` é `object`**, por isso a mensagem
    é `'object' object has no attribute 'send'` (não diz que é um gerador). Não está no
    `docs/zenpy_python_compat.md`. Lacuna (média para corrotinas); a mensagem devia dizer `generator`.
    O `anim.py` só usa `next()`.
-8. **`yield` sozinho (sem valor) não compila**: "Expected expression." na linha do `yield`, sem dizer
+8. **[mensagem clara e doc na J39]** **`yield` sozinho (sem valor) não compila**: "Expected expression." na linha do `yield`, sem dizer
    que falta o valor. Python dá `None`. É a forma normal de uma corrotina que só cede a vez
    (`while ...: ...; yield`). Não está no `docs/zenpy_python_compat.md` (o `test/complex-apps` anotou
    só o `yield t, e`). Contornado com `yield None`.
 
-9. **`self` não pode ser parâmetro de uma função que não é método** (`def f(self):` no módulo,
+9. **[mensagem clara e doc na J39]** **`self` não pode ser parâmetro de uma função que não é método** (`def f(self):` no módulo,
    `lambda self: ...`, `def f(a, self=2)`): "Expected parameter name.", sem dizer que `self` é
    reservado fora de um método. A doc (linha ~76) só fala do recetor dos métodos. Lacuna com mensagem
    pouco clara; baixa.
-10. **Herança múltipla** (`class Icon(Hoverable, Draggable, Widget)`, os mixins de uma GUI): "Expected
+10. **[mensagem clara e doc na J39]** **Herança múltipla** (`class Icon(Hoverable, Draggable, Widget)`, os mixins de uma GUI): "Expected
    ')' after parent class.", sem dizer que só há um pai. Está numa nota antiga do `bugs.md`, não no
    `docs/zenpy_python_compat.md`. Lacuna com mensagem pouco clara; média para toolkits.
-11. Trocar um método de uma classe depois de criada (`A.size = f`) é `RuntimeError: class 'A' is closed;
+11. **[doc na J39]** Trocar um método de uma classe depois de criada (`A.size = f`) é `RuntimeError: class 'A' is closed;
    methods cannot be changed at runtime`: mensagem clara, mas não está no `docs/zenpy_python_compat.md`.
 
 Lacunas já documentadas que os programas novos encontraram (erro claro, contornadas): `yield from`,

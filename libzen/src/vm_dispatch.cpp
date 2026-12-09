@@ -713,22 +713,10 @@ namespace zen
 
     /* Python-style value printing (for print() statement) */
     /* Python-style type name for error messages. */
+    /* The same names as type() and the other messages (a generator said 'object'). Error paths only. */
     static const char *zen_type_name_of(Value v)
     {
-        if (is_nil(v)) return "NoneType";
-        if (is_bool(v)) return "bool";
-        if (is_int(v)) return "int";
-        if (is_float(v)) return "float";
-        if (is_string(v)) return "str";
-        if (is_array(v)) return "list";
-        if (is_map(v)) return "dict";
-        if (is_set(v)) return "set";
-        if (is_instance(v)) return as_instance(v)->klass->name->chars;
-        if (is_closure(v) || is_native(v)) return "function";
-        if (is_class(v)) return "type";
-        if (is_vec2(v)) return "Vec2";
-        if (is_vec3(v)) return "Vec3";
-        return "object";
+        return zen_type_name(v);
     }
 
     /* `obj.name(...)` with no method `name`: is there a FIELD of that name?

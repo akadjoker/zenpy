@@ -814,6 +814,7 @@ namespace zen
             case OBJ_FUNC: case OBJ_CLOSURE: case OBJ_NATIVE: case OBJ_BOUND_METHOD:
                 name = "function"; break;
             case OBJ_BUFFER: name = "buffer"; break;
+            case OBJ_FIBER:  name = "generator"; break;
             default: name = "object"; break;
             }
             break;

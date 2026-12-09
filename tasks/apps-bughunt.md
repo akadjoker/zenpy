@@ -26,17 +26,18 @@ Entry point for a fresh context. Read this first, then `git log --oneline -8`.
 | 1d79df6 | GC did not mark `ObjFunc::source` → traceback printed freed memory as file name, relative import read it | tests/67 |
 | c87f0bf | `nonlocal c; c += 1` compile error; `for a, _ in` rejected | tests/66 |
 | 4c5c419 | `a if c else b` evaluated `a` before testing `c` (rotate bytecode; -20.7% Ir on ternary bench) | tests/68 |
+| 30cfb0d | int32 truncation in `//` result, `%` divisor, `INT64_MIN // -1` / `% -1` SIGFPE, struct q/Q/I, def int defaults, buffer tolist (0 Ir cost: 0 and -1 share one unsigned compare) | tests/69 |
 
-## Open — next to fix (int32 truncation of int64 values)
+## Open — next to fix
 
-- **CRASH** `INT64_MIN % -1` and `INT64_MIN // -1` → SIGFPE (rc 136).
-- `OP_MOD` (vm_dispatch.cpp ~1377) and the int-div op (~1636): `int32_t divisor = vc.as.integer`
-  → `x % 4294967296` is "modulo by zero", other big divisors give wrong results.
-- Index/slice truncate to int32 (vm_dispatch.cpp ~3639, 3663, 3684, 3713, 3805, 3830, 3867,
-  3899-3949): `xs[4294967296]` returns `xs[0]`, `xs[4294967296] = 1` overwrites `xs[0]`,
-  `xs[0:4294967297]` returns `[10]`, same for strings. Python: IndexError / clamp.
-- Also check 3203 (`int32_t count`) and 3415 (FIELD_INT store, probably intended).
-- Plan: use int64 + range check; measure with cachegrind before commit.
+- Index/slice truncate to int32 (vm_dispatch.cpp, grep `(int32_t)key.as.integer`,
+  `int32_t idx = key.as.integer`, slice `start/stop/step`): `xs[4294967296]` returns
+  `xs[0]`, `xs[4294967296] = 1` overwrites `xs[0]`, `xs[0:4294967297]` returns `[10]`,
+  same for strings. Python: IndexError / clamp. Also check 3203 (`int32_t count`).
+  Fix idea at zero cost: compare as int64 against count (one compare, same as now).
+- `def f(): return x, y` then `print(f())` prints only the first value (multi-return
+  is not a tuple when it escapes into print?) — investigate.
+- Release vs ASAN binaries for measuring live in the scratchpad; rebuild with `-j2`.
 
 ## Apps status (diff vs CPython)
 
@@ -49,7 +50,7 @@ Entry point for a fresh context. Read this first, then `git log --oneline -8`.
 | 05_text | differs: dict.items() gives lists; f-string format specs ignored |
 | 06_pipelines | uses next(), tuple printing |
 | 07_gc_world | uses next() |
-| 08_raycaster | blocked by the int32 `%` bug (checksum uses `% 4294967296`) |
+| 08_raycaster | `%` fixed; re-run diff |
 
 Decide per gap: rewrite the app around it, or implement if free at runtime
 (unpack from a variable is probably free: same UNPACK as the call path).

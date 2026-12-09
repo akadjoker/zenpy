@@ -38,6 +38,7 @@ and SSH to GitHub was timing out on 2026-12-09.
 | 14_strings_json | JSON encoder/decoder in the guest language, string methods, strings at the SSO/heap boundary (14–17 chars), f-string specs | identical after gaps 12–14 + bug 13 (only tuple printing) |
 | 16_chip8 | CHIP-8 emulator + assembler: dict-of-bound-method dispatch, XOR sprites, BCD, timers, keypad; 3 own programs | identical |
 | 17_mos6502 | 6502 emulator + 2-pass assembler: addressing modes, N/V/Z/C, decimal ADC/SBC, stack, JMP ($xxFF) bug; sieve, 16-bit mul, sort, BCD | identical after working around bug 14 |
+| 18_snes | 65816 (M/X widths, banks, DP, XCE, MVN/MVP, 16-bit BCD, sr/[dp],y modes) + assembler with range checks + PPU mode 1 (4bpp bitplanes, CGRAM, OAM, scroll, brightness) + DMA; 24 frames | identical (2.9 s Debug) |
 | 15_numbers | float repr, round half-even, divmod/floor with negatives, modular pow, bit ops, fixed point, Mandelbrot checksum | identical (tuple printing avoided) |
 
 ## Open bugs on `origin/geradores`
@@ -174,7 +175,7 @@ Notes only, no VM changes. Run every app on CPython and on a geradores build
 (`git archive origin/geradores | tar -x -C <scratch>/ger-src`, cmake Debug, `ninja -j2`).
 
 Planned apps (user asked 2026-12-09), all with OWN programs/graphics, no ROMs/BIOS:
-1. `18_snes.py` — 65816 core (M/X 8/16-bit regs via REP/SEP, 24-bit banks, direct
+1. DONE `18_snes.py` — 65816 core (M/X 8/16-bit regs via REP/SEP, 24-bit banks, direct
    page, emulation mode XCE, MVN/MVP, new addressing modes) + an assembler with
    `.a8/.a16/.i8/.i16`, + PPU mode 1 subset (4bpp bitplane tiles, 15-bit CGRAM,
    OAM sprites, scroll, DMA WRAM→VRAM). Headless frames + checksums.

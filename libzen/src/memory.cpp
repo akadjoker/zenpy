@@ -51,6 +51,18 @@ namespace zen
         arena_free(&gc->arena, ptr, size);
     }
 
+#if defined(_MSC_VER)
+#define ZEN_HASH_NOINLINE __declspec(noinline)
+#else
+#define ZEN_HASH_NOINLINE __attribute__((noinline))
+#endif
+
+    /* Out of line so objects_equal() keeps no stack frame on the string path. */
+    static ZEN_HASH_NOINLINE bool array_objects_equal(Obj *a, Obj *b)
+    {
+        return values_deep_equal(val_obj(a), val_obj(b));
+    }
+
     bool objects_equal(Obj *a, Obj *b)
     {
         if (a == b)
@@ -65,6 +77,11 @@ namespace zen
             return sa->length == sb->length &&
                    memcmp(sa->chars, sb->chars, (size_t)sa->length) == 0;
         }
+
+        /* Tuples are arrays: as dict/set keys and in `in` they compare by
+        ** content, like Python's ==. Same contract as hash_value(). */
+        if (a->type == OBJ_ARRAY)
+            return array_objects_equal(a, b);
 
         return false;
     }
@@ -810,6 +827,35 @@ namespace zen
     ** Load factor ≤ 1.0 → grow when count >= bucket_count.
     ** ========================================================= */
 
+    static uint32_t hash_value_depth(Value v, int depth);
+
+    /* Content hash of an array used as a key (tuples are arrays). Must agree
+    ** with objects_equal(): equal contents -> equal hash. Depth-capped so a
+    ** self-containing list cannot recurse forever. */
+    static uint32_t hash_array(ObjArray *arr, int depth)
+    {
+        uint32_t h = 0x345678u ^ (uint32_t)arr_count(arr);
+        if (depth >= 4)
+            return h;
+        for (Value *p = arr->data; p < arr->end; p++)
+            h = (h ^ hash_value_depth(*p, depth + 1)) * 1000003u;
+        return h;
+    }
+
+    /* Out of line: keeps hash_value() as small as before for int/string keys. */
+    static ZEN_HASH_NOINLINE uint32_t hash_obj(Obj *o, int depth)
+    {
+        if (o->type == OBJ_STRING)
+            return o->hash;
+        if (o->type == OBJ_ARRAY)
+            return hash_array((ObjArray *)o, depth);
+        /* Identity for everything else (instances, functions, ...). The GC
+        ** never moves objects, so the address is stable. All of these used
+        ** to hash to 0 and share one bucket: O(n) per insert. */
+        uintptr_t a = (uintptr_t)o >> 4;
+        return (uint32_t)((uint64_t)a * 0x9E3779B97F4A7C15ull >> 32);
+    }
+
     static inline uint32_t hash_value(Value v)
     {
         uint32_t h;
@@ -845,7 +891,13 @@ namespace zen
                 break;
             }
             case VAL_OBJ:
+                /* Strings carry a non-zero cached hash; everything else
+                ** stores 0 and is hashed out of line (content for arrays,
+                ** identity for the rest). A string whose hash is really 0
+                ** takes the slow path and gets the same 0 back. */
                 h = v.as.obj->hash;
+                if (__builtin_expect(h == 0, 0))
+                    h = hash_obj(v.as.obj, 0);
                 break;
             case VAL_SMALL_STRING:
                 /* Hash small string inline */
@@ -858,6 +910,13 @@ namespace zen
         }
         /* 0xFFFFFFFF is the free-node sentinel — never return it */
         return h + (h == 0xFFFFFFFFu);
+    }
+
+    static uint32_t hash_value_depth(Value v, int depth)
+    {
+        if (v.type == VAL_OBJ)
+            return hash_obj(v.as.obj, depth);
+        return hash_value(v);
     }
 
     /* ===== MAP (chained hash table with node pool) ===== */

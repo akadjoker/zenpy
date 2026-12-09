@@ -15,12 +15,28 @@ Ramo `j38-gui`, a partir de `origin/j37-estabilidade` (45645dd). Bugs só anotad
 - Janela: `gui/host` (zen_plataform + GL) desenha a demo à primeira; screenshot com `--shot` numa sessão X
   isolada, fonte TTF (DejaVu, proporcional, medida pelo host) e a bitmap embutida.
 
+- Popups, menus e contentores (2026-12-09, tarde): camada de popups no `Application` (modal /
+  transitório / dono), `Menu` com submenus, checkáveis e separadores, `MenuBar` (troca de menu ao passar
+  por cima, setas esquerda/direita), atalhos `Ctrl+letra` e `F1..F12`, `ComboBox` (lista em popup, abre
+  para cima se não couber), `ScrollBar`/`ScrollArea` (scroll por `translate()`, o foco traz o widget à
+  vista), `TabWidget`, `Dialog` modal arrastável e `message_box`. `headless2.py` (32 passos sobre a
+  `app_demo`): zen igual ao CPython em Release, ASAN e GC stress `EVERY=7` (35 s). `headless.py` continua
+  igual (os digests não mudaram, só menos 1 repaint).
+- Layout: `do_layout` passa a voltar a aplicar o layout de todos os contentores (`relayout_tree`, uma vez
+  por passo com `lgen`). Antes um contentor aninhado cuja geometria não mudava ficava com a disposição
+  velha quando um filho crescia (ex.: `Label.set_text` mais comprido dentro de um painel).
+- Janela: screenshots do menu com submenu, do diálogo modal e do formulário com o combo aberto saíram
+  certos. MAS as duas sessões com `run_x11_isolated.sh` (14:02 e 14:32) fizeram o xdg-desktop-portal-gnome
+  dar segfault ~20 vezes e reiniciaram a extensão DING da sessão real; o utilizador viu o editor crashar.
+  Não voltar a usar esse script aqui.
+
 ## Números (bench.py, `taskset -c 2`, Release)
 
 | versão do toolkit | CPython 3 | zen j37 Release |
 |---|---|---|
 | frame reconstruído inteiro a cada mudança, hit test linear | 5.18 s | 4.61 s |
-| patch no sítio + índice espacial | 0.35 s | **0.22 s** |
+| patch no sítio + índice espacial | 0.35 s | **0.20 s** |
+| + popups, `relayout_tree` com `lgen` | 0.36 s | 0.22 s |
 
 O perfil (cProfile) da primeira versão: 80% em `emit_tree` (montar 19k elementos por frame), 17% em
 `widget_at` (1000 filhos por movimento). Os digests de todos os frames são iguais antes e depois.
@@ -47,7 +63,8 @@ Escrito de propósito à volta de lacunas já conhecidas (ver `tasks/apps-bughun
 
 ## Próximo
 
-- Popups/menus/diálogos (camada por cima), ScrollArea, TextEdit, seleção e clipboard no LineEdit.
+- Seleção e clipboard no LineEdit (o zen_plataform tem `clipboard_get/set`), TextEdit, tooltips e duplo
+  clique (relógio do host).
 - `host_draw_list(frame)` nativo em vez do ciclo `present()` em zenpy.
 - Texto UTF-8 no LineEdit (as strings do zen contam bytes).
 - Ver o pico de memória do coletor com frames (`app.frames` por coleta).

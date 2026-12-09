@@ -186,6 +186,9 @@ static int map_key(int k)
     case KEY_END: return 1006;
     case KEY_PAGE_UP: return 1007;
     case KEY_PAGE_DOWN: return 1008;
+    case KEY_F1: case KEY_F2: case KEY_F3: case KEY_F4: case KEY_F5: case KEY_F6:
+    case KEY_F7: case KEY_F8: case KEY_F9: case KEY_F10: case KEY_F11: case KEY_F12:
+        return 1101 + (k - KEY_F1);
     default: return 0;
     }
 }
@@ -330,16 +333,17 @@ int main(int argc, char **argv)
                 int k = map_key(ev.data.key.key);
                 if (k == 32)
                     continue; /* space arrives as EVENT_CHAR */
-                if (k == 27 && !ev.data.key.repeat)
-                {
-                    g_quit = true;
-                    break;
-                }
+                int mods = 0;
+                if (ev.data.key.mods & KEYMOD_SHIFT) mods |= 1;
+                if (ev.data.key.mods & KEYMOD_CTRL) mods |= 2;
+                int pk = ev.data.key.key;
+                /* letters and digits with Ctrl are shortcuts: no EVENT_CHAR comes for them */
+                if (k == 0 && (mods & 2) && ((pk >= KEY_A && pk <= KEY_Z) || (pk >= KEY_ZERO && pk <= KEY_ZERO + 9)))
+                    k = pk >= KEY_A ? 'a' + (pk - KEY_A) : '0' + (pk - KEY_ZERO);
                 if (k != 0)
                 {
-                    int mods = 0;
-                    if (ev.data.key.mods & KEYMOD_SHIFT) mods |= 1;
-                    if (ev.data.key.mods & KEYMOD_CTRL) mods |= 2;
+                    /* Escape goes to the script first: it closes menus and dialogs, and quits
+                    ** the window only when nothing used it (gui/window.py) */
                     Value a[3] = { val_int(k), val_obj((Obj *)vm.make_string("")), val_int(mods) };
                     call(vm, "gui_key", a, 3);
                 }

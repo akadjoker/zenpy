@@ -11,7 +11,7 @@ def note(s):
 
 
 class Settings:
-    def __init__(self, app):
+    def __init__(self, app, set_root=True):
         self.app = app
         root = Panel(None, BG, 0)
         box = VBox(8, 10)
@@ -58,7 +58,9 @@ class Settings:
         box.add(row)
 
         root.set_layout(box)
-        app.set_root(root)
+        self.root = root
+        if set_root:
+            app.set_root(root)
 
         self.volume.value_changed.connect(self.on_volume)
         self.full.toggled.connect(lambda on: note("fullscreen " + str(on)))

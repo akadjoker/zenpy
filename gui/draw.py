@@ -113,6 +113,20 @@ class Painter:
         self.text(tx, y + (h - metrics[1]) // 2, color, s)
 
 
+def translate_cmds(dl, dx, dy):
+    # Shift every coordinate of a command list in place.
+    i = 0
+    n = len(dl)
+    while i < n:
+        op = dl[i]
+        dl[i + 1] += dx
+        dl[i + 2] += dy
+        if op == CMD_LINE:
+            dl[i + 3] += dx
+            dl[i + 4] += dy
+        i += CMD_SIZE[op]
+
+
 def digest(dl):
     # FNV-1a over the commands, so a frame can be compared between runs and interpreters.
     h = 2166136261

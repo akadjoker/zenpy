@@ -3,8 +3,9 @@
 
 import draw
 from draw import CMD_CLIP, CMD_RECT, CMD_FRAME, CMD_LINE, CMD_TEXT, CMD_GRADIENT
-from core import Application
-from settings_demo import Settings, log
+from core import Application, KEY_ESCAPE
+from app_demo import Demo
+from settings_demo import log
 
 app = None
 demo = None
@@ -45,8 +46,8 @@ def gui_start(w, h):
     draw.set_metrics(host_text_w("M"), host_text_h())
     draw.set_measure(host_text_w)
     app = Application(w, h)
-    demo = Settings(app)
-    host_title("zenpy gui - settings")
+    demo = Demo(app)
+    host_title("zenpy gui")
 
 
 def gui_resize(w, h):
@@ -69,12 +70,16 @@ def gui_wheel(x, y, delta):
 
 
 def gui_key(key, text, mods):
-    app.key_press(key, text, mods)
+    if not app.key_press(key, text, mods) and key == KEY_ESCAPE:
+        host_quit()
 
 
 def gui_frame():
     for s in log:
         print(s)
     log.clear()
+    if demo.quitting:
+        host_quit()
+        return
     if app.build_frame():
         present(app.frame)

@@ -369,6 +369,8 @@ class ListView(Widget):
         self.top = 0              # first visible row
         self.focusable = True
         self.row_h = line_h() + 4
+        self.single_click = False   # a click activates (combo box lists)
+        self.track_hover = False    # the current row follows the mouse
         self.current_changed = Signal()
         self.activated = Signal()
 
@@ -443,9 +445,19 @@ class ListView(Widget):
             return
         i = self.row_at(ev.y)
         if i >= 0:
-            if i == self.current and ev.button == 1:
+            if self.single_click:
+                self.set_current(i)
+                self.activated.emit(i)
+                return
+            if i == self.current:
                 self.activated.emit(i)
             self.set_current(i)
+
+    def mouse_move(self, ev):
+        if self.track_hover and self.contains(ev.x, ev.y):
+            i = self.row_at(ev.y)
+            if i >= 0:
+                self.set_current(i)
 
     def wheel(self, ev):
         self.scroll_to(self.top - ev.delta * 3)

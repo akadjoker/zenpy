@@ -9,7 +9,7 @@
 # the old one in place; the frame is rebuilt only when the structure changed (geometry,
 # tree, visibility) or a block changed length.
 
-from draw import Painter, CMD_CLIP
+from draw import Painter, CMD_CLIP, CMD_RECT, translate_cmds
 
 # Keys (the host maps its key codes to these).
 KEY_BACKSPACE = 8
@@ -26,6 +26,7 @@ KEY_HOME = 1005
 KEY_END = 1006
 KEY_PAGE_UP = 1007
 KEY_PAGE_DOWN = 1008
+KEY_F1 = 1101       # F1..F12 = 1101..1112
 
 MOD_SHIFT = 1
 MOD_CTRL = 2
@@ -95,6 +96,7 @@ class Widget:
         self.flen = 0
         self.fgen = -1          # frame generation it was emitted in
         self.index = None       # spatial index of the children (see child_at)
+        self.lgen = -1          # layout pass it was last laid out in
         if parent is not None:
             parent.add(self)
 
@@ -165,10 +167,26 @@ class Widget:
             self.parent.index = None
         self.update()
         self.structure_changed()
+        if self.app is not None:
+            self.lgen = self.app.lgen
         self.relayout()
         self.resized()
 
     def resized(self):
+        pass
+
+    def translate(self, dx, dy):
+        # Move the subtree without laying it out again: positions and cached commands shift,
+        # spatial indexes stay valid (they are relative to their owner).
+        self.x += dx
+        self.y += dy
+        if not self.dirty:
+            translate_cmds(self.cache, dx, dy)
+        for c in self.children:
+            c.translate(dx, dy)
+
+    def child_focused(self, w):
+        # a descendant w got the focus (scroll areas bring it into view)
         pass
 
     def relayout(self):
@@ -289,6 +307,9 @@ class Widget:
     def focus_out(self):
         pass
 
+    def popup_closed(self):
+        pass
+
 
 class Application:
     def __init__(self, w, h):
@@ -304,6 +325,10 @@ class Application:
         self.dirty_widgets = []
         self.gen = 0           # bumped by every full build
         self.layout_dirty = True
+        self.lgen = 0          # bumped by every layout pass
+        self.popups = []       # [widget, modal, owner, focus before] bottom to top
+        self.hit_layer = -1    # popup index of the last widget_at hit, -1 = root
+        self.shortcuts = []    # [mods, key, fn]: keys nobody used, while no modal popup is open
         self.repaints = 0      # widgets repainted since start
         self.frames = 0        # frames built since start
         self.rebuilds = 0      # full builds among them
@@ -321,6 +346,84 @@ class Application:
         self.layout_dirty = True
         self.needs_frame = True
         self.structure_dirty = True
+
+    # --- popups -------------------------------------------------------------
+    #
+    # Popups are top-level widgets drawn over the root in the order they were opened. A modal
+    # one (dialog) blocks input to everything under it; a transient one (menu, combo list)
+    # closes when the user clicks outside it. owner is a widget under the popup that keeps
+    # getting the mouse while it is open (the menu bar, the combo box).
+
+    def open_popup(self, w, x, y, modal=False, owner=None):
+        if self.popup_index(w) >= 0:
+            self.close_popup(w)
+        sh = w.hint()
+        pw = min(sh[0], self.w)
+        ph = min(sh[1], self.h)
+        x = max(0, min(x, self.w - pw))
+        y = max(0, min(y, self.h - ph))
+        self.popups.append([w, modal, owner, self.focus])
+        w.attach(self)
+        w.x = -1   # force set_geometry to lay it out
+        w.set_geometry(x, y, pw, ph)
+        w.update()
+        self.structure_dirty = True
+        self.needs_frame = True
+        f = self.first_focusable(w)
+        if f is not None:
+            self.set_focus(f)
+        return w
+
+    def popup_index(self, w):
+        for i in range(len(self.popups)):
+            if self.popups[i][0] is w:
+                return i
+        return -1
+
+    def close_popup(self, w):
+        # Closes w and every popup opened after it.
+        i = self.popup_index(w)
+        if i < 0:
+            return
+        self.close_from(i)
+
+    def close_from(self, i):
+        focus = self.popups[i][3]
+        while len(self.popups) > i:
+            e = self.popups.pop()
+            p = e[0]
+            self.forget(p)
+            p.attach(None)
+            p.popup_closed()
+        self.structure_dirty = True
+        self.needs_frame = True
+        if focus is not None and focus.app is self:
+            self.set_focus(focus)
+
+    def transient_start(self):
+        # index of the first popup in the run of transient popups at the top
+        i = len(self.popups)
+        while i > 0 and not self.popups[i - 1][1]:
+            i -= 1
+        return i
+
+    def close_transient(self):
+        k = self.transient_start()
+        if k < len(self.popups):
+            self.close_from(k)
+            return True
+        return False
+
+    def first_focusable(self, w):
+        if not w.visible or not w.enabled:
+            return None
+        if w.focusable:
+            return w
+        for c in w.children:
+            f = self.first_focusable(c)
+            if f is not None:
+                return f
+        return None
 
     def forget(self, widget):
         # a widget left the tree: drop every reference the router holds into it
@@ -344,8 +447,27 @@ class Application:
     def do_layout(self):
         if self.layout_dirty and self.root is not None:
             self.layout_dirty = False
-            self.root.x = -1   # force set_geometry to apply the layout again
+            self.lgen += 1
             self.root.set_geometry(0, 0, self.w, self.h)
+            self.relayout_tree(self.root)
+            for e in self.popups:
+                p = e[0]
+                sh = p.hint()
+                pw = min(max(p.w, sh[0]), self.w)
+                ph = min(max(p.h, sh[1]), self.h)
+                p.set_geometry(max(0, min(p.x, self.w - pw)), max(0, min(p.y, self.h - ph)), pw, ph)
+                p.relayout()
+
+    def relayout_tree(self, w):
+        # A size hint somewhere changed: every container applies its layout again (a nested
+        # one whose own geometry did not change would otherwise keep the old placement).
+        if not w.visible:
+            return
+        if w.lgen != self.lgen:
+            w.lgen = self.lgen
+            w.relayout()
+        for c in w.children:
+            self.relayout_tree(c)
 
     def build_frame(self):
         # Returns True when self.frame changed.
@@ -363,6 +485,10 @@ class Application:
         self.gen += 1
         out = [CMD_CLIP, 0, 0, self.w, self.h]
         self.emit_tree(self.root, out, 0, 0, self.w, self.h)
+        for e in self.popups:
+            if e[1]:
+                out += [CMD_RECT, 0, 0, self.w, self.h, 0x80000000]
+            self.emit_tree(e[0], out, 0, 0, self.w, self.h)
         self.frame = out
         self.frames += 1
         self.rebuilds += 1
@@ -427,9 +553,28 @@ class Application:
     # --- input ------------------------------------------------------------
 
     def widget_at(self, x, y):
+        # Deepest widget under x, y. With popups open only they and their owners are reachable,
+        # down to the first modal one. Sets hit_layer to the popup that was hit (-1 = root).
+        i = len(self.popups) - 1
+        while i >= 0:
+            e = self.popups[i]
+            self.hit_layer = i
+            if e[0].visible and e[0].contains(x, y):
+                return self.descend(e[0], x, y)
+            o = e[2]
+            if o is not None and o.app is self and o.visible and o.contains(x, y):
+                return self.descend(o, x, y)
+            if e[1]:
+                return None
+            i -= 1
+        self.hit_layer = -1
+        if len(self.popups) > 0:
+            return None
         if self.root is None or not self.root.contains(x, y):
             return None
-        w = self.root
+        return self.descend(self.root, x, y)
+
+    def descend(self, w, x, y):
         while True:
             found = w.child_at(x, y)
             if found is None:
@@ -475,6 +620,10 @@ class Application:
             w.focused = True
             w.focus_in()
             w.update()
+            p = w.parent
+            while p is not None:
+                p.child_focused(w)
+                p = p.parent
 
     def set_hover(self, w):
         if w is self.hover:
@@ -505,13 +654,24 @@ class Application:
         self.do_layout()
         ev = Event(x, y)
         ev.button = button
-        target = self.enabled_target(self.widget_at(x, y))
+        target = self.widget_at(x, y)
+        if len(self.popups) > 0:
+            k = self.transient_start()
+            if (target is None or self.hit_layer < k) and k < len(self.popups):
+                self.close_from(k)     # a click outside the menus closes them and is eaten
+                self.grab = None
+                self.mouse_move(x, y)
+                return
+            if target is None:
+                return
+        target = self.enabled_target(target)
         f = target
         while f is not None and not f.focusable:
             f = f.parent
         if f is not None:
             self.set_focus(f)
-        self.grab = self.bubble(target, ev, 0)
+        g = self.bubble(target, ev, 0)
+        self.grab = g if g is not None and g.app is self else None
 
     def mouse_release(self, x, y, button):
         ev = Event(x, y)
@@ -529,15 +689,39 @@ class Application:
         self.bubble(self.enabled_target(self.widget_at(x, y)), ev, 1)
 
     def key_press(self, key, text, mods):
+        # True when something used the key.
         self.do_layout()
         ev = Event(0, 0)
         ev.key = key
         ev.text = text
         ev.mods = mods
         if self.bubble(self.focus, ev, 2) is not None:
-            return
+            return True
         if key == KEY_TAB:
             self.focus_next((mods & MOD_SHIFT) != 0)
+            return True
+        if key == KEY_ESCAPE and len(self.popups) > 0:
+            self.close_from(len(self.popups) - 1)
+            return True
+        if not self.modal_open():
+            k = key
+            if k >= 65 and k <= 90:
+                k += 32
+            for sc in self.shortcuts:
+                if sc[0] == mods and sc[1] == k:
+                    self.close_transient()
+                    sc[2]()
+                    return True
+        return False
+
+    def add_shortcut(self, mods, key, fn):
+        self.shortcuts.append([mods, key, fn])
+
+    def modal_open(self):
+        for e in self.popups:
+            if e[1]:
+                return True
+        return False
 
     def focus_chain(self, w, out):
         if not w.visible or not w.enabled:
@@ -549,7 +733,9 @@ class Application:
 
     def focus_next(self, backwards):
         chain = []
-        if self.root is not None:
+        if len(self.popups) > 0:
+            self.focus_chain(self.popups[-1][0], chain)
+        elif self.root is not None:
             self.focus_chain(self.root, chain)
         if len(chain) == 0:
             return

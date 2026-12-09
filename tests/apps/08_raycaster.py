@@ -280,5 +280,5 @@ for cmd in script:
                 print(ln)
 
 for e in log[::5]:
-    print(e)
+    print(" ".join([str(v) for v in e]))
 print("frames", frame, "final", round(p.x, 4), round(p.y, 4), round(p.dx, 4), round(p.dy, 4))

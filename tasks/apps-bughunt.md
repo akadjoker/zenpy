@@ -26,6 +26,7 @@ Entry point for a fresh context. Read this first, then `git log --oneline -8`.
 | 1d79df6 | GC did not mark `ObjFunc::source` → traceback printed freed memory as file name, relative import read it | tests/67 |
 | c87f0bf | `nonlocal c; c += 1` compile error; `for a, _ in` rejected | tests/66 |
 | 4c5c419 | `a if c else b` evaluated `a` before testing `c` (rotate bytecode; -20.7% Ir on ternary bench) | tests/68 |
+| 7a4d806 | tuple dict/set keys never matched (arrays hashed 0 + identity compare); all non-string objects hashed 0 → set of instances O(n²). +0.78% Ir on str-key dict bench, instance set 1.08 s → 0 | tests/70 |
 | 30cfb0d | int32 truncation in `//` result, `%` divisor, `INT64_MIN // -1` / `% -1` SIGFPE, struct q/Q/I, def int defaults, buffer tolist (0 Ir cost: 0 and -1 share one unsigned compare) | tests/69 |
 
 ## Open — next to fix
@@ -50,7 +51,7 @@ Entry point for a fresh context. Read this first, then `git log --oneline -8`.
 | 05_text | differs: dict.items() gives lists; f-string format specs ignored |
 | 06_pipelines | uses next(), tuple printing |
 | 07_gc_world | uses next() |
-| 08_raycaster | `%` fixed; re-run diff |
+| 08_raycaster | identical (56 frames, checksums) |
 
 Decide per gap: rewrite the app around it, or implement if free at runtime
 (unpack from a variable is probably free: same UNPACK as the call path).

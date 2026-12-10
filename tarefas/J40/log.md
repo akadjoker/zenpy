@@ -309,3 +309,26 @@ Softbody: **JIT 1156 ms, intérprete 2120 ms (1,8x)**; antes deste passo 1819 co
   inteira e o código compilado chamava o seu `code` nulo. Já existia; a entrada pelo intérprete tornou-o visível.
   Caso no 209.
 Diferencial 238 iguais (só bench_full e bench_math, que imprimem tempos); GC stress igual em 209, softbody e cas.
+
+### Passo 6b: listas, strings, verdade, `__neg__`, `SETFIELD` e a regra de abandono
+
+- `APPEND` (construção de listas do compilador): em código máquina enquanto há espaço e o valor não é um objeto
+  (um objeto precisa da barreira de escrita do GC); senão o helper `VM::jit_op`.
+- `LEN` de strings, dicts e sets pelo helper (listas em código máquina). Soma de strings (`ADD`/`ADD_AUG` com o
+  perfil de duas strings) pelo helper, como o intérprete: no próprio sítio só se `A == B` e nada mais no frame
+  aponta para a string.
+- `JMPIFNOT`/`JMPIF`: a verdade de None e de listas (vazia = falso), além de bool e int; o resto sai.
+  `EQJMPIFNOT`/`NEJMPIFNOT` de dois bools (`(a.y < p.y) != (b.y < p.y)`).
+- `NEG` de uma instância: o `__neg__` pelo helper (`try_unary_operator`, como o intérprete; a pilha da fibra
+  nunca muda de sítio, o `R` do código compilado continua válido).
+- `SETFIELD` por nome: o índice do campo tirado da instância do perfil, verificado em execução (nome no
+  `field_names[fi]`); uma string guardada num campo é marcada partilhada, também no `SETFIELD_IDX` (que antes saía
+  para strings).
+- Dicas guardadas em todas as saídas, não só na 64.ª.
+- Regra de abandono: uma função inteira só encontra o pc seguinte que falha depois de os anteriores passarem
+  (cada saída deixa o resto ao intérprete), por isso recompilar para um pc novo é progresso e não conta (até 16
+  pcs); só conta voltar a falhar num pc já visto (2 vezes). Softbody: nenhuma função ou ciclo abandonado.
+- Visto de passagem, não é do JIT: `len("héllo")` dá 6 no zen (conta bytes), 5 no CPython.
+
+Softbody: **JIT 1036 ms, intérprete 2033 ms (2,0x)**. Teste 209 com 12 casos novos, igual nos 4 modos.
+Diferencial 238 iguais (só bench_full e bench_math); GC stress igual em 209, softbody e cas.

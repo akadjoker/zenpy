@@ -1202,4 +1202,147 @@ def i_calls_hot0(n):
 check(i_hot0(), 4495)
 check(i_calls_hot0(40), 180580)
 
+
+# List building (APPEND) in place and through the helper, len() of strings, dicts and sets, string + and += in
+# place only without aliases (J40 step 6b).
+class j_P:
+    def __init__(self, x):
+        self.x = x
+
+def j_build(n):
+    sq = [i * i for i in range(n)]
+    fl = [i * 0.5 for i in range(n)]
+    ps = [j_P(i) for i in range(n)]
+    st = ["k" + str(i) for i in range(n)]
+    return [len(sq), sq[-1], fl[-1], ps[-1].x, st[-1], sum(sq)]
+
+def j_text(n):
+    s = ""
+    parts = []
+    for i in range(n):
+        s += "ab"
+        t = s + "!"
+        parts.append(len(t))
+    return [len(s), s[:6], parts[-3:]]
+
+def j_text_alias(n):
+    s = "x"
+    keep = []
+    for i in range(n):
+        u = s
+        s += "y"
+        keep.append(u)
+    return [len(s), keep[3], len(keep[-1])]
+
+def j_lens(things):
+    t = 0
+    for x in things:
+        t += len(x)
+    return t
+
+check(j_build(50), [50, 2401, 24.5, 49, 'k49', 40425])
+check(j_text(300), [600, 'ababab', [597, 599, 601]])
+check(j_text_alias(100), [101, 'xyyy', 100])
+check(j_lens(["abc", [1, 2], {"a": 1, "b": 2}, {5, 6, 7}, "", "hello"] * 30), 450)
+
+
+# Truth of None, lists and numbers in jumps, == / != of two bools, an instance's __neg__ (J40 step 6b).
+class k_V:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+    def __neg__(self):
+        return k_V(-self.x, -self.y)
+    def __sub__(self, o):
+        return k_V(self.x - o.x, self.y - o.y)
+    def __mul__(self, s):
+        return k_V(self.x * s, self.y * s)
+
+class k_B:
+    def __init__(self, outline):
+        self.outline = outline
+
+def k_truth(items):
+    hits = []
+    for it in items:
+        r = 0
+        if it:
+            r += 1
+        if not it:
+            r += 2
+        hits.append(r)
+    return hits
+
+def k_picks(bodies):
+    solid = [b for b in bodies if b.outline]
+    return len(solid)
+
+def k_crossings(o, p):
+    hit = False
+    j = len(o) - 1
+    for i in range(len(o)):
+        a = o[i]
+        b = o[j]
+        if (a.y < p.y) != (b.y < p.y):
+            if p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x:
+                hit = not hit
+        if (a.x < p.x) == (b.x < p.x):
+            hit = hit
+        j = i
+    return hit
+
+def k_negs(vs):
+    t = 0.0
+    for v in vs:
+        w = -v
+        d = (w - v) * 0.5
+        t += d.x + d.y
+    return t
+
+check(k_truth([0, 1, -3, None, [], [0], True, False, 2.5, 0.0] * 3)[:10], [2, 1, 1, 2, 2, 1, 1, 2, 1, 2])
+check(k_picks([k_B([1, 2]), k_B([]), k_B([3]), k_B(None)] * 20), 40)
+ring = [k_V(0, 0), k_V(4, 0), k_V(4, 4), k_V(0, 4)]
+check([k_crossings(ring, k_V(x * 0.5, 1.5)) for x in range(-2, 12)], [False, False, True, True, True, True, True, True, True, True, False, False, False, False])
+check(k_negs([k_V(i, 2 * i + 1) for i in range(200)]), -59900.0)
+
+
+# Fields set by name (SETFIELD), strings stored in fields marked shared, a new field left to the interpreter
+# (J40 step 6b).
+class l_C:
+    def __init__(self):
+        self.name = ""
+        self.n = 0
+        self.v = 0.0
+
+def l_fill(c, n):
+    s = "a"
+    for i in range(n):
+        c.name = s
+        s += "b"
+        c.n = i
+        c.v = i * 0.5
+    return [c.name, len(s), c.n, c.v]
+
+def l_later(c):
+    c.extra = 5
+    return c.extra
+
+class l_D:
+    pass
+
+def l_dyn(n):
+    out = []
+    for i in range(n):
+        d = l_D()
+        d.x = i
+        d.y = "q" + str(i)
+        d.x = d.x * 2
+        out.append(d.x)
+    return [sum(out), d.y]
+
+check(l_fill(l_C(), 40), ['abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 41, 39, 19.5])
+check(l_fill(l_C(), 5), ['abbbb', 6, 4, 2.0])
+check(l_later(l_C()), 5)
+check(l_dyn(60), [3540, 'q59'])
+
 print("ok")

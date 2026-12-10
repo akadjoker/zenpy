@@ -52,7 +52,7 @@ namespace zen
     static const int32_t kGuardExit = 0x40000000; /* or'ed into the returned pc by a failed type check */
     static const int kMaxGuardExits = 64;         /* a loop that keeps failing its checks is given up */
     static const int kMaxLoops = 16;
-    static const int kMaxRecompiles = 4;          /* new type profiles before a loop is given up */
+    static const int kMaxRecompiles = 2;          /* compiles again for a pc that failed before, before giving up */
 
     enum JitState : uint8_t
     {
@@ -71,6 +71,9 @@ namespace zen
         size_t code_bytes; /* mapped size */
         int32_t active;    /* runs of the code under way: a native may call back into this same loop */
         int32_t fast_nargs; /* a whole function: its arity while compiled and called the plain way, else -1 */
+        int32_t fail_pcs[16]; /* the pcs whose failed checks made it compile again */
+        int32_t nfail;
+        int32_t repeats;      /* compiled again for a pc already in fail_pcs: the hints did not help there */
     };
 
     /* a register's value when a check failed at pc, taken as its type there by every later compile of fn (a call's
@@ -81,7 +84,7 @@ namespace zen
         int32_t reg;
         Value v;
     };
-    static const int kMaxHints = 24;
+    static const int kMaxHints = 48;
 
     struct JitInfo
     {
@@ -639,6 +642,18 @@ namespace zen
             patch_here(is_float);
             e.movsd_load(x, val(o.r));
             patch_here(over);
+        }
+        /* a string in R[r] gets OBJ_FLAG_SHARED, as the interpreter marks a string stored in a field (clobbers rax) */
+        void share_if_string(int r)
+        {
+            e.cmp_byte(slot(r), VAL_OBJ);
+            const size_t not_obj = e.jcc(0x85);
+            e.load(RAX, val(r));
+            e.byte(0x80), e.byte(0x38), e.byte(OBJ_STRING);                                 /* cmp byte [rax], OBJ_STRING */
+            const size_t not_str = e.jcc(0x85);
+            e.byte(0x80), e.byte(0x48), e.byte((uint8_t)offsetof(Obj, flags)), e.byte(OBJ_FLAG_SHARED); /* or byte [rax+flags] */
+            patch_here(not_obj);
+            patch_here(not_str);
         }
         /* xmm_x = R[r] as a double, for a comparison: a float, or an int a double holds exactly (|i| <= 2^53: then
         ** the interpreter's exact int/float comparison is the double one); anything else leaves at pc */
@@ -1201,8 +1216,34 @@ namespace zen
             case OP_BOR_AUG:
             case OP_BXOR:
             case OP_BXOR_AUG:
+                if ((op == OP_ADD || op == OP_ADD_AUG) && is_string(samp[b]) && is_string(samp[c]))
+                {
+                    native_call((const void *)&op_thunk, pc, 1, pc, nullptr); /* two strings */
+                    return 1;
+                }
                 binop(op, a, b, c, pc);
                 return 1;
+            /* R[A].append(R[B]) of the compiler's list building: in place while there is room and no object (an
+            ** object needs the GC's write barrier), else the helper */
+            case OP_APPEND:
+            {
+                e.load(RCX, val(a));
+                e.byte(0x48), e.byte(0x8B), e.byte(0x41), e.byte((uint8_t)offsetof(ObjArray, end));     /* mov rax, [rcx+end] */
+                e.byte(0x48), e.byte(0x3B), e.byte(0x41), e.byte((uint8_t)offsetof(ObjArray, cap_end)); /* cmp rax, [rcx+cap_end] */
+                const size_t full = e.jcc(0x84);
+                e.cmp_byte(slot(b), VAL_OBJ);
+                const size_t obj = e.jcc(0x84);
+                e.byte(0x0F), e.byte(0x10), e.byte(0x87), e.u32((uint32_t)slot(b));                      /* movups xmm0, [rdi+slot] */
+                e.byte(0x0F), e.byte(0x11), e.byte(0x00);                                                /* movups [rax], xmm0 */
+                e.byte(0x48), e.byte(0x83), e.byte(0xC0), e.byte(16);                                    /* add rax, 16 */
+                e.byte(0x48), e.byte(0x89), e.byte(0x41), e.byte((uint8_t)offsetof(ObjArray, end));     /* mov [rcx+end], rax */
+                const size_t done = e.jmp();
+                patch_here(full);
+                patch_here(obj);
+                native_call((const void *)&op_thunk, pc, 1, pc, nullptr);
+                patch_here(done);
+                return 1;
+            }
 
             /* R[A] = R[B] op imm8 */
             case OP_ADDI:
@@ -1272,6 +1313,11 @@ namespace zen
                 return 2;
             }
             case OP_NEG:
+                if (isinst(b))
+                {
+                    native_call((const void *)&op_thunk, pc, 1, pc, nullptr); /* its __neg__ */
+                    return 1;
+                }
                 if (isf(b))
                 {
                     guard_float(b, pc);
@@ -1381,6 +1427,19 @@ namespace zen
                         e.byte(0x7A), e.byte(6); /* jp over the je (6 bytes): NaN is not equal, no jump */
                         branch(0x84, to);        /* je */
                     }
+                    return 2;
+                }
+                if ((op == OP_EQJMPIFNOT || op == OP_NEJMPIFNOT) && samp[b].type == VAL_BOOL &&
+                    samp[c].type == VAL_BOOL)
+                {
+                    /* two bools (`(a < b) != (c < d)`) */
+                    e.cmp_byte(slot(b), VAL_BOOL);
+                    add_fix(e.jcc(0x85), pc | kGuardExit, true);
+                    e.cmp_byte(slot(c), VAL_BOOL);
+                    add_fix(e.jcc(0x85), pc | kGuardExit, true);
+                    e.byte(0x0F), e.byte(0xB6), e.byte(0x87), e.u32((uint32_t)val(b));  /* movzx eax, byte */
+                    e.byte(0x3A), e.byte(0x87), e.u32((uint32_t)val(c));                /* cmp al, byte */
+                    branch(op == OP_EQJMPIFNOT ? 0x85 : 0x84, to);
                     return 2;
                 }
                 guard_int(b, pc);
@@ -1708,15 +1767,51 @@ namespace zen
 
             /* R[A].fields[B] = R[C] of a script instance that has the field (no barrier, as the interpreter); a
             ** string value (the interpreter marks it shared), a missing field, anything else: the interpreter */
+            /* R[A].<name K[B]> = R[C] where the class has that field at the index the profile's instance gives (as
+            ** the interpreter's loop over the names finds it); else the interpreter (a new field, a property...) */
+            case OP_SETFIELD:
+            {
+                const Value *kn = constant(b);
+                if (!kn || !is_string(*kn))
+                    return 0;
+                const int32_t out = pc | kGuardExit;
+                int32_t fi = -1;
+                if (is_instance(samp[a]))
+                {
+                    const ObjInstance *in = as_instance(samp[a]);
+                    for (int32_t f = 0; f < in->num_fields && f < in->klass->num_fields && fi < 0; f++)
+                        if (in->klass->field_names[f] == as_string(*kn))
+                            fi = f;
+                }
+                if (fi < 0 || fi > 0x7ffffff)
+                {
+                    add_fix(e.jmp(), out, true);
+                    return 1;
+                }
+                e.cmp_byte(slot(a), VAL_OBJ);
+                add_fix(e.jcc(0x85), out, true);
+                e.load(RAX, val(a));
+                e.byte(0x80), e.byte(0x38), e.byte(OBJ_INSTANCE);
+                add_fix(e.jcc(0x85), out, true);
+                e.byte(0x81), e.byte(0x78), e.byte((uint8_t)offsetof(ObjInstance, num_fields)), e.u32((uint32_t)fi);
+                add_fix(e.jcc(0x8E), out, true);                                                      /* num_fields <= fi */
+                e.byte(0x48), e.byte(0x8B), e.byte(0x48), e.byte((uint8_t)offsetof(ObjInstance, klass)); /* mov rcx, [rax+klass] */
+                e.byte(0x81), e.byte(0x79), e.byte((uint8_t)offsetof(ObjClass, num_fields)), e.u32((uint32_t)fi);
+                add_fix(e.jcc(0x8E), out, true);
+                e.byte(0x48), e.byte(0x8B), e.byte(0x49), e.byte((uint8_t)offsetof(ObjClass, field_names)); /* mov rcx, names */
+                e.mov_imm64(RDX, (int64_t)(uintptr_t)as_string(*kn));
+                e.byte(0x48), e.byte(0x39), e.byte(0x91), e.u32((uint32_t)(8 * fi));                  /* cmp [rcx+8*fi], rdx */
+                add_fix(e.jcc(0x85), out, true);
+                share_if_string(c);
+                e.load(RAX, val(a));
+                e.byte(0x48), e.byte(0x8B), e.byte(0x40), e.byte((uint8_t)offsetof(ObjInstance, fields)); /* mov rax, fields */
+                e.movups_load(0, slot(c));
+                e.byte(0x0F), e.byte(0x11), e.byte(0x80), e.u32((uint32_t)(16 * fi));                 /* movups [rax+16fi] */
+                return 1;
+            }
             case OP_SETFIELD_IDX:
             {
                 const int32_t out = pc | kGuardExit;
-                e.cmp_byte(slot(c), VAL_OBJ);
-                const size_t not_obj = e.jcc(0x85);
-                e.load(RAX, val(c));
-                e.byte(0x80), e.byte(0x38), e.byte(OBJ_STRING);                                       /* cmp byte [rax] */
-                add_fix(e.jcc(0x84), out, true);
-                e.patch32(not_obj, (uint32_t)((int32_t)e.len - (int32_t)(not_obj + 4)));
                 e.cmp_byte(slot(a), VAL_OBJ);
                 add_fix(e.jcc(0x85), out, true);
                 e.load(RAX, val(a));
@@ -1724,6 +1819,8 @@ namespace zen
                 add_fix(e.jcc(0x85), out, true);
                 e.byte(0x81), e.byte(0x78), e.byte((uint8_t)offsetof(ObjInstance, num_fields)), e.u32((uint32_t)b);
                 add_fix(e.jcc(0x8E), out, true);                                                      /* num_fields <= B */
+                share_if_string(c);
+                e.load(RAX, val(a));
                 e.byte(0x48), e.byte(0x8B), e.byte(0x40), e.byte((uint8_t)offsetof(ObjInstance, fields)); /* mov rax, fields */
                 e.movups_load(0, slot(c));
                 e.byte(0x0F), e.byte(0x11), e.byte(0x80), e.u32((uint32_t)(16 * b));                  /* movups [rax+16B] */
@@ -1772,11 +1869,15 @@ namespace zen
                 add_fix(e.jcc(0x85), out, true);
                 e.load(RCX, val(b));
                 e.byte(0x80), e.byte(0x39), e.byte(OBJ_ARRAY);      /* cmp byte [rcx], OBJ_ARRAY */
-                add_fix(e.jcc(0x85), out, true);
+                const size_t other = e.jcc(0x85);
                 e.byte(0x48), e.byte(0x8B), e.byte(0x41), e.byte((uint8_t)offsetof(ObjArray, end));  /* mov rax, [rcx+end] */
                 e.byte(0x48), e.byte(0x2B), e.byte(0x41), e.byte((uint8_t)offsetof(ObjArray, data)); /* sub rax, [rcx+data] */
                 e.byte(0x48), e.byte(0xC1), e.byte(0xF8), e.byte(4); /* sar rax, 4 */
                 store_int(a);
+                const size_t done = e.jmp();
+                patch_here(other);                                  /* a string, a dict, a set: the helper */
+                native_call((const void *)&op_thunk, pc, 1, pc, nullptr);
+                patch_here(done);
                 return 1;
             }
 
@@ -1913,18 +2014,36 @@ namespace zen
             case OP_JMPIFNOT:
             case OP_JMPIF:
             {
+                /* the truth of a bool, an int, None or a list (not empty); anything else (an instance's __bool__, a
+                ** string...) leaves */
                 const int32_t to = pc + 1 + ZEN_SBX(i);
                 const uint8_t taken = op == OP_JMPIFNOT ? 0x84 : 0x85; /* je when false / jne when true */
                 e.cmp_byte(slot(a), VAL_BOOL);
-                const size_t to_bool = e.jcc(0x84);
-                guard_int(a, pc);
+                const size_t is_bool = e.jcc(0x84);
+                e.cmp_byte(slot(a), VAL_INT);
+                const size_t is_int = e.jcc(0x84);
+                e.cmp_byte(slot(a), VAL_NIL);
+                const size_t is_nil = e.jcc(0x84);
+                e.cmp_byte(slot(a), VAL_OBJ);
+                add_fix(e.jcc(0x85), pc | kGuardExit, true);
+                e.load(RAX, val(a));
+                e.byte(0x80), e.byte(0x38), e.byte(OBJ_ARRAY);                                      /* cmp byte [rax], OBJ_ARRAY */
+                add_fix(e.jcc(0x85), pc | kGuardExit, true);
+                e.byte(0x48), e.byte(0x8B), e.byte(0x50), e.byte((uint8_t)offsetof(ObjArray, end));  /* mov rdx, [rax+end] */
+                e.byte(0x48), e.byte(0x2B), e.byte(0x50), e.byte((uint8_t)offsetof(ObjArray, data)); /* sub rdx, [rax+data]: ZF empty */
+                const size_t t1 = e.jmp();
+                patch_here(is_nil);
+                e.byte(0x31), e.byte(0xC0);                                                         /* xor eax, eax: ZF, false */
+                const size_t t2 = e.jmp();
+                patch_here(is_int);
                 e.cmp_qword_imm8(val(a), 0);
-                branch(taken, to);
-                const size_t over = e.jmp();
-                e.patch32(to_bool, (uint32_t)((int32_t)e.len - (int32_t)(to_bool + 4)));
+                const size_t t3 = e.jmp();
+                patch_here(is_bool);
                 e.cmp_byte(val(a), 0);
+                patch_here(t1);
+                patch_here(t2);
+                patch_here(t3);
                 branch(taken, to);
-                e.patch32(over, (uint32_t)((int32_t)e.len - (int32_t)(over + 4)));
                 return 1;
             }
             /* a whole function's return of one value: the register goes back to the caller (VM::jit_call_closure
@@ -1970,7 +2089,9 @@ namespace zen
             case OP_LOADK: if (ZEN_BX(i) < fn->const_count) v = fn->constants[ZEN_BX(i)]; break;
             case OP_MOVE: v = samp[b]; break;
             case OP_ADD: case OP_ADD_AUG: case OP_SUB: case OP_SUB_AUG: case OP_MUL:
-                if (isinst(b) || isinst(c))
+                if (is_string(samp[b]) && is_string(samp[c]))
+                    v = samp[b];
+                else if (isinst(b) || isinst(c))
                     v = func_mode ? val_nil_bare() : back[a]; /* an operator method's result */
                 else if (isf(b) || isf(c))
                     v = val_float(0);
@@ -2003,7 +2124,7 @@ namespace zen
             case OP_DIV:
                 v = isinst(b) || isinst(c) ? (func_mode ? val_nil_bare() : back[a]) : val_float(0);
                 break;
-            case OP_NEG: v = samp[b]; break;
+            case OP_NEG: v = isinst(b) ? (func_mode ? val_nil_bare() : back[a]) : samp[b]; break;
             case OP_LT: case OP_LE: case OP_EQ: case OP_LOADBOOL: case OP_NOT: case OP_IS: v = val_bool(false); break;
             case OP_LOADNIL: v = val_nil(); break;
             case OP_FOR_NEXT:
@@ -2237,6 +2358,20 @@ namespace zen
                 gc_mark_value(gc, fn->jit->hints[h].v);
     }
 
+    /* Compile l again after its checks kept failing at pc? Each recompile takes the types seen there (hints), so a
+    ** new pc is progress (a whole function only meets its next failing pc once the earlier ones pass: they leave it
+    ** for the interpreter); a pc that failed before means the hints did not help: twice at most. */
+    static bool may_recompile(JitLoop *l, int32_t pc)
+    {
+        for (int k = 0; k < l->nfail; k++)
+            if (l->fail_pcs[k] == pc)
+                return ++l->repeats <= kMaxRecompiles;
+        if (l->nfail == 16)
+            return false;
+        l->fail_pcs[l->nfail++] = pc;
+        return true;
+    }
+
     /* RW pages filled, then made RX: never writable and executable at once */
     static JitLoopFn install(const uint8_t *code, size_t len, size_t *mapped)
     {
@@ -2343,6 +2478,8 @@ namespace zen
             loop->state = JIT_WARM;
             loop->guard_exits = 0;
             loop->recompiles = 0;
+            loop->nfail = 0;
+            loop->repeats = 0;
             loop->code = nullptr;
             loop->active = 0;
             if (g_threshold > 1)
@@ -2370,12 +2507,14 @@ namespace zen
         if (to & kGuardExit)
         {
             to &= ~kGuardExit;
+            /* what failed there, for the next compile: every exit, so one recompile learns all the pcs that failed */
+            record_hints(vm, fn, to, R);
             /* not while an outer run of this code is still on the C stack (it called a native that came back) */
             if (++loop->guard_exits >= kMaxGuardExits && loop->active == 0)
             {
                 /* the types changed (ints then floats): compile again with what the registers hold now, twice
                 ** at most, then give up */
-                const bool again = loop->recompiles < kMaxRecompiles;
+                const bool again = may_recompile(loop, to);
                 if (g_verbose)
                     fprintf(stderr, "[jit] %s: loop at pc %d keeps failing its checks at pc %d, %s\n",
                             fn->name ? fn->name->chars : "<script>", pc, to, again ? "compiled again" : "given up");
@@ -2385,7 +2524,6 @@ namespace zen
                 loop->state = JIT_FAILED;
                 /* now, while R holds the very values that failed at `to` (a call's result is only guessed from
                 ** the back edge, where its register may hold something else) */
-                record_hints(vm, fn, to, R);
                 if (again)
                     compile(vm, fn, loop, R, to);
                 refresh(ji);
@@ -2467,10 +2605,10 @@ namespace zen
     {
         JitLoop *f = &fn->jit->func;
         {
+            record_hints(vm, fn, r, base);
             if (++f->guard_exits >= kMaxGuardExits && f->active == 0)
             {
-                record_hints(vm, fn, r, base);
-                const bool again = f->recompiles < kMaxRecompiles;
+                const bool again = may_recompile(f, r);
                 if (g_verbose)
                     fprintf(stderr, "[jit] %s: whole function keeps failing its checks at pc %d, %s\n",
                             fn->name ? fn->name->chars : "<script>", r, again ? "compiled again" : "given up");

@@ -244,6 +244,8 @@ namespace zen
     ** same call, same results; whatever those paths would not take is left to the interpreter untouched. The frame
     ** is the fiber's top one (compiled code runs inside execute's current frame); its ip is saved where the
     ** interpreter saves it, so a traceback or a handler sees the same line. */
+    static bool try_unary_operator(VM *vm, Value operand, int slot, Value *out);
+
     /* single instructions compiled code hands over whole, as vm_execute.inl runs them */
     int VM::jit_op(Value *R, const Instruction *at)
     {
@@ -255,6 +257,66 @@ namespace zen
             const int n = ZEN_B(i);
             ObjArray *arr = n ? new_array_inline(&gc_, n) : new_array(&gc_);
             R[ZEN_A(i)] = val_obj((Obj *)arr);
+            break;
+        }
+        case OP_APPEND: /* the compiler's list building: R[A] is its own new list */
+        {
+            Value v = R[ZEN_B(i)];
+            if (is_string(v))
+                v.as.obj->flags |= OBJ_FLAG_SHARED;
+            array_push(&gc_, as_array(R[ZEN_A(i)]), v);
+            break;
+        }
+        case OP_LEN:
+        {
+            const Value v = R[ZEN_B(i)];
+            if (is_string(v))
+                R[ZEN_A(i)] = val_int(safe_string_len(v));
+            else if (is_array(v))
+                R[ZEN_A(i)] = val_int(arr_count(as_array(v)));
+            else if (is_map(v))
+                R[ZEN_A(i)] = val_int(as_map(v)->count);
+            else if (is_set(v))
+                R[ZEN_A(i)] = val_int(as_set(v)->count);
+            else
+                return JIT_CALL_NOT;
+            return JIT_CALL_DONE;
+        }
+        case OP_ADD:
+        case OP_ADD_AUG:
+        {
+            /* two strings, as vm_execute.inl: `s = s + x` / `s += x` in place when nothing else holds s */
+            const Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
+            if (!is_string(vb) || !is_string(vc))
+                return JIT_CALL_NOT;
+            ObjString *sb = as_string(vb);
+            bool aliased = true;
+            if (ZEN_A(i) == ZEN_B(i))
+            {
+                aliased = sb->obj.interned || (sb->obj.flags & OBJ_FLAG_SHARED);
+                ObjFiber *fb = current_fiber_;
+                const int nregs = fb->frames[fb->frame_count - 1].func->num_regs;
+                for (int r = 0; r < nregs && !aliased; r++)
+                    if (r != ZEN_B(i) && is_obj(R[r]) && R[r].as.obj == (Obj *)sb)
+                        aliased = true;
+            }
+            R[ZEN_A(i)] = val_obj((Obj *)(aliased ? new_string_concat(&gc_, sb, as_string(vc))
+                                                  : string_append_inplace(&gc_, sb, as_string(vc))));
+            break;
+        }
+        case OP_NEG: /* an instance's __neg__ */
+        {
+            const Value v = R[ZEN_B(i)];
+            if (!is_instance(v))
+                return JIT_CALL_NOT;
+            ObjFiber *fb = current_fiber_;
+            fb->frames[fb->frame_count - 1].ip = (Instruction *)at;
+            Value result;
+            if (!try_unary_operator(this, v, SLOT_NEG, &result))
+                return JIT_CALL_NOT; /* none: the interpreter raises */
+            if (had_error_)
+                return JIT_CALL_ERROR;
+            R[ZEN_A(i)] = result;
             break;
         }
         case OP_UNPACK:

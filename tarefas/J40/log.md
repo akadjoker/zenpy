@@ -403,3 +403,30 @@ mandel 0,25× (0,40×), dispatch 0,23×, vec3 0,22×, fib 0,5×, sieve 0,7×, po
 forth 0,33 → 0,28 s; softbody igual (custo em chamadas e instâncias). Diferencial 243 casos sem diferenças (só
 bench_full e bench_math, que imprimem tempos); testes 209–214, as 4 apps e softbody iguais em GC stress + ASAN.
 Próximo: instâncias temporárias (V3) e custo por chamada, onde estão vec3/poly/softbody.
+
+### Passo 8a: construtor em linha; o JIT passa a correr em ASAN (e um erro de ligação que isso mostrou)
+
+**Medir primeiro.** `ZEN_JIT_PERFMAP=1` escreve `/tmp/perf-<pid>.map`: o `perf report` passa a dar nome ao código
+compilado (`zen:V3.__sub__:func0`, `zen:Soft2.step:loop@147`). `ZEN_JIT_DUMP` grava também as funções inteiras. No
+softbody, 65 % do tempo está no código compilado; os métodos pequenos de vetores (`V3.__sub__`, `__add__`, `__mul__`,
+`Quat.__mul__`, `V2.*`) somam ~30 %, e o GC com a criação de instâncias ~23 % (1183 coleções, heap ~1 MB: ~25–30 ns
+por temporário, entre `new_instance` e o sweep).
+
+**Construtor em linha.** Um `__init__` que só copia argumentos para campos (`SETFIELD_IDX R0.fields[k] = R[arg]`,
+depois `return self`) já não abre frame: o código compilado cria a instância (`new_instance`), escreve os campos e
+segue. Verifica a cada chamada que a global ainda é essa classe e o `__init__` ainda é essa closure; os dois ficam
+vivos enquanto o código existir (`JitInfo::pins`, marcados pelo `jit_mark`). Senão, a chamada geral de antes.
+softbody: instruções 9,22 G → 7,55 G (−18 %), ciclos −10 a −19 % (máquina carregada). luabench vec3 0,23× → 0,19× do
+Lua, poly 0,25× → 0,23×. Teste 215 (global trocada a meio do ciclo, valores por omissão da classe, `__init__`
+herdado, strings, muitos temporários com coleções a meio), valores do CPython.
+
+**ASAN.** O `build-jit-stress` dos passos anteriores só tem GC stress (RelWithDebInfo), não ASAN. Novo
+`build-jit-asan` (Debug, clang, ASAN+UBSan, `ZEN_DEBUG_STRESS_GC`, `ZEN_BIN_DIR` próprio: sem isso escreve por
+cima de `bin/zen`). Mostrou duas coisas:
+- O UBSan `-fsanitize=function` lê uma assinatura antes de cada função chamada por ponteiro; o código do JIT não a
+  tem e começa numa página nova: falha de segmentação. `jit_backedge`/`jit_run_function` levam
+  `no_sanitize("function")` (`ZEN_JIT_CALLER`).
+- **Erro real:** o compilador de bytecode tem um `zen::Emitter` (`include/zen/emitter.h`) e o JIT outro. Os
+  destrutores inline têm o mesmo nome; o linker ficou com o do compilador, que corria sobre o `Emitter` do JIT (fuga
+  do buffer de cada compilação; podia ser pior). O emissor e o tradutor do JIT estão agora num namespace anónimo.
+Testes 209–215, as 4 apps e o softbody iguais em ASAN + GC stress (`ZEN_GC_STRESS_EVERY=50`), limiares 1 e 50.

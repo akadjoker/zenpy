@@ -92,10 +92,22 @@ namespace zen
     };
     static const int kMaxHints = 48;
 
+    static const int kMaxPins = 32;
+
+/* UBSan's -fsanitize=function reads a signature word just before the function an indirect call lands on; the
+** compiled code has none (it starts a fresh page, so that read faults): not checked where the JIT's code is called */
+#if defined(__clang__)
+#define ZEN_JIT_CALLER __attribute__((no_sanitize("function")))
+#else
+#define ZEN_JIT_CALLER
+#endif
+
     struct JitInfo
     {
         JitHint hints[kMaxHints];
         int nhints;
+        Obj *pins[kMaxPins]; /* objects the compiled code compares by address (a class, its __init__): kept alive */
+        int npins;
         int next_hint; /* the one replaced once full */
         JitLoop loops[kMaxLoops];
         int count;
@@ -109,6 +121,7 @@ namespace zen
     static int32_t g_threshold = -1; /* back edges of a function before its loops are looked at */
     static const char *g_dump_dir = nullptr;
     static bool g_verbose = false;
+    static FILE *g_perf_map = nullptr; /* ZEN_JIT_PERFMAP=1: /tmp/perf-<pid>.map, so perf names the compiled code */
 
     static void read_settings()
     {
@@ -124,6 +137,22 @@ namespace zen
         g_dump_dir = getenv("ZEN_JIT_DUMP");
         const char *v = getenv("ZEN_JIT_VERBOSE");
         g_verbose = v && *v && *v != '0';
+        const char *pm = getenv("ZEN_JIT_PERFMAP");
+        if (pm && *pm && *pm != '0')
+        {
+            char path[64];
+            snprintf(path, sizeof path, "/tmp/perf-%d.map", (int)getpid());
+            g_perf_map = fopen(path, "w");
+        }
+    }
+
+    static void perf_map(const void *code, size_t len, const ObjFunc *fn, const char *what, int32_t pc)
+    {
+        if (!g_perf_map)
+            return;
+        fprintf(g_perf_map, "%lx %zx zen:%s:%s%d\n", (unsigned long)(uintptr_t)code, len,
+                fn->name ? fn->name->chars : "<script>", what, pc);
+        fflush(g_perf_map);
     }
 
     /* =========================================================
@@ -131,6 +160,10 @@ namespace zen
     ** Memory operands are always [rdi + disp32] (mod = 10, rm = rdi = 7).
     ** ========================================================= */
 
+    static int jit_unfinished(VM *vm, int32_t r);
+
+    namespace
+    {
     enum Reg : uint8_t
     {
         RAX = 0,
@@ -412,7 +445,6 @@ namespace zen
     ** The translator: the body of one loop, opcode by opcode.
     ** ========================================================= */
 
-    static int jit_unfinished(VM *vm, int32_t r);
 
     /* the C++ side of a native call (VM::jit_call_global / jit_call_mod, vm_dispatch.cpp) */
     static int call_global_thunk(VM *vm, Value *R, const Instruction *at) { return vm->jit_call_global(R, at); }
@@ -1701,6 +1733,104 @@ namespace zen
             return done;
         }
 
+        /* Keeps o alive as long as fn's code (the code compares an address with it); false when the list is full */
+        bool pin(Obj *o)
+        {
+            JitInfo *m = const_cast<JitInfo *>(ji);
+            if (!m)
+                return false;
+            for (int p = 0; p < m->npins; p++)
+                if (m->pins[p] == o)
+                    return true;
+            if (m->npins == kMaxPins)
+                return false;
+            m->pins[m->npins++] = o;
+            gc_write_barrier(&vm->get_gc(), (Obj *)fn, o); /* fn may be black already */
+            return true;
+        }
+
+        /* The __init__ of klass when it only copies its arguments into fields (`self.x = x`...: SETFIELD_IDX R0 with
+        ** an argument, then return self), the constructor VM::jit_construct would run for nargs; else null */
+        ObjClosure *plain_init(ObjClass *klass, int nargs, int isel)
+        {
+            if (!klass->constructable || klass->persistent || isel < 0 || isel >= klass->vtable_size)
+                return nullptr;
+            for (const ObjClass *c = klass; c; c = c->parent)
+                if (c->native_ctor)
+                    return nullptr;
+            const Value init = klass->vtable[isel];
+            if (!is_closure(init))
+                return nullptr;
+            const ObjFunc *f = as_closure(init)->func;
+            if ((f->generic_arity | f->default_count | (int32_t)f->is_generator) != 0 || f->arity != nargs)
+                return nullptr;
+            for (int32_t q = 0; q < f->code_count; q++)
+            {
+                const uint32_t w = f->code[q];
+                if (ZEN_OP(w) == OP_SETFIELD_IDX && ZEN_A(w) == 0 && ZEN_C(w) >= 1 && ZEN_C(w) <= nargs &&
+                    ZEN_B(w) < klass->num_fields)
+                    continue;
+                if (ZEN_OP(w) == OP_RETURN && ZEN_A(w) == 0 && ZEN_B(w) == 1)
+                    return as_closure(init);
+                return nullptr;
+            }
+            return nullptr;
+        }
+
+        /* R[A] = G[Bx](R[A+1..]) for a class with a plain __init__ (plain_init): the instance made and its fields
+        ** written here, no frame. Checked on every call: G[Bx] is still that class and its __init__ that closure
+        ** (both pinned); else the general call that follows. Returns the jump to the end, 0 when not done. */
+        size_t inline_construct(int a, int nargs, int32_t pc, int words, ObjClass *klass, ObjClosure *init, int isel)
+        {
+            enum { rAX = 0, rCX = 1, rDX = 2, rSI = 6, rDI = 7 };
+            if (!pin((Obj *)klass) || !pin((Obj *)init))
+                return 0;
+            size_t outs[4];
+            int nout = 0;
+            mov_imm(rAX, (uint64_t)(uintptr_t)vm->globals_address());
+            ld(rAX, rAX, 0);
+            cmp_byte_imm(rAX, 16 * (int32_t)ZEN_BX(fn->code[pc + 1]), VAL_OBJ);
+            outs[nout++] = e.jcc(0x85);
+            mov_imm(rCX, (uint64_t)(uintptr_t)klass);
+            rm(0x3B, true, rCX, rAX, 16 * (int32_t)ZEN_BX(fn->code[pc + 1]) + 8); /* cmp rcx, [rax + val] */
+            outs[nout++] = e.jcc(0x85);
+            ld(rAX, rCX, (int32_t)offsetof(ObjClass, vtable));
+            cmp_byte_imm(rAX, 16 * isel, VAL_OBJ);
+            outs[nout++] = e.jcc(0x85);
+            mov_imm(rDX, (uint64_t)(uintptr_t)init);
+            rm(0x3B, true, rDX, rAX, 16 * isel + 8);                           /* cmp rdx, [rax + val] */
+            outs[nout++] = e.jcc(0x85);
+            /* string arguments marked shared, as before any call */
+            for (int r = a + 1; r <= a + nargs; r++)
+                share_if_string(r);
+            push(rDI);
+            mov_imm(rSI, (uint64_t)(uintptr_t)klass);
+            mov_imm(rDI, (uint64_t)(uintptr_t)vm);
+            mov_imm(rAX, (uint64_t)(uintptr_t)&new_instance_thunk);
+            e.byte(0xFF), e.byte(0xD0);                                        /* call rax */
+            pop(rDI);
+            st_imm32(rDI, slot(a), VAL_OBJ, true);
+            st(rDI, val(a), rAX);
+            ld(rCX, rAX, (int32_t)offsetof(ObjInstance, fields));
+            const ObjFunc *f = init->func;
+            for (int32_t q = 0; ZEN_OP(f->code[q]) == OP_SETFIELD_IDX; q++)
+            {
+                e.movups_load(0, slot(a + ZEN_C(f->code[q])));
+                rex_rm(false, 0, rCX), e.byte(0x0F), e.byte(0x11), modrm_disp(0, rCX, 16 * ZEN_B(f->code[q])); /* movups */
+            }
+            /* a collection due: out after it, to the interpreter's safepoint */
+            GC &gc = vm->get_gc();
+            mov_imm(rAX, (uint64_t)(uintptr_t)&gc.bytes_allocated);
+            ld(rAX, rAX, 0);
+            mov_imm(rCX, (uint64_t)(uintptr_t)&gc.next_gc);
+            rm(0x3B, true, rAX, rCX, 0);                                       /* cmp rax, [rcx] */
+            add_fix(e.jcc(0x87), pc + words, true);                            /* ja */
+            const size_t done = e.jmp();
+            for (int k = 0; k < nout; k++)
+                patch_here(outs[k]);
+            return done;
+        }
+
         /* rax = &the __init__ slot of the class in G[Bx of word 2], the checks of VM::jit_construct on the way */
         void class_init_slot(int32_t pc, size_t *outs, int *nout, int isel)
         {
@@ -2548,11 +2678,15 @@ namespace zen
                     return 0;
                 {
                     const bool cls = is_class(g) && vm->init_selector() >= 0;
+                    ObjClosure *pinit = cls && c == 1 ? plain_init(as_class(g), b, vm->init_selector()) : nullptr;
+                    const size_t fast = pinit ? inline_construct(a, b, pc, 2, as_class(g), pinit, vm->init_selector()) : 0;
                     const size_t done = c == 1 && (is_closure(g) || cls)
                                             ? script_call(a, b, pc, 2, cls ? CALL_CONSTRUCT : CALL_GLOBAL) : 0;
                     native_call((const void *)&call_global_thunk, pc, 2, pc + 2, nullptr);
                     if (done)
                         patch_here(done);
+                    if (fast)
+                        patch_here(fast);
                 }
                 return 2;
             }
@@ -3248,6 +3382,8 @@ namespace zen
             return ncache > 0;
         }
     };
+    } /* namespace: the emitter and the translator are this file's alone (the bytecode compiler has a zen::Emitter
+    ** too: one name for both made the linker keep one inline ~Emitter for the two, run on the other's layout) */
 
     /* the operands of the instruction at pc (its B and C registers), as R holds them now: hints for every later
     ** compile of fn */
@@ -3284,8 +3420,12 @@ namespace zen
     void jit_mark(GC *gc, ObjFunc *fn)
     {
         if (fn->jit)
+        {
             for (int h = 0; h < fn->jit->nhints; h++)
                 gc_mark_value(gc, fn->jit->hints[h].v);
+            for (int p = 0; p < fn->jit->npins; p++)
+                gc_mark_obj(gc, fn->jit->pins[p]);
+        }
     }
 
     /* Compile l again after its checks kept failing at pc? Each recompile takes the types seen there (hints), so a
@@ -3343,6 +3483,7 @@ namespace zen
         if (!loop->code)
             return;
         loop->state = JIT_COMPILED;
+        perf_map((const void *)loop->code, t.e.len, fn, "loop@", loop->pc);
         if (g_verbose)
             fprintf(stderr, "[jit] %s: loop pcs %d..%d, %zu bytes\n", fn->name ? fn->name->chars : "<script>",
                     t.body, t.end, t.e.len);
@@ -3378,7 +3519,7 @@ namespace zen
                 ji->any_compiled = true;
     }
 
-    int32_t jit_backedge(VM *vm, ObjFunc *fn, int32_t pc, Value *R)
+    ZEN_JIT_CALLER int32_t jit_backedge(VM *vm, ObjFunc *fn, int32_t pc, Value *R)
     {
         read_settings();
         JitInfo *ji = fn->jit;
@@ -3501,6 +3642,18 @@ namespace zen
         if (!f->code)
             return;
         f->state = JIT_COMPILED;
+        perf_map((const void *)f->code, t.e.len, fn, "func", 0);
+        if (g_dump_dir)
+        {
+            char path[512];
+            snprintf(path, sizeof path, "%s/%s_func.bin", g_dump_dir, fn->name ? fn->name->chars : "script");
+            FILE *df = fopen(path, "wb");
+            if (df)
+            {
+                fwrite(t.e.buf, 1, t.e.len, df);
+                fclose(df);
+            }
+        }
         f->fast_nargs = (fn->generic_arity | fn->default_count | (int32_t)fn->is_generator) == 0 ? fn->arity : -1;
         if (g_verbose)
             fprintf(stderr, "[jit] %s: whole function, %zu bytes\n", fn->name ? fn->name->chars : "<script>", t.e.len);
@@ -3555,7 +3708,7 @@ namespace zen
         }
     }
 
-    int32_t jit_run_function(VM *vm, ObjFunc *fn, JitCodeFn code, Value *base)
+    ZEN_JIT_CALLER int32_t jit_run_function(VM *vm, ObjFunc *fn, JitCodeFn code, Value *base)
     {
         JitLoop *f = &fn->jit->func;
         f->active++;

@@ -430,3 +430,32 @@ cima de `bin/zen`). Mostrou duas coisas:
   destrutores inline têm o mesmo nome; o linker ficou com o do compilador, que corria sobre o `Emitter` do JIT (fuga
   do buffer de cada compilação; podia ser pior). O emissor e o tradutor do JIT estão agora num namespace anónimo.
 Testes 209–215, as 4 apps e o softbody iguais em ASAN + GC stress (`ZEN_GC_STRESS_EVERY=50`), limiares 1 e 50.
+
+### Passo 8b: métodos pequenos em linha
+
+Um operador (`a + b`, `a * k`, com o método na classe de `a`) ou um método (`a.dot(b)`) pequeno corre dentro do código
+de quem chama, sem frame:
+- **Que métodos:** até 64 instruções, sem upvalues nem closures. Só campos, contas, comparações, saltos, `return`
+  e construtores simples (8a). Uma chamada com frame lá dentro seria posta em cima da frame errada, por isso é uma
+  saída.
+- **Como:** um segundo `Translator` em modo em linha (`inl`) traduz o método com as amostras de quem chama (sem
+  registos da máquina) e os bytes são copiados para o sítio da chamada, com `rdi` na base que a chamada do
+  intérprete usaria. Antes, verifica-se que `self` é uma instância da classe vista (as classes são fechadas, a
+  classe fixa o método), que há frame e pilha livres, e os registos do método ficam a None (como
+  `clear_new_regs`). Se falhar, a chamada geral de antes.
+- **Saída de dentro do método** (uma guarda, uma divisão por zero, um atributo que falta): `exit_tail` cria a frame
+  do método como a chamada a teria feito (o `ip` de quem chama é o depois da chamada), o `jit_inline_exit` dá-lhe o
+  pc (e uma dica para o método, sem contar contra o código do próprio método) e sai com `kJitReload`. O intérprete
+  continua dentro do método, com a pilha de chamadas certa.
+- **Saídas que se repetem** contam no código que as contém (`JitLoop::inline_exits`). Ao fim de 64, esse código é
+  compilado outra vez, uma vez com as dicas e depois sem métodos em linha (`drop_inline`). Uma função chamada
+  diretamente por código compilado perde o `fast_nargs` para a chamada seguinte passar por lá.
+- A coleção devida depois de um construtor em linha é verificada por quem chama, depois do método (não é saída).
+- **Amostras:** o resultado de um operador numa instância passa a ter como amostra uma instância da classe de
+  `self` (antes era o que o salto para trás deixava naquele registo). Num argumento sem amostra, a classe do recetor
+  (`a + b`, `a.cross(b)`). Um número só entra como tipo do argumento se quem chama o souber.
+
+softbody: instruções 7,55 G → 6,67 G (−12 %), ciclos −10 %. luabench vec3 0,18× → 0,13× do Lua, poly 0,26× →
+0,19×. Teste 216 (classe do recetor a mudar no mesmo sítio, divisão por zero e atributo em falta dentro do método
+em linha, ints depois floats, ramos, strings, muitos temporários), valores do CPython, nos 4 modos. 209–216, as 4
+apps e o softbody iguais em ASAN + GC stress.

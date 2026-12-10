@@ -1164,6 +1164,23 @@ namespace zen
         uint8_t kt[256];
         uint8_t entry[256];
         bool calls_out = false;
+        bool no_capture = false; /* no OP_CLOSURE here: script code a call runs cannot reach these registers */
+        /* the lowest register a call at pc may change: a call writes its own R[A] and up (its frame, its results);
+        ** what is below keeps its facts when no closure of this function holds a register. -1: everything */
+        int call_floor(int32_t pc) const
+        {
+            if (!no_capture || blind)
+                return -1;
+            const uint32_t i = fn->code[pc];
+            switch ((OpCode)ZEN_OP(i))
+            {
+            case OP_CALL: case OP_CALLGLOBAL: case OP_CALLMOD:
+            case OP_INVOKE: case OP_INVOKE_VT: case OP_INVOKE_R: case OP_INVOKE_VT_R:
+                return ZEN_A(i);
+            default:
+                return -1;
+            }
+        }
         struct Target
         {
             int32_t pc;
@@ -1569,7 +1586,11 @@ namespace zen
         {
             int w[8];
             const int n = calls_out ? -1 : writes(cur_pc, w);
-            if (n < 0 || blind)
+            const int fl = calls_out ? call_floor(cur_pc) : -1;
+            if (fl >= 0)
+                for (int r = 0; r < 256; r++)
+                    st[r] = r >= fl || e.wt[r] ? 0 : kt[r];
+            else if (n < 0 || blind)
                 memset(st, 0, 256);
             else
                 for (int r = 0; r < 256; r++)
@@ -2263,7 +2284,11 @@ namespace zen
         {
             int w[8];
             const int n = pure_a ? (w[0] = ZEN_A(fn->code[pc]), 1) : calls_out ? -1 : writes(pc, w);
-            if (n < 0 || blind)
+            const int fl = !pure_a && calls_out ? call_floor(pc) : -1;
+            if (fl >= 0)
+                for (int r = 0; r < 256; r++)
+                    kt[r] = r >= fl || e.wt[r] ? 0 : kt[r];
+            else if (n < 0 || blind)
                 memset(kt, 0, 256);
             else
             {
@@ -2889,6 +2914,15 @@ namespace zen
             const int32_t gidx16 = global ? 16 * (int32_t)ZEN_BX(fn->code[pc + 1]) : 0;
             size_t outs[12];
             int nout = 0;
+            /* the closure a global holds now (kept alive with the code): the one checked for, so its frame size and
+            ** constants are known here */
+            ObjClosure *kc = nullptr;
+            if (global)
+            {
+                const Value g = (*vm->globals_address())[ZEN_BX(fn->code[pc + 1])];
+                if (is_closure(g) && pin(g.as.obj))
+                    kc = as_closure(g);
+            }
             /* rax = &the callee value */
             if (global)
             {
@@ -2940,7 +2974,13 @@ namespace zen
             cmp_byte_imm(rAX, 0, VAL_OBJ);
             outs[nout++] = e.jcc(0x85);
             ld(rSI, rAX, 8);
-            cmp_byte_imm(rSI, 0, OBJ_CLOSURE);
+            if (kc)
+            {
+                mov_imm(r11, (uint64_t)(uintptr_t)kc);
+                e.byte(0x4C), e.byte(0x39), e.byte(0xDE);                      /* cmp rsi, r11 */
+            }
+            else
+                cmp_byte_imm(rSI, 0, OBJ_CLOSURE);
             outs[nout++] = e.jcc(0x85);
             if (global)
             {
@@ -2950,7 +2990,10 @@ namespace zen
                 e.byte(0x0F), e.byte(0x11);                                    /* movups [rdi + slot(a)], xmm0 */
                 e.mem(0, slot(a));
             }
-            ld(rDX, rSI, (int32_t)offsetof(ObjClosure, func));
+            if (kc)
+                mov_imm(rDX, (uint64_t)(uintptr_t)kc->func);
+            else
+                ld(rDX, rSI, (int32_t)offsetof(ObjClosure, func));
             ld(rCX, rDX, (int32_t)offsetof(ObjFunc, jit));
             e.byte(0x48), e.byte(0x85), e.byte(0xC9);                          /* test rcx, rcx */
             outs[nout++] = e.jcc(0x84);
@@ -2989,9 +3032,14 @@ namespace zen
             e.byte(0x3D), e.u32((uint32_t)kMaxFrames);                         /* cmp eax, kMaxFrames */
             outs[nout++] = e.jcc(0x8D);                                        /* jge */
             lea(r9, rDI, slot(cb));
-            rm(0x63, true, r10, rDX, (int32_t)offsetof(ObjFunc, num_regs));      /* movsxd r10, num_regs */
-            e.byte(0x49), e.byte(0xC1), e.byte(0xE2), e.byte(4);               /* shl r10, 4 */
-            e.byte(0x4D), e.byte(0x01), e.byte(0xCA);                          /* add r10, r9 */
+            if (kc)
+                lea(r10, r9, 16 * kc->func->num_regs);
+            else
+            {
+                rm(0x63, true, r10, rDX, (int32_t)offsetof(ObjFunc, num_regs));  /* movsxd r10, num_regs */
+                e.byte(0x49), e.byte(0xC1), e.byte(0xE2), e.byte(4);           /* shl r10, 4 */
+                e.byte(0x4D), e.byte(0x01), e.byte(0xCA);                      /* add r10, r9 */
+            }
             rm(0x3B, true, r10, r8, (int32_t)offsetof(ObjFiber, stack_end));   /* cmp r10, stack_end */
             outs[nout++] = e.jcc(0x87);                                        /* ja: no room */
             if (oper)
@@ -3030,28 +3078,43 @@ namespace zen
             mov_imm(rAX, (uint64_t)(uintptr_t)&fn->code[pc + words]);
             st(r11, (int32_t)offsetof(CallFrame, ip) - (int32_t)sizeof(CallFrame), rAX);
             st(r11, (int32_t)offsetof(CallFrame, closure), rSI);
-            ld(rAX, rDX, (int32_t)offsetof(ObjFunc, constants));
+            if (kc)
+                mov_imm(rAX, (uint64_t)(uintptr_t)kc->func->constants);
+            else
+                ld(rAX, rDX, (int32_t)offsetof(ObjFunc, constants));
             st(r11, (int32_t)offsetof(CallFrame, constants), rAX);
             ld(rAX, rSI, (int32_t)offsetof(ObjClosure, upvalues));
             st(r11, (int32_t)offsetof(CallFrame, upvalues), rAX);
             st(r11, (int32_t)offsetof(CallFrame, func), rDX);
-            ld(rAX, rDX, (int32_t)offsetof(ObjFunc, code));
+            if (kc)
+                mov_imm(rAX, (uint64_t)(uintptr_t)kc->func->code);
+            else
+                ld(rAX, rDX, (int32_t)offsetof(ObjFunc, code));
             st(r11, (int32_t)offsetof(CallFrame, ip), rAX);
             st(r11, (int32_t)offsetof(CallFrame, base), r9);
             st_imm32(r11, (int32_t)offsetof(CallFrame, ret_reg), a, false);
             st_imm32(r11, (int32_t)offsetof(CallFrame, ret_count), 1, false);
             inc_dword(r8, (int32_t)offsetof(ObjFiber, frame_count));
             st(r8, (int32_t)offsetof(ObjFiber, stack_top), r10);
-            /* clear_new_regs: from base + self + nargs up to the new top */
-            lea(rAX, r9, 16 * (so + nargs));
-            const size_t clear_top = e.len;
-            e.byte(0x4C), e.byte(0x39), e.byte(0xD0);                          /* cmp rax, r10 */
-            const size_t clear_done = e.jcc(0x83);                             /* jae */
-            st_imm32(rAX, 0, 0, true);
-            st_imm32(rAX, 8, 0, true);
-            e.byte(0x48), e.byte(0x83), e.byte(0xC0), e.byte(16);              /* add rax, 16 */
-            e.byte(0xE9), e.u32((uint32_t)((int32_t)clear_top - (int32_t)(e.len + 4)));
-            patch_here(clear_done);
+            /* clear_new_regs: from base + self + nargs up to the new top, one 16-byte store each (a known frame
+            ** size: no loop) */
+            e.byte(0x0F), e.byte(0x57), e.byte(0xC0);                          /* xorps xmm0, xmm0 */
+            if (kc && kc->func->num_regs - (so + nargs) <= 16)
+                for (int r = so + nargs; r < kc->func->num_regs; r++)
+                {
+                    rex_rm(false, 0, r9), e.byte(0x0F), e.byte(0x11), modrm_disp(0, r9, 16 * r); /* movups [r9+], xmm0 */
+                }
+            else
+            {
+                lea(rAX, r9, 16 * (so + nargs));
+                const size_t clear_top = e.len;
+                e.byte(0x4C), e.byte(0x39), e.byte(0xD0);                      /* cmp rax, r10 */
+                const size_t clear_done = e.jcc(0x83);                         /* jae */
+                e.byte(0x0F), e.byte(0x11), e.byte(0x00);                      /* movups [rax], xmm0 */
+                e.byte(0x48), e.byte(0x83), e.byte(0xC0), e.byte(16);          /* add rax, 16 */
+                e.byte(0xE9), e.u32((uint32_t)((int32_t)clear_top - (int32_t)(e.len + 4)));
+                patch_here(clear_done);
+            }
             /* run it; three pushes keep rsp 16-aligned at the call */
             inc_dword(rCX, jf + (int32_t)offsetof(JitLoop, active));
             push(rDI);
@@ -4617,7 +4680,8 @@ namespace zen
                 return 2;
             }
 
-            /* R[A] = len(R[B]) of a list; anything else leaves here */
+            /* R[A] = len(R[B]) of a list or a string (its bytes, as the interpreter counts); anything else leaves
+            ** here */
             case OP_LEN:
             {
                 const int32_t out = pc | kGuardExit;
@@ -4625,13 +4689,19 @@ namespace zen
                 add_fix(e.jcc(0x85), out, true);
                 e.load(RCX, val(b));
                 e.byte(0x80), e.byte(0x39), e.byte(OBJ_ARRAY);      /* cmp byte [rcx], OBJ_ARRAY */
-                const size_t other = e.jcc(0x85);
+                const size_t not_arr = e.jcc(0x85);
                 e.byte(0x48), e.byte(0x8B), e.byte(0x41), e.byte((uint8_t)offsetof(ObjArray, end));  /* mov rax, [rcx+end] */
                 e.byte(0x48), e.byte(0x2B), e.byte(0x41), e.byte((uint8_t)offsetof(ObjArray, data)); /* sub rax, [rcx+data] */
                 e.byte(0x48), e.byte(0xC1), e.byte(0xF8), e.byte(4); /* sar rax, 4 */
+                const size_t have = e.jmp();
+                patch_here(not_arr);
+                e.byte(0x80), e.byte(0x39), e.byte(OBJ_STRING);     /* cmp byte [rcx], OBJ_STRING */
+                const size_t other = e.jcc(0x85);
+                e.byte(0x48), e.byte(0x63), e.byte(0x41), e.byte((uint8_t)offsetof(ObjString, length)); /* movsxd rax, [rcx+length] */
+                patch_here(have);
                 store_int(a);
                 const size_t done = e.jmp();
-                patch_here(other);                                  /* a string, a dict, a set: the helper */
+                patch_here(other);                                  /* a dict, a set: the helper */
                 native_call((const void *)&op_thunk, pc, 1, pc, nullptr);
                 calls_out = false;                                  /* (an int in R[A], as the inline path) */
                 e.wt[a] = e.wt[a] == VAL_INT + 1 ? e.wt[a] : Emitter::kWroteMixed;
@@ -5355,6 +5425,10 @@ namespace zen
                 return false;
             for (int32_t p = 0; p < n; p++)
                 label[p] = -1, tix[p] = -1;
+            no_capture = true;
+            for (int32_t pc = 0; pc < fn->code_count; pc += instruction_word_count(fn->code[pc]))
+                if (ZEN_OP(fn->code[pc]) == OP_CLOSURE)
+                    no_capture = false;
             if (v_on)
                 liveness();
             if (v_on && !func_mode && !inl && !no_entry)

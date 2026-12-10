@@ -642,3 +642,25 @@ outras sessões que só mencionam "ninja" e nunca acaba.)
 O mesmo do outro lado: antes de um helper em C, os registos que a instrução lê são escritos de novo como um só
 `movups` (`fuse_reads`), porque o C lê um `Value` em 16 bytes. strings: ciclos ~400 M → 388 M (ainda ~3 % atrás do
 intérprete: o caminho genérico do `jit_call_global` custa ~60 ciclos por `str()`).
+
+## Passo 8i: `len` de uma string em linha; chamadas a uma função conhecida
+
+- `len(s)` de uma string era o helper (`jit_op`) a cada volta: no kernel strings, uma chamada de C por volta só para
+  ler `length`. Agora é `movsxd` do campo (bytes, como o intérprete conta); dicts e sets continuam no helper.
+  strings: ciclos ~423 M → ~379 M (o intérprete ~442 M: o JIT passa à frente).
+- Uma chamada a um global que tem agora uma closure (`fib(n - 1)`): a closure fica presa ao código (`pin`) e a
+  verificação passa a ser "é esta closure" (um `cmp` com o endereço, em vez de tipo do objeto e depois a função).
+  Com isso o tamanho da moldura, `constants` e `code` são constantes: os registos novos são limpos com um `movups` de
+  zeros cada, sem ciclo (antes: um ciclo de duas escritas de 8 bytes por registo, ~30 % das amostras do fib). Outra
+  closure no global: a verificação falha e vai pelo caminho geral, que chama a nova.
+- Depois de uma chamada (`CALL`, `CALLGLOBAL`, `CALLMOD`, `INVOKE*`), os tipos conhecidos dos registos abaixo de R[A]
+  ficam, se a função não tem nenhum `OP_CLOSURE`: só uma closure com upvalue aberto alcança os registos do chamador
+  (o `capture_upvalue` só é chamado no `OP_CLOSURE`). Antes, qualquer chamada esquecia tudo: no fib o `n` era verificado
+  de novo, com um caminho float, depois da primeira chamada.
+
+fib(32): ciclos 327 M → 267 M (−18 %), instruções 873 M → 732 M; luabench fib 7,2 → 6,0 ms. Teste 222 (len de strings,
+listas, dicts, sets, tuplos, um registo que tem cada um à vez) e 223 (fib, molduras pequenas e grandes, um global
+trocado a meio de um ciclo compilado, tipos que mudam no chamado, uma closure com `nonlocal` que muda um local do
+chamador: hoje essa closure não compila e a chamada sai do ciclo, o caso fica para quando compilar). Modos JIT
+desligado, limiar 1, 50, normal e NOVIRT iguais ao CPython; 209–223, apps e softbody iguais; diferencial igual; ASAN +
+GC stress 37 de 37.

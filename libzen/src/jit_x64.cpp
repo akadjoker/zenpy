@@ -671,6 +671,56 @@ namespace zen
         ** and a store into it (another register may hold it) leaves first (v_store_check). */
         VEnt carry[kMaxV], cand[kMaxV], anyv[kMaxV];
         int ncarry = 0, ncand = 0, nanyv = 0;
+        /* registers the loop never writes holding an instance it reads: carried as they are (read-only), in the
+        ** last kInvSlots of the area (8 fields each), so the field reads are the area's and their types known */
+        static const int kInvSlots = 64;
+        VEnt inv[8];
+        int ninv = 0;
+        void find_invariants()
+        {
+            ninv = 0;
+            bool wr[256] = {};
+            for (int32_t pc = body; pc <= end; pc += instruction_word_count(fn->code[pc]))
+            {
+                int w[8];
+                const int n = writes(pc, w);
+                const uint32_t i = fn->code[pc];
+                const OpCode op = (OpCode)ZEN_OP(i);
+                if (n >= 0)
+                {
+                    for (int k = 0; k < n; k++)
+                        if (w[k] >= 0 && w[k] < 256)
+                            wr[w[k]] = true;
+                    continue;
+                }
+                const bool call = op == OP_CALL || op == OP_CALLGLOBAL || op == OP_CALLMOD || op == OP_INVOKE ||
+                                  op == OP_INVOKE_VT || op == OP_INVOKE_R || op == OP_INVOKE_VT_R;
+                if (!call)
+                    return; /* (what it writes is not known here: none) */
+                for (int r = ZEN_A(i); r < 256; r++)
+                    wr[r] = true; /* the result and the callee's frame above it */
+            }
+            for (int r = 0; r < fn->num_regs && r < 256 && ninv < 8; r++)
+            {
+                if (wr[r] || !live_at(end, r) || !is_instance(samp[r]))
+                    continue;
+                const ObjInstance *in = as_instance(samp[r]);
+                const ObjClass *k = in->klass;
+                if (k->num_fields < 1 || k->num_fields > 8 || in->num_fields < k->num_fields)
+                    continue;
+                VEnt v{};
+                v.r = (int16_t)r;
+                v.slot = (int16_t)(kVSlots - kInvSlots + 8 * ninv);
+                v.s.k = (ObjClass *)k;
+                v.s.nf = (uint8_t)k->num_fields;
+                for (int f = 0; f < k->num_fields; f++)
+                {
+                    const ValueType t = in->fields[f].type;
+                    v.s.ft[f] = t == VAL_INT || t == VAL_FLOAT ? (uint8_t)(t + 1) : 0;
+                }
+                inv[ninv++] = v;
+            }
+        }
         bool cand_seen = false, cand_rec = false, carry_off = false;
         uint8_t carry_own[kVSlots] = {};
         const uint8_t *vcarry = nullptr; /* the outermost's carry_own (shared down the chain) */
@@ -948,7 +998,7 @@ namespace zen
         }
         int vslot_alloc(int nf)
         {
-            if (!vnext || *vnext + nf > kVSlots)
+            if (!vnext || *vnext + nf > kVSlots - kInvSlots)
                 return -1;
             const int r = *vnext;
             *vnext += nf;
@@ -1658,8 +1708,32 @@ namespace zen
         {
             VEnt nc[kMaxV];
             int nn = 0;
-            const VEnt *from = ncarry ? carry : anyv;
-            const int nf = ncarry ? ncarry : nanyv;
+            VEnt first[2 * kMaxV];
+            int nfirst = 0;
+            for (int k = 0; k < nanyv; k++)
+            {
+                /* the field types the object there has now (a guess the passes lower: what the body builds from
+                ** them may then be known too) */
+                VEnt v = anyv[k];
+                const Value o = samp[v.r];
+                if (is_instance(o) && as_instance(o)->klass == v.s.k && as_instance(o)->num_fields >= v.s.nf)
+                    for (int f = 0; f < v.s.nf; f++)
+                    {
+                        const ValueType t = as_instance(o)->fields[f].type;
+                        v.s.ft[f] = t == VAL_INT || t == VAL_FLOAT ? (uint8_t)(t + 1) : 0;
+                    }
+                first[nfirst++] = v;
+            }
+            for (int k = 0; k < ninv && nfirst < kMaxV; k++)
+            {
+                bool have = false;
+                for (int q = 0; q < nanyv && !have; q++)
+                    have = anyv[q].r == inv[k].r;
+                if (!have)
+                    first[nfirst++] = inv[k];
+            }
+            const VEnt *from = ncarry ? carry : first;
+            const int nf = ncarry ? ncarry : nfirst;
             for (int i = 0; i < nf; i++)
             {
                 VEnt v = from[i];
@@ -5257,6 +5331,8 @@ namespace zen
                 label[p] = -1, tix[p] = -1;
             if (v_on)
                 liveness();
+            if (v_on && !func_mode && !inl && !no_entry)
+                find_invariants();
 
             /* the types assumed at the entry: ints and floats of the back edge's registers (a loop) or of the
             ** arguments (a function); kept only where the code keeps them */

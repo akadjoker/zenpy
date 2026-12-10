@@ -609,3 +609,20 @@ instruções, ciclos −6 %. Teste 221 (valores do CPython: bounce, identidade a
 para o mesmo objeto, escrita por outro nome e pela lista, escrita no próprio, tipos que mudam, ciclo interior com GC,
 `while`; o `store3` falha se a verificação das escritas for desligada) nos modos JIT desligado, limiar 1, 50, normal e
 NOVIRT; 209–221, as 4 apps e o softbody iguais; diferencial de todos os testes igual; ASAN + GC stress 33 de 33.
+
+## Passo 8g: objetos que o ciclo só lê, e tipos dos campos à partida (feito)
+
+- Um registo que o ciclo nunca escreve (nem como resultado nem como quadro de uma chamada), vivo no fim da volta, com
+  uma instância de 1 a 8 campos na amostra, entra no primeiro carry (`find_invariants`) num slot do fim da área
+  (`kInvSlots`, 64; as construções ficam abaixo). É levado como os outros: verificado e copiado uma vez à entrada, as
+  leituras de campo vêm da área com o tipo conhecido. O `g` do vec3 deixou de ser lido por nome com as verificações.
+  Uma escrita por outro nome é a verificação do 8f (sai); uma chamada ou escrita direta torna-o real e a passagem
+  seguinte tira-o.
+- Tipos dos campos à partida: o primeiro carry toma-os do objeto que lá está agora (antes: o que a passagem viu chegar,
+  e como `v.x` era desconhecido a soma também era, e o `V3` construído também: ficava desconhecido para sempre). As
+  passagens só os baixam. No vec3 as somas passam a ser só `addsd`, e o código desce de 8,7 KB para 7,1 KB.
+
+vec3 (2 M voltas) 1,11 G → 0,87 G instruções, ciclos −6 %; softbody igual (4,70 G, mesma saída). Teste 221 com
+`reads`, `reads2` (chamada, `is`, escrita por lista), `reads3` (ints, escrita direta), `reads4` (levado e escrito por
+uma lista); modos JIT desligado, limiar 1, 50, normal e NOVIRT; 209–221, apps e softbody iguais; diferencial igual;
+ASAN + GC stress 33 de 33. (Builds com `nice -j2`, um de cada vez: a máquina é partilhada.)

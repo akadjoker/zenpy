@@ -194,3 +194,69 @@ def wloop(limit):
 
 
 out("while", wloop(5000.0))
+
+
+# an object the loop only reads (g): taken once at the entry, read from the area
+def reads(n):
+    p = V(0.0, 0.0)
+    g = V(0.25, -0.5)
+    for i in range(n):
+        p = p + g
+    return show(p), show(g)
+
+
+out("reads", reads(3000))
+
+
+# ... written through another name in the loop, handed to a call, compared by identity
+def poke(o, k):
+    o.y = o.y + k
+    return o
+
+
+def reads2(n):
+    p = V(0.0, 0.0)
+    g = V(1.0, 2.0)
+    names = [g]
+    same_count = 0
+    for i in range(n):
+        if i % 100 == 50:
+            names[0].x = names[0].x + 1.0
+        if i % 250 == 0:
+            same_count += poke(g, 0.5) is g
+        p = p + g
+    return show(p), show(g), same_count
+
+
+out("reads2", reads2(3000))
+
+
+# ... with int fields, then written directly
+def reads3(n):
+    p = V(0, 0)
+    g = V(2, 3)
+    t = 0
+    for i in range(n):
+        p = p + g
+        t += g.x * g.y
+        if i == n - 500:
+            g.x = 7
+    return show(p), t, type(p.x).__name__
+
+
+out("reads3", reads3(3000))
+
+
+# ... carried, and written through a list now and then (out before the store, then taken again)
+def reads4(n):
+    p = V(0.0, 0.0)
+    g = V(1.0, 2.0)
+    names = [g]
+    for i in range(n):
+        if i % 100 == 50:
+            names[0].x = names[0].x + 1.0
+        p = p + g
+    return show(p), show(g)
+
+
+out("reads4", reads4(3000))

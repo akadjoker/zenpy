@@ -2390,3 +2390,12 @@ em release, `--zbc`, ASAN+UBSan e GC stress. A lista completa, por família, est
   `__hash__`/`__eq__` que levanta dentro de `in`/`d[k]`/`set.add` não se apanhava (ip antigo) ou acabava o programa com
   código 0 sem nada escrito (`key_error_` esquecido).
 Testes: `tests/crazy/` (243 casos), `tests/78` atualizado (`(-2**63)//-1` é `OverflowError`).
+
+## Round 20 — J39 (2026-12-10)
+
+### 166. `a = b = v` dentro de uma função declarava só `a` como local (GRAVE: valor errado sem erro; CORRIGIDO na J39)
+`b` era escrito como global do módulo (sem `global`: uma global `b` do módulo ficava estragada) e a local `b`, usada a
+seguir (`b = min(b, x)`), lia `None` ou o que estivesse no registo. A cadeia de nomes simples (`chain_assign_kind` 1)
+seguia o caminho normal da atribuição, que só declara o primeiro alvo; dentro de funções passa agora pelo
+`chain_assignment`, como as cadeias complexas (um `MOVE` a mais por cadeia, só nessa linha). Achado pela demo
+`tests/manual/softbody` (`x0 = y0 = 1e30` numa caixa envolvente). Teste `tests/206_chain_assign_function_locals.py`.

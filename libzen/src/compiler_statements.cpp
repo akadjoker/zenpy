@@ -2060,7 +2060,10 @@ namespace zen
                 if (peek_token().type == TOK_EQ)
                 {
                     int chain_equals = 0;
-                    if (chain_assign_kind(&chain_equals) == 2)
+                    /* `a = b = v` (kind 1) too: the plain path declared only `a`, so `b` was written as a module
+                    ** global and the local `b` read None */
+                    const int chain_kind = chain_assign_kind(&chain_equals);
+                    if (chain_kind == 1 || chain_kind == 2)
                     {
                         chain_assignment(chain_equals);
                         return;

@@ -48,6 +48,10 @@ Os objetos passam a viver em páginas só de objetos. O sweep percorre as págin
 - **P3. Medir de novo e decidir as recolhas jovens.** Com o sweep barato, a marcação passa a ser a maior parte de cada
   recolha nos programas grandes (bug 161). Uma recolha jovem nesse desenho varre só as páginas com recém-nascidos e
   precisa de uma barreira completa (hoje `gc_write_barrier` em 12 sítios). Plano à parte, com os números da P2.
+  **Decidido (2026-12-10):** não. Com o sweep por páginas a marcação é ~6 % do city e ~3 % do softbody; o maior
+  custo que sobrava era libertar os dados dos tuplos. Em vez disso:
+- **P4. Listas com os valores dentro do objeto.** Um literal de lista ou tuplo até 8 itens, e os pares dos nativos,
+  numa só alocação. city −24 % de ciclos. Ver o registo.
 
 ## Medir
 

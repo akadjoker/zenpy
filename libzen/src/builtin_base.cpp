@@ -1664,7 +1664,7 @@ namespace zen
         ObjArray *result = new_array(gc);
         for (size_t i = 0; i < items.size(); i++)
         {
-            ObjArray *pair = new_array(gc);
+            ObjArray *pair = new_array_inline(gc, 2);
             array_push(gc, pair, val_int(start + (int64_t)i));
             array_push(gc, pair, items[i]);
             array_push(gc, result, val_obj((Obj *)pair));
@@ -1714,7 +1714,7 @@ namespace zen
         ObjArray *result = new_array(gc);
         for (size_t i = 0; i < min_len; i++)
         {
-            ObjArray *tuple = new_array(gc);
+            ObjArray *tuple = nargs <= kArrayLiteralInline ? new_array_inline(gc, nargs) : new_array(gc);
             for (int a = 0; a < nargs; a++)
                 array_push(gc, tuple, cols[a][i]);
             array_push(gc, result, val_obj((Obj *)tuple));

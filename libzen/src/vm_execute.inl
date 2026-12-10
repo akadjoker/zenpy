@@ -3289,7 +3289,8 @@
         CASE(OP_NEWARRAY)
         {
             uint32_t i = *ip;
-            ObjArray *arr = new_array(&gc_);
+            const int n = ZEN_B(i);
+            ObjArray *arr = n ? new_array_inline(&gc_, n) : new_array(&gc_);
             R[ZEN_A(i)] = val_obj((Obj *)arr);
             NEXT();
         }

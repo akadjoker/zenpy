@@ -19,6 +19,7 @@ namespace zen
 {
 
     static constexpr int kBuildStrMax = 8; /* most pieces one OP_BUILDSTR joins */
+    static constexpr int kArrayLiteralInline = 8; /* a list literal up to this many items keeps them inside the list */
 
     enum OpCode : uint8_t
     {
@@ -100,7 +101,7 @@ namespace zen
         OP_FOR_ITER, /* R[A] = next(R[B]); if done pc += sBx (2-word) */
 
         /* --- Objects --- */
-        OP_NEWARRAY,  /* R[A] = []                               */
+        OP_NEWARRAY,  /* R[A] = []; B > 0: room for B values inside the list (a literal of B items) */
         OP_NEWMAP,    /* R[A] = {}                               */
         OP_NEWSET,    /* R[A] = set()                            */
         OP_NEWBUFFER, /* R[A] = TypedArray(R[B]); C=BufferType   */

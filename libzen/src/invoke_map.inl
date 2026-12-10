@@ -87,7 +87,7 @@ case MAP_ITEMS:
     {
         if (map->nodes[mi].hash != 0xFFFFFFFFu)
         {
-            ObjArray *pair = new_array(&gc_);
+            ObjArray *pair = new_array_inline(&gc_, 2);
             array_push(&gc_, pair, map->nodes[mi].key);
             array_push(&gc_, pair, map->nodes[mi].value);
             array_push(&gc_, result, val_obj((Obj *)pair));

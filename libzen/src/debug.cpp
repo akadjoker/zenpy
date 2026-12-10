@@ -649,7 +649,10 @@ namespace zen
 
         /* === Collections === */
         case OP_NEWARRAY:
-            printf("R[%d] = []", a);
+            if (b)
+                printf("R[%d] = [] (room for %d)", a, b);
+            else
+                printf("R[%d] = []", a);
             break;
         case OP_NEWMAP:
             printf("R[%d] = {}", a);

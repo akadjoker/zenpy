@@ -387,6 +387,11 @@ namespace zen
 #define arr_count(a) ((int32_t)((a)->end - (a)->data))
 #define arr_capacity(a) ((int32_t)((a)->cap_end - (a)->data))
 
+    /* A list made with its size known (a literal, a pair from a native) keeps its values right after the header, in the
+    ** same block: one allocation, and the sweep frees it with the object. Growing past that capacity moves the values to
+    ** a block of their own; the inline room stays unused. */
+    inline bool arr_is_inline(const ObjArray *a) { return a->data == (const Value *)(a + 1); }
+
     inline bool is_array(Value v) { return is_obj_type(v, OBJ_ARRAY); }
     inline ObjArray *as_array(Value v) { return (ObjArray *)v.as.obj; }
 

@@ -127,7 +127,7 @@ namespace zen
         int first = base;
         while (first < len && p[first] == '.') first++;
         if (dot < first) dot = -1;
-        ObjArray *pair = new_array(&vm->get_gc());
+        ObjArray *pair = new_array_inline(&vm->get_gc(), 2);
         args[0] = val_obj((Obj *)pair);   /* rooted before the strings are made */
         array_push(&vm->get_gc(), pair, val_obj((Obj *)vm->make_string(p, dot < 0 ? len : dot)));
         array_push(&vm->get_gc(), pair, val_obj((Obj *)vm->make_string(dot < 0 ? "" : p + dot, dot < 0 ? 0 : len - dot)));

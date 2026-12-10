@@ -10,6 +10,13 @@
 
 namespace zen
 {
+    /* OP_NEWARRAY at `at` makes room for `count` values inside the list (a literal whose size is known). */
+    static void size_array_literal(Emitter &e, int at, int count)
+    {
+        if (count > 0 && count <= kArrayLiteralInline)
+            e.patch_b_at(at, count);
+    }
+
 
     /* =========================================================
     ** Top-level expression entry point
@@ -240,8 +247,10 @@ namespace zen
             {
                 /* Array reg must differ from r to avoid overwriting first value */
                 int reg = alloc_reg();
+                const int new_at = state_->emitter.current_offset();
                 state_->emitter.emit_abc(OP_NEWARRAY, reg, 0, 0, token.line);
                 state_->emitter.emit_abc(OP_APPEND, reg, r, 0, token.line);
+                int count = 1;
                 while (match(TOK_COMMA))
                 {
                     if (check(TOK_RPAREN))
@@ -249,8 +258,10 @@ namespace zen
                     int elem = expression(-1);
                     state_->emitter.emit_abc(OP_APPEND, reg, elem, 0, previous_.line);
                     free_reg(elem);
+                    count++;
                 }
                 consume(TOK_RPAREN, "Expected ')' after tuple.");
+                size_array_literal(state_->emitter, new_at, count);
                 int result = reg;
                 if (dest >= 0 && dest != reg)
                 {
@@ -2920,8 +2931,10 @@ namespace zen
         if (!check(TOK_COMMA))
             return index;
         int tup = alloc_reg();
+        const int new_at = state_->emitter.current_offset();
         state_->emitter.emit_abc(OP_NEWARRAY, tup, 0, 0, previous_.line);
         state_->emitter.emit_abc(OP_APPEND, tup, index, 0, previous_.line);
+        int count = 1;
         while (match(TOK_COMMA))
         {
             if (check(TOK_RBRACKET))
@@ -2929,7 +2942,9 @@ namespace zen
             int elem = expression(-1);
             state_->emitter.emit_abc(OP_APPEND, tup, elem, 0, previous_.line);
             free_reg(elem);
+            count++;
         }
+        size_array_literal(state_->emitter, new_at, count);
         if (index == tup - 1 && !is_local_reg(index))
         {
             emit_move(index, tup);
@@ -3352,7 +3367,9 @@ namespace zen
             reg = alloc_reg();
         }
         int line = previous_.line;
+        const int new_at = state_->emitter.current_offset();
         state_->emitter.emit_abc(OP_NEWARRAY, reg, 0, 0, line);
+        int count = 0;
 
         if (!check(TOK_RBRACKET))
         {
@@ -3392,6 +3409,7 @@ namespace zen
                 /* Regular array literal */
                 state_->emitter.emit_abc(OP_APPEND, reg, first, 0, line);
                 free_reg(first);
+                count = 1;
 
                 while (match(TOK_COMMA))
                 {
@@ -3403,6 +3421,7 @@ namespace zen
                     int elem = expression(-1);
                     state_->emitter.emit_abc(OP_APPEND, reg, elem, 0, previous_.line);
                     free_reg(elem);
+                    count++;
                 }
             }
         }
@@ -3410,6 +3429,7 @@ namespace zen
         {
         }
         consume(TOK_RBRACKET, "Expected ']' after array elements.");
+        size_array_literal(state_->emitter, new_at, count);
         return reg;
     }
 

@@ -522,7 +522,7 @@ namespace zen
         }
         else
         {
-            ObjArray *pair = new_array(&gc_);
+            ObjArray *pair = n <= kArrayLiteralInline ? new_array_inline(&gc_, n) : new_array(&gc_);
             dst[0] = val_obj((Obj *)pair);
             for (int k = 0; k < n; k++)
                 array_push(&gc_, pair, item[k]);

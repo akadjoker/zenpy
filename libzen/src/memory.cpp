@@ -409,6 +409,15 @@ namespace zen
         return arr;
     }
 
+    ObjArray *new_array_inline(GC *gc, int32_t n)
+    {
+        ObjArray *arr = (ObjArray *)alloc_obj(gc, sizeof(ObjArray) + sizeof(Value) * (size_t)n, OBJ_ARRAY);
+        arr->data = (Value *)(arr + 1);
+        arr->end = arr->data;
+        arr->cap_end = arr->data + n;
+        return arr;
+    }
+
     static ObjArray *new_array_sized(GC *gc, int32_t n)
     {
         ObjArray *arr = new_array(gc);
@@ -591,6 +600,23 @@ namespace zen
         return cap;
     }
 
+    /* The buffer of arr with room for new_cap values (more than now), its values kept; the caller sets end and cap_end.
+    ** Values inside the object are copied out, never freed. */
+    static Value *array_regrow(GC *gc, ObjArray *arr, int32_t old_cap, int32_t new_cap)
+    {
+        gc_pause(gc);
+        Value *d;
+        if (arr_is_inline(arr))
+        {
+            d = (Value *)zen_alloc_now(gc, sizeof(Value) * (size_t)new_cap);
+            memcpy(d, arr->data, sizeof(Value) * (size_t)arr_count(arr));
+        }
+        else
+            d = (Value *)zen_realloc(gc, arr->data, sizeof(Value) * old_cap, sizeof(Value) * new_cap);
+        gc_resume(gc);
+        return d;
+    }
+
     static inline void array_ensure_cap(GC *gc, ObjArray *arr, int32_t needed)
     {
         int32_t cur_cap = arr_capacity(arr);
@@ -598,11 +624,7 @@ namespace zen
             return;
         int32_t count = arr_count(arr);
         int32_t new_cap = grow_capacity(cur_cap, needed);
-        gc_pause(gc);
-        arr->data = (Value *)zen_realloc(gc, arr->data,
-                                         sizeof(Value) * cur_cap,
-                                         sizeof(Value) * new_cap);
-        gc_resume(gc);
+        arr->data = array_regrow(gc, arr, cur_cap, new_cap);
         arr->end = arr->data + count;
         arr->cap_end = arr->data + new_cap;
     }
@@ -612,11 +634,7 @@ namespace zen
         int32_t count = arr_count(arr);
         int32_t old_cap = arr_capacity(arr);
         int32_t new_cap = grow_capacity(old_cap, count + 1);
-        gc_pause(gc);
-        arr->data = (Value *)zen_realloc(gc, arr->data,
-                                         sizeof(Value) * old_cap,
-                                         sizeof(Value) * new_cap);
-        gc_resume(gc);
+        arr->data = array_regrow(gc, arr, old_cap, new_cap);
         arr->end = arr->data + count;
         arr->cap_end = arr->data + new_cap;
         *arr->end++ = val;
@@ -685,11 +703,7 @@ namespace zen
         if (cap <= cur_cap)
             return;
         int32_t count = arr_count(arr);
-        gc_pause(gc);
-        arr->data = (Value *)zen_realloc(gc, arr->data,
-                                         sizeof(Value) * cur_cap,
-                                         sizeof(Value) * cap);
-        gc_resume(gc);
+        arr->data = array_regrow(gc, arr, cur_cap, cap);
         arr->end = arr->data + count;
         arr->cap_end = arr->data + cap;
     }
@@ -875,11 +889,7 @@ namespace zen
         if (__builtin_expect(new_count > cur_cap, 0))
         {
             int32_t new_cap = grow_capacity(cur_cap, new_count);
-            gc_pause(gc);
-            arr->data = (Value *)zen_realloc(gc, arr->data,
-                                             sizeof(Value) * cur_cap,
-                                             sizeof(Value) * new_cap);
-            gc_resume(gc);
+            arr->data = array_regrow(gc, arr, cur_cap, new_cap);
             arr->end = arr->data + count;
             arr->cap_end = arr->data + new_cap;
         }
@@ -2208,7 +2218,7 @@ namespace zen
         case OBJ_ARRAY:
         {
             ObjArray *arr = (ObjArray *)obj;
-            if (arr->data)
+            if (arr->data && !arr_is_inline(arr))
                 zen_free(gc, arr->data, sizeof(Value) * arr_capacity(arr));
             break;
         }
@@ -2363,6 +2373,11 @@ namespace zen
         }
         case OBJ_CLOSURE:
             return ((const ObjClosure *)o)->upvalues != nullptr;
+        case OBJ_ARRAY:
+        {
+            const ObjArray *arr = (const ObjArray *)o;
+            return arr->data && !arr_is_inline(arr);
+        }
         default:
             return true;
         }

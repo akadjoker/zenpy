@@ -145,6 +145,10 @@ namespace zen
         {
             func_->code[offset] = (func_->code[offset] & 0x00FFFFFF) | ((uint32_t)new_op << 24);
         }
+        void patch_b_at(int offset, int b)
+        {
+            func_->code[offset] = (func_->code[offset] & 0xFFFF00FFu) | ((uint32_t)(b & 0xFF) << 8);
+        }
         void patch_c_at(int offset, int c)
         {
             func_->code[offset] = (func_->code[offset] & 0xFFFFFF00) | (uint32_t)(c & 0xFF);

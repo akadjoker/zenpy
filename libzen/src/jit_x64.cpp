@@ -85,6 +85,7 @@ namespace zen
         int32_t inline_retries;
     };
     static const int kMaxInlineExits = 64;
+    static const int kMaxInlineDepth = 3; /* normalized -> length -> dot */
 
     /* a register's value when a check failed at pc, taken as its type there by every later compile of fn (a call's
     ** result is only guessed otherwise); objects kept alive by jit_mark */
@@ -504,6 +505,32 @@ namespace zen
         int ninl_rets = 0, ninl_exits = 0;
         size_t inl_done_at = 0, inl_reload_at = 0;
         bool inl_allocates = false; /* it made an instance: the caller checks for a collection after it */
+        /* Nested: a method run inline inside one run inline (`length` -> `dot`), up to kMaxInlineDepth. Its exit
+        ** makes every frame of the chain (exit_tail), and its kJitReload jump goes to the end of the parent's
+        ** (inl_reloads, patched there). A call in an inline body that could not be inlined itself (inl_call_exit)
+        ** would leave every time: the parent is not inlined then. */
+        Translator *inl_parent = nullptr;
+        int inl_depth = 0; /* 1 for a method inlined into plain code */
+        size_t inl_reloads[64];
+        int ninl_reloads = 0;
+        bool inl_call_exit = false;
+        /* the sample of what a function returns: every return's register sample when they agree (a type, an
+        ** instance's class), else nothing (ret_merge; a return with no sample, a constructor's, adds nothing: it
+        ** is a guess, checked where used); the result of a call inlined at inl_result_pc is that */
+        Value ret_samp = val_nil_bare();
+        bool ret_seen = false;
+        Value inl_result = val_nil_bare();
+        int32_t inl_result_pc = -1;
+        void ret_merge(Value v)
+        {
+            if (v.type == VAL_NIL)
+                return;
+            if (!ret_seen)
+                ret_samp = v, ret_seen = true;
+            else if (ret_samp.type != v.type ||
+                     (is_instance(ret_samp) && (!is_instance(v) || as_instance(v)->klass != as_instance(ret_samp)->klass)))
+                ret_samp = val_nil_bare();
+        }
         const JitInfo *ji = nullptr;   /* its hints */
         int32_t seen_pc = -1;          /* recompiled after its checks failed at this pc: */
         const Value *seen = nullptr;   /* the registers there, taken as the types at that instruction */
@@ -1547,6 +1574,8 @@ namespace zen
             /* forward only: the reflected form also needs the left one checked as a number */
             const size_t fast = opc.num_r < 0 ? inline_call(a, opc.self_r, opc.other_r, opc.other_k, 1, pc, next - pc,
                                                             true, fwd) : 0;
+            if (inl && !fast)
+                inl_call_exit = true;
             const size_t done = script_call(a, 1, pc, next - pc, CALL_OPERATOR);
             native_call((const void *)&call_operator_thunk, pc, next - pc, next, nullptr);
             if (done)
@@ -1910,6 +1939,9 @@ namespace zen
                 case OP_SETFIELD_IDXC: case OP_GETFIELD_MUL: case OP_GETFIELD_SUB:
                 case OP_RETURN: case OP_RETURNNIL: case OP_HALT:
                     break;
+                /* a method call: inline too (inline_call, nested), else this method is not inlined (inl_call_exit) */
+                case OP_INVOKE: case OP_INVOKE_VT: case OP_INVOKE_R: case OP_INVOKE_VT_R:
+                    break;
                 case OP_CALLMOD:
                 {
                     /* math.sqrt (sqrt_call); any other native would always leave */
@@ -1946,7 +1978,7 @@ namespace zen
                            bool oper, int slot_or_sel)
         {
             enum { rAX = 0, rCX = 1, rDI = 7, r8 = 8, r10 = 10, r11 = 11 };
-            if (inl || !owner || owner->no_inline || !isinst(self_r))
+            if (inl_depth >= kMaxInlineDepth || !owner || owner->no_inline || !isinst(self_r))
                 return 0;
             ObjClass *klass = as_instance(samp[self_r])->klass;
             Value mv = val_nil_bare();
@@ -1971,6 +2003,8 @@ namespace zen
             sub->inl_resume = pc + words;
             sub->inl_caller = fn;
             sub->inl_closure = m;
+            sub->inl_parent = inl ? this : nullptr;
+            sub->inl_depth = inl_depth + 1;
             sub->owner = owner;
             sub->ji = cf->jit;
             for (int r = 0; r < 256; r++)
@@ -1992,7 +2026,8 @@ namespace zen
             }
             sub->body = 0;
             sub->end = cf->code_count - 1;
-            if (!sub->translate() || !pin((Obj *)klass) || !pin((Obj *)m))
+            if (!sub->translate() || sub->inl_call_exit || (inl && ninl_reloads == 64) || !pin((Obj *)klass) ||
+                !pin((Obj *)m))
             {
                 delete sub;
                 return 0;
@@ -2011,7 +2046,8 @@ namespace zen
             /* room for its frame, should it leave (the general call raises otherwise) */
             mov_imm(r8, (uint64_t)(uintptr_t)vm->current_fiber_address());
             ld(r8, r8, 0);
-            cmp_dword_imm(r8, (int32_t)offsetof(ObjFiber, frame_count), kMaxFrames);
+            /* (nested: the frames of the methods it sits in come first, inl_depth in all) */
+            cmp_dword_imm(r8, (int32_t)offsetof(ObjFiber, frame_count), kMaxFrames - inl_depth);
             outs[nout++] = e.jcc(0x8D);                                        /* jge */
             lea(r10, rDI, 16 * (cb + cf->num_regs));
             rm(0x3B, true, r10, r8, (int32_t)offsetof(ObjFiber, stack_end));   /* cmp r10, stack_end */
@@ -2042,17 +2078,26 @@ namespace zen
             const size_t off = e.len;
             for (size_t k = 0; k < sub->e.len; k++)
                 e.byte(sub->e.buf[k]);
-            add_fix(off + sub->inl_reload_at, kJitReload, true);
+            if (inl)
+                inl_reloads[ninl_reloads++] = off + sub->inl_reload_at; /* to this method's own reload jump */
+            else
+                add_fix(off + sub->inl_reload_at, kJitReload, true);
             size_t done = off + sub->inl_done_at;
-            if (sub->inl_allocates)
+            inl_result = sub->ret_samp, inl_result_pc = pc; /* learn: the sample of R[a] after the call */
+            if (sub->inl_allocates && inl)
+                inl_allocates = true; /* the plain code it sits in checks, after the outermost method */
+            else if (sub->inl_allocates)
             {
                 patch_here(done);
                 gc_due_exit(pc + words); /* R[a] holds the result: the interpreter's safepoint after the call */
                 done = e.jmp();
             }
             delete sub;
+            /* a failed check: the general call that follows; inline (where that call is an exit anyway) a failed
+            ** check, so the hint left for this method's pc is the receiver seen now (another caller's class
+            ** may have left one that never matches here) */
             for (int k = 0; k < nout; k++)
-                patch_here(outs[k]);
+                inl ? add_fix(outs[k], pc | kGuardExit, true) : patch_here(outs[k]);
             return done;
         }
 
@@ -2124,6 +2169,7 @@ namespace zen
             }
             e.byte(0xF2), e.byte(0x0F), e.byte(0x51), e.byte(0xC0);            /* sqrtsd xmm0, xmm0 */
             store_float(a, 0);
+            inl_result = val_float(0), inl_result_pc = pc;
             const size_t done = e.jmp();
             for (int k = 0; k < nout; k++)
                 patch_here(outs[k]);
@@ -2163,22 +2209,41 @@ namespace zen
             e.byte(0x6B), e.byte(0xC0), e.byte((uint8_t)sizeof(CallFrame));    /* imul eax, eax, sizeof */
             ld(r11, r8, (int32_t)offsetof(ObjFiber, frames));
             e.byte(0x49), e.byte(0x01), e.byte(0xC3);                          /* add r11, rax */
-            mov_imm(rAX, (uint64_t)(uintptr_t)&inl_caller->code[inl_resume]);
-            st(r11, (int32_t)offsetof(CallFrame, ip) - (int32_t)sizeof(CallFrame), rAX);
-            mov_imm(rCX, (uint64_t)(uintptr_t)inl_closure);
-            st(r11, (int32_t)offsetof(CallFrame, closure), rCX);
-            ld(rAX, rCX, (int32_t)offsetof(ObjClosure, upvalues));
-            st(r11, (int32_t)offsetof(CallFrame, upvalues), rAX);
-            ld(rDX, rCX, (int32_t)offsetof(ObjClosure, func));
-            st(r11, (int32_t)offsetof(CallFrame, func), rDX);
-            ld(rAX, rDX, (int32_t)offsetof(ObjFunc, constants));
-            st(r11, (int32_t)offsetof(CallFrame, constants), rAX);
-            ld(rAX, rDX, (int32_t)offsetof(ObjFunc, code));
-            st(r11, (int32_t)offsetof(CallFrame, ip), rAX);
-            st(r11, (int32_t)offsetof(CallFrame, base), rDI);
-            st_imm32(r11, (int32_t)offsetof(CallFrame, ret_reg), inl_a, false);
-            st_imm32(r11, (int32_t)offsetof(CallFrame, ret_count), 1, false);
-            inc_dword(r8, (int32_t)offsetof(ObjFiber, frame_count));
+            /* nested: the frames of the methods this one sits in first, outermost first, each stopped after its
+            ** call; their bases below rdi by the callee base of each one inside */
+            const Translator *chain[kMaxInlineDepth];
+            int nchain = 0;
+            for (const Translator *t = this; t && t->inl && nchain < kMaxInlineDepth; t = t->inl_parent)
+                chain[nchain++] = t;
+            int32_t below = 0; /* rdi - the base of chain[i] */
+            for (int k = 0; k < nchain - 1; k++)
+                below += 16 * chain[k]->inl_cb;
+            for (int i = nchain - 1; i >= 0; i--)
+            {
+                const Translator *t = chain[i];
+                mov_imm(rAX, (uint64_t)(uintptr_t)&t->inl_caller->code[t->inl_resume]);
+                st(r11, (int32_t)offsetof(CallFrame, ip) - (int32_t)sizeof(CallFrame), rAX);
+                mov_imm(rCX, (uint64_t)(uintptr_t)t->inl_closure);
+                st(r11, (int32_t)offsetof(CallFrame, closure), rCX);
+                ld(rAX, rCX, (int32_t)offsetof(ObjClosure, upvalues));
+                st(r11, (int32_t)offsetof(CallFrame, upvalues), rAX);
+                ld(rDX, rCX, (int32_t)offsetof(ObjClosure, func));
+                st(r11, (int32_t)offsetof(CallFrame, func), rDX);
+                ld(rAX, rDX, (int32_t)offsetof(ObjFunc, constants));
+                st(r11, (int32_t)offsetof(CallFrame, constants), rAX);
+                ld(rAX, rDX, (int32_t)offsetof(ObjFunc, code));
+                st(r11, (int32_t)offsetof(CallFrame, ip), rAX);
+                lea(rAX, rDI, -below);
+                st(r11, (int32_t)offsetof(CallFrame, base), rAX);
+                st_imm32(r11, (int32_t)offsetof(CallFrame, ret_reg), t->inl_a, false);
+                st_imm32(r11, (int32_t)offsetof(CallFrame, ret_count), 1, false);
+                inc_dword(r8, (int32_t)offsetof(ObjFiber, frame_count));
+                if (i > 0)
+                {
+                    lea(r11, r11, (int32_t)sizeof(CallFrame));
+                    below -= 16 * chain[i - 1]->inl_cb;
+                }
+            }
             lea(rAX, rDI, 16 * fn->num_regs);
             st(r8, (int32_t)offsetof(ObjFiber, stack_top), rAX);
             push(rDI);                                                         /* rsp 16-aligned for the call */
@@ -2188,7 +2253,9 @@ namespace zen
             mov_imm(rAX, (uint64_t)(uintptr_t)&jit_inline_exit);
             e.byte(0xFF), e.byte(0xD0);                                        /* call rax */
             pop(rDI);
-            inl_reload_at = e.jmp();                                           /* the caller's exit with kJitReload */
+            for (int k = 0; k < ninl_reloads; k++)
+                patch_here(inl_reloads[k]); /* the exits of methods nested in this one end here too */
+            inl_reload_at = e.jmp();                                          /* the caller's exit with kJitReload */
         }
 
         /* rax = &the __init__ slot of the class in G[Bx of word 2], the checks of VM::jit_construct on the way */
@@ -3083,6 +3150,8 @@ namespace zen
                     e.copy16(slot(a), slot(c));
                 const int sel = (int)(fn->code[pc + 1] >> 16);
                 const size_t fast = inline_call(a, r_form ? c : a, -1, nullptr, b, pc, 2, false, sel);
+                if (inl && !fast)
+                    inl_call_exit = true;
                 const size_t done = script_call(a, b, pc, 2, CALL_METHOD, sel);
                 native_call((const void *)&call_method_thunk, pc, 2, pc + 2, nullptr);
                 if (done)
@@ -3252,6 +3321,7 @@ namespace zen
                     add_fix(e.jmp(), pc, true); /* the interpreter returns them (not a failed check) */
                     return 1;
                 }
+                ret_merge(samp[a]);
                 emit_ret(kJitReturn | (pc << 8) | a);
                 return 1;
             case OP_RETURNNIL:
@@ -3262,6 +3332,7 @@ namespace zen
                 }
                 e.store_imm32(slot(0), VAL_NIL);
                 e.store_imm32(val(0), 0);
+                ret_merge(val_nil_bare());
                 emit_ret(kJitReturn | (pc << 8) | 0);
                 return 1;
             case OP_HALT: /* after the last return of a function, never reached */
@@ -3373,9 +3444,17 @@ namespace zen
                 return;
             }
             /* calls: not known (a loop keeps what the register held at its back edge, likely the same call's) */
-            case OP_CALL: case OP_CALLGLOBAL: case OP_CALLMOD:
+            case OP_CALLMOD:
+                if (pc == inl_result_pc)
+                    v = inl_result; /* math.sqrt as sqrtsd */
+                else if (!func_mode)
+                    v = back[a];
+                break;
+            case OP_CALL: case OP_CALLGLOBAL:
             case OP_INVOKE: case OP_INVOKE_VT: case OP_INVOKE_R: case OP_INVOKE_VT_R:
-                if (!func_mode)
+                if (pc == inl_result_pc)
+                    v = inl_result; /* a method run inline: what its returns gave */
+                else if (!func_mode)
                     v = back[a];
                 break;
             default: return; /* jumps, stores, returns: no register written */

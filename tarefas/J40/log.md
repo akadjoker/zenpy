@@ -482,3 +482,29 @@ lê pode ficar só em registos:
   saída com virtuais vivos leva o seu próprio código de materialização.
 - Primeiro passo útil: métodos em linha dentro de métodos em linha (profundidade 2: `length` → `dot`,
   `normalized`). Sem isso, a cadeia `a.normalized().dot(b)` não fica toda num só código.
+
+### Passo 8d (em curso)
+
+**8d-1, métodos em linha dentro de métodos em linha** (até 3 níveis: `normalized` → `length` → `dot`). Antes, uma
+chamada dentro de um método em linha era saída, por isso `length`/`normalized` nunca ficavam em linha. Agora:
+- `inline_call` aceita `inl` até `kMaxInlineDepth`; o `exit_tail` do método de dentro cria todas as frames da cadeia
+  (a de fora parada depois da chamada, `ret_reg` de cada uma), e o seu `kJitReload` vai para o fim do de fora
+  (`inl_reloads`). Verificação de frames: `kMaxFrames - inl_depth`.
+- Um INVOKE/operador num corpo em linha que não ficou em linha (`inl_call_exit`) sairia sempre: o de fora não é posto em linha.
+- Amostras: o resultado de um método em linha tem a amostra dos seus `return` (`ret_merge`, um `return` sem amostra
+  não apaga a dos outros); `math.sqrt` em linha dá float. Sem isso o `sqrt` dentro de `length` saía sempre (adivinhava int).
+softbody: instruções 6,57 G → 6,44 G (−2 %), ciclos −5 %, mesma saída.
+
+**8d-2, objetos virtuais (desenho, a escrever):**
+- Área de rascunho por função de raiz (`JitInfo::varea`, 256 slots, endereço fixo): com virtuais vivos o código não
+  chama nada (materializa antes), por isso ninguém mais a usa; fora da pilha da VM (a pilha das fibras não cresce).
+- Só em modo `inl`: `inline_construct` com todos os campos numéricos conhecidos escreve os campos na área em vez de
+  `new_instance`. Estado por registo: `vr[r]`, `varea[r]` (slot), `shp[r]` (classe + tipos dos campos).
+- Cientes de virtuais: MOVE (alias), GETFIELD* (lê da área, tipo conhecido), operadores e INVOKE em linha (self/args
+  virtuais passam ao método como aliases; o resultado pode voltar virtual: `vret`), RETURN em `inl`.
+- Tudo o resto que lê um virtual, ou pode chamar código, materializa antes (raiz: todos; método em linha: os seus, e um
+  argumento virtual materializado = `v_arg_escaped`, o de fora tenta outra vez com os argumentos reais).
+- Saídas: cada uma leva a sua lista de materialização (`VSnap`, agrupada por slot: aliases dão um só objeto), incluindo
+  os virtuais vivos dos métodos de fora na cadeia. `jit_materialize` não coleta (`alloc_obj`).
+- Saltos: o estado virtual junta-se nos alvos como os factos de tipo (suposição da passagem anterior; uma aresta com
+  menos baixa a suposição e obriga a outra passagem; uma com mais materializa os extra no caminho, com verificação de GC na raiz).

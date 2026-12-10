@@ -805,9 +805,9 @@ namespace zen
             switch (op)
             {
             case OP_LOADI: case OP_LOADK: case OP_LOADNIL: case OP_GETGLOBAL: case OP_NEWARRAY: case OP_NEWMAP:
-            case OP_GETUPVAL:
+            case OP_GETUPVAL: case OP_GETGLOBAL_AUG:
                 break;
-            case OP_SETGLOBAL: case OP_SETUPVAL:
+            case OP_SETGLOBAL: case OP_SETUPVAL: case OP_SETGLOBAL_AUG:
                 bset(rd, a);
                 break;
             case OP_IDIVK:
@@ -1579,6 +1579,7 @@ namespace zen
             case OP_GETGLOBAL: case OP_GETFIELD: case OP_MOD: case OP_IDIV: case OP_IDIVI: case OP_LEN: case OP_SHL:
             case OP_SHR: case OP_LOADBOOL: case OP_NOT: case OP_IS: case OP_GETFIELD_IDXC: case OP_NEG: case OP_DIVK:
             case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_RSUBK: case OP_NEWARRAY: case OP_GETUPVAL:
+            case OP_GETGLOBAL_AUG:
                 out[0] = a;
                 return 1;
             case OP_GETFIELD_MUL: case OP_GETFIELD_SUB:
@@ -1598,6 +1599,7 @@ namespace zen
             case OP_JMPIFNOT: case OP_RAISE: case OP_RETURN: case OP_RETURNNIL: case OP_HALT: case OP_SETINDEX:
             case OP_SETFIELD: case OP_SETFIELD_IDX: case OP_SETFIELD_IDXC: case OP_APPEND:
             case OP_SETUPVAL: /* (another frame's register, or a closed upvalue: never this frame's) */
+            case OP_SETGLOBAL: case OP_SETGLOBAL_AUG:
                 return 0;
             default:
                 return -1;
@@ -2183,7 +2185,7 @@ namespace zen
             {
             /* nothing read, or a virtual used as it is (the instruction sees to it) */
             case OP_MOVE: case OP_LOADI: case OP_LOADK: case OP_LOADNIL: case OP_LOADBOOL: case OP_GETGLOBAL:
-            case OP_JMP: case OP_FORLOOP: case OP_RETURNNIL: case OP_HALT: case OP_GETUPVAL:
+            case OP_JMP: case OP_FORLOOP: case OP_RETURNNIL: case OP_HALT: case OP_GETUPVAL: case OP_GETGLOBAL_AUG:
             case OP_ADD: case OP_ADD_AUG: case OP_SUB: case OP_SUB_AUG: case OP_MUL: case OP_DIV:
             case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_DIVK: case OP_RSUBK:
             case OP_INVOKE: case OP_INVOKE_VT: case OP_INVOKE_R: case OP_INVOKE_VT_R:
@@ -2255,7 +2257,7 @@ namespace zen
             case OP_SETFIELD: case OP_SETFIELD_IDX: case OP_SETFIELD_IDXC: /* (B a name or an index) */
                 read(a), read(c);
                 break;
-            case OP_SETUPVAL: /* (the object escapes: made real) */
+            case OP_SETUPVAL: case OP_SETGLOBAL: case OP_SETGLOBAL_AUG: /* (the object escapes: made real) */
                 read(a);
                 break;
             case OP_SETINDEX: case OP_FOR_NEXT:
@@ -4492,22 +4494,49 @@ namespace zen
                 return 2;
             }
 
-            /* R[A] = globals[Bx]: a None (maybe undefined) or a string (the interpreter marks it shared) leaves here */
+            /* R[A] = globals[Bx], as the interpreter: a string gets OBJ_FLAG_SHARED (not by the AUG read, whose
+            ** register only feeds the store back: `g += x` may append in place); an undefined global leaves here
+            ** (the interpreter raises) */
             case OP_GETGLOBAL:
+            case OP_GETGLOBAL_AUG:
             {
-                const int32_t out = pc | kGuardExit;
                 e.mov_imm64(RAX, (int64_t)(uintptr_t)vm->globals_address());
                 e.byte(0x48), e.byte(0x8B), e.byte(0x00);                   /* mov rax, [rax]: the array now */
                 e.byte(0x48), e.byte(0x05), e.u32((uint32_t)(16 * ZEN_BX(i))); /* add rax, 16*Bx */
                 e.byte(0x80), e.byte(0x38), e.byte(VAL_NIL);                /* cmp byte [rax], VAL_NIL */
-                add_fix(e.jcc(0x84), out, true);
-                e.byte(0x80), e.byte(0x38), e.byte(VAL_OBJ);                /* cmp byte [rax], VAL_OBJ */
-                const size_t not_obj = e.jcc(0x85);
-                e.byte(0x48), e.byte(0x8B), e.byte(0x48), e.byte(8);        /* mov rcx, [rax+8]: the object */
-                e.byte(0x80), e.byte(0x39), e.byte(OBJ_STRING);             /* cmp byte [rcx], OBJ_STRING */
-                add_fix(e.jcc(0x84), out, true);
-                e.patch32(not_obj, (uint32_t)((int32_t)e.len - (int32_t)(not_obj + 4)));
+                const size_t not_nil = e.jcc(0x85);
+                e.byte(0x48), e.byte(0xB9), e.u64((uint64_t)val_undefined_global().as.integer); /* mov rcx, mark */
+                e.byte(0x48), e.byte(0x39), e.byte(0x48), e.byte(8);        /* cmp [rax+8], rcx */
+                add_fix(e.jcc(0x84), pc, true);                             /* (a plain exit: the error) */
+                const size_t nil_done = e.jmp();
+                patch_here(not_nil);
+                size_t not_obj = 0, not_str = 0;
+                if (op == OP_GETGLOBAL)
+                {
+                    e.byte(0x80), e.byte(0x38), e.byte(VAL_OBJ);            /* cmp byte [rax], VAL_OBJ */
+                    not_obj = e.jcc(0x85);
+                    e.byte(0x48), e.byte(0x8B), e.byte(0x48), e.byte(8);    /* mov rcx, [rax+8]: the object */
+                    e.byte(0x80), e.byte(0x39), e.byte(OBJ_STRING);         /* cmp byte [rcx], OBJ_STRING */
+                    not_str = e.jcc(0x85);
+                    e.byte(0x80), e.byte(0x49), e.byte((uint8_t)offsetof(Obj, flags)), e.byte(OBJ_FLAG_SHARED); /* or */
+                    patch_here(not_obj);
+                    patch_here(not_str);
+                }
+                patch_here(nil_done);
                 e.copy16_from_rax(slot(a));
+                return 1;
+            }
+            /* globals[Bx] = R[A]: a string marked shared as the interpreter does (not by the AUG store). Every check
+            ** on a global (a known closure, class, native) reads the array at run time: nothing to forget. */
+            case OP_SETGLOBAL:
+            case OP_SETGLOBAL_AUG:
+            {
+                if (op == OP_SETGLOBAL)
+                    share_if_string(a);
+                e.mov_imm64(RAX, (int64_t)(uintptr_t)vm->globals_address());
+                e.byte(0x48), e.byte(0x8B), e.byte(0x00);                   /* mov rax, [rax] */
+                e.movups_load(0, slot(a));
+                e.byte(0x0F), e.byte(0x11), e.byte(0x80), e.u32((uint32_t)(16 * ZEN_BX(i))); /* movups [rax+16*Bx], xmm0 */
                 return 1;
             }
 
@@ -5305,7 +5334,7 @@ namespace zen
                 if (is_array(samp[b]) && arr_count(as_array(samp[b])) > 0)
                     v = as_array(samp[b])->data[0];
                 break;
-            case OP_GETGLOBAL: v = (*vm->globals_address())[ZEN_BX(i)]; break;
+            case OP_GETGLOBAL: case OP_GETGLOBAL_AUG: v = (*vm->globals_address())[ZEN_BX(i)]; break;
             case OP_GETUPVAL:
             {
                 /* the value now, when the top frame runs this function (a loop compiled at its back edge); else

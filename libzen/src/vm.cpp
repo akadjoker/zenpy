@@ -330,7 +330,10 @@ namespace zen
         const int saved_ref = ref(val_obj((Obj *)saved_fiber));
         current_fiber_ = fiber;
         run_depth_++;
+        const int saved_stop_depth = external_call_stop_depth_; /* the caller's stop depth is for its own fiber */
+        external_call_stop_depth_ = -1;
         execute(fiber);
+        external_call_stop_depth_ = saved_stop_depth;
         run_depth_--;
         current_fiber_ = saved_fiber;
         unref(saved_ref);
@@ -1970,7 +1973,10 @@ namespace zen
             caller->state = FIBER_SUSPENDED;
         current_fiber_ = fiber;
 
+        const int saved_stop_depth = external_call_stop_depth_; /* the caller's stop depth is for its own fiber */
+        external_call_stop_depth_ = -1;
         execute(fiber);
+        external_call_stop_depth_ = saved_stop_depth;
 
         /* Restore whichever fiber was running before this call — the same
         ** hand-back OP_RESUME/OP_AWAIT do for the in-script equivalent.
@@ -2086,7 +2092,11 @@ namespace zen
         }
 
         ++fiber_depth_;
+        /* the native call's stop depth belongs to its own fiber, not to this one */
+        const int saved_stop_depth = external_call_stop_depth_;
+        external_call_stop_depth_ = -1;
         execute(gen);
+        external_call_stop_depth_ = saved_stop_depth;
         --fiber_depth_;
 
         current_fiber_ = caller;

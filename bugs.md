@@ -2399,3 +2399,16 @@ seguir (`b = min(b, x)`), lia `None` ou o que estivesse no registo. A cadeia de 
 seguia o caminho normal da atribuição, que só declara o primeiro alvo; dentro de funções passa agora pelo
 `chain_assignment`, como as cadeias complexas (um `MOVE` a mais por cadeia, só nessa linha). Achado pela demo
 `tests/manual/softbody` (`x0 = y0 = 1e30` numa caixa envolvente). Teste `tests/206_chain_assign_function_locals.py`.
+
+## Round 21 — J40 (2026-12-10)
+
+### 167. Um gerador retomado por baixo de uma chamada nativa parava a meio (GRAVE: erro falso ou gerador cortado; CORRIGIDO na J40)
+`external_call_stop_depth_` (a profundidade onde o `execute()` de uma chamada nativa, como `A.metodo(self)`, a `key` do
+`sorted` ou um `__repr__`, deve voltar) é um só valor da VM, mas era comparado com o `frame_count` da fibra que estivesse a
+correr. Um gerador corre na sua fibra: o primeiro `return` de uma função que ele chamava (`self.wrap(...)`) deixava-a com
+1 frame, abaixo da profundidade do nativo, e o `execute()` voltava com o gerador ainda RUNNING. A seguir: "a generator
+cannot consume itself" / "cannot iterate running fiber", ou valores em falta. Agora quem corre outra fibra (os 5 sítios
+que retomam um gerador no `for`/`next`, `generator_next`, o `resume` de fibras e o `run_nested`) põe a profundidade a -1
+enquanto ela corre e repõe-a depois; nada muda no caminho quente (e os `return` dentro de geradores passam a usar o
+caminho rápido). Achado pela demo `tests/manual/jitapps/ecosim.py` (`Animal.choose(self, world)` com
+`list(world.neighbours(...))`). Teste `tests/210_generator_under_native_call.py`.

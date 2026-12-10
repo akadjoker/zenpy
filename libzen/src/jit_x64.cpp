@@ -22,6 +22,7 @@
 #if ZEN_JIT
 
 #include "opcodes.h"
+#include "bytecode.h"
 #include "value.h"
 #include "object.h"
 #include "vm.h"
@@ -827,6 +828,18 @@ namespace zen
         }
 
         /* R[A] = R[B] % k (k != 0) with Python's sign: the remainder takes the sign of the divisor */
+        /* rax = floor(rax / rcx), rcx neither 0 nor -1 (Python's floor: one less when the remainder's sign differs) */
+        void floor_div_rcx()
+        {
+            e.byte(0x48), e.byte(0x99);               /* cqo */
+            e.byte(0x48), e.byte(0xF7), e.byte(0xF9); /* idiv rcx: quotient in rax, remainder in rdx */
+            e.byte(0x48), e.byte(0x85), e.byte(0xD2); /* test rdx, rdx */
+            e.byte(0x74), e.byte(8);                  /* je: exact */
+            e.byte(0x48), e.byte(0x31), e.byte(0xCA); /* xor rdx, rcx */
+            e.byte(0x79), e.byte(3);                  /* jns: same sign */
+            e.byte(0x48), e.byte(0xFF), e.byte(0xC8); /* dec rax */
+        }
+
         void modulo(int a, int b, int64_t k, int32_t pc)
         {
             guard_int(b, pc);
@@ -1671,6 +1684,63 @@ namespace zen
                 return 1;
             }
 
+            /* `x is None` / `x is not None` jumps: the type alone */
+            case OP_JMPIFNIL:
+            case OP_JMPIFNOTNIL:
+                e.cmp_byte(slot(a), VAL_NIL);
+                branch(op == OP_JMPIFNIL ? 0x84 : 0x85, pc + 1 + ZEN_SBX(i));
+                return 1;
+
+            /* `raise`: always cold, the interpreter runs it (every value is in R). A plain exit, not a failed check:
+            ** a raise caught on every iteration must not make the loop give up */
+            case OP_RAISE:
+                add_fix(e.jmp(), pc, true);
+                return 1;
+
+            /* R[A] = R[B] // R[C] for two ints, Python's floor; zero and -1 (INT64_MIN // -1) leave here */
+            case OP_IDIV:
+            {
+                guard_int(b, pc);
+                guard_int(c, pc);
+                e.load(RCX, val(c));
+                e.load(RAX, val(b));
+                e.byte(0x48), e.byte(0x85), e.byte(0xC9);               /* test rcx, rcx */
+                add_fix(e.jcc(0x84), pc, true);                         /* zero: the interpreter raises (not a check) */
+                e.byte(0x48), e.byte(0x83), e.byte(0xF9), e.byte(0xFF); /* cmp rcx, -1 */
+                const size_t divide = e.jcc(0x85);
+                e.byte(0x48), e.byte(0xF7), e.byte(0xD8);               /* neg rax */
+                add_fix(e.jcc(0x80), pc, true);                         /* jo: INT64_MIN // -1, the interpreter's error */
+                const size_t done = e.jmp();
+                e.patch32(divide, (uint32_t)((int32_t)e.len - (int32_t)(divide + 4)));
+                floor_div_rcx();
+                e.patch32(done, (uint32_t)((int32_t)e.len - (int32_t)(done + 4)));
+                store_int(a);
+                return 1;
+            }
+            /* 2 words, the divisor an imm8 */
+            case OP_IDIVI:
+            {
+                const int64_t k = (int8_t)c;
+                if (k == 0 || k == -1)
+                    return 0;
+                guard_int(b, pc);
+                e.load(RAX, val(b));
+                if (k > 0 && (k & (k - 1)) == 0)
+                {
+                    int sh = 0;
+                    while ((int64_t)1 << sh != k)
+                        sh++;
+                    e.byte(0x48), e.byte(0xC1), e.byte(0xF8), e.byte((uint8_t)sh); /* sar rax, sh: the floor */
+                }
+                else
+                {
+                    e.mov_imm64(RCX, k);
+                    floor_div_rcx();
+                }
+                store_int(a);
+                return 2;
+            }
+
             /* if R[A] is (not) None: an instance leaves here (it may have __eq__) */
             case OP_JMPIFEQNIL:
             case OP_JMPIFNEQNIL:
@@ -1938,6 +2008,23 @@ namespace zen
             }
 
             /* if (not) R[A]: pc += sBx, for a bool or an int (0 is false); anything else leaves here */
+            /* x << n for two ints, 0 <= n < 64, no bit past the sign; else the interpreter (its errors, `0 << 99`) */
+            case OP_SHL:
+                guard_int(b, pc);
+                guard_int(c, pc);
+                e.load(RCX, val(c));
+                e.byte(0x48), e.byte(0x83), e.byte(0xF9), e.byte(63);   /* cmp rcx, 63 */
+                add_fix(e.jcc(0x87), pc, true);                         /* ja: negative or too big */
+                e.load(RAX, val(b));
+                e.byte(0x48), e.byte(0x89), e.byte(0xC2);               /* mov rdx, rax */
+                e.byte(0x48), e.byte(0xD3), e.byte(0xE2);               /* shl rdx, cl */
+                e.byte(0x49), e.byte(0x89), e.byte(0xD0);               /* mov r8, rdx */
+                e.byte(0x49), e.byte(0xD3), e.byte(0xF8);               /* sar r8, cl */
+                e.byte(0x49), e.byte(0x39), e.byte(0xC0);               /* cmp r8, rax */
+                add_fix(e.jcc(0x85), pc, true);                         /* bits lost: OverflowError */
+                e.byte(0x48), e.byte(0x89), e.byte(0xD0);               /* mov rax, rdx */
+                store_int(a);
+                return 1;
             /* R[A] = R[B] >> R[C] for two ints, 0 <= shift < 64 (else the interpreter: an error, or all shifted out) */
             case OP_SHR:
                 guard_int(b, pc);
@@ -2047,11 +2134,9 @@ namespace zen
                 return 1;
             }
             /* a whole function's return of one value: the register goes back to the caller (VM::jit_call_closure
-            ** pops the frame); other returns leave here for the interpreter */
+            ** pops the frame); other returns, and any return inside a loop's code, leave here for the interpreter */
             case OP_RETURN:
-                if (!func_mode)
-                    return 0;
-                if (b != 1)
+                if (!func_mode || b != 1)
                 {
                     add_fix(e.jmp(), pc, true); /* the interpreter returns them (not a failed check) */
                     return 1;
@@ -2060,7 +2145,10 @@ namespace zen
                 return 1;
             case OP_RETURNNIL:
                 if (!func_mode)
-                    return 0;
+                {
+                    add_fix(e.jmp(), pc, true); /* a return inside a loop: the interpreter's, once */
+                    return 1;
+                }
                 e.store_imm32(slot(0), VAL_NIL);
                 e.store_imm32(val(0), 0);
                 e.ret_imm(kJitReturn | (pc << 8) | 0);
@@ -2099,7 +2187,7 @@ namespace zen
                     v = val_int(0);
                 break;
             case OP_BAND: case OP_BAND_AUG: case OP_BOR: case OP_BOR_AUG: case OP_BXOR: case OP_BXOR_AUG:
-            case OP_MOD: case OP_MODK: case OP_MODI: case OP_LEN: case OP_SHR:
+            case OP_MOD: case OP_MODK: case OP_MODI: case OP_LEN: case OP_SHR: case OP_SHL: case OP_IDIV: case OP_IDIVI:
                 v = val_int(0);
                 break;
             case OP_ADDI: case OP_SUBI: case OP_MULI:
@@ -2232,6 +2320,34 @@ namespace zen
             branch(0, pc + 2 + (int32_t)fn->code[pc + 1]);
         }
 
+        /* Whether the code from pc goes straight (no jump, at most 32 instructions) to a RAISE inside the region:
+        ** then *after is the pc after that RAISE */
+        bool cold_run(int32_t pc, int32_t *after) const
+        {
+            const int32_t limit = func_mode ? end + 1 : end;
+            for (int n = 0; n < 32 && pc < limit; n++)
+            {
+                const uint32_t ins = fn->code[pc];
+                switch ((OpCode)ZEN_OP(ins))
+                {
+                case OP_RAISE:
+                    *after = pc + 1;
+                    return true;
+                case OP_JMP: case OP_JMPIF: case OP_JMPIFNOT: case OP_RETURN: case OP_RETURNNIL: case OP_RESUME:
+                case OP_YIELD: case OP_FOR_ITER: case OP_FSTRJMP: case OP_LTJMPIFNOT: case OP_LEJMPIFNOT:
+                case OP_FORPREP: case OP_FORLOOP: case OP_ITER_ELEM: case OP_HALT: case OP_LTIJMPIFNOT:
+                case OP_LEIJMPIFNOT: case OP_GTIJMPIFNOT: case OP_GEIJMPIFNOT: case OP_JMPIFNIL: case OP_JMPIFNOTNIL:
+                case OP_JMPIFEQNIL: case OP_JMPIFNEQNIL: case OP_FOR_NEXT: case OP_EQIJMPIFNOT: case OP_NEIJMPIFNOT:
+                case OP_EQJMPIFNOT: case OP_NEJMPIFNOT: case OP_NEXT: case OP_ITER: case OP_LTKJMPIFNOT:
+                case OP_LEKJMPIFNOT: case OP_GTKJMPIFNOT: case OP_GEKJMPIFNOT: case OP_ZIPNEXT:
+                    return false;
+                default:
+                    pc += instruction_word_count(ins);
+                }
+            }
+            return false;
+        }
+
         bool translate()
         {
             label = (int32_t *)malloc(sizeof(int32_t) * (size_t)(end - body + 1));
@@ -2240,7 +2356,7 @@ namespace zen
             for (int32_t p = body; p <= end; p++)
                 label[p - body] = -1;
 
-            const size_t enter = func_mode ? 0 : e.jmp(); /* a loop's code starts at its FORLOOP */
+            const size_t enter = func_mode ? 0 : e.jmp(); /* a loop's code starts at its back edge (FORLOOP, FOR_NEXT, JMP) */
             for (int32_t pc = body; func_mode ? pc <= end : pc < end;)
             {
                 label[pc - body] = (int32_t)e.len;
@@ -2251,6 +2367,19 @@ namespace zen
                     for (int h = 0; h < ji->nhints; h++)
                         if (ji->hints[h].pc == pc)
                             samp[ji->hints[h].reg] = ji->hints[h].v;
+                int32_t after_raise;
+                if (cold_run(pc, &after_raise))
+                {
+                    /* straight on to a `raise`: cold, every instruction an exit to the interpreter (a jump into the
+                    ** middle still finds its label) */
+                    for (int32_t p = pc; p < after_raise; p += instruction_word_count(fn->code[p]))
+                    {
+                        label[p - body] = (int32_t)e.len;
+                        add_fix(e.jmp(), p, true);
+                    }
+                    pc = after_raise;
+                    continue;
+                }
                 const int words = instruction(pc);
                 if (words > 0)
                     learn(pc);
@@ -2275,6 +2404,8 @@ namespace zen
                 e.patch32(enter + 0, (uint32_t)((int32_t)e.len - (int32_t)(enter + 4)));
                 if (ZEN_OP(fn->code[end]) == OP_FOR_NEXT)
                     for_next(end);
+                else if (ZEN_OP(fn->code[end]) == OP_JMP)
+                    branch(0, body); /* a `while`'s back edge: on to its condition */
                 else
                     forloop(end);
             }

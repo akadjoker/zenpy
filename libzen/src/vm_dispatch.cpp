@@ -413,6 +413,30 @@ namespace zen
         if (op == OP_INVOKE_R || op == OP_INVOKE_VT_R)
             R[base] = R[ZEN_C(i)];
         const uint16_t sel = (uint16_t)(at[1] >> 16);
+        if (is_array(R[base]) && nresults == 1 && (nargs == 0 || nargs == 1) && arr_method(sel) == ARR_POP)
+        {
+            /* `xs.pop()` / `xs.pop(i)`, as invoke_array.inl; an error (empty, out of range, not an int) is left to the
+            ** interpreter before anything changed */
+            ObjArray *arr = as_array(R[base]);
+            const int32_t n = arr_count(arr);
+            if (n == 0)
+                return JIT_CALL_NOT;
+            if (nargs == 0)
+            {
+                R[base] = *--arr->end;
+                return JIT_CALL_DONE;
+            }
+            if (R[base + 1].type != VAL_INT)
+                return JIT_CALL_NOT;
+            int64_t pi = R[base + 1].as.integer;
+            if (pi < 0)
+                pi += n;
+            if (pi < 0 || pi >= n)
+                return JIT_CALL_NOT;
+            R[base] = arr->data[pi];
+            array_remove(arr, (int32_t)pi);
+            return JIT_CALL_DONE;
+        }
         if (is_array(R[base]) && nargs == 1 && nresults == 1)
         {
             /* `xs.append(v)` / `xs.push(v)`, as invoke_array.inl (the argument shared, as the prologue marks it) */

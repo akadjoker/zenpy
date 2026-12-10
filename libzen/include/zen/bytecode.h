@@ -31,6 +31,9 @@ namespace zen
         size_t bytes = 0;
     };
 
+    /* Words the instruction takes in the code, its operand words included (2 for a fused compare-and-jump...) */
+    int instruction_word_count(uint32_t instr);
+
     bool is_bytecode_buffer(const uint8_t *data, size_t size);
 
     bool dump_bytecode_file(ObjFunc *func, const char *path, bool strip_debug = false,

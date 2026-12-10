@@ -1462,6 +1462,8 @@ namespace
 
 } /* namespace */
 
+    int instruction_word_count(uint32_t instr) { return instruction_words(instr); }
+
 uint32_t bytecode_crc32(const uint8_t *data, size_t size, uint32_t crc)
 {
     static uint32_t table[256];

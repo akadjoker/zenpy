@@ -1910,6 +1910,27 @@
         CASE(OP_JMP)
         {
             uint32_t i = *ip;
+#if ZEN_JIT && !ZEN_METERED && !ZEN_DEBUG_HOOK
+            /* J40: a hot `while` runs as machine code from its back edge, as at OP_FORLOOP; sent back to this very JMP:
+            ** the interpreter runs it (and its safepoint) */
+            if (ZEN_SBX(i) < 0 && __builtin_expect(--frame->func->jit_counter <= 0, 0))
+            {
+                const int32_t here = (int32_t)(ip - frame->func->code);
+                const int32_t jit_to = jit_backedge(this, frame->func, here, R);
+                if (jit_to >= 0 && jit_to != here)
+                {
+                    if (__builtin_expect(jit_to & (kJitErrorExit | kJitReload), 0))
+                    {
+                        LOAD_STATE();
+                        if (jit_to & kJitErrorExit)
+                            ERROR_EXIT();
+                        DISPATCH();
+                    }
+                    ip = frame->func->code + jit_to;
+                    DISPATCH();
+                }
+            }
+#endif
             if (ZEN_SBX(i) < 0) /* back edge: loop iteration */
                 ZEN_GC_SAFEPOINT();
             ip += ZEN_SBX(i);

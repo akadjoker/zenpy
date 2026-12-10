@@ -342,3 +342,23 @@ typechaos, raytrace, forth e ecosim, iguais ao CPython com JIT desligado, no lim
 - forth: 732 → 682 ms. O ciclo quente é um `while True` numa função chamada ~30 vezes, e o salto para trás de um
   `while` nunca chama o JIT (só o `FORLOOP` e o `FOR_NEXT`). Próximo passo antes do item 4: entrada no JIT pelos
   `while`.
+
+### Passo 6c: `while`, `raise`, `return` em ciclos, `//`, `<<`, `is None`, `xs.pop()`
+
+As apps mostraram o que faltava ao JIT:
+- Entrada pelos `while`: o `JMP` para trás do intérprete conta e chama `jit_backedge` como o `FORLOOP`. A região é
+  `[alvo, JMP]` e fecha com um salto para o alvo. Um `continue` (também é um `JMP` para trás) faz uma região menor, também certa.
+- `RAISE`: saída simples (não é uma guarda falhada, por isso um `raise` apanhado em cada volta não faz desistir). Um troço
+  em linha reta (sem saltos, até 32 instruções) que acaba num `RAISE` é frio: cada instrução vira saída, cada uma com
+  o seu label (`cold_run`, `instruction_word_count` exportado de `bytecode.cpp`). Assim o `E("msg")` antes do
+  `raise` já não conta como guarda falhada.
+- `return` dentro da região de um ciclo: saída simples (o intérprete faz o `RETURN`).
+- `IDIV` (dois ints, divisão inteira por baixo como no Python; divisor 0 é saída simples; -1 é `neg` e só sai no
+  overflow), `IDIVI` (potência de 2 com `sar`), `SHL` (0..63 e sem bits perdidos; o resto vai ao intérprete), `JMPIFNIL`/`JMPIFNOTNIL`.
+- `xs.pop()` / `xs.pop(i)` no helper dos métodos (`VM::jit_call_method`); um erro volta ao intérprete antes de mudar
+  alguma coisa. Antes, cada `pop` era uma guarda falhada e o laço do forth desistia.
+
+forth: 815 → 290 ms (2,8×). luabench `dispatch`: 109 → 38 ms. softbody: 1,85× (máquina carregada, 3105/1682 ms).
+Testes 211 (`while`) e 212 (`//`, `raise`, `is None`, `<<`, `pop`), valores do CPython, passam nos 4 modos e em GC stress.
+As 4 apps iguais ao CPython nos 4 modos, em GC stress e em ASAN. As 12 demos: diferencial sem diferenças.
+Falta: `IDIVK` (`//` com constante float), `GETSLICE`.

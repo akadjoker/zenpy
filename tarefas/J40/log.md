@@ -495,7 +495,44 @@ chamada dentro de um método em linha era saída, por isso `length`/`normalized`
   não apaga a dos outros); `math.sqrt` em linha dá float. Sem isso o `sqrt` dentro de `length` saía sempre (adivinhava int).
 softbody: instruções 6,57 G → 6,44 G (−2 %), ciclos −5 %, mesma saída.
 
-**8d-2, objetos virtuais (desenho, a escrever):**
+**8d-2, objetos virtuais (feito).** O desenho abaixo ficou, com estas diferenças e acrescentos:
+- Sem a condição de campos numéricos conhecidos: com virtuais vivos o código não coleta (materializar usa `new_instance`,
+  que não coleta; a coleta devida é verificada depois, na raiz), por isso qualquer valor pode ficar na área; strings
+  marcadas partilhadas ao entrar.
+- Liveness da função inteira (`liveness`, `live_at`): um virtual morto nunca é materializado, nem nas saídas nem nos
+  saltos. Sem tabela (opcode desconhecido, `OP_CLOSURE`): tudo conta como vivo.
+- Retorno virtual de um método em linha (`vret`): o resultado fica na área do método; retornos mistos (virtual e real)
+  tentam outra vez com todos reais. Argumento que precisa de ser real (`v_arg_escaped`): materializado antes da chamada
+  e nova tentativa.
+- Com virtuais vivos na raiz, a chamada geral não pode seguir um método em linha que falha uma verificação: as
+  verificações falhadas passam a saídas (`whole`).
+- `ZEN_JIT_NOVIRT=1` desliga os virtuais, para comparar.
+
+Bugs encontrados (todos no teste 219, que falha no binário de antes):
+- `MULK` com instância: a constante é escrita no outro registo da palavra 2, que ainda constava como virtual (o
+  `__mul__` recebia o `V2` em vez de -0.5). `konst_operator` limpa-o.
+- `INVOKE_R`: a cópia do recetor (`R[a] = R[c]`) era emitida antes de `inline_call`; quando o método pedia o self real
+  (nova tentativa), o `R[a]` ficava com o valor antigo e `perp()` corria sobre o vetor errado. A cópia é refeita
+  depois de materializar.
+- Saídas de um método em linha diretamente na raiz perdiam os virtuais da raiz: `inl_parent` só era posto quando o
+  de fora também era em linha, e o snap segue `inl_parent`. Agora é sempre posto (o `exit_tail` para em `!t->inl`).
+  Era o `TypeError: ... 'NoneType' and 'float'` do softbody, visto só com as saídas forçadas.
+- Depois de uma chamada geral (`v_apply` com escrita desconhecida) o `shp` ficava antigo: R3 dizia Quat com um V3
+  dentro, e o `GETFIELD .x` verificava contra a classe errada e saía sempre.
+- Lista vazia no `make_snap` (os registos todos de fora do `v_clobber`) era tratada como "listas cheias" e fazia
+  desistir da compilação do método (`snap_full` separa os dois casos).
+- `math.sqrt` sem amostra do argumento (resultado de `dot` com self virtual) supunha int e saía sempre: agora float.
+- Um `getenv` de depuração no `jit_materialize` custava 32 % do softbody: removido.
+
+Resultados (mesmo binário, `ZEN_JIT_NOVIRT=1` contra o normal): softbody instruções 6,44 G → 5,86 G (−9 %; 6,57 G no
+8c); v1 (soma de vetores, 3 M voltas) 93 M → 63 M (−32 %). Medido no mesmo dia, um núcleo, melhor de 3: softbody
+CPython 49,2 G instruções / 5,2 s, intérprete 21,7 G / 2,8 s, JIT 5,9 G / 1,0 s. luabench (ms, CPython 3.12 / Lua 5.4 /
+zen intérprete / zen JIT): intloop 304/31/37/11, mandel 135/44/60/13, dispatch 353/84/79/14, vec3 692/691/272/105,
+fib 31/14/15/8, sieve 371/240/225/154, poly 204/193/89/33, strings 118/129/49/45, listops 217/45/50/27.
+Teste 219 (valores do CPython) nos modos JIT desligado, limiar 1, 50, normal e NOVIRT; 209–219, as 4 apps e o
+softbody iguais; em ASAN + GC stress (`ZEN_GC_STRESS_EVERY=50`, limiares 1 e 50) os 209–219, as 4 apps e o softbody iguais ao JIT desligado (29 de 29).
+
+**8d-2, objetos virtuais (o desenho, escrito antes):**
 - Área de rascunho por função de raiz (`JitInfo::varea`, 256 slots, endereço fixo): com virtuais vivos o código não
   chama nada (materializa antes), por isso ninguém mais a usa; fora da pilha da VM (a pilha das fibras não cresce).
 - Só em modo `inl`: `inline_construct` com todos os campos numéricos conhecidos escreve os campos na área em vez de

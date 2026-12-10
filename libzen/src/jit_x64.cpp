@@ -12,7 +12,8 @@
 **   - the pc of an instruction whose type check failed, with kGuardExit set: that instruction has not run, and
 **     nothing after the last finished instruction was written, so the interpreter runs it as if it had been there
 **     all along.
-** Scratch registers only (rax, rcx, rdx; rdi is R): no prologue, no calls, no stack.
+** Scratch registers only (rax, rcx, rdx; rdi is R), no prologue. A native call (CALLGLOBAL, CALLMOD) goes through a
+** C++ helper of the VM: rdi is pushed around it (which also aligns the stack), nothing else lives across it.
 **
 ** Value layout (value.h): 16 bytes, the type byte at offset 0, the int64 at offset 8. R[r] is at rdi + 16*r. */
 
@@ -67,6 +68,7 @@ namespace zen
         int32_t recompiles; /* with the types seen now, after its checks kept failing */
         JitLoopFn code;
         size_t code_bytes; /* mapped size */
+        int32_t active;    /* runs of the code under way: a native may call back into this same loop */
     };
 
     struct JitInfo
@@ -356,6 +358,14 @@ namespace zen
     ** The translator: the body of one loop, opcode by opcode.
     ** ========================================================= */
 
+    /* the C++ side of a native call (VM::jit_call_global / jit_call_mod, vm_dispatch.cpp) */
+    static int call_global_thunk(VM *vm, Value *R, const Instruction *at) { return vm->jit_call_global(R, at); }
+    static int call_reg_thunk(VM *vm, Value *R, const Instruction *at) { return vm->jit_call_reg(R, at); }
+    static int call_mod_thunk(VM *vm, Value *R, const Instruction *at, const Value *K)
+    {
+        return vm->jit_call_mod(R, at, K);
+    }
+
     struct Fixup
     {
         size_t at;      /* where the rel32 is */
@@ -552,6 +562,30 @@ namespace zen
             e.store_imm32(slot(a), VAL_INT);
             e.byte(0x48), e.byte(0x89);               /* mov [rdi + val(a)], rdx */
             e.mem(RDX, val(a));
+        }
+
+        /* A native call through a helper: helper(vm, R, &code[pc] [, K]). Its answer (JitCall): done, on to the
+        ** next instruction; not a native, out at pc (nothing done); raised, out with kJitErrorExit at err_pc (the
+        ** ip the helper saved); a collection due, out at the next instruction, pc + words (the call is done). */
+        void native_call(const void *helper, int32_t pc, int words, int32_t err_pc, const Value *K)
+        {
+            e.byte(0x57);                                        /* push rdi: rsp is 16-aligned for the call */
+            e.byte(0x48), e.byte(0x89), e.byte(0xFE);            /* mov rsi, rdi */
+            e.byte(0x48), e.byte(0xBF), e.u64((uint64_t)(uintptr_t)vm);              /* mov rdi, vm */
+            e.byte(0x48), e.byte(0xBA), e.u64((uint64_t)(uintptr_t)&fn->code[pc]);   /* mov rdx, at */
+            if (K)
+                e.byte(0x48), e.byte(0xB9), e.u64((uint64_t)(uintptr_t)K);           /* mov rcx, K */
+            e.mov_imm64(RAX, (int64_t)(uintptr_t)helper);
+            e.byte(0xFF), e.byte(0xD0);                          /* call rax */
+            e.byte(0x5F);                                        /* pop rdi */
+            e.byte(0x85), e.byte(0xC0);                          /* test eax, eax */
+            const size_t done = e.jcc(0x84);
+            e.byte(0x83), e.byte(0xF8), e.byte(JIT_CALL_NOT);   /* cmp eax, 1 */
+            add_fix(e.jcc(0x84), pc | kGuardExit, true);
+            e.byte(0x83), e.byte(0xF8), e.byte(JIT_CALL_ERROR); /* cmp eax, 2 */
+            add_fix(e.jcc(0x84), err_pc | kJitErrorExit, true);
+            add_fix(e.jmp(), pc + words, true);
+            e.patch32(done, (uint32_t)((int32_t)e.len - (int32_t)(done + 4)));
         }
 
         /* one instruction at pc; returns its words, 0 when it cannot be compiled */
@@ -1059,6 +1093,34 @@ namespace zen
                 return 1;
             }
 
+            /* R[A..] = G[Bx of word 2](R[A+1..]) for a native with plain arguments; compiled only when the global
+            ** holds one now, and checked again on every call */
+            case OP_CALLGLOBAL:
+            {
+                const Value g = (*vm->globals_address())[ZEN_BX(fn->code[pc + 1])];
+                if (!is_native(g) || (b & 0xC0) || as_native(g)->generic_arity != 0)
+                    return 0;
+                native_call((const void *)&call_global_thunk, pc, 2, pc + 2, nullptr);
+                return 2;
+            }
+            /* R[A..] = R[A](R[A+1..]) for a native with plain arguments; anything else (a closure, a class, a bound
+            ** method) leaves here. The callee's register holds the result at the back edge: no profile to check. */
+            case OP_CALL:
+                if (b & 0xC0)
+                    return 0;
+                native_call((const void *)&call_reg_thunk, pc, 1, pc + 1, nullptr);
+                return 1;
+            /* `math.sqrt(x)`: CALLMOD and the 2-word INVOKE behind it, for a module's native; anything else leaves
+            ** at the CALLMOD (which falls into the INVOKE in the interpreter) */
+            case OP_CALLMOD:
+            {
+                /* (the module's register is usually reused by the result, so the profile cannot tell) */
+                if (pc + 2 >= end || ZEN_OP(fn->code[pc + 1]) != OP_INVOKE || (b & 0xC0))
+                    return 0;
+                native_call((const void *)&call_mod_thunk, pc, 3, pc + 2, fn->constants);
+                return 3;
+            }
+
             /* if (not) R[A]: pc += sBx, for a bool or an int (0 is false); anything else leaves here */
             case OP_JMPIFNOT:
             case OP_JMPIF:
@@ -1262,6 +1324,7 @@ namespace zen
             loop->guard_exits = 0;
             loop->recompiles = 0;
             loop->code = nullptr;
+            loop->active = 0;
             if (g_threshold > 1)
             {
                 fn->jit_counter = ji->any_compiled ? 1 : g_threshold;
@@ -1277,12 +1340,19 @@ namespace zen
         fn->jit_counter = ji->any_compiled ? 1 : g_threshold;
         if (loop->state != JIT_COMPILED)
             return -1;
+        /* a collection is due (a native allocated): the interpreter's FORLOOP has the safepoint */
+        const GC &gc = vm->get_gc();
+        if (gc.bytes_allocated > gc.next_gc)
+            return -1;
 
+        loop->active++;
         int32_t to = loop->code(R);
+        loop->active--;
         if (to & kGuardExit)
         {
             to &= ~kGuardExit;
-            if (++loop->guard_exits >= kMaxGuardExits)
+            /* not while an outer run of this code is still on the C stack (it called a native that came back) */
+            if (++loop->guard_exits >= kMaxGuardExits && loop->active == 0)
             {
                 /* the types changed (ints then floats): compile again with what the registers hold now, twice
                 ** at most, then give up */

@@ -113,3 +113,29 @@ Teste 209: duas classes com o mesmo campo em índices diferentes no mesmo ciclo,
 e 12 demos iguais. Compilam: cas 9, codec 4, cpu 4, chess 3, interp 1, softbody 18 (12 recompilações, 6
 abandonados). O softbody continua igual em tempo (0,46 s / 0,48 s): o que falta nos ciclos quentes são só chamadas
 (`CALLGLOBAL` 6, `INVOKE_VT_R` 5, `INVOKE_R` 5, `CALL` 4, `INVOKE` 2).
+
+### Passo 4: chamadas a nativas (`CALLGLOBAL`, `CALLMOD`, `CALL`)
+
+O código compilado chama uma função da VM em C++ (`VM::jit_call_global`, `jit_call_mod`, `jit_call_reg`, em
+`vm_dispatch.cpp`) que faz o mesmo que o caminho nativo do intérprete: as mesmas verificações, strings marcadas
+partilhadas, `call_native`, resultados copiados (`divmod` desempacotado incluído), o ip do frame guardado onde o
+intérprete o guarda. À volta da chamada só se guarda o `rdi` (R), que também alinha a pilha. A resposta:
+- feita: segue;
+- não é uma nativa simples (função zenpy, classe, método, `*args`, nomes): sai na própria instrução, nada feito;
+- erro: sai com `kJitErrorExit` e o intérprete vai direto ao seu caminho de erro (o `try` do mesmo frame ou de cima
+  apanha, o traceback tem as mesmas linhas);
+- coleta em atraso: sai na instrução seguinte. `jit_backedge` também não entra no código compilado com uma coleta em
+  atraso: o `FORLOOP` do intérprete tem o ponto seguro. Antes nenhum ciclo compilado alocava.
+
+Uma nativa pode chamar código zenpy que volta a entrar no mesmo ciclo: `JitLoop::active` conta as execuções em
+curso e o código só é libertado para recompilar com zero.
+
+`CALLGLOBAL` compila só se a global for nativa ao compilar; `CALL` e `CALLMOD` sem perfil (o registo do callee tem
+o resultado na volta de trás).
+
+Teste 209: `math.sqrt`/`min`/`abs`/`max`, `int("x")` apanhado dentro do ciclo e propagado para fora, `min` trocado
+por uma função zenpy e reposto, `divmod` com dois resultados, `str(i)` em 200 mil voltas (memória igual: 6,4 MB
+contra 6,3 MB com 3 M voltas). Valores do CPython. Diferencial: 226 testes e 12 demos iguais.
+Ciclo com 3 nativas por volta (5 M voltas): intérprete ~330 ms, JIT ~220 ms, CPython 1094 ms. O softbody fica igual
+(2,0 s, 240 frames): os ciclos quentes param agora só em métodos e funções zenpy (`INVOKE_R` 7, `INVOKE` 2,
+`INVOKE_VT_R` 2, `CALLGLOBAL` de uma função zenpy 1). `try` dentro do ciclo também não compila.

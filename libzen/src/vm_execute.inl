@@ -6004,6 +6004,12 @@
                 const int32_t jit_to = jit_backedge(this, frame->func, (int32_t)(ip - frame->func->code), R);
                 if (jit_to >= 0)
                 {
+                    if (__builtin_expect(jit_to & kJitErrorExit, 0))
+                    {
+                        /* a native called from the compiled code raised; the frame's ip is already saved there */
+                        ip = frame->func->code + (jit_to & ~kJitErrorExit);
+                        ERROR_EXIT();
+                    }
                     ip = frame->func->code + jit_to;
                     DISPATCH();
                 }

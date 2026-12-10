@@ -389,4 +389,67 @@ def tags(objs, n):
     return k
 check(tags([Box(1), Box(2)], 2), 2)
 
+# Natives called from compiled code (CALLGLOBAL, CALLMOD): results, an error raised inside the loop (caught there
+# or outside), a global that stops being a native, two results unpacked, a native that allocates every turn.
+import math
+def natives(xs, n):
+    s = 0.0
+    for i in range(n):
+        x = xs[i % 4]
+        s = s + math.sqrt(x) + min(x, 2.0) + abs(x - 3.0) + max(i % 3, 1)
+    return repr(s)
+check(natives([1.0, 2.0, 3.0, 4.0], 100), '561.6566092485497')
+
+def ints(xs):
+    s = 0
+    for i in range(len(xs)):
+        try:
+            s = s + int(xs[i])
+        except ValueError:
+            s = s - 1000
+    return s
+check(ints(["4", "9", "x", "16", "y", "25"] * 5), -9730)
+
+def ints2(xs):
+    s = 0
+    for i in range(len(xs)):
+        s = s + int(xs[i])
+    return s
+def ints2_err(xs):
+    try:
+        return ints2(xs)
+    except ValueError as e:
+        return str(e)
+check(ints2_err(["4"] * 20 + ["bad"]), "invalid literal for int() with base 10: 'bad'")
+
+def low(n):
+    t = 0
+    for i in range(n):
+        t = t + min(i, 5)
+    return t
+def mymin(a, b):
+    return 100
+_min = min
+check(low(50), 235)
+min = mymin
+check(low(50), 5000)
+min = _min
+check(low(50), 235)
+
+def dm(n):
+    t = 0
+    for i in range(n):
+        q, r = divmod(i, 7)
+        t = t + q - r
+    return t
+check(dm(1000), 67932)
+
+def strs(n):
+    t = 0
+    for i in range(n):
+        s = str(i)
+        t = t + i
+    return t
+check(strs(200000), 19999900000)
+
 print("ok")

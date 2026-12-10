@@ -812,6 +812,14 @@ namespace zen
     public:
         bool had_error() const { return had_error_; }
 
+#if ZEN_JIT
+        /* J40: a native called from compiled code (jit_x64.cpp), exactly as OP_CALLGLOBAL / OP_CALLMOD call it.
+        ** R = the frame's registers, at = the instruction in the code. Returns a JitCall (jit.h). */
+        int jit_call_global(Value *R, const Instruction *at);
+        int jit_call_mod(Value *R, const Instruction *at, const Value *K);
+        int jit_call_reg(Value *R, const Instruction *at);
+#endif
+
         /* --- Running untrusted scripts ---
         ** A VM that never calls these runs the plain interpreter loop, with no counting and
         ** no check in it. After set_instruction_budget() or enable_stop_requests() it runs the

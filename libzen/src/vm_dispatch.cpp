@@ -239,6 +239,104 @@ namespace zen
         return nret;
     }
 
+#if ZEN_JIT
+    /* J40: the native fast paths of OP_CALLGLOBAL and OP_CALLMOD (vm_execute.inl), for compiled code. Same checks,
+    ** same call, same results; whatever those paths would not take is left to the interpreter untouched. The frame
+    ** is the fiber's top one (compiled code runs inside execute's current frame); its ip is saved where the
+    ** interpreter saves it, so a traceback or a handler sees the same line. */
+    int VM::jit_call_global(Value *R, const Instruction *at)
+    {
+        const uint32_t i = at[0];
+        const int a = ZEN_A(i), nargs = ZEN_B(i), nresults = ZEN_C(i);
+        const Value callee = globals_[ZEN_BX(at[1])];
+        if (!is_native(callee) || (nargs & 0xC0) || as_native(callee)->generic_arity != 0)
+            return JIT_CALL_NOT;
+        R[a] = callee;
+        for (int ai = 0; ai < nargs; ai++)
+        {
+            const Value av = R[a + 1 + ai];
+            if (is_obj(av) && is_string(av))
+                av.as.obj->flags |= OBJ_FLAG_SHARED;
+        }
+        ObjFiber *fb = current_fiber_;
+        fb->frames[fb->frame_count - 1].ip = (Instruction *)at + 2;
+        const int nret = call_native(this, as_native(callee), &R[a + 1], nargs);
+        if (had_error_)
+            return JIT_CALL_ERROR;
+        if (nresults > 1 && nret != nresults)
+        {
+            if (!native_results_slow(this, &R[a], &R[a + 1], nret, nresults))
+                return JIT_CALL_ERROR;
+        }
+        else
+            copy_native_results(&gc_, &R[a], &R[a + 1], nret, nresults);
+        return gc_.bytes_allocated > gc_.next_gc ? JIT_CALL_GC_DUE : JIT_CALL_DONE;
+    }
+
+    /* OP_CALL with a native in R[A] and plain arguments (the branch after the closure one in op_call_shared) */
+    int VM::jit_call_reg(Value *R, const Instruction *at)
+    {
+        const uint32_t i = at[0];
+        const int a = ZEN_A(i), nargs = ZEN_B(i), nresults = ZEN_C(i);
+        if (!is_native(R[a]) || (nargs & 0xC0))
+            return JIT_CALL_NOT;
+        for (int ai = 0; ai < nargs; ai++)
+            if (is_string(R[a + 1 + ai]))
+                R[a + 1 + ai].as.obj->flags |= OBJ_FLAG_SHARED;
+        ObjFiber *fb = current_fiber_;
+        fb->frames[fb->frame_count - 1].ip = (Instruction *)at + 1;
+        const int nret = call_native(this, as_native(R[a]), &R[a + 1], nargs);
+        if (had_error_)
+            return JIT_CALL_ERROR;
+        if (nresults > 1 && nret != nresults)
+        {
+            if (!native_results_slow(this, &R[a], &R[a + 1], nret, nresults))
+                return JIT_CALL_ERROR;
+        }
+        else
+            copy_native_results(&gc_, &R[a], &R[a + 1], nret, nresults);
+        return gc_.bytes_allocated > gc_.next_gc ? JIT_CALL_GC_DUE : JIT_CALL_DONE;
+    }
+
+    int VM::jit_call_mod(Value *R, const Instruction *at, const Value *K)
+    {
+        const uint32_t i = at[0];
+        const Value mod = R[ZEN_C(i)];
+        const int cm_args = ZEN_B(i);
+        if (!is_map(mod) || !as_map(mod)->is_module || as_map(mod)->slots || (cm_args & 0xC0))
+            return JIT_CALL_NOT;
+        ObjString *cm_key = as_string(K[at[2] & 0xFFFF]);
+        const ObjMap *cm_map = as_map(mod);
+        ModCallSlot &cm_slot = modcall_cache_[((uintptr_t)cm_key >> 4) & 63];
+        if (cm_slot.map != cm_map || (uint32_t)cm_slot.node >= (uint32_t)cm_map->capacity ||
+            cm_map->nodes[cm_slot.node].key.as.obj != (Obj *)cm_key)
+        {
+            cm_slot.map = cm_map;
+            cm_slot.node = map_find_string(cm_map, cm_key);
+        }
+        const MapNode *cm_node = cm_slot.node >= 0 ? &cm_map->nodes[cm_slot.node] : nullptr;
+        if (!cm_node || cm_node->hash == 0xFFFFFFFFu || !is_native(cm_node->value) ||
+            as_native(cm_node->value)->generic_arity != 0)
+            return JIT_CALL_NOT;
+        const Value cm_callee = cm_node->value;
+        Value *cm_base = &R[ZEN_A(i)];
+        for (int ai = 1; ai <= cm_args; ai++)
+            if (is_string(cm_base[ai]))
+                cm_base[ai].as.obj->flags |= OBJ_FLAG_SHARED;
+        ObjFiber *fb = current_fiber_;
+        fb->frames[fb->frame_count - 1].ip = (Instruction *)at + 2;
+        const int nret = call_native(this, as_native(cm_callee), cm_base + 1, cm_args);
+        if (nret < 0)
+        {
+            if (!had_error_)
+                runtime_error("native function '%s' returned error", cm_key->chars);
+            return JIT_CALL_ERROR;
+        }
+        copy_native_results(&gc_, cm_base, cm_base + 1, nret, 1);
+        return gc_.bytes_allocated > gc_.next_gc ? JIT_CALL_GC_DUE : JIT_CALL_DONE;
+    }
+#endif
+
     ZEN_COLD_CALL void VM::gc_poll()
     {
         if (gc_.pause_depth == 0)

@@ -1,0 +1,49 @@
+# J40: JIT, registo
+
+## 2026-12-10: nível 1 (ramo `j40-jit-1-template`)
+
+Build: `cmake -S . -B build-jit -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang
+-DCMAKE_CXX_COMPILER=clang++ -DZEN_JIT=ON -DZEN_BIN_DIR=$PWD/build-jit/bin`. Sem `ZEN_JIT` (o normal) nada muda no
+intérprete: tudo está atrás de `#if ZEN_JIT`.
+
+Ficheiros: `libzen/src/jit.h`, `libzen/src/jit_x64.cpp` (emissor x86-64 à mão + tradutor), o gancho no `OP_FORLOOP`
+de `vm_execute.inl` (só `execute_plain`, nunca no `execute_metered` nem com `ZEN_DEBUG_HOOK`), dois campos no
+`ObjFunc` (`jit_counter`, `jit`), `jit_free` ao libertar a função, opção `ZEN_JIT` no CMake.
+
+Como funciona:
+- Cada `FORLOOP` desconta `fn->jit_counter`; a zero chama `jit_backedge(fn, pc, R)`. O primeiro encontro de um ciclo
+  marca-o (morno) e põe o contador no limiar (1000 voltas da função); o seguinte compila-o. Com um ciclo compilado
+  na função o contador fica a 1 (cada volta de trás pergunta; o ciclo compilado corre todo lá dentro, por isso é uma
+  pergunta por entrada no ciclo).
+- O código compilado é `int32_t loop(Value *R)`: começa no `FORLOOP`, corre o corpo, e devolve o pc onde o
+  intérprete continua. Cada instrução lê `R[]`, verifica `type == VAL_INT` (guarda), calcula e escreve como o
+  caminho int do intérprete; uma guarda que falha devolve o pc dessa instrução com `kGuardExit` e o intérprete
+  corre-a. Um ciclo com 64 saídas por guarda é abandonado (ex.: chamado com floats).
+- Opcodes: `LOADI`, `MOVE`, `ADD/SUB/MUL` (+ `_AUG`), `BAND/BOR/BXOR` (+ `_AUG`), `ADDI/SUBI/MULI`,
+  `ADDK/SUBK/MULK/MODK` (constante int lida ao compilar; `MODK` por potência de 2 é um `and`, por -1 dá 0),
+  `LT/LE/EQ/NE JMPIFNOT`, as formas `K` e `I`, `JMP`, `FORLOOP`. Um opcode fora da lista: o ciclo não compila.
+- Memória: `mmap` RW, copia, `mprotect` RX (nunca W e X juntos). Uma página por ciclo.
+- Ambiente: `ZEN_JIT_THRESHOLD=n` (1 compila à primeira volta), `ZEN_JIT_OFF=1`, `ZEN_JIT_VERBOSE=1` (o que
+  compilou e porque não), `ZEN_JIT_DUMP=dir` (o código de cada ciclo; ver com
+  `objdump -D -b binary -mi386:x86-64 -M intel dir/f_12.bin`).
+
+Números (user time, 10 M voltas):
+
+| ciclo | CPython | zen interp | zen JIT |
+|---|---|---|---|
+| `s = s + i*3; if s > 1e6: s -= 1e6` | 1120 ms | 109 ms | 28 ms |
+| `lcg` (`* + %` por 2**31, `&`) | 2406 ms | 187 ms | 102 ms (com `idiv`; o `and` da potência de 2 veio depois) |
+| microbench `forrange_empty` | 0,29 s | 0,07 s | 0,02 s |
+
+Verificação: teste 209 (guardas a falhar a meio, break, encaixados, reatribuir a variável do ciclo, while dentro,
+overflow, módulos negativos, todos os saltos, floats e strings) igual no zen sem JIT, com JIT e limiar 1; os 226
+`tests/*.py` iguais com JIT desligado e com limiar 1 (só diferem os que imprimem tempos); demos cas, chess, codec,
+game, interp, logpipe, sheet, textkit, cpu, spatial iguais.
+
+O que bloqueia os ciclos reais (contado nas demos com limiar 1): `GETINDEX` (`xs[i]`), `GETFIELD`/`GETFIELD_IDX`
+(`obj.x`), `GETGLOBAL`/`SETGLOBAL`, `LOADK` de float/string, `CALLGLOBAL`, `FORPREP` (o ciclo de fora de ciclos
+encaixados), `MODI`, `LT` (comparação que dá bool). Nas demos compilou quase nada: o nível 1 é o esqueleto.
+
+Próximo (ainda nível 1, baratos): `LOADK` (cópia de 16 bytes do pool), `MODI`, comparações que dão bool,
+`GETINDEX` de lista com índice int (verificar `OBJ_ARRAY`, limites, copiar 16 bytes). Depois nível 2 (guardas só à
+entrada, valores em registos da máquina, floats SSE2).

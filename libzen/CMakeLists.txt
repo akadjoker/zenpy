@@ -17,6 +17,16 @@ if(ZEN_HOST_OUTPUT)
     list(APPEND ZEN_DEFINITIONS ZEN_HOST_OUTPUT)
 endif()
 
+# J40 level 1: a template JIT for numeric for-range loops (src/jit_x64.cpp). Off by default: without it
+# the interpreter is compiled exactly as before. x86-64 with mmap only (Linux, macOS on Intel).
+option(ZEN_JIT "Compile hot numeric for-loops to x86-64 machine code" OFF)
+if(ZEN_JIT)
+    if(MSVC OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
+        message(FATAL_ERROR "ZEN_JIT needs x86-64 and a GCC/Clang build")
+    endif()
+    list(APPEND ZEN_DEFINITIONS ZEN_JIT=1)
+endif()
+
 # The ct containers. A host that has its own copy passes its include directory, and libzen is built
 # against it: two different ct copies in one program share the same inline symbols (ct::HeapAlloc,
 # ct::String), the linker keeps one of each, and a block allocated by one copy is freed by the other.

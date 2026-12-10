@@ -8,6 +8,7 @@
 #include <ct/vector.hpp>
 #include <ct/sort.hpp>
 #include "vm.h"
+#include "jit.h"
 #include "compiler.h"
 #include "debug.h"
 #include "name_tables.h"

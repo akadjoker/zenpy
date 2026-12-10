@@ -1,6 +1,7 @@
 #include "memory.h"
 #include "name_tables.h"
 #include "vm.h"
+#include "jit.h"
 #include <cmath>
 #ifdef ZEN_DEBUG_STRESS_GC
 #include <stdlib.h>
@@ -375,6 +376,10 @@ namespace zen
         fn->param_name_count = 0;
         fn->handlers = nullptr;
         fn->handler_count = 0;
+#if ZEN_JIT
+        fn->jit_counter = 0;
+        fn->jit = nullptr;
+#endif
         return fn;
     }
 
@@ -2213,6 +2218,9 @@ namespace zen
                 zen_free(gc, fn->param_names, sizeof(ObjString *) * fn->param_name_count);
             if (fn->handlers)
                 zen_free(gc, fn->handlers, sizeof(ExcHandler) * fn->handler_count);
+#if ZEN_JIT
+            jit_free(fn);
+#endif
             break;
         }
         case OBJ_NATIVE:

@@ -194,6 +194,10 @@ namespace zen
         int32_t param_name_count;
         ExcHandler *handlers; /* innermost first */
         int32_t handler_count;
+#if ZEN_JIT
+        int32_t jit_counter;   /* for-loop back edges until the next jit_backedge() (jit.h) */
+        struct JitInfo *jit;   /* this function's hot loops and their machine code; nullptr until one gets hot */
+#endif
     };
 
     inline bool is_func(Value v) { return is_obj_type(v, OBJ_FUNC); }

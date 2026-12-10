@@ -1,0 +1,724 @@
+/* J40 level 1: a template JIT for numeric for-range loops, x86-64 (System V), see jit.h.
+**
+** "Template": every supported opcode becomes a fixed piece of machine code with its registers filled in. Nothing
+** is kept in machine registers across instructions; each one loads its operands from R[], checks they are ints,
+** computes and stores the result back, exactly as the interpreter's int fast path does. What it saves is the
+** dispatch: reading the opcode, the indirect jump, decoding A/B/C, and the branches on types that are known to be
+** ints after the check.
+**
+** The compiled loop is a function   int32_t loop(Value *R)   (R in rdi). It starts at the FORLOOP, runs the body
+** as many times as the loop goes, and returns the pc where the interpreter continues:
+**   - the instruction after the FORLOOP when the loop is done (or a jump out of the body, a `break`);
+**   - the pc of an instruction whose type check failed, with kGuardExit set: that instruction has not run, and
+**     nothing after the last finished instruction was written, so the interpreter runs it as if it had been there
+**     all along.
+** Scratch registers only (rax, rcx, rdx; rdi is R): no prologue, no calls, no stack.
+**
+** Value layout (value.h): 16 bytes, the type byte at offset 0, the int64 at offset 8. R[r] is at rdi + 16*r. */
+
+#include "jit.h"
+
+#if ZEN_JIT
+
+#include "opcodes.h"
+#include "value.h"
+
+#include <cstddef>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+namespace zen
+{
+    static_assert(sizeof(Value) == 16, "the JIT addresses R[r] as R + 16*r");
+    static_assert(offsetof(Value, type) == 0, "the JIT checks the type byte at offset 0");
+    static_assert(offsetof(Value, as) == 8, "the JIT reads the int64 at offset 8");
+    static_assert(VAL_INT == 2, "the JIT compares the type byte with 2");
+
+    typedef int32_t (*JitLoopFn)(Value *R);
+
+    static const int32_t kGuardExit = 0x40000000; /* or'ed into the returned pc by a failed type check */
+    static const int kMaxGuardExits = 64;         /* a loop that keeps failing its checks is given up */
+    static const int kMaxLoops = 16;              /* loops tracked per function */
+
+    enum JitState : uint8_t
+    {
+        JIT_WARM,     /* seen once; compiled the next time */
+        JIT_COMPILED, /* code is set */
+        JIT_FAILED,   /* an opcode outside the list, or too many failed checks: never again */
+    };
+
+    struct JitLoop
+    {
+        int32_t pc; /* of the FORLOOP */
+        JitState state;
+        int32_t guard_exits;
+        JitLoopFn code;
+        size_t code_bytes; /* mapped size */
+    };
+
+    struct JitInfo
+    {
+        JitLoop loops[kMaxLoops];
+        int count;
+        bool any_compiled;
+    };
+
+    /* ---- settings (environment, read once) ---- */
+
+    static int32_t g_threshold = -1; /* back edges of a function before its loops are looked at */
+    static const char *g_dump_dir = nullptr;
+    static bool g_verbose = false;
+
+    static void read_settings()
+    {
+        if (g_threshold >= 0)
+            return;
+        const char *t = getenv("ZEN_JIT_THRESHOLD");
+        g_threshold = t ? atoi(t) : 1000;
+        if (g_threshold < 1)
+            g_threshold = 1;
+        const char *off = getenv("ZEN_JIT_OFF");
+        if (off && *off && *off != '0')
+            g_threshold = 0x7fffffff;
+        g_dump_dir = getenv("ZEN_JIT_DUMP");
+        const char *v = getenv("ZEN_JIT_VERBOSE");
+        g_verbose = v && *v && *v != '0';
+    }
+
+    /* =========================================================
+    ** The emitter: one function per x86-64 instruction form we use.
+    ** Memory operands are always [rdi + disp32] (mod = 10, rm = rdi = 7).
+    ** ========================================================= */
+
+    enum Reg : uint8_t
+    {
+        RAX = 0,
+        RCX = 1,
+        RDX = 2,
+    };
+
+    struct Emitter
+    {
+        uint8_t *buf = nullptr;
+        size_t len = 0, cap = 0;
+        bool oom = false;
+
+        ~Emitter() { free(buf); }
+
+        void byte(uint8_t b)
+        {
+            if (len == cap)
+            {
+                size_t ncap = cap ? cap * 2 : 1024;
+                uint8_t *nb = (uint8_t *)realloc(buf, ncap);
+                if (!nb)
+                {
+                    oom = true;
+                    return;
+                }
+                buf = nb;
+                cap = ncap;
+            }
+            buf[len++] = b;
+        }
+        void u32(uint32_t v)
+        {
+            for (int k = 0; k < 4; k++)
+                byte((uint8_t)(v >> (8 * k)));
+        }
+        void u64(uint64_t v)
+        {
+            for (int k = 0; k < 8; k++)
+                byte((uint8_t)(v >> (8 * k)));
+        }
+        void patch32(size_t at, uint32_t v)
+        {
+            for (int k = 0; k < 4; k++)
+                buf[at + k] = (uint8_t)(v >> (8 * k));
+        }
+
+        /* modrm for [rdi + disp32] with `reg` in the reg field */
+        void mem(uint8_t reg, int32_t disp)
+        {
+            byte((uint8_t)(0x80 | (reg << 3) | 7));
+            u32((uint32_t)disp);
+        }
+
+        /* op r64, [rdi + disp]  (8B mov, 03 add, 2B sub, 23 and, 0B or, 33 xor, 3B cmp) */
+        void op_r_m(uint8_t opcode, Reg r, int32_t disp)
+        {
+            byte(0x48);
+            byte(opcode);
+            mem(r, disp);
+        }
+        void load(Reg r, int32_t disp) { op_r_m(0x8B, r, disp); }
+        /* mov [rdi + disp], r64 */
+        void store(int32_t disp, Reg r)
+        {
+            byte(0x48);
+            byte(0x89);
+            mem(r, disp);
+        }
+        /* imul r64, [rdi + disp] */
+        void imul_r_m(Reg r, int32_t disp)
+        {
+            byte(0x48);
+            byte(0x0F);
+            byte(0xAF);
+            mem(r, disp);
+        }
+        /* op rax, rcx  (01 add, 29 sub, 21 and, 09 or, 31 xor, 39 cmp): modrm 11 001 000 */
+        void op_rax_rcx(uint8_t opcode)
+        {
+            byte(0x48);
+            byte(opcode);
+            byte(0xC8);
+        }
+        /* imul rax, rcx */
+        void imul_rax_rcx()
+        {
+            byte(0x48);
+            byte(0x0F);
+            byte(0xAF);
+            byte(0xC1);
+        }
+        /* add/sub/cmp rax, imm8 sign-extended: 83 /0, /5, /7 */
+        void op_rax_imm8(uint8_t ext, int8_t imm)
+        {
+            byte(0x48);
+            byte(0x83);
+            byte((uint8_t)(0xC0 | (ext << 3)));
+            byte((uint8_t)imm);
+        }
+        /* mov r64, imm64 */
+        void mov_imm64(Reg r, int64_t v)
+        {
+            byte(0x48);
+            byte((uint8_t)(0xB8 + r));
+            u64((uint64_t)v);
+        }
+        /* imul rax, [rdi + disp], imm32 */
+        void imul_rax_m_imm32(int32_t disp, int32_t imm)
+        {
+            byte(0x48);
+            byte(0x69);
+            mem(RAX, disp);
+            u32((uint32_t)imm);
+        }
+        /* mov qword [rdi + disp], imm32 (sign-extended) */
+        void store_imm32(int32_t disp, int32_t imm)
+        {
+            byte(0x48);
+            byte(0xC7);
+            mem(0, disp);
+            u32((uint32_t)imm);
+        }
+        /* cmp byte [rdi + disp], imm8 */
+        void cmp_byte(int32_t disp, uint8_t imm)
+        {
+            byte(0x80);
+            mem(7, disp);
+            byte(imm);
+        }
+        /* movups xmm0, [rdi + disp] / movups [rdi + disp], xmm0 */
+        void copy16(int32_t to, int32_t from)
+        {
+            byte(0x0F);
+            byte(0x10);
+            mem(0, from);
+            byte(0x0F);
+            byte(0x11);
+            mem(0, to);
+        }
+        /* jcc rel32 (cc = 0x84 je, 0x85 jne, 0x8C jl, 0x8D jge, 0x8E jle, 0x8F jg); returns where rel32 is */
+        size_t jcc(uint8_t cc)
+        {
+            byte(0x0F);
+            byte(cc);
+            size_t at = len;
+            u32(0);
+            return at;
+        }
+        size_t jmp()
+        {
+            byte(0xE9);
+            size_t at = len;
+            u32(0);
+            return at;
+        }
+        /* mov eax, imm32; ret */
+        void ret_imm(int32_t v)
+        {
+            byte(0xB8);
+            u32((uint32_t)v);
+            byte(0xC3);
+        }
+    };
+
+    static inline int32_t slot(int r) { return 16 * r; }
+    static inline int32_t val(int r) { return 16 * r + 8; }
+
+    /* =========================================================
+    ** The translator: the body of one loop, opcode by opcode.
+    ** ========================================================= */
+
+    struct Fixup
+    {
+        size_t at;      /* where the rel32 is */
+        int32_t target; /* a pc inside the loop (a label), or an exit */
+        bool exit;      /* jump to the exit stub that returns `target` */
+    };
+
+    struct Translator
+    {
+        const ObjFunc *fn;
+        int32_t body, end; /* the loop is pcs [body, end]; end is the FORLOOP */
+        Emitter e;
+        int32_t *label = nullptr; /* code offset of each pc in [body, end], -1 inside a 2-word instruction */
+        Fixup *fix = nullptr;
+        int nfix = 0, capfix = 0;
+        const char *why = nullptr; /* the reason it did not compile */
+
+        ~Translator()
+        {
+            free(label);
+            free(fix);
+        }
+
+        void add_fix(size_t at, int32_t target, bool exit)
+        {
+            if (nfix == capfix)
+            {
+                int ncap = capfix ? capfix * 2 : 64;
+                Fixup *nf = (Fixup *)realloc(fix, sizeof(Fixup) * (size_t)ncap);
+                if (!nf)
+                {
+                    e.oom = true;
+                    return;
+                }
+                fix = nf;
+                capfix = ncap;
+            }
+            fix[nfix++] = Fixup{at, target, exit};
+        }
+
+        /* R[r] must be an int, or leave at `pc` (that instruction not run) */
+        void guard_int(int r, int32_t pc)
+        {
+            e.cmp_byte(slot(r), VAL_INT);
+            add_fix(e.jcc(0x85), pc | kGuardExit, true);
+        }
+        void store_int(int a)
+        {
+            e.store_imm32(slot(a), VAL_INT); /* type = 2, the rest of the first word 0 */
+            e.store(val(a), RAX);
+        }
+        /* a jump to pc `to`: inside the loop to its label, anywhere else out of the compiled code */
+        void branch(uint8_t cc, int32_t to)
+        {
+            const bool inside = to >= body && to <= end;
+            add_fix(cc ? e.jcc(cc) : e.jmp(), to, !inside);
+        }
+
+        bool constant_int(int c, int64_t *out)
+        {
+            if (c >= fn->const_count || fn->constants[c].type != VAL_INT)
+                return false;
+            *out = fn->constants[c].as.integer;
+            return true;
+        }
+
+        /* one instruction at pc; returns its words, 0 when it cannot be compiled */
+        int instruction(int32_t pc)
+        {
+            const uint32_t i = fn->code[pc];
+            const int a = ZEN_A(i), b = ZEN_B(i), c = ZEN_C(i);
+            const OpCode op = (OpCode)ZEN_OP(i);
+            int64_t k;
+            switch (op)
+            {
+            case OP_LOADI:
+                e.store_imm32(slot(a), VAL_INT);
+                e.store_imm32(val(a), ZEN_SBX(i));
+                return 1;
+            case OP_MOVE:
+                if (a != b)
+                    e.copy16(slot(a), slot(b));
+                return 1;
+
+            /* R[A] = R[B] op R[C], ints wrap (the interpreter computes in uint64) */
+            case OP_ADD:
+            case OP_ADD_AUG:
+            case OP_SUB:
+            case OP_SUB_AUG:
+            case OP_MUL:
+            case OP_BAND:
+            case OP_BAND_AUG:
+            case OP_BOR:
+            case OP_BOR_AUG:
+            case OP_BXOR:
+            case OP_BXOR_AUG:
+            {
+                guard_int(b, pc);
+                guard_int(c, pc);
+                e.load(RAX, val(b));
+                switch (op)
+                {
+                case OP_ADD: case OP_ADD_AUG: e.op_r_m(0x03, RAX, val(c)); break;
+                case OP_SUB: case OP_SUB_AUG: e.op_r_m(0x2B, RAX, val(c)); break;
+                case OP_MUL: e.imul_r_m(RAX, val(c)); break;
+                case OP_BAND: case OP_BAND_AUG: e.op_r_m(0x23, RAX, val(c)); break;
+                case OP_BOR: case OP_BOR_AUG: e.op_r_m(0x0B, RAX, val(c)); break;
+                default: e.op_r_m(0x33, RAX, val(c)); break;
+                }
+                store_int(a);
+                return 1;
+            }
+
+            /* R[A] = R[B] op imm8 */
+            case OP_ADDI:
+            case OP_SUBI:
+                guard_int(b, pc);
+                e.load(RAX, val(b));
+                e.op_rax_imm8(op == OP_ADDI ? 0 : 5, (int8_t)c);
+                store_int(a);
+                return 1;
+            case OP_MULI: /* 2 words: the second is the generic fallback, never run here */
+                guard_int(b, pc);
+                e.imul_rax_m_imm32(val(b), (int8_t)c);
+                store_int(a);
+                return 2;
+
+            /* R[A] = R[B] op K[C], the constant read now (the pool never changes) */
+            case OP_ADDK:
+            case OP_SUBK:
+            case OP_MULK:
+                if (!constant_int(c, &k))
+                    return 0;
+                guard_int(b, pc);
+                e.load(RAX, val(b));
+                e.mov_imm64(RCX, k);
+                if (op == OP_MULK)
+                    e.imul_rax_rcx();
+                else
+                    e.op_rax_rcx(op == OP_ADDK ? 0x01 : 0x29);
+                store_int(a);
+                return 2;
+            case OP_MODK:
+                /* Python's modulo: the remainder takes the sign of the divisor */
+                if (!constant_int(c, &k) || k == 0)
+                    return 0;
+                guard_int(b, pc);
+                if (k == -1)
+                {
+                    e.store_imm32(slot(a), VAL_INT); /* x % -1 == 0, and idiv would trap on INT64_MIN */
+                    e.store_imm32(val(a), 0);
+                    return 2;
+                }
+                e.load(RAX, val(b));
+                if (k > 0 && (k & (k - 1)) == 0)
+                {
+                    /* a power of two: the floor modulo is the low bits, negative x included */
+                    e.mov_imm64(RCX, k - 1);
+                    e.op_rax_rcx(0x21); /* and rax, rcx */
+                    store_int(a);
+                    return 2;
+                }
+                e.mov_imm64(RCX, k);
+                e.byte(0x48), e.byte(0x99);              /* cqo */
+                e.byte(0x48), e.byte(0xF7), e.byte(0xF9); /* idiv rcx: remainder in rdx */
+                e.byte(0x48), e.byte(0x85), e.byte(0xD2); /* test rdx, rdx */
+                e.byte(k > 0 ? 0x79 : 0x7E);              /* k > 0: jns over; k < 0: jle over */
+                e.byte(3);
+                e.byte(0x48), e.byte(0x01), e.byte(0xCA); /* add rdx, rcx */
+                e.store_imm32(slot(a), VAL_INT);
+                e.byte(0x48), e.byte(0x89);               /* mov [rdi + val(a)], rdx */
+                e.mem(RDX, val(a));
+                return 2;
+
+            /* if !(cond): pc += sBx of the next word; the jump lands at pc + 2 + sBx */
+            case OP_LTJMPIFNOT:
+            case OP_LEJMPIFNOT:
+            case OP_EQJMPIFNOT:
+            case OP_NEJMPIFNOT:
+            {
+                const int32_t to = pc + 2 + ZEN_SBX(fn->code[pc + 1]);
+                guard_int(b, pc);
+                guard_int(c, pc);
+                e.load(RAX, val(b));
+                e.op_r_m(0x3B, RAX, val(c)); /* cmp rax, R[C] */
+                const uint8_t cc = op == OP_LTJMPIFNOT ? 0x8D   /* !(b < c): jge */
+                                 : op == OP_LEJMPIFNOT ? 0x8F   /* !(b <= c): jg */
+                                 : op == OP_EQJMPIFNOT ? 0x85   /* jne */
+                                                       : 0x84; /* je */
+                branch(cc, to);
+                return 2;
+            }
+            case OP_LTKJMPIFNOT:
+            case OP_LEKJMPIFNOT:
+            case OP_GTKJMPIFNOT:
+            case OP_GEKJMPIFNOT:
+            {
+                if (!constant_int(c, &k))
+                    return 0;
+                const int32_t to = pc + 2 + ZEN_SBX(fn->code[pc + 1]);
+                guard_int(b, pc);
+                e.load(RAX, val(b));
+                e.mov_imm64(RCX, k);
+                e.op_rax_rcx(0x39); /* cmp rax, rcx: flags of x - k */
+                const uint8_t cc = op == OP_LTKJMPIFNOT ? 0x8D   /* !(x < k): jge */
+                                 : op == OP_LEKJMPIFNOT ? 0x8F   /* !(x <= k): jg */
+                                 : op == OP_GTKJMPIFNOT ? 0x8E   /* !(k < x): jle */
+                                                        : 0x8C; /* !(k <= x): jl */
+                branch(cc, to);
+                return 2;
+            }
+            case OP_LTIJMPIFNOT:
+            case OP_LEIJMPIFNOT:
+            case OP_GTIJMPIFNOT:
+            case OP_GEIJMPIFNOT:
+            case OP_EQIJMPIFNOT:
+            case OP_NEIJMPIFNOT:
+            {
+                const int32_t to = pc + 2 + ZEN_SBX(fn->code[pc + 1]);
+                guard_int(b, pc);
+                e.load(RAX, val(b));
+                e.op_rax_imm8(7, (int8_t)c); /* cmp rax, imm8 */
+                const uint8_t cc = op == OP_LTIJMPIFNOT ? 0x8D
+                                 : op == OP_LEIJMPIFNOT ? 0x8F
+                                 : op == OP_GTIJMPIFNOT ? 0x8E
+                                 : op == OP_GEIJMPIFNOT ? 0x8C
+                                 : op == OP_EQIJMPIFNOT ? 0x85
+                                                        : 0x84;
+                branch(cc, to);
+                return 2;
+            }
+            case OP_JMP:
+                branch(0, pc + 1 + ZEN_SBX(i));
+                return 1;
+            default:
+                return 0;
+            }
+        }
+
+        /* The FORLOOP at `end`, with R[a] the counter, R[a+1] the iterations left, R[a+2] the step and R[a+3] the
+        ** loop variable (all ints since FORPREP). If more are left: count down, step, copy, back to the body;
+        ** else leave at the next instruction, nothing written (the interpreter does the same). */
+        void forloop()
+        {
+            const int a = ZEN_A(fn->code[end]);
+            e.load(RAX, val(a + 1));
+            e.op_rax_imm8(5, 1); /* sub rax, 1 */
+            add_fix(e.jcc(0x8E), end + 1, true); /* left <= 0: done */
+            e.store(val(a + 1), RAX);
+            e.load(RAX, val(a));
+            e.op_r_m(0x03, RAX, val(a + 2));
+            e.store(val(a), RAX);
+            store_int(a + 3);
+            branch(0, body);
+        }
+
+        bool translate()
+        {
+            label = (int32_t *)malloc(sizeof(int32_t) * (size_t)(end - body + 1));
+            if (!label)
+                return false;
+            for (int32_t p = body; p <= end; p++)
+                label[p - body] = -1;
+
+            const size_t enter = e.jmp(); /* the compiled code starts at the FORLOOP */
+            for (int32_t pc = body; pc < end;)
+            {
+                label[pc - body] = (int32_t)e.len;
+                const int words = instruction(pc);
+                if (words == 0)
+                {
+                    why = "opcode";
+                    if (g_verbose)
+                        fprintf(stderr, "[jit] %s pc %d: opcode %d not compiled\n",
+                                fn->name ? fn->name->chars : "<script>", pc, ZEN_OP(fn->code[pc]));
+                    return false;
+                }
+                pc += words;
+                if (pc > end)
+                {
+                    why = "shape";
+                    return false;
+                }
+            }
+            label[end - body] = (int32_t)e.len;
+            e.patch32(enter + 0, (uint32_t)((int32_t)e.len - (int32_t)(enter + 4)));
+            forloop();
+
+            /* exit stubs, one per distinct pc, then every jump patched */
+            for (int f = 0; f < nfix; f++)
+            {
+                int32_t dest;
+                if (fix[f].exit)
+                {
+                    int prev = -1;
+                    for (int g = 0; g < f && prev < 0; g++)
+                        if (fix[g].exit && fix[g].target == fix[f].target)
+                            prev = g;
+                    if (prev >= 0)
+                    {
+                        /* the stub of the earlier one: read back where its rel32 points */
+                        const size_t at = fix[prev].at;
+                        const int32_t rel = (int32_t)(fix[prev].at + 4) +
+                                            (int32_t)((uint32_t)e.buf[at] | ((uint32_t)e.buf[at + 1] << 8) |
+                                                      ((uint32_t)e.buf[at + 2] << 16) | ((uint32_t)e.buf[at + 3] << 24));
+                        dest = rel;
+                    }
+                    else
+                    {
+                        dest = (int32_t)e.len;
+                        e.ret_imm(fix[f].target);
+                    }
+                }
+                else
+                {
+                    dest = label[fix[f].target - body];
+                    if (dest < 0)
+                    {
+                        why = "jump into an instruction";
+                        return false;
+                    }
+                }
+                e.patch32(fix[f].at, (uint32_t)(dest - (int32_t)(fix[f].at + 4)));
+            }
+            return !e.oom;
+        }
+    };
+
+    /* RW pages filled, then made RX: never writable and executable at once */
+    static JitLoopFn install(const uint8_t *code, size_t len, size_t *mapped)
+    {
+        const size_t page = (size_t)sysconf(_SC_PAGESIZE);
+        const size_t size = (len + page - 1) / page * page;
+        void *mem = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (mem == MAP_FAILED)
+            return nullptr;
+        memcpy(mem, code, len);
+        if (mprotect(mem, size, PROT_READ | PROT_EXEC) != 0)
+        {
+            munmap(mem, size);
+            return nullptr;
+        }
+        *mapped = size;
+        return (JitLoopFn)mem;
+    }
+
+    static void compile(ObjFunc *fn, JitLoop *loop)
+    {
+        loop->state = JIT_FAILED;
+        const uint32_t i = fn->code[loop->pc];
+        Translator t;
+        t.fn = fn;
+        t.end = loop->pc;
+        t.body = loop->pc + 1 + ZEN_SBX(i);
+        if (t.body < 0 || t.body > t.end || !t.translate())
+            return;
+        loop->code = install(t.e.buf, t.e.len, &loop->code_bytes);
+        if (!loop->code)
+            return;
+        loop->state = JIT_COMPILED;
+        if (g_verbose)
+            fprintf(stderr, "[jit] %s: loop pcs %d..%d, %zu bytes\n", fn->name ? fn->name->chars : "<script>",
+                    t.body, t.end, t.e.len);
+        if (g_dump_dir)
+        {
+            char path[512];
+            snprintf(path, sizeof path, "%s/%s_%d.bin", g_dump_dir, fn->name ? fn->name->chars : "script", loop->pc);
+            FILE *f = fopen(path, "wb");
+            if (f)
+            {
+                fwrite(t.e.buf, 1, t.e.len, f);
+                fclose(f);
+            }
+        }
+    }
+
+    static void release(JitLoop *loop)
+    {
+        if (loop->code)
+            munmap((void *)loop->code, loop->code_bytes);
+        loop->code = nullptr;
+    }
+
+    int32_t jit_backedge(ObjFunc *fn, int32_t pc, Value *R)
+    {
+        read_settings();
+        JitInfo *ji = fn->jit;
+        if (!ji)
+        {
+            ji = (JitInfo *)calloc(1, sizeof(JitInfo));
+            if (!ji)
+            {
+                fn->jit_counter = 0x7fffffff;
+                return -1;
+            }
+            fn->jit = ji;
+        }
+        JitLoop *loop = nullptr;
+        for (int k = 0; k < ji->count && !loop; k++)
+            if (ji->loops[k].pc == pc)
+                loop = &ji->loops[k];
+        if (!loop)
+        {
+            if (ji->count == kMaxLoops)
+            {
+                fn->jit_counter = ji->any_compiled ? 1 : g_threshold;
+                return -1;
+            }
+            loop = &ji->loops[ji->count++];
+            loop->pc = pc;
+            loop->state = JIT_WARM;
+            loop->guard_exits = 0;
+            loop->code = nullptr;
+            if (g_threshold > 1)
+            {
+                fn->jit_counter = ji->any_compiled ? 1 : g_threshold;
+                return -1;
+            }
+        }
+        if (loop->state == JIT_WARM)
+        {
+            compile(fn, loop);
+            if (loop->state == JIT_COMPILED)
+                ji->any_compiled = true;
+        }
+        fn->jit_counter = ji->any_compiled ? 1 : g_threshold;
+        if (loop->state != JIT_COMPILED)
+            return -1;
+
+        int32_t to = loop->code(R);
+        if (to & kGuardExit)
+        {
+            to &= ~kGuardExit;
+            if (++loop->guard_exits >= kMaxGuardExits)
+            {
+                if (g_verbose)
+                    fprintf(stderr, "[jit] %s: loop at pc %d keeps failing its checks at pc %d, given up\n",
+                            fn->name ? fn->name->chars : "<script>", pc, to);
+                release(loop);
+                loop->state = JIT_FAILED;
+            }
+        }
+        return to;
+    }
+
+    void jit_free(ObjFunc *fn)
+    {
+        if (!fn->jit)
+            return;
+        for (int k = 0; k < fn->jit->count; k++)
+            release(&fn->jit->loops[k]);
+        free(fn->jit);
+        fn->jit = nullptr;
+    }
+}
+
+#endif

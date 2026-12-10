@@ -1,0 +1,165 @@
+# Numeric for-loops the JIT compiles (J40) must give what the interpreter gives: run with ZEN_JIT_THRESHOLD=1
+# in a ZEN_JIT build. Type checks failing mid-loop, breaks, nested loops, wraparound, every compare-and-jump.
+def check(got, want):
+    if got != want:
+        raise Exception("got " + repr(got) + ", want " + repr(want))
+
+def plain(n):
+    s = 0
+    for i in range(n):
+        s = s + i * 3
+        if s > 1000000:
+            s = s - 1000000
+    return s
+check(plain(3000), 495500)
+
+def lcg(n):
+    x = 12345
+    t = 0
+    for i in range(n):
+        x = (x * 1103515245 + 12345) % 2147483648
+        t += x & 1023
+    return t
+check(lcg(2000), 1023480)
+
+def mods(n):
+    t = 0
+    for i in range(-n, n):
+        t = t + i % 7 + i % 8 + i % -3 + i % -4 + i % 1 + i % -1
+    return t
+check(mods(50), sum([i % 7 + i % 8 + i % -3 + i % -4 for i in range(-50, 50)]))
+
+def float_halfway(n):
+    s = 0
+    for i in range(n):
+        if i == 500:
+            s = s + 0.5
+        s = s + i
+    return s
+check(float_halfway(1000), 499500.5)
+
+def str_halfway(n):
+    s = 0
+    for i in range(n):
+        if i == 7:
+            s = str(s)
+            return s
+        s = s + i
+    return s
+check(str_halfway(100), "21")
+
+def breaks(n):
+    s = 0
+    for i in range(n):
+        s += i
+        if s > 100:
+            break
+    return s, i
+check(breaks(1000), (105, 14))
+
+def nested(n):
+    t = 0
+    for i in range(n):
+        for j in range(n):
+            t = t + i * j
+    return t
+check(nested(60), sum([i * j for i in range(60) for j in range(60)]))
+
+def rebind(n):
+    t = 0
+    for i in range(n):
+        i = i * 2
+        t += i
+    return t, i
+check(rebind(100), (9900, 198))
+
+def inner_while(n):
+    t = 0
+    for i in range(n):
+        k = i
+        while k > 0:
+            k = k - 3
+            t = t + 1
+    return t
+check(inner_while(200), sum([(i + 2) // 3 for i in range(200)]))
+
+def wrap(n):
+    x = 9223372036854775000
+    for i in range(n):
+        x = x + 100
+    return x
+check(wrap(20) < 0, True)  # zen ints wrap at 64 bits
+
+def compares(n):
+    a = b = c = d = e = f = g = h = q = r = 0
+    lim = n // 2
+    for i in range(n):
+        if i < lim: a += 1
+        if i <= lim: b += 1
+        if i == lim: c += 1
+        if i != lim: d += 1
+        if i < 10: e += 1
+        if i <= 10: f += 1
+        if i > 10: g += 1
+        if i >= 10: h += 1
+        if i == 3: q += 1
+        if i != 3: r += 1
+    return [a, b, c, d, e, f, g, h, q, r]
+check(compares(100), [50, 51, 1, 99, 10, 11, 89, 90, 1, 99])
+
+def kcompares(n):
+    a = b = c = d = 0
+    for i in range(n):
+        if i < 1000000: a += 1
+        if i <= 1000000: b += 1
+        if i > 1000000: c += 1
+        if i >= 1000000: d += 1
+    return [a, b, c, d]
+check(kcompares(300), [300, 300, 0, 0])
+
+def steps():
+    t = 0
+    for i in range(100, 0, -7):
+        t = t * 3 + i
+        t = t & 65535
+    for i in range(0, 100, 9):
+        t = t ^ i
+        t = t | 1
+    return t
+check(steps(), 12431)
+
+def bools(n):
+    s = 0
+    for i in range(n):
+        s = s + (i > 5)
+    return s
+check(bools(20), 14)
+
+def big_k(n):
+    s = 0
+    for i in range(n):
+        s = s * 6364136223846793005 + 1442695040888963407
+    return s
+check(big_k(3), -7280499659394350823)  # zen ints wrap at 64 bits (CPython: a bigint)
+
+def acc(s, n):
+    for i in range(n):
+        s = s + i
+    return s
+check(acc(0, 100), 4950)
+for r in range(70):  # each call leaves at the first type check; after 64 the loop is given up
+    check(acc(0.5, 100), 4950.5)
+check(acc(1, 100), 4951)
+check(acc("", 0), "")
+
+def turns_float(xs, n):
+    s = 0
+    k = 0
+    for i in range(n):
+        k = xs[0]
+        s = s + k
+    return s
+check(turns_float([2], 10), 20)
+check(turns_float([2.5], 10), 25.0)
+
+print("ok")

@@ -5997,6 +5997,18 @@
         CASE(OP_FORLOOP)
         {
             /* if --R[A+1] > 0: R[A] += R[A+2]; R[A+3] = R[A]; pc += sBx */
+#if ZEN_JIT && !ZEN_METERED && !ZEN_DEBUG_HOOK
+            /* J40: a hot loop runs as machine code from here (jit.h); it returns where to go on */
+            if (__builtin_expect(--frame->func->jit_counter <= 0, 0))
+            {
+                const int32_t jit_to = jit_backedge(frame->func, (int32_t)(ip - frame->func->code), R);
+                if (jit_to >= 0)
+                {
+                    ip = frame->func->code + jit_to;
+                    DISPATCH();
+                }
+            }
+#endif
             uint32_t i = *ip;
             int a = ZEN_A(i);
             int64_t left = R[a + 1].as.integer - 1;

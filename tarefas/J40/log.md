@@ -186,3 +186,19 @@ iguais.
 auxiliares em C++ (thunk, `jit_call_global`, `jit_call_closure`, `jit_function`, `jit_run_function`) ~30 ns. Próximo:
 empilhar o frame e chamar o código em código máquina, o C++ só para os casos raros.
 Visto de passagem: `GETFIELD` de um campo None sai sempre para o intérprete (não distingue None de em falta).
+
+### Passo 5b: a chamada a uma função compilada em código máquina
+
+`Translator::script_call`, antes do caminho com a função auxiliar no `CALL`/`CALLGLOBAL` com um resultado: verifica
+que o callee é uma closure cuja função está compilada e é chamada da forma simples (`JitLoop::fast_nargs` = aridade
+enquanto compilada, -1 de resto), que há frame e pilha; empilha o frame com os mesmos campos que o intérprete (ip do
+chamador, closure, constantes, upvalues, func, ip, base, ret_reg, ret_count), limpa os registos novos, conta
+`active`, chama o código e, no `kJitReturn`, copia o resultado e tira o frame (`stack_top` volta ao fim do frame do
+chamador). Uma coleta em atraso sai depois da chamada. Se não terminou, `jit_unfinished` (C++) guarda o ip na função
+de cima e conta a guarda; o código sai com `kJitErrorExit` ou `kJitReload`. Qualquer verificação que falha vai para o
+caminho com a função auxiliar, logo a seguir. Novas formas no emissor para os 16 registos (`rm`, `ld`, `st`, ...).
+
+3 M chamadas a `dot(a, b)`: intérprete 173 ms, JIT 58 ms (antes 0,36 s / 10 M; o corpo escrito no ciclo 29 ms).
+Teste 209 com limiares 1, 50 e 1000; diferencial: 226 testes e 12 demos iguais.
+GC stress com JIT (`build-jit-stress`, clang RelWithDebInfo, `-DZEN_DEBUG_STRESS_GC`, `ZEN_GC_STRESS_EVERY=50`,
+limiar 1): teste 209, os 15 casos das chamadas, softbody (10 frames), cas e cpu iguais ao intérprete.

@@ -69,6 +69,7 @@ namespace zen
         JitLoopFn code;
         size_t code_bytes; /* mapped size */
         int32_t active;    /* runs of the code under way: a native may call back into this same loop */
+        int32_t fast_nargs; /* a whole function: its arity while compiled and called the plain way, else -1 */
     };
 
     struct JitInfo
@@ -360,6 +361,8 @@ namespace zen
     ** The translator: the body of one loop, opcode by opcode.
     ** ========================================================= */
 
+    static int jit_unfinished(VM *vm, int32_t r);
+
     /* the C++ side of a native call (VM::jit_call_global / jit_call_mod, vm_dispatch.cpp) */
     static int call_global_thunk(VM *vm, Value *R, const Instruction *at) { return vm->jit_call_global(R, at); }
     static int call_reg_thunk(VM *vm, Value *R, const Instruction *at) { return vm->jit_call_reg(R, at); }
@@ -391,6 +394,71 @@ namespace zen
         ** field read gets the field's value, by an add of two floats a float, and so on. */
         Value samp[256];
         bool func_mode = false;
+
+        /* ---- generic forms on any of the 16 registers: op [base + disp32] (base never rsp or r12) ---- */
+        void rex_rm(bool w, int reg, int base)
+        {
+            const uint8_t rex = (uint8_t)(0x40 | (w ? 8 : 0) | ((reg >> 3) << 2) | (base >> 3));
+            if (rex != 0x40)
+                e.byte(rex);
+        }
+        void modrm_disp(int reg, int base, int32_t disp)
+        {
+            e.byte((uint8_t)(0x80 | ((reg & 7) << 3) | (base & 7)));
+            e.u32((uint32_t)disp);
+        }
+        /* op with a 64-bit (w) or 32-bit operand; reg is the register or the /ext */
+        void rm(uint8_t op, bool w, int reg, int base, int32_t disp)
+        {
+            rex_rm(w, reg, base);
+            e.byte(op);
+            modrm_disp(reg, base, disp);
+        }
+        void ld(int r, int base, int32_t disp) { rm(0x8B, true, r, base, disp); }
+        void st(int base, int32_t disp, int r) { rm(0x89, true, r, base, disp); }
+        void lea(int r, int base, int32_t disp) { rm(0x8D, true, r, base, disp); }
+        void st_imm32(int base, int32_t disp, int32_t v, bool w)
+        {
+            rm(0xC7, w, 0, base, disp);
+            e.u32((uint32_t)v);
+        }
+        void cmp_dword_imm(int base, int32_t disp, int32_t v)
+        {
+            rm(0x81, false, 7, base, disp);
+            e.u32((uint32_t)v);
+        }
+        void cmp_byte_imm(int base, int32_t disp, uint8_t v)
+        {
+            rm(0x80, false, 7, base, disp);
+            e.byte(v);
+        }
+        void inc_dword(int base, int32_t disp) { rm(0xFF, false, 0, base, disp); }
+        void dec_dword(int base, int32_t disp) { rm(0xFF, false, 1, base, disp); }
+        void push(int r)
+        {
+            if (r >= 8)
+                e.byte(0x41);
+            e.byte((uint8_t)(0x50 + (r & 7)));
+        }
+        void pop(int r)
+        {
+            if (r >= 8)
+                e.byte(0x41);
+            e.byte((uint8_t)(0x58 + (r & 7)));
+        }
+        void mov_rr(int d, int src)
+        {
+            e.byte((uint8_t)(0x48 | ((src >> 3) << 2) | (d >> 3)));
+            e.byte(0x89);
+            e.byte((uint8_t)(0xC0 | ((src & 7) << 3) | (d & 7)));
+        }
+        void mov_imm(int r, uint64_t v)
+        {
+            e.byte((uint8_t)(0x48 | (r >> 3)));
+            e.byte((uint8_t)(0xB8 + (r & 7)));
+            e.u64(v);
+        }
+        void patch_here(size_t at) { e.patch32(at, (uint32_t)((int32_t)e.len - (int32_t)(at + 4))); }
 
         ~Translator()
         {
@@ -568,6 +636,138 @@ namespace zen
             e.store_imm32(slot(a), VAL_INT);
             e.byte(0x48), e.byte(0x89);               /* mov [rdi + val(a)], rdx */
             e.mem(RDX, val(a));
+        }
+
+        /* A script function compiled whole, called the plain way (nargs exact, one result), in machine code: the
+        ** frame pushed as VM::jit_call_closure pushes it, the code called, the frame popped as OP_RETURN pops it.
+        ** A check that fails (not such a function now, no room) lands at the end, where the caller emits the
+        ** helper path; the returned jump (after a finished call) is patched by the caller to after that path. A
+        ** function that did not finish goes to jit_unfinished (error, or frames left for the interpreter).
+        ** rdi R, rsi closure, rdx fn, rcx its JitInfo, r8 fiber, r9 callee base, r10 new stack top, r11 new frame.
+        ** stack_top after the return is the end of this function's frame (rdi + 16 * num_regs). */
+        size_t script_call(int a, int nargs, int32_t pc, int words, bool global)
+        {
+            enum { rAX = 0, rCX = 1, rDX = 2, rSI = 6, rDI = 7, r8 = 8, r9 = 9, r10 = 10, r11 = 11 };
+            const int32_t jf = (int32_t)offsetof(JitInfo, func);
+            const int32_t gidx16 = global ? 16 * (int32_t)ZEN_BX(fn->code[pc + 1]) : 0;
+            size_t outs[8];
+            int nout = 0;
+            /* rax = &the callee value */
+            if (global)
+            {
+                mov_imm(rAX, (uint64_t)(uintptr_t)vm->globals_address());
+                ld(rAX, rAX, 0);
+                lea(rAX, rAX, gidx16);
+            }
+            else
+                lea(rAX, rDI, slot(a));
+            cmp_byte_imm(rAX, 0, VAL_OBJ);
+            outs[nout++] = e.jcc(0x85);
+            ld(rSI, rAX, 8);
+            cmp_byte_imm(rSI, 0, OBJ_CLOSURE);
+            outs[nout++] = e.jcc(0x85);
+            if (global)
+            {
+                /* R[A] = the callee, as the interpreter's CALLGLOBAL leaves it (rax is its slot; written even if a later
+                ** check fails: the interpreter writes the same) */
+                e.byte(0x0F), e.byte(0x10), e.byte(0x00);                      /* movups xmm0, [rax] */
+                e.byte(0x0F), e.byte(0x11);                                    /* movups [rdi + slot(a)], xmm0 */
+                e.mem(0, slot(a));
+            }
+            ld(rDX, rSI, (int32_t)offsetof(ObjClosure, func));
+            ld(rCX, rDX, (int32_t)offsetof(ObjFunc, jit));
+            e.byte(0x48), e.byte(0x85), e.byte(0xC9);                          /* test rcx, rcx */
+            outs[nout++] = e.jcc(0x84);
+            cmp_dword_imm(rCX, jf + (int32_t)offsetof(JitLoop, fast_nargs), nargs);
+            outs[nout++] = e.jcc(0x85);
+            mov_imm(r8, (uint64_t)(uintptr_t)vm->current_fiber_address());
+            ld(r8, r8, 0);
+            rm(0x8B, false, rAX, r8, (int32_t)offsetof(ObjFiber, frame_count)); /* mov eax, frame_count */
+            e.byte(0x3D), e.u32((uint32_t)kMaxFrames);                         /* cmp eax, kMaxFrames */
+            outs[nout++] = e.jcc(0x8D);                                        /* jge */
+            lea(r9, rDI, slot(a + 1));
+            rm(0x63, true, r10, rDX, (int32_t)offsetof(ObjFunc, num_regs));      /* movsxd r10, num_regs */
+            e.byte(0x49), e.byte(0xC1), e.byte(0xE2), e.byte(4);               /* shl r10, 4 */
+            e.byte(0x4D), e.byte(0x01), e.byte(0xCA);                          /* add r10, r9 */
+            rm(0x3B, true, r10, r8, (int32_t)offsetof(ObjFiber, stack_end));   /* cmp r10, stack_end */
+            outs[nout++] = e.jcc(0x87);                                        /* ja: no room */
+            /* the frames: the caller's (count - 1) gets its ip, the new one (count) is filled */
+            e.byte(0x6B), e.byte(0xC0), e.byte((uint8_t)sizeof(CallFrame));    /* imul eax, eax, sizeof */
+            ld(r11, r8, (int32_t)offsetof(ObjFiber, frames));
+            e.byte(0x49), e.byte(0x01), e.byte(0xC3);                          /* add r11, rax */
+            mov_imm(rAX, (uint64_t)(uintptr_t)&fn->code[pc + words]);
+            st(r11, (int32_t)offsetof(CallFrame, ip) - (int32_t)sizeof(CallFrame), rAX);
+            st(r11, (int32_t)offsetof(CallFrame, closure), rSI);
+            ld(rAX, rDX, (int32_t)offsetof(ObjFunc, constants));
+            st(r11, (int32_t)offsetof(CallFrame, constants), rAX);
+            ld(rAX, rSI, (int32_t)offsetof(ObjClosure, upvalues));
+            st(r11, (int32_t)offsetof(CallFrame, upvalues), rAX);
+            st(r11, (int32_t)offsetof(CallFrame, func), rDX);
+            ld(rAX, rDX, (int32_t)offsetof(ObjFunc, code));
+            st(r11, (int32_t)offsetof(CallFrame, ip), rAX);
+            st(r11, (int32_t)offsetof(CallFrame, base), r9);
+            st_imm32(r11, (int32_t)offsetof(CallFrame, ret_reg), a, false);
+            st_imm32(r11, (int32_t)offsetof(CallFrame, ret_count), 1, false);
+            inc_dword(r8, (int32_t)offsetof(ObjFiber, frame_count));
+            st(r8, (int32_t)offsetof(ObjFiber, stack_top), r10);
+            /* clear_new_regs: from base + nargs up to the new top */
+            lea(rAX, r9, 16 * nargs);
+            const size_t clear_top = e.len;
+            e.byte(0x4C), e.byte(0x39), e.byte(0xD0);                          /* cmp rax, r10 */
+            const size_t clear_done = e.jcc(0x83);                             /* jae */
+            st_imm32(rAX, 0, 0, true);
+            st_imm32(rAX, 8, 0, true);
+            e.byte(0x48), e.byte(0x83), e.byte(0xC0), e.byte(16);              /* add rax, 16 */
+            e.byte(0xE9), e.u32((uint32_t)((int32_t)clear_top - (int32_t)(e.len + 4)));
+            patch_here(clear_done);
+            /* run it; three pushes keep rsp 16-aligned at the call */
+            inc_dword(rCX, jf + (int32_t)offsetof(JitLoop, active));
+            push(rDI);
+            push(r9);
+            push(rCX);
+            mov_rr(rDI, r9);
+            rm(0xFF, false, 2, rCX, jf + (int32_t)offsetof(JitLoop, code));     /* call [rcx + code] */
+            pop(rCX);
+            pop(r9);
+            pop(rDI);
+            dec_dword(rCX, jf + (int32_t)offsetof(JitLoop, active));
+            e.byte(0xA9), e.u32((uint32_t)kJitReturn);                         /* test eax, kJitReturn */
+            const size_t unfinished = e.jcc(0x84);
+            /* R[A] = base[result register]; pop the frame */
+            e.byte(0x0F), e.byte(0xB6), e.byte(0xC0);                          /* movzx eax, al */
+            e.byte(0xC1), e.byte(0xE0), e.byte(4);                             /* shl eax, 4 */
+            e.byte(0x4C), e.byte(0x01), e.byte(0xC8);                          /* add rax, r9 */
+            e.byte(0x0F), e.byte(0x10), e.byte(0x00);                          /* movups xmm0, [rax] */
+            e.byte(0x0F), e.byte(0x11);                                        /* movups [rdi + slot(a)], xmm0 */
+            e.mem(0, slot(a));
+            mov_imm(r8, (uint64_t)(uintptr_t)vm->current_fiber_address());
+            ld(r8, r8, 0);
+            dec_dword(r8, (int32_t)offsetof(ObjFiber, frame_count));
+            lea(rAX, rDI, 16 * fn->num_regs);
+            st(r8, (int32_t)offsetof(ObjFiber, stack_top), rAX);
+            /* a collection due (the callee allocated): out after the call, to the interpreter's safepoint */
+            GC &gc = vm->get_gc();
+            mov_imm(rAX, (uint64_t)(uintptr_t)&gc.bytes_allocated);
+            ld(rAX, rAX, 0);
+            mov_imm(rCX, (uint64_t)(uintptr_t)&gc.next_gc);
+            rm(0x3B, true, rAX, rCX, 0);                                       /* cmp rax, [rcx] */
+            add_fix(e.jcc(0x87), pc + words, true);                            /* ja */
+            const size_t done = e.jmp();
+            /* did not finish: jit_unfinished says an error (out with kJitErrorExit) or frames left (kJitReload) */
+            patch_here(unfinished);
+            push(rDI);
+            e.byte(0x89), e.byte(0xC6);                                        /* mov esi, eax */
+            mov_imm(rDI, (uint64_t)(uintptr_t)vm);
+            mov_imm(rAX, (uint64_t)(uintptr_t)&jit_unfinished);
+            e.byte(0xFF), e.byte(0xD0);                                        /* call rax */
+            pop(rDI);
+            e.byte(0x83), e.byte(0xF8), e.byte(JIT_CALL_ERROR);                /* cmp eax, 2 */
+            add_fix(e.jcc(0x84), (pc + words) | kJitErrorExit, true);
+            add_fix(e.jmp(), kJitReload, true);
+            /* every failed check lands here: the helper path follows */
+            for (int k = 0; k < nout; k++)
+                patch_here(outs[k]);
+            return done;
         }
 
         /* A native call through a helper: helper(vm, R, &code[pc] [, K]). Its answer (JitCall): done, on to the
@@ -1108,7 +1308,12 @@ namespace zen
                 const Value g = (*vm->globals_address())[ZEN_BX(fn->code[pc + 1])];
                 if ((b & 0xC0) || !(is_closure(g) || (is_native(g) && as_native(g)->generic_arity == 0)))
                     return 0;
-                native_call((const void *)&call_global_thunk, pc, 2, pc + 2, nullptr);
+                {
+                    const size_t done = is_closure(g) && c == 1 ? script_call(a, b, pc, 2, true) : 0;
+                    native_call((const void *)&call_global_thunk, pc, 2, pc + 2, nullptr);
+                    if (done)
+                        patch_here(done);
+                }
                 return 2;
             }
             /* R[A..] = R[A](R[A+1..]) for a native with plain arguments; anything else (a closure, a class, a bound
@@ -1116,7 +1321,12 @@ namespace zen
             case OP_CALL:
                 if (b & 0xC0)
                     return 0;
-                native_call((const void *)&call_reg_thunk, pc, 1, pc + 1, nullptr);
+                {
+                    const size_t done = c == 1 ? script_call(a, b, pc, 1, false) : 0;
+                    native_call((const void *)&call_reg_thunk, pc, 1, pc + 1, nullptr);
+                    if (done)
+                        patch_here(done);
+                }
                 return 1;
             /* `math.sqrt(x)`: CALLMOD and the 2-word INVOKE behind it, for a module's native; anything else leaves
             ** at the CALLMOD (which falls into the INVOKE in the interpreter) */
@@ -1404,6 +1614,7 @@ namespace zen
         if (loop->code)
             munmap((void *)loop->code, loop->code_bytes);
         loop->code = nullptr;
+        loop->fast_nargs = -1;
     }
 
     /* Whether fn has a loop worth a look at every back edge: compiled, or to be compiled again now. Once its last
@@ -1499,7 +1710,11 @@ namespace zen
     static JitInfo *info_of(ObjFunc *fn)
     {
         if (!fn->jit)
+        {
             fn->jit = (JitInfo *)calloc(1, sizeof(JitInfo));
+            if (fn->jit)
+                fn->jit->func.fast_nargs = -1;
+        }
         return fn->jit;
     }
 
@@ -1522,6 +1737,7 @@ namespace zen
         if (!f->code)
             return;
         f->state = JIT_COMPILED;
+        f->fast_nargs = (fn->generic_arity | fn->default_count | (int32_t)fn->is_generator) == 0 ? fn->arity : -1;
         if (g_verbose)
             fprintf(stderr, "[jit] %s: whole function, %zu bytes\n", fn->name ? fn->name->chars : "<script>", t.e.len);
     }
@@ -1555,15 +1771,11 @@ namespace zen
         return f->code;
     }
 
-    int32_t jit_run_function(ObjFunc *fn, JitCodeFn code, Value *base)
+    /* a whole function's code left at pc r through a failed check: recompiled or given up after too many */
+    static void function_guard_exit(ObjFunc *fn, int32_t r)
     {
         JitLoop *f = &fn->jit->func;
-        f->active++;
-        int32_t r = code(base);
-        f->active--;
-        if (r & kGuardExit)
         {
-            r &= ~kGuardExit;
             if (++f->guard_exits >= kMaxGuardExits && f->active == 0)
             {
                 const bool again = f->recompiles < kMaxRecompiles;
@@ -1576,7 +1788,38 @@ namespace zen
                 f->state = again ? JIT_WARM : JIT_FAILED;
             }
         }
+    }
+
+    int32_t jit_run_function(ObjFunc *fn, JitCodeFn code, Value *base)
+    {
+        JitLoop *f = &fn->jit->func;
+        f->active++;
+        int32_t r = code(base);
+        f->active--;
+        if (r & kGuardExit)
+        {
+            r &= ~kGuardExit;
+            function_guard_exit(fn, r);
+        }
         return r;
+    }
+
+    /* Translator::script_call's function did not return: an error (frames and ips in place), frames left above
+    ** (kJitReload), or it stopped at a pc itself: its frame, the top one, gets that ip (a failed check counts).
+    ** JIT_CALL_ERROR or JIT_CALL_PUSHED. */
+    static int jit_unfinished(VM *vm, int32_t r)
+    {
+        if (r & kJitErrorExit)
+            return JIT_CALL_ERROR;
+        if (r & kJitReload)
+            return JIT_CALL_PUSHED;
+        ObjFiber *fb = *vm->current_fiber_address();
+        CallFrame *top = &fb->frames[fb->frame_count - 1];
+        const int32_t pc = r & ~kGuardExit;
+        top->ip = top->func->code + pc;
+        if (r & kGuardExit)
+            function_guard_exit(top->func, pc);
+        return JIT_CALL_PUSHED;
     }
 
     void jit_free(ObjFunc *fn)

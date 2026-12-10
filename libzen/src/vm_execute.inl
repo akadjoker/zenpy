@@ -73,7 +73,17 @@
     R = (base_);                          \
     K = (fn_)->constants;                 \
     UV = (cl_)->upvalues;                 \
-    ZEN_GC_SAFEPOINT()
+    ZEN_GC_SAFEPOINT();                   \
+    ZEN_JIT_ENTER(fn_)
+
+/* J40: a hot function runs as machine code from its first instruction (jit_enter) */
+#if ZEN_JIT && !ZEN_METERED && !ZEN_DEBUG_HOOK
+#define ZEN_JIT_ENTER(fn_)                                \
+    if (__builtin_expect(--(fn_)->jit_calls <= 0, 0)) \
+        goto op_jit_enter;
+#else
+#define ZEN_JIT_ENTER(fn_)
+#endif
 
 /* `def f(a, b=2, *rest)`: the regular parameters the call left out take their defaults before the extras are packed. */
 #define FILL_VARARG_DEFAULTS(fn_, base_, nargs_, min_args_)                                              \
@@ -3123,6 +3133,27 @@
 
         CASE(OP_FOR_NEXT)
         {
+#if ZEN_JIT && !ZEN_METERED && !ZEN_DEBUG_HOOK
+            /* J40: `for x in xs` as machine code from here, as at OP_FORLOOP; left at this very FOR_NEXT (not a list):
+            ** the interpreter runs it */
+            if (__builtin_expect(--frame->func->jit_counter <= 0, 0))
+            {
+                const int32_t here = (int32_t)(ip - frame->func->code);
+                const int32_t jit_to = jit_backedge(this, frame->func, here, R);
+                if (jit_to >= 0 && jit_to != here)
+                {
+                    if (__builtin_expect(jit_to & (kJitErrorExit | kJitReload), 0))
+                    {
+                        LOAD_STATE();
+                        if (jit_to & kJitErrorExit)
+                            ERROR_EXIT();
+                        DISPATCH();
+                    }
+                    ip = frame->func->code + jit_to;
+                    DISPATCH();
+                }
+            }
+#endif
             ZEN_GC_SAFEPOINT(); /* the loop's back edge */
             uint32_t i = *ip;
             int32_t offset = (int32_t)ip[1]; /* word2 = signed jump */
@@ -5993,6 +6024,27 @@
             R[a + 3] = val_int(start);
             NEXT();
         }
+
+#if ZEN_JIT && !ZEN_METERED && !ZEN_DEBUG_HOOK
+        /* ENTER_FRAME of a function due a look (ZEN_JIT_ENTER): its frame is pushed, ip at its first instruction */
+        op_jit_enter:
+        {
+            const int32_t jr = jit_enter(this, frame->func, R);
+            if (jr >= 0)
+            {
+                if (__builtin_expect(jr & (kJitErrorExit | kJitReload), 0))
+                {
+                    LOAD_STATE();
+                    if (jr & kJitErrorExit)
+                        ERROR_EXIT();
+                    DISPATCH();
+                }
+                /* returned: the interpreter runs that RETURN (results, frame pop, generators, all as usual) */
+                ip = frame->func->code + ((jr & kJitReturn) ? jit_return_pc(jr) : jr);
+            }
+            DISPATCH();
+        }
+#endif
 
         CASE(OP_FORLOOP)
         {

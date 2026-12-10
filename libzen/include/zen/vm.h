@@ -818,6 +818,7 @@ namespace zen
         /* J40: a native called from compiled code (jit_x64.cpp), exactly as OP_CALLGLOBAL / OP_CALLMOD call it.
         ** R = the frame's registers, at = the instruction in the code. Returns a JitCall (jit.h). */
         int jit_call_global(Value *R, const Instruction *at);
+        int jit_op(Value *R, const Instruction *at); /* NEWARRAY, UNPACK */
         int jit_call_mod(Value *R, const Instruction *at, const Value *K);
         int jit_call_reg(Value *R, const Instruction *at);
         int jit_call_method(Value *R, const Instruction *at);

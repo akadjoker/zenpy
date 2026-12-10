@@ -286,3 +286,26 @@ Softbody: de 12 ciclos abandonados para 4 (`keep_area`, `push_out`, `collide_wor
 Diferencial 238: iguais (bench_full e bench_math imprimem tempos; o 137 passou do timeout de 40 s nos dois modos com a máquina carregada, load 11). Tempo do softbody por medir: máquina carregada.
 Softbody: nenhum ciclo abandonado (eram 4). Teste 209 com 9 casos novos (valores do CPython), igual com o JIT
 desligado, limiar 1, limiar 50 e GC stress.
+
+### Passo 6a: entrar no código compilado a partir do intérprete, e `for x in xs`
+
+Medido com perf antes: só ~9 % do tempo do softbody corria em código compilado, ~70 % no intérprete. Entrava-se
+no JIT só pelos `for i in range` e as funções só corriam compiladas se chamadas de código compilado. Ganho: ~7 %.
+
+- `jit_enter`: o `ENTER_FRAME` do intérprete (todas as chamadas de funções de script passam lá) decrementa
+  `ObjFunc::jit_calls`; a zero chama `jit_enter`, que compila a função quando quente e a corre. O `RETURN` compilado
+  devolve `kJitReturn | pc << 8 | reg` e o intérprete corre ele próprio esse `RETURN` (resultados, pop do frame,
+  tudo como sempre). Função compilada: o contador fica em 1, todas as chamadas entram.
+- `FOR_NEXT` (`for x in lista`): compilado dentro de funções e como entrada de ciclos (`jit_backedge` no
+  `FOR_NEXT` do intérprete, como no `FORLOOP`). Só listas; outra coisa (gerador, string) sai antes dele e o
+  intérprete corre esse `FOR_NEXT` (sem voltar a pedir ao JIT no mesmo pc). Um ciclo sobre um não-lista não compila.
+- `SHR` (dois ints, 0 <= shift < 64), `RSUBK` (`1.5 - x`), `NEWARRAY` e `UNPACK` (helper `VM::jit_op`), os
+  `*KJMPIFNOT` com constante int: caminho int e depois float (antes só com perfil float ou não compilava).
+- Até 4 recompilações (eram 2): cada uma junta dicas de mais um pc.
+
+Softbody: **JIT 1156 ms, intérprete 2120 ms (1,8x)**; antes deste passo 1819 contra 1949 ms. Mesma saída.
+- Bug encontrado pelo diferencial (demo `cas` com segfault no limiar 1): o `JitInfo` criado no back edge (`calloc`)
+  ficava com `func.fast_nargs` 0, não -1; uma função sem argumentos cujo ciclo aqueceu primeiro parecia compilada
+  inteira e o código compilado chamava o seu `code` nulo. Já existia; a entrada pelo intérprete tornou-o visível.
+  Caso no 209.
+Diferencial 238 iguais (só bench_full e bench_math, que imprimem tempos); GC stress igual em 209, softbody e cas.

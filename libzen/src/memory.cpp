@@ -378,6 +378,7 @@ namespace zen
         fn->handler_count = 0;
 #if ZEN_JIT
         fn->jit_counter = 0;
+        fn->jit_calls = 0;
         fn->jit = nullptr;
 #endif
         return fn;

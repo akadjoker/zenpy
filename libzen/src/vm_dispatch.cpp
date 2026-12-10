@@ -244,6 +244,33 @@ namespace zen
     ** same call, same results; whatever those paths would not take is left to the interpreter untouched. The frame
     ** is the fiber's top one (compiled code runs inside execute's current frame); its ip is saved where the
     ** interpreter saves it, so a traceback or a handler sees the same line. */
+    /* single instructions compiled code hands over whole, as vm_execute.inl runs them */
+    int VM::jit_op(Value *R, const Instruction *at)
+    {
+        const uint32_t i = at[0];
+        switch ((OpCode)ZEN_OP(i))
+        {
+        case OP_NEWARRAY:
+        {
+            const int n = ZEN_B(i);
+            ObjArray *arr = n ? new_array_inline(&gc_, n) : new_array(&gc_);
+            R[ZEN_A(i)] = val_obj((Obj *)arr);
+            break;
+        }
+        case OP_UNPACK:
+        {
+            ObjFiber *fb = current_fiber_;
+            fb->frames[fb->frame_count - 1].ip = (Instruction *)at; /* SAVE_IP: an error names this line */
+            if (!zen_unpack_values(this, R[ZEN_B(i)], &R[ZEN_A(i)], ZEN_C(i), -1))
+                return JIT_CALL_ERROR;
+            break;
+        }
+        default:
+            return JIT_CALL_NOT;
+        }
+        return gc_.bytes_allocated > gc_.next_gc ? JIT_CALL_GC_DUE : JIT_CALL_DONE;
+    }
+
     int VM::jit_call_global(Value *R, const Instruction *at)
     {
         const uint32_t i = at[0];

@@ -42,6 +42,12 @@ namespace zen
 
     typedef int32_t (*JitCodeFn)(Value *R);
 
+    /* A call from the interpreter, its frame pushed (base its registers, all set): runs fn's compiled code, compiling
+    ** it once hot. -1: not run, the interpreter starts fn; else where to go on in fn (a pc, or kJitReturn with the pc
+    ** of the RETURN to run: jit_return_pc), or kJitErrorExit / kJitReload. Sets fn->jit_calls. */
+    int32_t jit_enter(VM *vm, ObjFunc *fn, Value *base);
+    static inline int32_t jit_return_pc(int32_t r) { return (r >> 8) & 0x7FFFF; }
+
     /* The machine code of fn as a whole function, for a call with these arguments: nullptr while fn is still cold
     ** (*failed false: run it in the interpreter, it is counted) or when it cannot be compiled (*failed true). */
     JitCodeFn jit_function(VM *vm, ObjFunc *fn, const Value *args, int nargs, bool *failed);

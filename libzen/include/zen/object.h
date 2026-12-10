@@ -196,6 +196,7 @@ namespace zen
         int32_t handler_count;
 #if ZEN_JIT
         int32_t jit_counter;   /* for-loop back edges until the next jit_backedge() (jit.h) */
+        int32_t jit_calls;     /* calls from the interpreter until the next jit_enter() (jit.h) */
         struct JitInfo *jit;   /* this function's hot loops and their machine code; nullptr until one gets hot */
 #endif
     };

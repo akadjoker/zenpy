@@ -52,7 +52,7 @@ namespace zen
     static const int32_t kGuardExit = 0x40000000; /* or'ed into the returned pc by a failed type check */
     static const int kMaxGuardExits = 64;         /* a loop that keeps failing its checks is given up */
     static const int kMaxLoops = 16;
-    static const int kMaxRecompiles = 2;          /* new type profiles before a loop is given up */
+    static const int kMaxRecompiles = 4;          /* new type profiles before a loop is given up */
 
     enum JitState : uint8_t
     {
@@ -380,6 +380,7 @@ namespace zen
     /* the C++ side of a native call (VM::jit_call_global / jit_call_mod, vm_dispatch.cpp) */
     static int call_global_thunk(VM *vm, Value *R, const Instruction *at) { return vm->jit_call_global(R, at); }
     static int call_reg_thunk(VM *vm, Value *R, const Instruction *at) { return vm->jit_call_reg(R, at); }
+    static int op_thunk(VM *vm, Value *R, const Instruction *at) { return vm->jit_op(R, at); }
     /* a new instance for compiled code's `C(args)`; may collect (everything lives in the registers on the stack) */
     static Obj *new_instance_thunk(VM *vm, ObjClass *klass) { return (Obj *)new_instance(&vm->get_gc(), klass); }
     static int call_operator_thunk(VM *vm, Value *R, const Instruction *at) { return vm->jit_call_operator(R, at); }
@@ -1216,12 +1217,18 @@ namespace zen
             case OP_ADDK:
             case OP_SUBK:
             case OP_MULK:
+            case OP_RSUBK:
             {
                 const Value *kv = constant(c);
                 if (kv && isinst(b) && konst_operator(a, b, kv, pc))
                     return 2;
                 if (!kv || (kv->type != VAL_INT && kv->type != VAL_FLOAT))
                     return 0;
+                if (op == OP_RSUBK) /* K - R[B] */
+                {
+                    num_arith(0x29, 0x5C, a, okonst(kv), oreg(b), pc);
+                    return 2;
+                }
                 /* the interpreter: two ints in int64, a float on either side in doubles */
                 num_arith(op == OP_MULK ? 0 : op == OP_SUBK ? 0x29 : 0x01, op == OP_MULK ? 0x59 : op == OP_SUBK ? 0x5C : 0x58,
                           a, oreg(b), okonst(kv), pc);
@@ -1394,29 +1401,41 @@ namespace zen
             {
                 const int32_t to = pc + 2 + ZEN_SBX(fn->code[pc + 1]);
                 const Value *kv = constant(c);
-                /* a float x with a float constant, or an int constant a double holds exactly (then the
-                ** interpreter's exact int/float comparison is the double one) */
-                if (kv && isnum(b) && (isf(b) || kv->type == VAL_FLOAT) &&
-                    (kv->type == VAL_FLOAT || (kv->type == VAL_INT && exact_double(kv->as.integer))))
-                {
+                if (!kv || (kv->type != VAL_INT && kv->type != VAL_FLOAT))
+                    return 0;
+                /* in doubles: a float constant, or an int one a double holds exactly (then the interpreter's exact
+                ** int/float comparison is the double one) */
+                const bool k_double = kv->type == VAL_FLOAT || exact_double(kv->as.integer);
+                auto float_path = [&]() {
                     float_load_exact(0, b, pc);
                     fload_k(1, kv);
                     const bool k_left = op == OP_GTKJMPIFNOT || op == OP_GEKJMPIFNOT;
                     const bool le = op == OP_LEKJMPIFNOT || op == OP_GEKJMPIFNOT;
                     fjump_unless_less(k_left ? 1 : 0, k_left ? 0 : 1, le, to);
+                };
+                if (kv->type == VAL_FLOAT || (isf(b) && k_double))
+                {
+                    float_path();
                     return 2;
                 }
-                if (!constant_int(c, &k))
-                    return 0;
-                guard_int(b, pc);
+                /* an int constant: two ints first, a float x after it */
+                e.cmp_byte(slot(b), VAL_INT);
+                const size_t not_int = e.jcc(0x85);
                 e.load(RAX, val(b));
-                e.mov_imm64(RCX, k);
+                e.mov_imm64(RCX, kv->as.integer);
                 e.op_rax_rcx(0x39); /* cmp rax, rcx: flags of x - k */
                 const uint8_t cc = op == OP_LTKJMPIFNOT ? 0x8D   /* !(x < k): jge */
                                  : op == OP_LEKJMPIFNOT ? 0x8F   /* !(x <= k): jg */
                                  : op == OP_GTKJMPIFNOT ? 0x8E   /* !(k < x): jle */
                                                         : 0x8C; /* !(k <= x): jl */
                 branch(cc, to);
+                const size_t over = e.jmp();
+                patch_here(not_int);
+                if (k_double)
+                    float_path();
+                else
+                    add_fix(e.jmp(), pc | kGuardExit, true);
+                patch_here(over);
                 return 2;
             }
             case OP_LTIJMPIFNOT:
@@ -1618,6 +1637,14 @@ namespace zen
                 forloop(pc);
                 return 1;
             }
+            case OP_FOR_NEXT: /* a loop inside the compiled code (the outermost one is translate's end) */
+            {
+                const int32_t target = pc + 2 + (int32_t)fn->code[pc + 1];
+                if (target < body || target > pc)
+                    return 0;
+                for_next(pc);
+                return 2;
+            }
             /* for x in range(start, stop) with step 1 (range(n) too): the count, as the interpreter's FORPREP. Ints
             ** only; another step leaves here (the interpreter also raises for step 0). */
             case OP_FORPREP:
@@ -1810,6 +1837,22 @@ namespace zen
             }
 
             /* if (not) R[A]: pc += sBx, for a bool or an int (0 is false); anything else leaves here */
+            /* R[A] = R[B] >> R[C] for two ints, 0 <= shift < 64 (else the interpreter: an error, or all shifted out) */
+            case OP_SHR:
+                guard_int(b, pc);
+                guard_int(c, pc);
+                e.load(RCX, val(c));
+                e.byte(0x48), e.byte(0x83), e.byte(0xF9), e.byte(63);   /* cmp rcx, 63 */
+                add_fix(e.jcc(0x87), pc | kGuardExit, true);            /* ja: negative or too big */
+                e.load(RAX, val(b));
+                e.byte(0x48), e.byte(0xD3), e.byte(0xF8);               /* sar rax, cl */
+                store_int(a);
+                return 1;
+            /* a new list; `a, b = seq` (a tuple, a list...: may raise) */
+            case OP_NEWARRAY:
+            case OP_UNPACK:
+                native_call((const void *)&op_thunk, pc, 1, pc, nullptr);
+                return 1;
             /* R[A] = B != 0; C: the next instruction skipped */
             case OP_LOADBOOL:
                 e.store_imm32(slot(a), VAL_BOOL);
@@ -1891,17 +1934,17 @@ namespace zen
                     return 0;
                 if (b != 1)
                 {
-                    add_fix(e.jmp(), pc | kGuardExit, true);
+                    add_fix(e.jmp(), pc, true); /* the interpreter returns them (not a failed check) */
                     return 1;
                 }
-                e.ret_imm(kJitReturn | a);
+                e.ret_imm(kJitReturn | (pc << 8) | a);
                 return 1;
             case OP_RETURNNIL:
                 if (!func_mode)
                     return 0;
                 e.store_imm32(slot(0), VAL_NIL);
                 e.store_imm32(val(0), 0);
-                e.ret_imm(kJitReturn | 0);
+                e.ret_imm(kJitReturn | (pc << 8) | 0);
                 return 1;
             case OP_HALT: /* after the last return of a function, never reached */
                 if (!func_mode)
@@ -1935,13 +1978,13 @@ namespace zen
                     v = val_int(0);
                 break;
             case OP_BAND: case OP_BAND_AUG: case OP_BOR: case OP_BOR_AUG: case OP_BXOR: case OP_BXOR_AUG:
-            case OP_MOD: case OP_MODK: case OP_MODI: case OP_LEN:
+            case OP_MOD: case OP_MODK: case OP_MODI: case OP_LEN: case OP_SHR:
                 v = val_int(0);
                 break;
             case OP_ADDI: case OP_SUBI: case OP_MULI:
                 v = isf(b) ? val_float(0) : val_int(0);
                 break;
-            case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_DIVK:
+            case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_DIVK: case OP_RSUBK:
             {
                 if (isinst(b))
                 {
@@ -1963,6 +2006,14 @@ namespace zen
             case OP_NEG: v = samp[b]; break;
             case OP_LT: case OP_LE: case OP_EQ: case OP_LOADBOOL: case OP_NOT: case OP_IS: v = val_bool(false); break;
             case OP_LOADNIL: v = val_nil(); break;
+            case OP_FOR_NEXT:
+                samp[b + 1] = val_int(0);
+                v = is_array(samp[b]) && arr_count(as_array(samp[b])) > 0 ? as_array(samp[b])->data[0] : (func_mode ? val_nil_bare() : back[a]);
+                break;
+            case OP_UNPACK: /* not known until a check fails there (hints) */
+                for (int k = 0; k < c && a + k < 256; k++)
+                    samp[a + k] = val_nil_bare();
+                return;
             case OP_GETFIELD_IDX:
             case OP_GETFIELD_IDXC:
                 if (is_instance(samp[b]) && c < as_instance(samp[b])->num_fields)
@@ -2030,6 +2081,36 @@ namespace zen
             branch(0, pc + 1 + ZEN_SBX(i));
         }
 
+        /* The FOR_NEXT at pc (2 words: the second the signed jump back), as the interpreter's array path: R[B] a
+        ** list, R[B+1] the next index; one more: R[A] = it, the index on, back to the body; none: on at pc + 2.
+        ** Anything else (a generator, a string...) leaves before it runs. */
+        void for_next(int32_t pc)
+        {
+            const uint32_t i = fn->code[pc];
+            const int a = ZEN_A(i), b = ZEN_B(i);
+            const int32_t out = pc | kGuardExit;
+            e.cmp_byte(slot(b), VAL_OBJ);
+            add_fix(e.jcc(0x85), out, true);
+            e.load(RAX, val(b));
+            e.byte(0x80), e.byte(0x38), e.byte(OBJ_ARRAY);                                      /* cmp byte [rax], OBJ_ARRAY */
+            add_fix(e.jcc(0x85), out, true);
+            e.byte(0x48), e.byte(0x63), e.byte(0x8F), e.u32((uint32_t)val(b + 1));               /* movsxd rcx, dword index */
+            e.byte(0x48), e.byte(0x8B), e.byte(0x50), e.byte((uint8_t)offsetof(ObjArray, end));  /* mov rdx, [rax+end] */
+            e.byte(0x48), e.byte(0x8B), e.byte(0x40), e.byte((uint8_t)offsetof(ObjArray, data)); /* mov rax, [rax+data] */
+            e.byte(0x48), e.byte(0x29), e.byte(0xC2);                                           /* sub rdx, rax */
+            e.byte(0x48), e.byte(0xC1), e.byte(0xFA), e.byte(4);                                /* sar rdx, 4 */
+            e.byte(0x48), e.byte(0x39), e.byte(0xD1);                                           /* cmp rcx, rdx */
+            branch(0x8D, pc + 2);                                                               /* jge: done */
+            e.byte(0x48), e.byte(0xC1), e.byte(0xE1), e.byte(4);                                /* shl rcx, 4 */
+            e.byte(0x48), e.byte(0x01), e.byte(0xC8);                                           /* add rax, rcx */
+            e.byte(0x48), e.byte(0xC1), e.byte(0xF9), e.byte(4);                                /* sar rcx, 4 */
+            e.copy16_from_rax(slot(a));
+            e.byte(0x48), e.byte(0xFF), e.byte(0xC1);                                           /* inc rcx */
+            e.byte(0x48), e.byte(0x89), e.byte(0xC8);                                           /* mov rax, rcx */
+            store_int(b + 1);
+            branch(0, pc + 2 + (int32_t)fn->code[pc + 1]);
+        }
+
         bool translate()
         {
             label = (int32_t *)malloc(sizeof(int32_t) * (size_t)(end - body + 1));
@@ -2071,7 +2152,10 @@ namespace zen
             {
                 label[end - body] = (int32_t)e.len;
                 e.patch32(enter + 0, (uint32_t)((int32_t)e.len - (int32_t)(enter + 4)));
-                forloop(end);
+                if (ZEN_OP(fn->code[end]) == OP_FOR_NEXT)
+                    for_next(end);
+                else
+                    forloop(end);
             }
 
             /* exit stubs, one per distinct pc, then every jump patched */
@@ -2184,7 +2268,9 @@ namespace zen
         for (int r = 0; r < 256; r++)
             t.back[r] = t.samp[r] = r < fn->num_regs ? R[r] : val_nil_bare();
         t.end = loop->pc;
-        t.body = loop->pc + 1 + ZEN_SBX(i);
+        if (ZEN_OP(i) == OP_FOR_NEXT && !is_array(R[ZEN_B(i)]))
+            return; /* a generator, a string...: the interpreter's */
+        t.body = ZEN_OP(i) == OP_FOR_NEXT ? loop->pc + 2 + (int32_t)fn->code[loop->pc + 1] : loop->pc + 1 + ZEN_SBX(i);
         if (t.body < 0 || t.body > t.end || !t.translate())
             return;
         loop->code = install(t.e.buf, t.e.len, &loop->code_bytes);
@@ -2238,6 +2324,7 @@ namespace zen
                 fn->jit_counter = 0x7fffffff;
                 return -1;
             }
+            ji->func.fast_nargs = -1; /* not compiled whole: compiled callers must not call its (null) code */
             fn->jit = ji;
         }
         JitLoop *loop = nullptr;
@@ -2324,7 +2411,7 @@ namespace zen
     static void compile_function(VM *vm, ObjFunc *fn, JitLoop *f, const Value *args, int nargs)
     {
         f->state = JIT_FAILED;
-        if (fn->code_count < 1)
+        if (fn->code_count < 1 || fn->code_count >= (1 << 19)) /* a RETURN's pc goes in 19 bits (jit_return_pc) */
             return;
         Translator t;
         t.vm = vm;
@@ -2406,6 +2493,52 @@ namespace zen
             r &= ~kGuardExit;
             function_guard_exit(vm, fn, r, base);
         }
+        return r;
+    }
+
+    int32_t jit_enter(VM *vm, ObjFunc *fn, Value *base)
+    {
+        const int32_t never = 0x7fffffff;
+        if (__builtin_expect(fn->jit && fn->jit->func.state == JIT_COMPILED, 1))
+        {
+            JitLoop *f = &fn->jit->func;
+            fn->jit_calls = 1;
+            const int32_t r = jit_run_function(vm, fn, f->code, base);
+            if (f->state == JIT_FAILED)
+                fn->jit_calls = never;
+            return r;
+        }
+        read_settings();
+        if (g_threshold == never || fn->is_generator || fn->generic_arity || fn->num_regs > 256)
+        {
+            fn->jit_calls = never;
+            return -1;
+        }
+        JitInfo *ji = info_of(fn);
+        if (!ji)
+        {
+            fn->jit_calls = never;
+            return -1;
+        }
+        JitLoop *f = &ji->func;
+        /* cold: the calls left before jit_function compiles it, counted by fn->jit_calls */
+        if (f->state == JIT_WARM && f->recompiles == 0 && ji->calls < g_threshold - 1)
+        {
+            fn->jit_calls = g_threshold - 1 - ji->calls;
+            ji->calls = g_threshold - 1;
+            return -1;
+        }
+        bool failed = false;
+        const JitCodeFn code = jit_function(vm, fn, base, fn->num_regs, &failed);
+        if (!code)
+        {
+            fn->jit_calls = failed ? never : 1;
+            return -1;
+        }
+        fn->jit_calls = 1; /* every call comes here */
+        const int32_t r = jit_run_function(vm, fn, code, base);
+        if (f->state == JIT_FAILED)
+            fn->jit_calls = never;
         return r;
     }
 

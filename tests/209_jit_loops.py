@@ -1099,4 +1099,107 @@ def g_imix(xs):
     return t
 check(g_imix([0, 3, 3.0, 0.0, -0.0, 1.5, 2, 2.0, -1, -1.5, float('nan'), 7] * 20), 25813840)
 
+
+# Calls from the interpreter run the compiled function (jit_enter); for x in xs (FOR_NEXT) compiled, also as a
+# loop entry; a generator left to the interpreter; SHR, RSUBK, NEWARRAY, UNPACK, K compares with an int or float
+# (J40 step 6a).
+def h_gen(n):
+    for i in range(n):
+        yield i * 2
+
+class h_P:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+
+def h_walk(xs):
+    t = 0
+    for x in xs:
+        t += x
+    return t
+
+def h_walk_pts(ps):
+    lo = 1e30
+    hi = -1e30
+    for p in ps:
+        lo = min(lo, p.x)
+        hi = max(hi, p.y)
+    return [lo, hi]
+
+def h_nested(rows):
+    s = 0.0
+    n = 0
+    for r in rows:
+        for v in r:
+            s += v
+            n += 1
+        if n > 1000000:
+            break
+    return [s, n]
+
+def h_boxes(items):
+    out = []
+    for it in items:
+        a, b = it
+        out.append(a * b - (3 - a))
+    return out
+
+def h_gen_sum(n):
+    t = 0
+    for v in h_gen(n):
+        t += v
+    return t
+
+def h_shifts(n):
+    t = 0
+    for i in range(n):
+        t += (i * 7919) >> (i % 5)
+    return t
+
+def h_mixk(xs):
+    c = 0
+    for x in xs:
+        if x < 3:
+            c += 1
+        if x >= 2.5:
+            c += 10
+        y = 1.5 - x
+        if y > -1:
+            c += 100
+    return c
+
+def h_strs(xs):
+    t = 0
+    for s in xs:
+        t += len(s)
+    return t
+
+check(h_walk(list(range(200))), 19900)
+check(h_walk([0.5 * i for i in range(200)]), 9950.0)
+check(h_walk_pts([h_P(i * 0.5, 3 - i) for i in range(100)]), [0.0, 3])
+check(h_nested([[i, i + 0.5, 2] for i in range(100)]), [10150.0, 300])
+check(h_boxes([(i, i + 1) for i in range(30)])[-5:], [672, 725, 780, 837, 896])
+check(h_boxes([[i * 0.5, 2] for i in range(30)])[-3:], [37.5, 39.0, 40.5])
+check(h_gen_sum(300), 89700)
+check(h_shifts(500), 381027481)
+check(h_mixk([0, 1, 2, 2.5, 3, 4.5, -2, 7] * 30), 13350)
+check(h_strs(["ab", "cde", ""] * 50), 250)
+check([h_walk([k, k + 1, k + 2.5]) for k in range(3)], [3.5, 6.5, 9.5])
+
+
+# A function with no arguments whose loop got hot first (its JitInfo made at the back edge), then called from
+# compiled code: it must not look compiled whole (fast_nargs -1); cas crashed on this.
+def i_hot0():
+    t = 0
+    for i in range(1500):
+        t += i % 7
+    return t
+def i_calls_hot0(n):
+    s = 0
+    for k in range(n):
+        s += i_hot0() + k
+    return s
+check(i_hot0(), 4495)
+check(i_calls_hot0(40), 180580)
+
 print("ok")

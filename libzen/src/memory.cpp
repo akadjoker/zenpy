@@ -1969,6 +1969,9 @@ namespace zen
                 gc_mark_obj(gc, (Obj *)fn->locvars[i].name);
             for (int i = 0; i < fn->param_name_count; i++)
                 gc_mark_obj(gc, (Obj *)fn->param_names[i]);
+#if ZEN_JIT
+            jit_mark(gc, fn);
+#endif
             break;
         }
 

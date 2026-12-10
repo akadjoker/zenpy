@@ -323,10 +323,24 @@ namespace zen
         const int nresults = (op == OP_INVOKE || op == OP_INVOKE_VT) ? (ZEN_C(i) ? ZEN_C(i) : 1) : 1;
         if (op == OP_INVOKE_R || op == OP_INVOKE_VT_R)
             R[base] = R[ZEN_C(i)];
+        const uint16_t sel = (uint16_t)(at[1] >> 16);
+        if (is_array(R[base]) && nargs == 1 && nresults == 1)
+        {
+            /* `xs.append(v)` / `xs.push(v)`, as invoke_array.inl (the argument shared, as the prologue marks it) */
+            const uint8_t m = arr_method(sel);
+            if (m == ARR_APPEND || m == ARR_PUSH)
+            {
+                ObjArray *arr = as_array(R[base]);
+                if (is_string(R[base + 1]))
+                    R[base + 1].as.obj->flags |= OBJ_FLAG_SHARED;
+                array_push(&gc_, arr, R[base + 1]);
+                R[base] = m == ARR_PUSH ? val_int(arr_count(arr)) : val_nil();
+                return gc_.bytes_allocated > gc_.next_gc ? JIT_CALL_GC_DUE : JIT_CALL_DONE;
+            }
+        }
         if (!is_instance(R[base]) || (nargs & 0xC0))
             return JIT_CALL_NOT;
         const ObjClass *klass = as_instance(R[base])->klass;
-        const uint16_t sel = (uint16_t)(at[1] >> 16);
         Value mval = sel < klass->vtable_size ? klass->vtable[sel] : val_nil_bare();
         for (const ObjClass *search = klass->parent; is_nil(mval) && search; search = search->parent)
             if (sel < search->vtable_size)
@@ -869,10 +883,9 @@ namespace zen
         Value *cbase = &R[base];
         if (fb->frame_count >= kMaxFrames || cbase + fn->num_regs > fb->stack_end || c_stack_low())
             return JIT_CALL_NOT; /* the interpreter raises */
+        /* not compiled (cold, or it cannot be): its frame all the same, the interpreter runs it (kJitReload) */
         bool failed = false;
         const JitCodeFn code = jit_function(this, fn, cbase, so + nargs, &failed);
-        if (failed)
-            return JIT_CALL_NOT;
         for (int ai = so; ai < so + nargs; ai++)
             if (is_string(cbase[ai]))
                 cbase[ai].as.obj->flags |= OBJ_FLAG_SHARED;
@@ -893,7 +906,7 @@ namespace zen
         clear_new_regs(cbase, so + nargs, fn->num_regs);
         if (!code)
             return JIT_CALL_PUSHED;
-        const int32_t r = jit_run_function(fn, code, cbase);
+        const int32_t r = jit_run_function(this, fn, code, cbase);
         if (r & kJitReturn)
         {
             const Value v = cbase[r & 0xFF];

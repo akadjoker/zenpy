@@ -27,6 +27,10 @@ namespace zen
     /* The machine code and loop table of fn, when fn is freed. */
     void jit_free(ObjFunc *fn);
 
+    /* The values fn's JIT keeps (types seen at failed checks), marked with fn. */
+    struct GC;
+    void jit_mark(GC *gc, ObjFunc *fn);
+
     /* or'ed into jit_backedge's pc when a native called from compiled code raised: the error is set and the
     ** frame's ip already saved (to that pc); the interpreter goes straight to its error path */
     static const int32_t kJitErrorExit = 0x20000000;
@@ -42,7 +46,7 @@ namespace zen
     ** (*failed false: run it in the interpreter, it is counted) or when it cannot be compiled (*failed true). */
     JitCodeFn jit_function(VM *vm, ObjFunc *fn, const Value *args, int nargs, bool *failed);
     /* Runs it on the frame just pushed at base; returns what the code returned, kGuardExit taken off (and counted) */
-    int32_t jit_run_function(ObjFunc *fn, JitCodeFn code, Value *base);
+    int32_t jit_run_function(VM *vm, ObjFunc *fn, JitCodeFn code, Value *base);
 
     /* what VM::jit_call_global / jit_call_mod / jit_call_reg return to compiled code */
     enum JitCall

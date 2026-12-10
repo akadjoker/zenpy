@@ -929,4 +929,174 @@ def n_flips(xs):
     return t
 check(n_flips([1, 2.5, 3, 4.25, True, 5] * 40), 430.0)
 
+
+# Mixed int/float compares (exact up to 2^53), list append in the helper, a callee that cannot be compiled run by
+# the interpreter, call results that feed operators (types kept from failed checks), LOADBOOL / NOT / IS / LOADNIL
+# (J40 step 5g).
+class g_P:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+    def __mul__(self, s):
+        return g_P(self.x * s, self.y * s)
+    def __truediv__(self, s):
+        return g_P(self.x / s, self.y / s)
+    def perp(self):
+        return g_P(-self.y, self.x)
+    def len_sq(self):
+        return self.x * self.x + self.y * self.y
+
+def g_cmp_mix(xs):
+    lt = 0
+    le = 0
+    eq = 0
+    for i in range(len(xs)):
+        v = xs[i]
+        if v < 2:
+            lt += 1
+        if v <= 2.5:
+            le += 1
+        if v == 0:
+            eq += 1
+        w = v == 3
+        z = 1.5 < v
+        if w:
+            eq += 10
+        if z:
+            lt += 100
+    return [lt, le, eq]
+check(g_cmp_mix([0, 0.0, 1.5, 2, 2.5, 3, 3.0, float('nan'), -1, 7.25] * 30), [15120, 180, 660])
+
+def g_cmp_big(n):
+    big = 2 ** 53 + 1
+    f = 2.0 ** 53
+    hits = 0
+    for i in range(n):
+        if big == f:
+            hits += 1
+        if f < big:
+            hits += 10
+        if f == 9007199254740992:
+            hits += 100
+    return hits
+check(g_cmp_big(50), 5500)
+
+def g_appends(n):
+    out = []
+    names = []
+    for i in range(n):
+        out.append(i * 2)
+        names.append("s" + str(i % 3))
+        if i % 7 == 0:
+            out.append(i)
+    return [len(out), out[-4:], names[-3:], sum(out)]
+def g_appends_py(n):
+    out = []
+    names = []
+    for i in range(n):
+        out.append(i * 2)
+        names.append("s" + str(i % 3))
+        if i % 7 == 0:
+            out.append(i)
+    return [len(out), out[-4:], names[-3:], sum(out)]
+check(g_appends_py(500), [572, [994, 497, 996, 998], ['s2', 's0', 's1'], 267392])
+
+def g_inside(xs, p):
+    hit = False
+    for i in range(len(xs)):
+        if xs[i] == p:
+            hit = not hit
+    return hit
+class g_Box:
+    def __init__(self, xs):
+        self.xs = xs
+    def has(self, p):
+        return g_inside(self.xs, p)
+    def count(self, n):
+        c = 0
+        for i in range(n):
+            if self.has(i % 5):
+                c += 1
+        return c
+check(g_Box([1, 2, 2, 3, 4, 4, 4]).count(400), 240)
+
+def g_grads(pts):
+    n = len(pts)
+    out = []
+    w = 0.0
+    for k in range(n):
+        g = pts[(k + 1) % n].perp() * -0.5
+        out.append(g)
+        w += g.len_sq()
+        h = pts[k].perp() / 2.0
+        w += h.x
+    return [w, len(out), out[0].x, out[-1].y]
+check(g_grads([g_P(i * 0.5, 3 - i) for i in range(40)]), [5668.75, 40, 1.0, -0.0])
+check([g_grads([g_P(i * 0.25 + r, 1.5 - i) for i in range(30)]) for r in range(3)],
+      [[2158.046875, 30, 0.25, -0.0], [2219.921875, 30, 0.25, -0.5], [2296.796875, 30, 0.25, -1.0]])
+
+class g_Q:
+    pass
+def g_ident(xs, ys):
+    hits = []
+    a = g_Q()
+    for i in range(len(xs)):
+        x = xs[i]
+        y = ys[i]
+        r = 0
+        if x is y:
+            r += 1
+        if not (x is not None):
+            r += 2
+        if not x:
+            r += 4
+        flag = x is a
+        if flag:
+            r += 8
+        b = not flag
+        if b and True:
+            r += 16
+        hits.append(r)
+    return hits
+q = g_Q()
+row_x = [None, True, False, 0, 1, 5, q, q, None, 0]
+row_y = [None, True, True, 0, 2, 5, q, g_Q(), 3, None]
+check(g_ident(row_x * 20, row_y * 20)[:10], [23, 17, 20, 21, 16, 17, 17, 16, 22, 20])
+
+def g_kmix(xs):
+    t = 0
+    for i in range(len(xs)):
+        v = xs[i]
+        if v < 2.5:
+            t += 1
+        if v <= -0.5:
+            t += 10
+        if 1.5 < v:
+            t += 100
+        if 4.0 >= v:
+            t += 1000
+    return t
+check(g_kmix([0, 1, 2, 3, 4, 5, -1, 2.5, 1.5, float('nan')] * 20), 170300)
+
+def g_imix(xs):
+    t = 0
+    last = None
+    for i in range(len(xs)):
+        v = xs[i]
+        if v == 3:
+            t += 1
+        if v != 0:
+            t += 10
+        if v > 1:
+            t += 100
+        if v >= -1:
+            t += 1000
+        if v <= 2:
+            t += 10000
+        if last is None:
+            t += 100000
+        last = None
+    return t
+check(g_imix([0, 3, 3.0, 0.0, -0.0, 1.5, 2, 2.0, -1, -1.5, float('nan'), 7] * 20), 25813840)
+
 print("ok")

@@ -264,3 +264,25 @@ Softbody igual (2,0 s): compilam 15 funções, 12 ciclos ainda abandonados por g
 
 Teste 209 com 2 casos de tipos alternados; diferencial 226 testes e 12 demos iguais; 209 em GC stress igual.
 Softbody: de 12 ciclos abandonados para 4 (`keep_area`, `push_out`, `collide_world`, `collide_bodies`).
+
+### Passo 5g: tipos vistos nas saídas, comparações mistas e os últimos ciclos do softbody
+
+- Recompilar logo na saída: ao fim das 64 saídas, o ciclo é compilado outra vez no momento da saída, enquanto `R`
+  tem os valores exatos que falharam (antes era no próximo back edge, que via só o que o registo tinha lá: o
+  resultado de uma chamada, como `perp()`, é aí outra coisa).
+- Dicas por função (`JitInfo::hints`, até 24): os registos B e C da instrução que falhou, guardados e usados em
+  todas as compilações seguintes da função (ciclos e função inteira). Sem isto a 2.ª recompilação esquecia a 1.ª
+  e voltava a falhar lá. Os valores são marcados pelo GC com a função (`jit_mark`), com barreira de escrita.
+- Comparações mistas int/float (`LT/LE/EQ`, `*JMPIFNOT`, `*KJMPIFNOT`, `*IJMPIFNOT`): os dois em double, um int só
+  se |i| <= 2^53 (aí a comparação exata do intérprete é a mesma em double), senão sai. `EQ` com NaN dá False. As
+  versões com imediato: o caminho int primeiro, o float a seguir em vez de saída.
+- `xs.append(v)` / `push` no helper dos métodos (`invoke_array.inl` é código do intérprete, não se chama).
+- Um método que não compila (`inside`: `LOADBOOL`) já não faz o chamador sair: o frame é posto e o intérprete
+  corre-o (`kJitReload`), como uma função fria.
+- Novos opcodes: `LOADBOOL`, `NOT` (bool, int, None; uma instância sai por causa do `__bool__`), `IS`
+  (mesmo tipo e mesmo objeto/int/bool, None is None; um float sai), `LOADNIL`.
+- Fica de fora: `"s" + str(i)` (soma de strings sai sempre), `FOR_NEXT`, `SHR`, `SETGLOBAL`.
+
+Diferencial 238: iguais (bench_full e bench_math imprimem tempos; o 137 passou do timeout de 40 s nos dois modos com a máquina carregada, load 11). Tempo do softbody por medir: máquina carregada.
+Softbody: nenhum ciclo abandonado (eram 4). Teste 209 com 9 casos novos (valores do CPython), igual com o JIT
+desligado, limiar 1, limiar 50 e GC stress.

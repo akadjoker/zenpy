@@ -564,3 +564,10 @@ pela memória); compilar 7,3 %; os nativos `min`/`max` 3,5 %.
 Teste 220 (valores do CPython: NaN, -0.0, clamp com ints, `min` trocado a meio do ciclo, dentro de um método em linha
 com virtuais) nos modos JIT desligado, limiar 1, 50, normal e NOVIRT; 209–220, as 4 apps e o softbody iguais; ASAN +
 GC stress 31 de 31.
+
+**Amostra de `C(...)`.** No vec3 o `v.dot(v)` em linha saía sempre na verificação de entrada (128 vezes, depois
+recompilado sem ele): o `V3(...)` do ramo `if` escreve em R[11], cuja amostra vinha de `back[11]`, o float que o `dot`
+lá deixa no fim da volta; o `MOVE R[2] = R[11]` passava-o ao `v`, e o `dot` verificava `self` como float. Agora um
+`CALLGLOBAL` de uma classe tem como amostra uma instância dela vista nos registos (`instance_sample`), ou nada; e o
+`self` de um método em linha só leva amostra de número onde o tipo é conhecido (como os outros argumentos).
+vec3 94 → 65 ms.

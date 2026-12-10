@@ -2369,6 +2369,18 @@ namespace zen
         }
         /* the guess for R[a] = an operator method's result on the instance R[self]: one of self's class (`a - b` and
         ** `a * k` of a V3 are V3s; what the back edge left in R[a] may be any later value); checked where used */
+        /* `C(...)` makes a C: one seen in a register (the back edge's value there may be anything, e.g. the float
+        ** a later call leaves in it), else not known */
+        Value instance_sample(const ObjClass *k) const
+        {
+            for (int r = 0; r < fn->num_regs && r < 256; r++)
+                if (is_instance(samp[r]) && as_instance(samp[r])->klass == k)
+                    return samp[r];
+            for (int r = 0; r < fn->num_regs && r < 256 && !func_mode; r++)
+                if (is_instance(back[r]) && as_instance(back[r])->klass == k)
+                    return back[r];
+            return val_nil_bare();
+        }
         Value op_guess(int a, int self) const
         {
             return is_instance(samp[self]) ? samp[self] : func_mode ? val_nil_bare() : back[a];
@@ -2908,6 +2920,8 @@ namespace zen
                 for (int r = 0; r < 256; r++)
                     sub->samp[r] = val_nil_bare();
                 sub->samp[0] = samp[self_r];
+                if ((samp[self_r].type == VAL_INT || samp[self_r].type == VAL_FLOAT) && known(self_r) != samp[self_r].type)
+                    sub->samp[0] = val_nil_bare(); /* (a number only where known: the method's entry checks it) */
                 /* the arguments' samples: a number only where this code knows it is one (the method's entry checks
                 ** it, a wrong guess would leave there every time); an instance as seen, or one of self's class when
                 ** nothing was seen (`a + b`, `a.cross(b)`; not `a * k`), checked where read */
@@ -4557,6 +4571,8 @@ namespace zen
             case OP_INVOKE: case OP_INVOKE_VT: case OP_INVOKE_R: case OP_INVOKE_VT_R:
                 if (pc == inl_result_pc)
                     v = inl_result; /* a method run inline: what its returns gave */
+                else if (ZEN_OP(i) == OP_CALLGLOBAL && is_class((*vm->globals_address())[ZEN_BX(fn->code[pc + 1])]))
+                    v = instance_sample(as_class((*vm->globals_address())[ZEN_BX(fn->code[pc + 1])]));
                 else if (!func_mode)
                     v = back[a];
                 break;

@@ -2357,6 +2357,9 @@ namespace zen
     }
     static int nat_min(VM *vm, Value *args, int nargs) { return nat_minmax(vm, args, nargs, false); }
     static int nat_max(VM *vm, Value *args, int nargs) { return nat_minmax(vm, args, nargs, true); }
+    /* the JIT runs min(x, y) / max(x, y) of two floats in machine code while the global still holds these natives */
+    NativeFn base_min_native() { return nat_min; }
+    NativeFn base_max_native() { return nat_max; }
 
     static int nat_round(VM *vm, Value *args, int nargs)
     {

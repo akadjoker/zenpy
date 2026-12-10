@@ -545,3 +545,22 @@ softbody iguais; em ASAN + GC stress (`ZEN_GC_STRESS_EVERY=50`, limiares 1 e 50)
   os virtuais vivos dos métodos de fora na cadeia. `jit_materialize` não coleta (`alloc_obj`).
 - Saltos: o estado virtual junta-se nos alvos como os factos de tipo (suposição da passagem anterior; uma aresta com
   menos baixa a suposição e obriga a outra passagem; uma com mais materializa os extra no caminho, com verificação de GC na raiz).
+
+## Passo 8e: custo de compilar + min/max em código máquina (feito)
+
+Perfil do softbody depois do 8d: código compilado à frente; alocação+GC ~24 % (escapes verdadeiros para listas, limitado
+pela memória); compilar 7,3 %; os nativos `min`/`max` 3,5 %.
+
+- Compilar: os ciclos por registo (`vlive`, `v_state`, `make_snap`, `materialize*`, `v_edge`, limpezas do `v_apply`,
+  `wt` no `after_instruction`) iam até `num_regs` a cada instrução; agora até ao mais alto tocado (`vhi` no tradutor,
+  `whi` no emissor). O código do sub-tradutor em linha é copiado de uma vez (`Emitter::bytes`). 5,87 G → 5,53 G
+  instruções no softbody, compilar 7,3 % → 3,1 %.
+- `min(x, y)`/`max(x, y)` com dois floats (conhecidos ou amostrados, não virtuais) e o global ainda o nativo:
+  verificação do global (tipo + ponteiro), `ucomisd` e fica o primeiro salvo o segundo ser estritamente menor (maior),
+  como o CPython (NaN de qualquer lado e -0.0/0.0 ficam com o primeiro). Um argumento não float é saída de guarda
+  (nada que aloque corre com virtuais vivos). Escreve só R[A] (`pure_a`): os factos e os virtuais sobrevivem, e é
+  permitido dentro de métodos em linha. 5,53 G → 5,23 G instruções, ciclos −3 %.
+
+Teste 220 (valores do CPython: NaN, -0.0, clamp com ints, `min` trocado a meio do ciclo, dentro de um método em linha
+com virtuais) nos modos JIT desligado, limiar 1, 50, normal e NOVIRT; 209–220, as 4 apps e o softbody iguais; ASAN +
+GC stress 31 de 31.

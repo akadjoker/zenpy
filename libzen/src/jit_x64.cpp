@@ -192,6 +192,8 @@ namespace zen
 
     static int jit_unfinished(VM *vm, int32_t r);
     NativeFn math_sqrt_native(); /* builtin_math.cpp */
+    NativeFn base_min_native();  /* builtin_base.cpp */
+    NativeFn base_max_native();
     static void jit_inline_exit(VM *vm, int32_t r, JitLoop *owner);
 
     /* The virtual objects of a list made real (Translator::materialize): one instance per slot, its fields from the
@@ -235,6 +237,7 @@ namespace zen
         /* the registers the current instruction writes a type into: 0 none, a ValueType + 1, kWroteMixed for two
         ** different ones or 16 bytes of any type (the Translator reads it, see known) */
         uint8_t wt[256];
+        int whi = 0; /* wt is 0 from whi on (the loops over it stop there) */
         static const uint8_t kWroteMixed = 0xFF;
         /* the registers whose payload the current instruction wrote to memory since the machine register that keeps
         ** it was last brought up to date (Translator::mreg) */
@@ -253,6 +256,8 @@ namespace zen
                 return;
             uint8_t &w = wt[disp >> 4];
             w = w == 0 || w == code ? code : kWroteMixed;
+            if ((disp >> 4) >= whi)
+                whi = (disp >> 4) + 1;
         }
 
         void byte(uint8_t b)
@@ -270,6 +275,26 @@ namespace zen
                 cap = ncap;
             }
             buf[len++] = b;
+        }
+        /* n bytes at once (a method's code copied to its call) */
+        void bytes(const uint8_t *src, size_t n)
+        {
+            if (len + n > cap)
+            {
+                size_t ncap = cap ? cap : 1024;
+                while (ncap < len + n)
+                    ncap *= 2;
+                uint8_t *nb = (uint8_t *)realloc(buf, ncap);
+                if (!nb)
+                {
+                    oom = true;
+                    return;
+                }
+                buf = nb;
+                cap = ncap;
+            }
+            memcpy(buf + len, src, n);
+            len += n;
         }
         void u32(uint32_t v)
         {
@@ -607,6 +632,12 @@ namespace zen
         bool v_on = false;
         Shape shp[256] = {};
         bool vr[256] = {};
+        int vhi = 0; /* vr and shp are clear from vhi on: the loops over them stop there */
+        void vmark(int r)
+        {
+            if (r >= vhi)
+                vhi = r + 1;
+        }
         int16_t vslot[256] = {};
         JitInfo *vji = nullptr;    /* the outermost function's: the area and the stubs' lists */
         int *vnext = nullptr;      /* the next free slot (the outermost's counter, shared down the chain) */
@@ -814,7 +845,7 @@ namespace zen
         int vlive() const
         {
             int n = 0;
-            for (int r = 0; r < 256; r++)
+            for (int r = 0; r < vhi; r++)
                 n += vr[r];
             return n;
         }
@@ -845,7 +876,7 @@ namespace zen
         int v_state(VEnt *out) const
         {
             int n = 0;
-            for (int r = 0; r < 256 && n < kMaxV; r++)
+            for (int r = 0; r < vhi && n < kMaxV; r++)
                 if (vr[r])
                     out[n++] = VEnt{(int16_t)r, vslot[r], shp[r]};
             return n;
@@ -864,7 +895,7 @@ namespace zen
             {
                 below += 16 * t->inl_cb;
                 const Translator *p = t->inl_parent;
-                for (int r = 0; r < 256 && m < 64; r++)
+                for (int r = 0; r < p->vhi && m < 64; r++)
                     if (p->vr[r] && !(p->v_clobber >= 0 && r >= p->v_clobber))
                         all[m++] = VSnapEnt{16 * r - below, p->vslot[r], p->shp[r].nf, 0, p->shp[r].k};
             }
@@ -925,7 +956,7 @@ namespace zen
         void v_made_real(const VEnt *ents, int n)
         {
             for (int k = 0; k < n; k++)
-                for (int r = 0; r < 256; r++)
+                for (int r = 0; r < vhi; r++)
                     if (vr[r] && vslot[r] == ents[k].slot)
                     {
                         vr[r] = false;
@@ -940,7 +971,7 @@ namespace zen
         {
             VEnt all[kMaxV];
             int m = 0;
-            for (int r = 0; r < 256 && m < kMaxV; r++)
+            for (int r = 0; r < vhi && m < kMaxV; r++)
                 if (vr[r])
                     for (int k = 0; k < n; k++)
                         if (ents[k].slot == vslot[r])
@@ -976,7 +1007,7 @@ namespace zen
                 else
                     j++;
             materialize(st, n, pc);
-            for (int r = 0; r < 256; r++)
+            for (int r = 0; r < vhi; r++)
                 vr[r] = false;
         }
 
@@ -1560,6 +1591,7 @@ namespace zen
             {
                 const int r = t.vc[i].r;
                 vr[r] = true, vslot[r] = t.vc[i].slot, shp[r] = t.vc[i].s;
+                vmark(r);
                 kt[r] = 0;
             }
         }
@@ -1587,7 +1619,7 @@ namespace zen
             /* every register of those slots */
             VEnt all[kMaxV];
             int m = 0;
-            for (int r = 0; r < 256 && m < kMaxV; r++)
+            for (int r = 0; r < vhi && m < kMaxV; r++)
                 if (vr[r])
                     for (int k = 0; k < n; k++)
                         if (ex[k].slot == vslot[r])
@@ -1721,6 +1753,8 @@ namespace zen
                 break;
             /* inline, a call is an exit (its stub makes them real); in the outermost code it runs: all made real */
             case OP_CALLGLOBAL: case OP_CALLMOD: case OP_CALL:
+                if (op == OP_CALLGLOBAL && minmax_kind(pc) >= 0)
+                    break; /* min/max of two floats: nothing runs, the arguments are numbers */
                 if (!inl)
                     all = true;
                 break;
@@ -1760,16 +1794,16 @@ namespace zen
         void v_apply(int32_t pc)
         {
             int w[8];
-            const int n = writes(pc, w);
+            const int n = pure_a ? (w[0] = ZEN_A(fn->code[pc]), 1) : writes(pc, w);
             if (n < 0)
             {
                 if (v_clobber >= 0)
-                    for (int r = v_clobber; r < 256; r++)
+                    for (int r = v_clobber; r < vhi; r++)
                         vr[r] = false, shp[r] = Shape{};
                 else if (v_res < 0)
                 {
                     memset(vr, 0, sizeof vr); /* (a call that ran code: every register may hold another thing) */
-                    for (int r = 0; r < 256; r++)
+                    for (int r = 0; r < vhi; r++)
                         shp[r] = Shape{};
                 }
             }
@@ -1779,6 +1813,7 @@ namespace zen
             if (v_res >= 0)
             {
                 vr[v_res] = v_res_virtual;
+                vmark(v_res);
                 if (v_res_virtual)
                     vslot[v_res] = v_res_slot;
                 shp[v_res] = v_res_shape;
@@ -1789,14 +1824,19 @@ namespace zen
         void after_instruction(int32_t pc)
         {
             int w[8];
-            const int n = calls_out ? -1 : writes(pc, w);
+            const int n = pure_a ? (w[0] = ZEN_A(fn->code[pc]), 1) : calls_out ? -1 : writes(pc, w);
             if (n < 0 || blind)
                 memset(kt, 0, 256);
             else
-                for (int r = 0; r < 256; r++)
+            {
+                /* (the instruction's own registers are below num_regs; a frame it made above them is in whi) */
+                const int hi = std::max((int)fn->num_regs, e.whi);
+                for (int r = 0; r < hi && r < 256; r++)
                     if (e.wt[r] || in_list(r, w, n))
                         kt[r] = in_list(r, w, n) && e.wt[r] != Emitter::kWroteMixed ? e.wt[r] : 0;
-            memset(e.wt, 0, sizeof e.wt);
+            }
+            memset(e.wt, 0, (size_t)std::min(256, std::max((int)fn->num_regs, e.whi)));
+            e.whi = 0;
             reload_dirty();
             memset(e.dirty, 0, sizeof e.dirty);
             calls_out = false;
@@ -2785,7 +2825,10 @@ namespace zen
                 case OP_CALLGLOBAL:
                 {
                     /* a class whose plain __init__ inline_construct builds with no frame */
+                    /* or min/max of two (minmax_call; its failed checks are exits) */
                     const Value g = (*vm->globals_address())[ZEN_BX(f->code[q + 1])];
+                    if (minmax_native(g) >= 0 && ZEN_B(w) == 2 && ZEN_C(w) == 1)
+                        break;
                     if (!is_class(g) || ZEN_C(w) != 1 || !plain_init(as_class(g), ZEN_B(w), vm->init_selector()))
                         return false;
                     break;
@@ -2978,8 +3021,7 @@ namespace zen
             }
             lea(rDI, rDI, 16 * cb);
             const size_t off = e.len;
-            for (size_t k = 0; k < sub->e.len; k++)
-                e.byte(sub->e.buf[k]);
+            e.bytes(sub->e.buf, sub->e.len);
             if (inl)
                 inl_reloads[ninl_reloads++] = off + sub->inl_reload_at; /* to this method's own reload jump */
             else
@@ -3015,6 +3057,66 @@ namespace zen
         }
 
         /* The node of R[c]'s module that `key` (word 3 of the CALLMOD at pc) names, when it is math.sqrt; else -1 */
+        /* 0 for the builtin min, 1 for max, -1 for anything else */
+        static int minmax_native(Value g)
+        {
+            if (!is_native(g) || as_native(g)->generic_arity != 0)
+                return -1;
+            return as_native(g)->fn == base_min_native() ? 0 : as_native(g)->fn == base_max_native() ? 1 : -1;
+        }
+        /* the CALLGLOBAL at pc is min(x, y) or max(x, y) with two floats (known or seen): 0 min, 1 max; else -1 */
+        int minmax_kind(int32_t pc) const
+        {
+            const uint32_t i = fn->code[pc];
+            if (ZEN_OP(i) != OP_CALLGLOBAL || ZEN_B(i) != 2 || ZEN_C(i) != 1)
+                return -1;
+            const int kind = minmax_native((*vm->globals_address())[ZEN_BX(fn->code[pc + 1])]);
+            const int a = ZEN_A(i);
+            for (int r = a + 1; r <= a + 2 && kind >= 0; r++)
+                if ((v_on && vr[r]) || !(kflt(r) || samp[r].type == VAL_FLOAT))
+                    return -1;
+            return kind;
+        }
+        /* R[A] = min/max(R[A+1], R[A+2]) for two floats, as nat_minmax does (the first unless the second is
+        ** strictly smaller / larger: a NaN keeps the first, the same bits copied), while the global is still that
+        ** native. Nothing runs, so a failed check is an exit (the interpreter calls it), never the call here. */
+        bool minmax_call(int a, int32_t pc, int kind)
+        {
+            enum { rAX = 0, rCX = 1 };
+            const int32_t gi = 16 * (int32_t)ZEN_BX(fn->code[pc + 1]);
+            const Value g = (*vm->globals_address())[gi / 16];
+            if (!pin(g.as.obj))
+                return false;
+            const int32_t out = pc | kGuardExit;
+            mov_imm(rAX, (uint64_t)(uintptr_t)vm->globals_address());
+            ld(rAX, rAX, 0);
+            cmp_byte_imm(rAX, gi, VAL_OBJ);
+            add_fix(e.jcc(0x85), out, true);
+            mov_imm(rCX, (uint64_t)(uintptr_t)g.as.obj);
+            rm(0x3B, true, rCX, rAX, gi + 8); /* cmp rcx, [rax + val] */
+            add_fix(e.jcc(0x85), out, true);
+            for (int r = a + 1; r <= a + 2; r++)
+                if (!kflt(r))
+                {
+                    e.cmp_byte(slot(r), VAL_FLOAT);
+                    add_fix(e.jcc(0x85), out, true);
+                }
+            e.movsd_load(0, val(a + 1));
+            e.movsd_load(1, val(a + 2));
+            if (kind == 0)
+                e.byte(0x66), e.byte(0x0F), e.byte(0x2E), e.byte(0xC1); /* ucomisd xmm0, xmm1: x > y takes y */
+            else
+                e.byte(0x66), e.byte(0x0F), e.byte(0x2E), e.byte(0xC8); /* ucomisd xmm1, xmm0: y > x takes y */
+            const size_t keep = e.jcc(0x86);                            /* jbe (or unordered): x */
+            e.byte(0x0F), e.byte(0x28), e.byte(0xC1);                   /* movaps xmm0, xmm1 */
+            patch_here(keep);
+            store_float(a, 0);
+            inl_result = val_float(0), inl_result_pc = pc;
+            pure_a = true;
+            return true;
+        }
+        bool pure_a = false; /* the instruction wrote R[A] only and ran nothing (minmax_call) */
+
         int32_t sqrt_node(int c, int32_t pc) const
         {
             const Value m = samp[c];
@@ -4051,6 +4153,8 @@ namespace zen
             case OP_CALLGLOBAL:
             {
                 const Value g = (*vm->globals_address())[ZEN_BX(fn->code[pc + 1])];
+                if (!(b & 0xC0) && minmax_kind(pc) >= 0 && minmax_call(a, pc, minmax_kind(pc)))
+                    return 2;
                 if ((b & 0xC0) || !(is_closure(g) || is_class(g) || (is_native(g) && as_native(g)->generic_arity == 0)))
                     return 0;
                 {
@@ -4551,6 +4655,7 @@ namespace zen
             nepi = 0;
             cache_broken = false;
             memset(e.wt, 0, sizeof e.wt);
+            e.whi = 0;
             memset(e.dirty, 0, sizeof e.dirty);
             memset(kt, 0, sizeof kt);
             memset(icount, 0, sizeof icount);
@@ -4565,6 +4670,7 @@ namespace zen
             /* the virtual objects: none, or a method's arguments that come in virtual */
             memset(vr, 0, sizeof vr);
             memset(shp, 0, sizeof shp);
+            vhi = 0;
             v_unsettled = v_arg_escaped = false;
             vret_slot = -1, vret_all = true, vret_any = false, ret_shape_seen = false;
             v_res = v_clobber = -1;
@@ -4572,9 +4678,9 @@ namespace zen
                 *vnext = vnext_start;
             for (int k = 0; k < 8 && func_mode; k++)
                 if (shin[k].k)
-                    shp[k] = shin[k];
+                    shp[k] = shin[k], vmark(k);
             for (int k = 0; k < nvin && v_on; k++)
-                vr[vin[k].r] = true, vslot[vin[k].r] = vin[k].slot, shp[vin[k].r] = vin[k].s;
+                vr[vin[k].r] = true, vslot[vin[k].r] = vin[k].slot, shp[vin[k].r] = vin[k].s, vmark(vin[k].r);
 
             /* the entry: its checks (what the code assumes from its start), then on to the back edge's code (a
             ** loop's runs start at its FORLOOP, FOR_NEXT or JMP) or into the function */
@@ -4669,6 +4775,7 @@ namespace zen
                             icount[ops[k]] += kint(ops[k]), fcount[ops[k]] += kflt(ops[k]);
                 }
                 v_check(pc);
+                pure_a = false;
                 const int words = instruction(pc);
                 if (words > 0)
                     learn(pc);

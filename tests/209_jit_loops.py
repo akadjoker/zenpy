@@ -312,4 +312,51 @@ def fmixed(n):
     return repr(t)
 check(fmixed(10), "32.5")
 
+def grid(w, h):
+    g = [0] * (w * h)
+    for y in range(h):
+        for x in range(w):
+            g[y * w + x] = x * y
+    t = 0
+    for y in range(1, h - 1):
+        for x in range(1, w - 1):
+            t = t + g[y * w + x - 1] + g[(y - 1) * w + x] - g[-1]
+        for x in range(5, 3):
+            t = t + 1000
+        for x in range(0, w, 2):
+            t = t + 1
+    return t, len(g)
+check(grid(20, 15), (-34853, 300))
+
+def fill(xs, n):
+    for i in range(n):
+        xs[i - n] = i * 0.5
+        xs[i] = xs[i] + 1
+    return xs
+check(fill([0, 0, 0, 0], 4), [1.0, 1.5, 2.0, 2.5])
+check(fill(["a", "b"], 2), [1.0, 1.5])
+
+def fill_str(xs, n):
+    for i in range(n):
+        xs[i] = "s"
+    return xs
+check(fill_str([1, 2, 3], 3), ["s", "s", "s"])
+
+def fill_out(xs, n):
+    try:
+        for i in range(n):
+            xs[i] = i
+    except IndexError:
+        return xs, "IndexError"
+    return xs, "none"
+check(fill_out([9, 9], 3), ([0, 1], "IndexError"))
+
+def lens(xs, n):
+    t = 0
+    for i in range(n):
+        t = t + len(xs)
+    return t
+check(lens([1, 2, 3], 4), 12)
+check(lens("abcd", 3), 12)
+
 print("ok")

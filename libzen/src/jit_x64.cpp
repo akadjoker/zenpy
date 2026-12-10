@@ -26,6 +26,7 @@
 #include "vm.h"
 
 #include <cstddef>
+#include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -284,6 +285,13 @@ namespace zen
         void xorpd(int a, int b)
         {
             byte(0x66), byte(0x0F), byte(0x57), byte((uint8_t)(0xC0 | (a << 3) | b));
+        }
+
+        /* movups xmm_x, [rdi + disp] */
+        void movups_load(int x, int32_t disp)
+        {
+            byte(0x0F), byte(0x10);
+            mem((uint8_t)x, disp);
         }
 
         /* cmp qword [rdi + disp], imm8 */
@@ -875,6 +883,92 @@ namespace zen
                 return 1;
             }
 
+            /* An inner loop: its FORLOOP goes back to its own body, inside this code */
+            case OP_FORLOOP:
+            {
+                const int32_t target = pc + 1 + ZEN_SBX(i);
+                if (target < body || target > pc)
+                    return 0;
+                forloop(pc);
+                return 1;
+            }
+            /* for x in range(start, stop) with step 1 (range(n) too): the count, as the interpreter's FORPREP. Ints
+            ** only; another step leaves here (the interpreter also raises for step 0). */
+            case OP_FORPREP:
+            {
+                const int32_t out = pc | kGuardExit;
+                guard_int(a, pc);
+                guard_int(a + 1, pc);
+                guard_int(a + 2, pc);
+                e.load(RAX, val(a + 2));
+                e.op_rax_imm8(7, 1);                      /* cmp rax, 1 */
+                add_fix(e.jcc(0x85), out, true);
+                e.load(RAX, val(a));                      /* start */
+                e.load(RCX, val(a + 1));                  /* stop */
+                e.byte(0x48), e.byte(0x39), e.byte(0xC8); /* cmp rax, rcx */
+                branch(0x8D, pc + 1 + ZEN_SBX(i));        /* start >= stop: empty, skip the loop */
+                e.byte(0x48), e.byte(0x89), e.byte(0xCA); /* mov rdx, rcx */
+                e.byte(0x48), e.byte(0x29), e.byte(0xC2); /* sub rdx, rax: the count, as uint64 */
+                e.byte(0x48), e.byte(0x85), e.byte(0xD2); /* test rdx, rdx */
+                e.byte(0x79), e.byte(10);                 /* jns: fits in int64 */
+                e.mov_imm64(RDX, INT64_MAX);              /* (10 bytes) more than 2**63 - 1: capped */
+                store_int(a);                             /* R[A] = start (rax) */
+                e.store_imm32(slot(a + 1), VAL_INT);
+                e.store(val(a + 1), RDX);
+                store_int(a + 3);                         /* the loop variable = start */
+                return 1;
+            }
+
+            /* R[A][R[B]] = R[C] for a list and an int index; no write barrier (the interpreter has none: the
+            ** collector is not incremental). A string value leaves here (the interpreter marks it shared). */
+            case OP_SETINDEX:
+            {
+                const int32_t out = pc | kGuardExit;
+                e.cmp_byte(slot(c), VAL_OBJ);
+                const size_t not_obj = e.jcc(0x85);
+                e.load(RAX, val(c));
+                e.byte(0x80), e.byte(0x38), e.byte(OBJ_STRING);     /* cmp byte [rax], OBJ_STRING */
+                add_fix(e.jcc(0x84), out, true);
+                e.patch32(not_obj, (uint32_t)((int32_t)e.len - (int32_t)(not_obj + 4)));
+                e.cmp_byte(slot(a), VAL_OBJ);
+                add_fix(e.jcc(0x85), out, true);
+                guard_int(b, pc);
+                e.load(RAX, val(a));
+                e.byte(0x80), e.byte(0x38), e.byte(OBJ_ARRAY);      /* cmp byte [rax], OBJ_ARRAY */
+                add_fix(e.jcc(0x85), out, true);
+                e.load(RCX, val(b));
+                e.byte(0x48), e.byte(0x8B), e.byte(0x50), e.byte((uint8_t)offsetof(ObjArray, end));  /* mov rdx, [rax+end] */
+                e.byte(0x48), e.byte(0x8B), e.byte(0x40), e.byte((uint8_t)offsetof(ObjArray, data)); /* mov rax, [rax+data] */
+                e.byte(0x48), e.byte(0x29), e.byte(0xC2);           /* sub rdx, rax */
+                e.byte(0x48), e.byte(0xC1), e.byte(0xFA), e.byte(4); /* sar rdx, 4 */
+                e.byte(0x48), e.byte(0x85), e.byte(0xC9);           /* test rcx, rcx */
+                e.byte(0x79), e.byte(3);
+                e.byte(0x48), e.byte(0x01), e.byte(0xD1);           /* add rcx, rdx */
+                e.byte(0x48), e.byte(0x39), e.byte(0xD1);           /* cmp rcx, rdx */
+                add_fix(e.jcc(0x83), out, true);                    /* jae: out of range */
+                e.byte(0x48), e.byte(0xC1), e.byte(0xE1), e.byte(4); /* shl rcx, 4 */
+                e.byte(0x48), e.byte(0x01), e.byte(0xC8);           /* add rax, rcx */
+                e.movups_load(0, slot(c));
+                e.byte(0x0F), e.byte(0x11), e.byte(0x00);           /* movups [rax], xmm0 */
+                return 1;
+            }
+
+            /* R[A] = len(R[B]) of a list; anything else leaves here */
+            case OP_LEN:
+            {
+                const int32_t out = pc | kGuardExit;
+                e.cmp_byte(slot(b), VAL_OBJ);
+                add_fix(e.jcc(0x85), out, true);
+                e.load(RCX, val(b));
+                e.byte(0x80), e.byte(0x39), e.byte(OBJ_ARRAY);      /* cmp byte [rcx], OBJ_ARRAY */
+                add_fix(e.jcc(0x85), out, true);
+                e.byte(0x48), e.byte(0x8B), e.byte(0x41), e.byte((uint8_t)offsetof(ObjArray, end));  /* mov rax, [rcx+end] */
+                e.byte(0x48), e.byte(0x2B), e.byte(0x41), e.byte((uint8_t)offsetof(ObjArray, data)); /* sub rax, [rcx+data] */
+                e.byte(0x48), e.byte(0xC1), e.byte(0xF8), e.byte(4); /* sar rax, 4 */
+                store_int(a);
+                return 1;
+            }
+
             /* if (not) R[A]: pc += sBx, for a bool or an int (0 is false); anything else leaves here */
             case OP_JMPIFNOT:
             case OP_JMPIF:
@@ -901,18 +995,19 @@ namespace zen
         /* The FORLOOP at `end`, with R[a] the counter, R[a+1] the iterations left, R[a+2] the step and R[a+3] the
         ** loop variable (all ints since FORPREP). If more are left: count down, step, copy, back to the body;
         ** else leave at the next instruction, nothing written (the interpreter does the same). */
-        void forloop()
+        void forloop(int32_t pc)
         {
-            const int a = ZEN_A(fn->code[end]);
+            const uint32_t i = fn->code[pc];
+            const int a = ZEN_A(i);
             e.load(RAX, val(a + 1));
             e.op_rax_imm8(5, 1); /* sub rax, 1 */
-            add_fix(e.jcc(0x8E), end + 1, true); /* left <= 0: done */
+            branch(0x8E, pc + 1); /* left <= 0: done, on to the next instruction (out, for the outermost) */
             e.store(val(a + 1), RAX);
             e.load(RAX, val(a));
             e.op_r_m(0x03, RAX, val(a + 2));
             e.store(val(a), RAX);
             store_int(a + 3);
-            branch(0, body);
+            branch(0, pc + 1 + ZEN_SBX(i));
         }
 
         bool translate()
@@ -945,7 +1040,7 @@ namespace zen
             }
             label[end - body] = (int32_t)e.len;
             e.patch32(enter + 0, (uint32_t)((int32_t)e.len - (int32_t)(enter + 4)));
-            forloop();
+            forloop(end);
 
             /* exit stubs, one per distinct pc, then every jump patched */
             for (int f = 0; f < nfix; f++)

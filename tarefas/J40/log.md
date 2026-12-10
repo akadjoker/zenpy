@@ -87,3 +87,15 @@ apanhada, mistos. Diferencial: 226 testes e 12 demos iguais (softbody com 20 fra
 Ciclo float (5 M voltas, 6 operações e 2 ifs): CPython 842 ms, interpretador 235 ms, JIT 68 ms, mesmo resultado.
 Nas demos de física ainda não compila nada: `GETFIELD` por nome, ciclos encaixados (`FORPREP`), `SETINDEX`,
 chamadas, `LEN`.
+
+### Passo 2: ciclos encaixados, `SETINDEX`, `LEN`
+
+`FORPREP` no código compilado com passo 1 (`range(n)`, `range(a, b)`; outro passo sai), o número de voltas como o
+intérprete (uint64, limitado a 2**63 - 1); `FORLOOP` interior volta ao seu corpo ou segue. `SETINDEX` de lista com
+índice int, sem barreira (o intérprete não tem: o coletor não é incremental); uma string sai (o intérprete marca-a
+partilhada). `LEN` de lista. Teste 209: grelha com ciclos encaixados, intervalos vazios, passo 2, escrita com
+índices negativos, fora do alcance, strings, `len` de lista e de string.
+
+Diferencial: 226 testes e 12 demos iguais. Compilam agora 18 ciclos no softbody, 4 no cpu, 1 no interp; o softbody
+não acelera (0,47 s nos dois): os ciclos quentes param em `GETFIELD` por nome (8), `CALL` (4), `MOD` (4),
+`INVOKE_VT_R` (4), `INVOKE_R` (3).

@@ -67,8 +67,8 @@ def floaty(n):
 
 
 def captured(n):
-    # a closure of this function changes a local (an int, then a float) during the call (today the closure
-    # with nonlocal is not compiled: the call leaves the compiled loop)
+    # a closure of this function changes a local (an int, then a float) during the call (the closure is
+    # compiled too: its SETUPVAL writes this frame's register)
     k = 1
     t = 0
 

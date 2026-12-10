@@ -786,8 +786,9 @@ namespace zen
             switch (op)
             {
             case OP_LOADI: case OP_LOADK: case OP_LOADNIL: case OP_GETGLOBAL: case OP_NEWARRAY: case OP_NEWMAP:
+            case OP_GETUPVAL:
                 break;
-            case OP_SETGLOBAL:
+            case OP_SETGLOBAL: case OP_SETUPVAL:
                 bset(rd, a);
                 break;
             case OP_IDIVK:
@@ -1558,7 +1559,7 @@ namespace zen
             case OP_LT: case OP_LE: case OP_EQ: case OP_GETINDEX: case OP_LOADNIL: case OP_GETFIELD_IDX:
             case OP_GETGLOBAL: case OP_GETFIELD: case OP_MOD: case OP_IDIV: case OP_IDIVI: case OP_LEN: case OP_SHL:
             case OP_SHR: case OP_LOADBOOL: case OP_NOT: case OP_IS: case OP_GETFIELD_IDXC: case OP_NEG: case OP_DIVK:
-            case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_RSUBK: case OP_NEWARRAY:
+            case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_RSUBK: case OP_NEWARRAY: case OP_GETUPVAL:
                 out[0] = a;
                 return 1;
             case OP_GETFIELD_MUL: case OP_GETFIELD_SUB:
@@ -1577,6 +1578,7 @@ namespace zen
             case OP_JMPIFNIL: case OP_JMPIFNOTNIL: case OP_JMPIFEQNIL: case OP_JMPIFNEQNIL: case OP_JMPIF:
             case OP_JMPIFNOT: case OP_RAISE: case OP_RETURN: case OP_RETURNNIL: case OP_HALT: case OP_SETINDEX:
             case OP_SETFIELD: case OP_SETFIELD_IDX: case OP_SETFIELD_IDXC: case OP_APPEND:
+            case OP_SETUPVAL: /* (another frame's register, or a closed upvalue: never this frame's) */
                 return 0;
             default:
                 return -1;
@@ -2162,7 +2164,7 @@ namespace zen
             {
             /* nothing read, or a virtual used as it is (the instruction sees to it) */
             case OP_MOVE: case OP_LOADI: case OP_LOADK: case OP_LOADNIL: case OP_LOADBOOL: case OP_GETGLOBAL:
-            case OP_JMP: case OP_FORLOOP: case OP_RETURNNIL: case OP_HALT:
+            case OP_JMP: case OP_FORLOOP: case OP_RETURNNIL: case OP_HALT: case OP_GETUPVAL:
             case OP_ADD: case OP_ADD_AUG: case OP_SUB: case OP_SUB_AUG: case OP_MUL: case OP_DIV:
             case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_DIVK: case OP_RSUBK:
             case OP_INVOKE: case OP_INVOKE_VT: case OP_INVOKE_R: case OP_INVOKE_VT_R:
@@ -2233,6 +2235,9 @@ namespace zen
                 break;
             case OP_SETFIELD: case OP_SETFIELD_IDX: case OP_SETFIELD_IDXC: /* (B a name or an index) */
                 read(a), read(c);
+                break;
+            case OP_SETUPVAL: /* (the object escapes: made real) */
+                read(a);
                 break;
             case OP_SETINDEX: case OP_FOR_NEXT:
                 read(a), read(b), read(c);
@@ -2456,6 +2461,21 @@ namespace zen
             patch_here(is_float);
             e.movsd_load(x, val(o.r));
             patch_here(over);
+        }
+        /* rax = the location of upvalue b of the closure running this code: the top frame's (every call from
+        ** compiled code pushes its frame; an inline body has no upvalues). Clobbers rcx, r8 */
+        void upval_location(int b)
+        {
+            enum { rAX = 0, rCX = 1, r8 = 8 };
+            mov_imm(r8, (uint64_t)(uintptr_t)vm->current_fiber_address());
+            ld(r8, r8, 0);
+            rm(0x8B, false, rAX, r8, (int32_t)offsetof(ObjFiber, frame_count)); /* mov eax, frame_count */
+            e.byte(0x6B), e.byte(0xC0), e.byte((uint8_t)sizeof(CallFrame));    /* imul eax, eax, sizeof */
+            ld(rCX, r8, (int32_t)offsetof(ObjFiber, frames));
+            e.byte(0x48), e.byte(0x01), e.byte(0xC1);                          /* add rcx, rax */
+            ld(rCX, rCX, (int32_t)offsetof(CallFrame, upvalues) - (int32_t)sizeof(CallFrame));
+            ld(rCX, rCX, 8 * b);
+            ld(rAX, rCX, (int32_t)offsetof(ObjUpvalue, location));
         }
         /* a string in R[r] gets OBJ_FLAG_SHARED, as the interpreter marks a string stored in a field (clobbers rax) */
         void share_if_string(int r)
@@ -3947,7 +3967,7 @@ namespace zen
             case OP_BXOR:
             case OP_BXOR_AUG:
                 if ((op == OP_ADD || op == OP_ADD_AUG) && is_string(samp[b]) && is_string(samp[c]) &&
-                    known(b) < 0 && known(c) < 0)
+                    (known(b) < 0 || known(b) == VAL_OBJ) && (known(c) < 0 || known(c) == VAL_OBJ))
                 {
                     native_call((const void *)&op_thunk, pc, 1, pc, nullptr); /* two strings */
                     calls_out = false; /* (VM::jit_op runs no script code: R[A] alone changes) */
@@ -4357,6 +4377,37 @@ namespace zen
                 add_fix(e.jcc(0x84), out, true);
                 e.patch32(not_obj, (uint32_t)((int32_t)e.len - (int32_t)(not_obj + 4)));
                 e.copy16_from_rax(slot(a));
+                return 1;
+            }
+
+            /* R[A] = upvalue B of the running closure (a string gets OBJ_FLAG_SHARED, as the interpreter marks it) */
+            case OP_GETUPVAL:
+            {
+                if (inl)
+                    return 0; /* (inlinable takes no function with upvalues) */
+                upval_location(b);
+                e.byte(0x80), e.byte(0x38), e.byte(VAL_OBJ);                /* cmp byte [rax], VAL_OBJ */
+                const size_t not_obj = e.jcc(0x85);
+                e.byte(0x48), e.byte(0x8B), e.byte(0x48), e.byte(8);        /* mov rcx, [rax+8]: the object */
+                e.byte(0x80), e.byte(0x39), e.byte(OBJ_STRING);             /* cmp byte [rcx], OBJ_STRING */
+                const size_t not_str = e.jcc(0x85);
+                e.byte(0x80), e.byte(0x49), e.byte((uint8_t)offsetof(Obj, flags)), e.byte(OBJ_FLAG_SHARED); /* or */
+                patch_here(not_obj);
+                patch_here(not_str);
+                e.copy16_from_rax(slot(a));
+                return 1;
+            }
+            /* upvalue B of the running closure = R[A]: the caller's register (written to memory there, and the
+            ** caller has OP_CLOSURE: it keeps no facts across the call, reloads its machine registers) or the closed
+            ** value */
+            case OP_SETUPVAL:
+            {
+                if (inl)
+                    return 0;
+                share_if_string(a);
+                upval_location(b);
+                e.movups_load(0, slot(a));
+                e.byte(0x0F), e.byte(0x11), e.byte(0x00);                   /* movups [rax], xmm0 */
                 return 1;
             }
 
@@ -5112,6 +5163,16 @@ namespace zen
                     v = as_array(samp[b])->data[0];
                 break;
             case OP_GETGLOBAL: v = (*vm->globals_address())[ZEN_BX(i)]; break;
+            case OP_GETUPVAL:
+            {
+                /* the value now, when the top frame runs this function (a loop compiled at its back edge); else
+                ** not known until a check fails (hints) */
+                const ObjFiber *fb = *vm->current_fiber_address();
+                const CallFrame *top = fb && fb->frame_count > 0 ? &fb->frames[fb->frame_count - 1] : nullptr;
+                if (top && top->func == fn && top->upvalues && b < fn->upvalue_count && top->upvalues[b])
+                    v = *top->upvalues[b]->location;
+                break;
+            }
             case OP_FORPREP:
                 for (int k = 0; k < 4 && a + k < 256; k++)
                     samp[a + k] = val_int(0);

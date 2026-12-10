@@ -639,3 +639,6 @@ Resultados (mesma saída): luabench vec3 35,5 → 24,9 ms, mandel 11,9 → 8,0, 
 softbody ciclos 2,48 G → 2,37 G (−4 %). 209–221 nos modos todos, apps e softbody iguais; diferencial igual; ASAN + GC
 stress 33 de 33. (Esperar por outros builds: `pgrep -x` com os nomes dos processos; `pgrep -f` apanha as shells das
 outras sessões que só mencionam "ninja" e nunca acaba.)
+O mesmo do outro lado: antes de um helper em C, os registos que a instrução lê são escritos de novo como um só
+`movups` (`fuse_reads`), porque o C lê um `Value` em 16 bytes. strings: ciclos ~400 M → 388 M (ainda ~3 % atrás do
+intérprete: o caminho genérico do `jit_call_global` custa ~60 ciclos por `str()`).

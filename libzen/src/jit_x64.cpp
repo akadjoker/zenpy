@@ -3784,6 +3784,7 @@ namespace zen
                 all_dirty();
                 return;
             }
+            fuse_reads(pc);
             e.byte(0x57);                                        /* push rdi: rsp is 16-aligned for the call */
             e.byte(0x48), e.byte(0x89), e.byte(0xFE);            /* mov rsi, rdi */
             e.byte(0x48), e.byte(0xBF), e.u64((uint64_t)(uintptr_t)vm);              /* mov rdi, vm */
@@ -3804,6 +3805,28 @@ namespace zen
             add_fix(e.jmp(), pc + words, true);
             e.patch32(done, (uint32_t)((int32_t)e.len - (int32_t)(done + 4)));
             all_dirty(); /* (R[] may have changed, the xmm registers are lost) */
+        }
+        /* The registers the instruction at pc reads, each written again as one 16-byte store before a helper (C)
+        ** reads it: this code writes a register's type and payload apart, and C reads a Value as 16 bytes, which
+        ** cannot be served from two smaller writes (store forwarding fails: the read waits for the cache) */
+        void fuse_reads(int32_t pc)
+        {
+            uint64_t rd[4] = {0, 0, 0, 0};
+            int32_t succ[4];
+            int ns = 0;
+            if (!flow(pc, rd, succ, &ns))
+                return;
+            int n = 0;
+            for (int r = 0; r < fn->num_regs && r < 256; r++)
+                n += (int)((rd[r >> 6] >> (r & 63)) & 1);
+            if (n > 6)
+                return; /* (a range: not worth it) */
+            for (int r = 0; r < fn->num_regs && r < 256; r++)
+                if ((rd[r >> 6] >> (r & 63)) & 1)
+                {
+                    e.movups_load(0, slot(r));
+                    e.byte(0x0F), e.byte(0x11), e.mem(0, slot(r)); /* movups [rdi + slot], xmm0 */
+                }
         }
         void all_dirty()
         {

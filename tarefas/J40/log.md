@@ -459,3 +459,12 @@ softbody: instruções 7,55 G → 6,67 G (−12 %), ciclos −10 %. luabench vec
 0,19×. Teste 216 (classe do recetor a mudar no mesmo sítio, divisão por zero e atributo em falta dentro do método
 em linha, ints depois floats, ramos, strings, muitos temporários), valores do CPython, nos 4 modos. 209–216, as 4
 apps e o softbody iguais em ASAN + GC stress.
+
+### Passo 8c: `math.sqrt` como uma instrução
+
+`math.sqrt(x)` no código compilado é `sqrtsd`, enquanto o registo do módulo for o módulo visto e o nó `sqrt` dele
+ainda tiver o mesmo nativo (a capacidade, o nó não apagado e o valor verificados; módulo e nativo em `pins`). O
+nativo do zen é `::sqrt` do número como double (sem `ValueError` para negativos), por isso o resultado é o mesmo bit
+a bit; um int passa por `cvtsi2sd`. Um método em linha pode ter `math.sqrt` (`V3.length`). Um ciclo de 3 M
+`sqrt`: instruções 1,25 G → 0,31 G. softbody 6,67 G → 6,57 G. Teste 217 (float, int, bool, num método em linha).
+209–217, as 4 apps e o softbody iguais em ASAN + GC stress.

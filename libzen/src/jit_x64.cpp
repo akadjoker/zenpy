@@ -165,6 +165,7 @@ namespace zen
     ** ========================================================= */
 
     static int jit_unfinished(VM *vm, int32_t r);
+    NativeFn math_sqrt_native(); /* builtin_math.cpp */
     static void jit_inline_exit(VM *vm, int32_t r, JitLoop *owner);
     static JitInfo *info_of(ObjFunc *fn);
 
@@ -1909,6 +1910,17 @@ namespace zen
                 case OP_SETFIELD_IDXC: case OP_GETFIELD_MUL: case OP_GETFIELD_SUB:
                 case OP_RETURN: case OP_RETURNNIL: case OP_HALT:
                     break;
+                case OP_CALLMOD:
+                {
+                    /* math.sqrt (sqrt_call); any other native would always leave */
+                    const uint32_t kx = f->code[q + 2] & 0xFFFF;
+                    if (ZEN_B(w) != 1 || kx >= (uint32_t)f->const_count || !is_string(f->constants[kx]) ||
+                        strcmp(as_string(f->constants[kx])->chars, "sqrt") != 0)
+                        return false;
+                    break;
+                }
+                case OP_GETGLOBAL:
+                    break;
                 case OP_CALLGLOBAL:
                 {
                     /* a class whose plain __init__ inline_construct builds with no frame */
@@ -2039,6 +2051,80 @@ namespace zen
                 done = e.jmp();
             }
             delete sub;
+            for (int k = 0; k < nout; k++)
+                patch_here(outs[k]);
+            return done;
+        }
+
+        /* The node of R[c]'s module that `key` (word 3 of the CALLMOD at pc) names, when it is math.sqrt; else -1 */
+        int32_t sqrt_node(int c, int32_t pc) const
+        {
+            const Value m = samp[c];
+            if (!is_map(m) || !as_map(m)->is_module || as_map(m)->slots)
+                return -1;
+            const Value *kk = constant((int)(fn->code[pc + 2] & 0xFFFF));
+            if (!kk || !is_string(*kk))
+                return -1;
+            const int32_t node = map_find_string(as_map(m), as_string(*kk));
+            if (node < 0)
+                return -1;
+            const Value f = as_map(m)->nodes[node].value;
+            return is_native(f) && as_native(f)->generic_arity == 0 && as_native(f)->fn == math_sqrt_native() ? node
+                                                                                                              : -1;
+        }
+
+        /* R[A] = math.sqrt(R[A+1]) as sqrtsd (the native is ::sqrt of the number as a double: the same bits),
+        ** while R[c] is the module seen and its node still holds that native. Returns the jump to the end, 0 when
+        ** not done (the native call follows, also where a check fails). */
+        size_t sqrt_call(int a, int c, int32_t pc)
+        {
+            enum { rAX = 0, rCX = 1, rDX = 2, rDI = 7 };
+            const int32_t node = sqrt_node(c, pc);
+            if (node < 0)
+                return 0;
+            ObjMap *mp = as_map(samp[c]);
+            const Value f = mp->nodes[node].value;
+            if (!pin((Obj *)mp) || !pin(f.as.obj))
+                return 0;
+            size_t outs[6];
+            int nout = 0;
+            cmp_byte_imm(rDI, slot(c), VAL_OBJ);
+            outs[nout++] = e.jcc(0x85);
+            mov_imm(rCX, (uint64_t)(uintptr_t)mp);
+            rm(0x3B, true, rCX, rDI, val(c));                                  /* cmp rcx, [rdi + val(c)] */
+            outs[nout++] = e.jcc(0x85);
+            cmp_dword_imm(rCX, (int32_t)offsetof(ObjMap, capacity), node);
+            outs[nout++] = e.jcc(0x8E);                                        /* jle: capacity <= node */
+            ld(rAX, rCX, (int32_t)offsetof(ObjMap, nodes));
+            const int32_t at = node * (int32_t)sizeof(MapNode);
+            cmp_dword_imm(rAX, at + (int32_t)offsetof(MapNode, hash), -1);     /* not a deleted node */
+            outs[nout++] = e.jcc(0x84);
+            mov_imm(rDX, (uint64_t)(uintptr_t)f.as.obj);
+            rm(0x3B, true, rDX, rAX, at + (int32_t)offsetof(MapNode, value) + 8); /* cmp rdx, [rax + value] */
+            outs[nout++] = e.jcc(0x85);
+            /* a float, or an int as a double (the profiled one; else out at pc) */
+            const int r = a + 1;
+            if (kflt(r) || samp[r].type == VAL_FLOAT)
+            {
+                if (!kflt(r))
+                {
+                    e.cmp_byte(slot(r), VAL_FLOAT);
+                    outs[nout++] = e.jcc(0x85);
+                }
+                e.movsd_load(0, val(r));
+            }
+            else
+            {
+                if (!kint(r))
+                {
+                    e.cmp_byte(slot(r), VAL_INT);
+                    outs[nout++] = e.jcc(0x85);
+                }
+                e.cvtsi2sd_load(0, val(r));
+            }
+            e.byte(0xF2), e.byte(0x0F), e.byte(0x51), e.byte(0xC0);            /* sqrtsd xmm0, xmm0 */
+            store_float(a, 0);
+            const size_t done = e.jmp();
             for (int k = 0; k < nout; k++)
                 patch_here(outs[k]);
             return done;
@@ -3012,7 +3098,10 @@ namespace zen
                 /* (the module's register is usually reused by the result, so the profile cannot tell) */
                 if (pc + 2 >= end || ZEN_OP(fn->code[pc + 1]) != OP_INVOKE || (b & 0xC0))
                     return 0;
+                const size_t fast = b == 1 ? sqrt_call(a, c, pc) : 0;
                 native_call((const void *)&call_mod_thunk, pc, 3, pc + 2, fn->constants);
+                if (fast)
+                    patch_here(fast);
                 return 3;
             }
 

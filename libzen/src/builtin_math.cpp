@@ -101,6 +101,8 @@ namespace zen
     MATH_1(atan, ::atan)
     MATH_2(atan2, ::atan2)
     MATH_1(sqrt, ::sqrt)
+    /* the JIT runs math.sqrt as one instruction when the module still holds this very native */
+    NativeFn math_sqrt_native() { return nat_math_sqrt; }
     MATH_1(cbrt, ::cbrt)
     MATH_1_RANGE(exp, ::exp)
     static int nat_math_log(VM *vm, Value *args, int nargs)

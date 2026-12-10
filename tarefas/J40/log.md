@@ -468,3 +468,17 @@ nativo do zen é `::sqrt` do número como double (sem `ValueError` para negativo
 a bit; um int passa por `cvtsi2sd`. Um método em linha pode ter `math.sqrt` (`V3.length`). Um ciclo de 3 M
 `sqrt`: instruções 1,25 G → 0,31 G. softbody 6,67 G → 6,57 G. Teste 217 (float, int, bool, num método em linha).
 209–217, as 4 apps e o softbody iguais em ASAN + GC stress.
+
+**Balanço 8a–8c no softbody** (antes do 8a contra `aa88317`, a mesma saída): instruções 9,21 G → 6,57 G (−29 %),
+ciclos −24 %, tempo 1,78 → 1,45 s (máquina com load ~15).
+
+**Próximo (8d): temporários sem objeto.** O perfil depois do 8c: `new_instance` 10 %, `gc_collect` 10 %,
+`arena_alloc_obj` 3 %. Agora que os métodos correm em linha, o `V3` que um operador devolve e o operador seguinte
+lê pode ficar só em registos:
+- **Objeto virtual:** o método em linha devolve a classe e onde estão os campos (registos do seu frame), em vez de
+  fazer `new_instance`. Quem chama guarda os campos num espaço próprio acima do frame e lê `o.x` daí.
+- **Escape:** guardar num campo ou numa lista, passar a uma chamada que não está em linha, `return`, o salto para
+  trás, a junção de dois caminhos ou qualquer saída para o intérprete obrigam a criar o objeto nesse ponto. Cada
+  saída com virtuais vivos leva o seu próprio código de materialização.
+- Primeiro passo útil: métodos em linha dentro de métodos em linha (profundidade 2: `length` → `dot`,
+  `normalized`). Sem isso, a cadeia `a.normalized().dot(b)` não fica toda num só código.

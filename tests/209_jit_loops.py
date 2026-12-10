@@ -247,4 +247,69 @@ check(late_global(5), "NameError")
 LATER = 2
 check(late_global(5), 10)
 
+def fsum(n):
+    x = 0.0
+    v = 1.5
+    t = 0.0
+    for i in range(n):
+        x = x + v * 0.25 - i / 3
+        v = v * 1.0001
+        if x < -50.0:
+            x = x + 100.0
+        if x > 50:
+            x = x - 99
+        t = t + x * x
+    return repr(t), repr(x), repr(v)
+check(fsum(3000), fsum(3000))
+check(fsum(500), ("1757772347.5647852", "-6591.07657692046", "1.5769027025651405"))
+
+def fcmp(xs, n):
+    t = 0
+    for i in range(n):
+        x = xs[i]
+        a = x < 1.0
+        b = x <= 1.0
+        c = 0
+        if a: c = c + 64
+        if b: c = c + 128
+        if x < 2.0: c = c + 1
+        if x <= 2.0: c = c + 2
+        if x > 0.5: c = c + 4
+        if x >= 0.5: c = c + 8
+        if x > 3: c = c + 16
+        if x < 7: c = c + 32
+        t = t * 256 + c
+    return t
+nan = float("nan")
+inf = float("inf")
+check(fcmp([0.5, 1.0, 2.0, 3.5, nan, inf, -inf, -0.0], 8), -1463900518637313053)  # wraps at 64 bits (CPython with the same wrap)
+
+def fdiv(xs, n):
+    t = 0.0
+    try:
+        for i in range(n):
+            t = t + 1 / xs[i]
+    except ZeroDivisionError:
+        return "ZeroDivisionError", repr(t)
+    return repr(t)
+check(fdiv([1.0, 2, 4.0, 0.0], 4), ("ZeroDivisionError", "1.75"))
+check(fdiv([1, 2, 4], 3), "1.75")
+
+def fneg(n):
+    x = 0.0
+    y = 3
+    for i in range(n):
+        x = -x
+        y = -y
+    return repr(x), y
+check(fneg(3), ("-0.0", -3))
+
+def fmixed(n):
+    t = 0
+    for i in range(n):
+        t = t + i * 0.5
+        t = t + 1
+    return repr(t)
+check(fmixed(10), "32.5")
+
 print("ok")

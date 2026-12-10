@@ -46,7 +46,8 @@ namespace zen
 
     static const int32_t kGuardExit = 0x40000000; /* or'ed into the returned pc by a failed type check */
     static const int kMaxGuardExits = 64;         /* a loop that keeps failing its checks is given up */
-    static const int kMaxLoops = 16;              /* loops tracked per function */
+    static const int kMaxLoops = 16;
+    static const int kMaxRecompiles = 2;          /* new type profiles before a loop is given up */              /* loops tracked per function */
 
     enum JitState : uint8_t
     {
@@ -60,6 +61,7 @@ namespace zen
         int32_t pc; /* of the FORLOOP */
         JitState state;
         int32_t guard_exits;
+        int32_t recompiles; /* with the types seen now, after its checks kept failing */
         JitLoopFn code;
         size_t code_bytes; /* mapped size */
     };
@@ -238,6 +240,52 @@ namespace zen
             byte(0x11);
             mem(0, to);
         }
+        /* SSE2, xmm0..xmm2 only (no REX.R needed). F2 0F 10 movsd load, F2 0F 11 store, F2 REX.W 0F 2A cvtsi2sd */
+        void movsd_load(int x, int32_t disp)
+        {
+            byte(0xF2), byte(0x0F), byte(0x10);
+            mem((uint8_t)x, disp);
+        }
+        void movsd_store(int32_t disp, int x)
+        {
+            byte(0xF2), byte(0x0F), byte(0x11);
+            mem((uint8_t)x, disp);
+        }
+        void cvtsi2sd_load(int x, int32_t disp)
+        {
+            byte(0xF2), byte(0x48), byte(0x0F), byte(0x2A);
+            mem((uint8_t)x, disp);
+        }
+        /* movsd / cvtsi2sd xmm, [rax + 8] (a Value's payload through rax) */
+        void movsd_load_rax8(int x)
+        {
+            byte(0xF2), byte(0x0F), byte(0x10), byte((uint8_t)(0x40 | (x << 3))), byte(8);
+        }
+        void cvtsi2sd_load_rax8(int x)
+        {
+            byte(0xF2), byte(0x48), byte(0x0F), byte(0x2A), byte((uint8_t)(0x40 | (x << 3))), byte(8);
+        }
+        /* cvtsi2sd xmm, rax */
+        void cvtsi2sd_rax(int x)
+        {
+            byte(0xF2), byte(0x48), byte(0x0F), byte(0x2A), byte((uint8_t)(0xC0 | (x << 3)));
+        }
+        /* addsd 58, mulsd 59, subsd 5C, divsd 5E: xmm_d = xmm_d op xmm_s */
+        void sse(uint8_t opc, int d, int sx)
+        {
+            byte(0xF2), byte(0x0F), byte(opc), byte((uint8_t)(0xC0 | (d << 3) | sx));
+        }
+        /* ucomisd xmm_a, xmm_b: flags of a - b (unordered: ZF = PF = CF = 1) */
+        void ucomisd(int a, int b)
+        {
+            byte(0x66), byte(0x0F), byte(0x2E), byte((uint8_t)(0xC0 | (a << 3) | b));
+        }
+        /* xorpd xmm, xmm */
+        void xorpd(int a, int b)
+        {
+            byte(0x66), byte(0x0F), byte(0x57), byte((uint8_t)(0xC0 | (a << 3) | b));
+        }
+
         /* cmp qword [rdi + disp], imm8 */
         void cmp_qword_imm8(int32_t disp, int8_t imm)
         {
@@ -315,6 +363,7 @@ namespace zen
         Fixup *fix = nullptr;
         int nfix = 0, capfix = 0;
         const char *why = nullptr; /* the reason it did not compile */
+        uint8_t prof[256];         /* each register's type when the loop was compiled: which path each op takes */
 
         ~Translator()
         {
@@ -357,6 +406,60 @@ namespace zen
             add_fix(cc ? e.jcc(cc) : e.jmp(), to, !inside);
         }
 
+        bool isf(int r) const { return prof[r] == VAL_FLOAT; }
+
+        /* R[r] must be a float, or leave at `pc` */
+        void guard_float(int r, int32_t pc)
+        {
+            e.cmp_byte(slot(r), VAL_FLOAT);
+            add_fix(e.jcc(0x85), pc | kGuardExit, true);
+        }
+        /* xmm_x = R[r] as a double: a float as it is, an int converted (to_number); the type is the profiled one */
+        void fload(int x, int r, int32_t pc)
+        {
+            if (isf(r))
+            {
+                guard_float(r, pc);
+                e.movsd_load(x, val(r));
+            }
+            else
+            {
+                guard_int(r, pc);
+                e.cvtsi2sd_load(x, val(r));
+            }
+        }
+        /* xmm_x = a constant (int or float) as a double */
+        void fload_k(int x, const Value *kv)
+        {
+            e.mov_imm64(RAX, (int64_t)(uintptr_t)kv);
+            if (kv->type == VAL_FLOAT)
+                e.movsd_load_rax8(x);
+            else
+                e.cvtsi2sd_load_rax8(x);
+        }
+        void fload_imm(int x, int64_t v)
+        {
+            e.mov_imm64(RAX, v);
+            e.cvtsi2sd_rax(x);
+        }
+        void store_float(int a, int x)
+        {
+            e.store_imm32(slot(a), VAL_FLOAT);
+            e.movsd_store(val(a), x);
+        }
+        /* if !(p < q) (or !(p <= q)) jump to `to`: ucomisd q, p sets CF when q < p and on NaN, ZF when equal or NaN */
+        void fjump_unless_less(int p, int q, bool or_equal, int32_t to)
+        {
+            e.ucomisd(q, p);
+            branch(or_equal ? 0x82 : 0x86, to); /* jb / jbe */
+        }
+        static bool exact_double(int64_t v) { return v >= -(1LL << 53) && v <= (1LL << 53); }
+
+        const Value *constant(int c) const
+        {
+            return c < fn->const_count ? &fn->constants[c] : nullptr;
+        }
+
         bool constant_int(int c, int64_t *out)
         {
             if (c >= fn->const_count || fn->constants[c].type != VAL_INT)
@@ -368,6 +471,15 @@ namespace zen
         /* R[A] = R[B] op R[C] for two ints, wrapping as the interpreter's uint64 arithmetic */
         void binop(OpCode op, int a, int b, int c, int32_t pc)
         {
+            const bool arith = op == OP_ADD || op == OP_ADD_AUG || op == OP_SUB || op == OP_SUB_AUG || op == OP_MUL;
+            if (arith && (isf(b) || isf(c)))
+            {
+                fload(0, b, pc);
+                fload(1, c, pc);
+                e.sse(op == OP_MUL ? 0x59 : (op == OP_SUB || op == OP_SUB_AUG) ? 0x5C : 0x58, 0, 1);
+                store_float(a, 0);
+                return;
+            }
             guard_int(b, pc);
             guard_int(c, pc);
             e.load(RAX, val(b));
@@ -467,12 +579,30 @@ namespace zen
             /* R[A] = R[B] op imm8 */
             case OP_ADDI:
             case OP_SUBI:
+                if (isf(b))
+                {
+                    guard_float(b, pc);
+                    e.movsd_load(0, val(b));
+                    fload_imm(1, (int8_t)c);
+                    e.sse(op == OP_ADDI ? 0x58 : 0x5C, 0, 1);
+                    store_float(a, 0);
+                    return 1;
+                }
                 guard_int(b, pc);
                 e.load(RAX, val(b));
                 e.op_rax_imm8(op == OP_ADDI ? 0 : 5, (int8_t)c);
                 store_int(a);
                 return 1;
             case OP_MULI: /* 2 words: the second is the generic fallback, never run here */
+                if (isf(b))
+                {
+                    guard_float(b, pc);
+                    e.movsd_load(0, val(b));
+                    fload_imm(1, (int8_t)c);
+                    e.sse(0x59, 0, 1);
+                    store_float(a, 0);
+                    return 2;
+                }
                 guard_int(b, pc);
                 e.imul_rax_m_imm32(val(b), (int8_t)c);
                 store_int(a);
@@ -482,6 +612,18 @@ namespace zen
             case OP_ADDK:
             case OP_SUBK:
             case OP_MULK:
+            {
+                const Value *kv = constant(c);
+                if (kv && (kv->type == VAL_FLOAT || (kv->type == VAL_INT && isf(b))))
+                {
+                    /* the interpreter: a float x, or an int x with a float constant, in doubles */
+                    fload(0, b, pc);
+                    fload_k(1, kv);
+                    e.sse(op == OP_MULK ? 0x59 : op == OP_SUBK ? 0x5C : 0x58, 0, 1);
+                    store_float(a, 0);
+                    return 2;
+                }
+            }
                 if (!constant_int(c, &k))
                     return 0;
                 guard_int(b, pc);
@@ -504,6 +646,44 @@ namespace zen
                 modulo(a, b, (int8_t)c, pc);
                 return 2;
 
+            /* R[A] = R[B] / R[C], always a float; a zero (or NaN) divisor leaves here (the interpreter raises) */
+            case OP_DIV:
+                fload(0, b, pc);
+                fload(1, c, pc);
+                e.xorpd(2, 2);
+                e.ucomisd(1, 2);
+                add_fix(e.jcc(0x84), pc | kGuardExit, true); /* je: zero, or unordered */
+                e.sse(0x5E, 0, 1);
+                store_float(a, 0);
+                return 1;
+            /* R[A] = R[B] / K[C] in doubles; the interpreter checks no zero here (a zero constant gives inf) */
+            case OP_DIVK:
+            {
+                const Value *kv = constant(c);
+                if (!kv || (kv->type != VAL_INT && kv->type != VAL_FLOAT))
+                    return 0;
+                fload(0, b, pc);
+                fload_k(1, kv);
+                e.sse(0x5E, 0, 1);
+                store_float(a, 0);
+                return 2;
+            }
+            case OP_NEG:
+                if (isf(b))
+                {
+                    guard_float(b, pc);
+                    e.load(RAX, val(b));
+                    e.byte(0x48), e.byte(0x0F), e.byte(0xBA), e.byte(0xF8), e.byte(63); /* btc rax, 63: the sign */
+                    e.store_imm32(slot(a), VAL_FLOAT);
+                    e.store(val(a), RAX);
+                    return 1;
+                }
+                guard_int(b, pc);
+                e.load(RAX, val(b));
+                e.byte(0x48), e.byte(0xF7), e.byte(0xD8); /* neg rax */
+                store_int(a);
+                return 1;
+
             /* R[A] = K[Bx]: the 16 bytes of the constant, read from the pool (it lives as long as fn) */
             case OP_LOADK:
                 if (ZEN_BX(i) >= fn->const_count)
@@ -516,6 +696,18 @@ namespace zen
             case OP_LT:
             case OP_LE:
             case OP_EQ:
+                if (op != OP_EQ && isf(b) && isf(c))
+                {
+                    guard_float(b, pc);
+                    guard_float(c, pc);
+                    e.movsd_load(0, val(b));
+                    e.movsd_load(1, val(c));
+                    e.ucomisd(1, 0);                          /* flags of c - b */
+                    e.setcc_eax(op == OP_LT ? 0x97 : 0x93);   /* seta: b < c; setae: b <= c (NaN: false) */
+                    e.store_imm32(slot(a), VAL_BOOL);
+                    e.store(val(a), RAX);
+                    return 1;
+                }
                 guard_int(b, pc);
                 guard_int(c, pc);
                 e.load(RAX, val(b));
@@ -559,6 +751,15 @@ namespace zen
             case OP_NEJMPIFNOT:
             {
                 const int32_t to = pc + 2 + ZEN_SBX(fn->code[pc + 1]);
+                if ((op == OP_LTJMPIFNOT || op == OP_LEJMPIFNOT) && isf(b) && isf(c))
+                {
+                    guard_float(b, pc);
+                    guard_float(c, pc);
+                    e.movsd_load(0, val(b));
+                    e.movsd_load(1, val(c));
+                    fjump_unless_less(0, 1, op == OP_LEJMPIFNOT, to);
+                    return 2;
+                }
                 guard_int(b, pc);
                 guard_int(c, pc);
                 e.load(RAX, val(b));
@@ -575,9 +776,22 @@ namespace zen
             case OP_GTKJMPIFNOT:
             case OP_GEKJMPIFNOT:
             {
+                const int32_t to = pc + 2 + ZEN_SBX(fn->code[pc + 1]);
+                const Value *kv = constant(c);
+                /* a float x with a float constant, or an int constant a double holds exactly (then the
+                ** interpreter's exact int/float comparison is the double one) */
+                if (kv && isf(b) && (kv->type == VAL_FLOAT || (kv->type == VAL_INT && exact_double(kv->as.integer))))
+                {
+                    guard_float(b, pc);
+                    e.movsd_load(0, val(b));
+                    fload_k(1, kv);
+                    const bool k_left = op == OP_GTKJMPIFNOT || op == OP_GEKJMPIFNOT;
+                    const bool le = op == OP_LEKJMPIFNOT || op == OP_GEKJMPIFNOT;
+                    fjump_unless_less(k_left ? 1 : 0, k_left ? 0 : 1, le, to);
+                    return 2;
+                }
                 if (!constant_int(c, &k))
                     return 0;
-                const int32_t to = pc + 2 + ZEN_SBX(fn->code[pc + 1]);
                 guard_int(b, pc);
                 e.load(RAX, val(b));
                 e.mov_imm64(RCX, k);
@@ -597,6 +811,16 @@ namespace zen
             case OP_NEIJMPIFNOT:
             {
                 const int32_t to = pc + 2 + ZEN_SBX(fn->code[pc + 1]);
+                if (isf(b) && op != OP_EQIJMPIFNOT && op != OP_NEIJMPIFNOT)
+                {
+                    guard_float(b, pc);
+                    e.movsd_load(0, val(b));
+                    fload_imm(1, (int8_t)c);
+                    const bool imm_left = op == OP_GTIJMPIFNOT || op == OP_GEIJMPIFNOT;
+                    const bool le = op == OP_LEIJMPIFNOT || op == OP_GEIJMPIFNOT;
+                    fjump_unless_less(imm_left ? 1 : 0, imm_left ? 0 : 1, le, to);
+                    return 2;
+                }
                 guard_int(b, pc);
                 e.load(RAX, val(b));
                 e.op_rax_imm8(7, (int8_t)c); /* cmp rax, imm8 */
@@ -781,13 +1005,15 @@ namespace zen
         return (JitLoopFn)mem;
     }
 
-    static void compile(VM *vm, ObjFunc *fn, JitLoop *loop)
+    static void compile(VM *vm, ObjFunc *fn, JitLoop *loop, const Value *R)
     {
         loop->state = JIT_FAILED;
         const uint32_t i = fn->code[loop->pc];
         Translator t;
         t.vm = vm;
         t.fn = fn;
+        for (int r = 0; r < 256; r++)
+            t.prof[r] = r < fn->num_regs ? (uint8_t)R[r].type : (uint8_t)VAL_NIL;
         t.end = loop->pc;
         t.body = loop->pc + 1 + ZEN_SBX(i);
         if (t.body < 0 || t.body > t.end || !t.translate())
@@ -848,6 +1074,7 @@ namespace zen
             loop->pc = pc;
             loop->state = JIT_WARM;
             loop->guard_exits = 0;
+            loop->recompiles = 0;
             loop->code = nullptr;
             if (g_threshold > 1)
             {
@@ -857,7 +1084,7 @@ namespace zen
         }
         if (loop->state == JIT_WARM)
         {
-            compile(vm, fn, loop);
+            compile(vm, fn, loop, R);
             if (loop->state == JIT_COMPILED)
                 ji->any_compiled = true;
         }
@@ -871,11 +1098,16 @@ namespace zen
             to &= ~kGuardExit;
             if (++loop->guard_exits >= kMaxGuardExits)
             {
+                /* the types changed (ints then floats): compile again with what the registers hold now, twice
+                ** at most, then give up */
+                const bool again = loop->recompiles < kMaxRecompiles;
                 if (g_verbose)
-                    fprintf(stderr, "[jit] %s: loop at pc %d keeps failing its checks at pc %d, given up\n",
-                            fn->name ? fn->name->chars : "<script>", pc, to);
+                    fprintf(stderr, "[jit] %s: loop at pc %d keeps failing its checks at pc %d, %s\n",
+                            fn->name ? fn->name->chars : "<script>", pc, to, again ? "compiled again" : "given up");
                 release(loop);
-                loop->state = JIT_FAILED;
+                loop->guard_exits = 0;
+                loop->recompiles++;
+                loop->state = again ? JIT_WARM : JIT_FAILED;
             }
         }
         return to;

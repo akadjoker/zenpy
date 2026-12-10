@@ -69,3 +69,21 @@ saem para o intérprete). Teste 209 com `self.x`, globais int/lista/string e uma
 Demos iguais com limiar 1; compilam 3 ciclos no cas, 1 no chess (abandonado depois por guardas), 1 no cpu.
 
 Suite completa (uma vez, 2026-12-10, `ZEN=build_release/bin/zen ./run_tests.sh`, 301 s): 337 de 337.
+
+## 2026-12-10: nível 2, passo 1: floats (ramo `j40-jit-2-guardas`)
+
+Cada operação é especializada pelo tipo que cada registo tem quando o ciclo compila (o `R[]` da última volta é o
+perfil), sempre com guarda. Caminho float em SSE2 com a semântica do intérprete: mistos int/float convertem o int
+(`cvtsi2sd`, como `to_number`); `DIV` dá sempre float e sai com divisor 0 ou NaN; `DIVK` sem verificação (o
+intérprete dá inf); `NEG` de float troca o bit do sinal (`-0.0` certo); comparações float com `ucomisd` e `jb/jbe`
+(NaN dá falso); comparação mista com constante int só quando |k| <= 2**53 (aí a comparação exata do intérprete é a
+dos doubles); mistas registo/registo saem. Floats em `ADD/SUB/MUL(+_AUG)`, `ADDI/SUBI/MULI`, `ADDK/SUBK/MULK`,
+`DIVK`, `DIV`, `NEG`, `LT/LE` com bool, saltos `LT/LE` registo/registo, `K` e `I`.
+
+Um ciclo que sai 64 vezes pelas guardas é recompilado com o perfil de agora (até 2 vezes), depois abandonado.
+
+Teste 209: somas float comparadas com o CPython (repr), NaN, ±inf, -0.0 nas comparações, divisão por zero
+apanhada, mistos. Diferencial: 226 testes e 12 demos iguais (softbody com 20 frames).
+Ciclo float (5 M voltas, 6 operações e 2 ifs): CPython 842 ms, interpretador 235 ms, JIT 68 ms, mesmo resultado.
+Nas demos de física ainda não compila nada: `GETFIELD` por nome, ciclos encaixados (`FORPREP`), `SETINDEX`,
+chamadas, `LEN`.

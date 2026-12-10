@@ -59,3 +59,13 @@ Teste 209 com índices negativos, fora do alcance apanhado, dict no lugar da lis
 Diferencial (JIT desligado contra limiar 1, mesmo binário): 226 testes iguais (fora os 2 que imprimem tempos), 11
 demos iguais. Compilam agora 3 ciclos no cas e 1 no cpu; o resto das demos continua bloqueado por `GETFIELD`,
 globais e chamadas.
+
+### Campos e globais
+
+`GETFIELD_IDX` (verifica `OBJ_INSTANCE` e `num_fields`), `GETFIELD_MUL`/`GETFIELD_SUB` (a palavra 2 é um `MUL`/`SUB`
+inteiro; uma guarda que falha nela sai para pc + 1, como o intérprete faz), `GETGLOBAL` (o ponteiro do array lido a
+cada vez por `VM::globals_address()`, porque o array muda de sítio quando cresce; None, global por definir e strings
+saem para o intérprete). Teste 209 com `self.x`, globais int/lista/string e uma global definida depois.
+Demos iguais com limiar 1; compilam 3 ciclos no cas, 1 no chess (abandonado depois por guardas), 1 no cpu.
+
+Suite completa (uma vez, 2026-12-10, `ZEN=build_release/bin/zen ./run_tests.sh`, 301 s): 337 de 337.

@@ -6001,7 +6001,7 @@
             /* J40: a hot loop runs as machine code from here (jit.h); it returns where to go on */
             if (__builtin_expect(--frame->func->jit_counter <= 0, 0))
             {
-                const int32_t jit_to = jit_backedge(frame->func, (int32_t)(ip - frame->func->code), R);
+                const int32_t jit_to = jit_backedge(this, frame->func, (int32_t)(ip - frame->func->code), R);
                 if (jit_to >= 0)
                 {
                     ip = frame->func->code + jit_to;

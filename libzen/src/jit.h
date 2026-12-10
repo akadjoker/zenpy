@@ -18,10 +18,11 @@
 
 namespace zen
 {
+    class VM;
     /* At the FORLOOP at `pc` of fn, before it runs, with the frame's registers R. Returns the pc to go on at
     ** (compiled code ran: the FORLOOP and possibly many iterations are done), or -1: run the FORLOOP as usual.
     ** Sets fn->jit_counter for the next call. Never collects, never raises. */
-    int32_t jit_backedge(ObjFunc *fn, int32_t pc, Value *R);
+    int32_t jit_backedge(VM *vm, ObjFunc *fn, int32_t pc, Value *R);
 
     /* The machine code and loop table of fn, when fn is freed. */
     void jit_free(ObjFunc *fn);

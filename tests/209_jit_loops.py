@@ -211,4 +211,40 @@ def bools2(n):
     return lt, le, eq, a, b, c
 check(bools2(10), (5, 6, 1, False, False, False))
 
+class P:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+    def total(self, n):
+        t = 0
+        for i in range(n):
+            t = t + self.x * i + self.y
+        return t
+check(P(2, 3).total(10), 120)
+check(P(0.5, 1).total(4), 7.0)
+
+SCALE = 3
+TABLE = [5, 6, 7]
+NAME = "n"
+def use_globals(n):
+    t = 0
+    s = ""
+    for i in range(n):
+        t = t + SCALE * TABLE[i % 3]
+        s = NAME
+    return t, s
+check(use_globals(6), (108, "n"))
+
+def late_global(n):
+    t = 0
+    try:
+        for i in range(n):
+            t = t + LATER
+    except NameError:
+        return "NameError"
+    return t
+check(late_global(5), "NameError")
+LATER = 2
+check(late_global(5), 10)
+
 print("ok")

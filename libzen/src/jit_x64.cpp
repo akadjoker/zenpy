@@ -23,6 +23,7 @@
 #include "opcodes.h"
 #include "value.h"
 #include "object.h"
+#include "vm.h"
 
 #include <cstddef>
 #include <stdlib.h>
@@ -38,6 +39,7 @@ namespace zen
     static_assert(offsetof(Value, as) == 8, "the JIT reads the int64 at offset 8");
     static_assert(VAL_INT == 2, "the JIT compares the type byte with 2");
     static_assert(offsetof(Obj, type) == 0 && sizeof(((Obj *)nullptr)->type) == 1, "the JIT checks Obj::type as a byte");
+    static_assert(offsetof(ObjInstance, num_fields) < 128 && offsetof(ObjInstance, fields) < 128, "disp8 addressing of an instance");
     static_assert(offsetof(ObjArray, data) < 128 && offsetof(ObjArray, end) < 128, "disp8 addressing of a list");
 
     typedef int32_t (*JitLoopFn)(Value *R);
@@ -305,6 +307,7 @@ namespace zen
 
     struct Translator
     {
+        VM *vm;
         const ObjFunc *fn;
         int32_t body, end; /* the loop is pcs [body, end]; end is the FORLOOP */
         Emitter e;
@@ -360,6 +363,41 @@ namespace zen
                 return false;
             *out = fn->constants[c].as.integer;
             return true;
+        }
+
+        /* R[A] = R[B] op R[C] for two ints, wrapping as the interpreter's uint64 arithmetic */
+        void binop(OpCode op, int a, int b, int c, int32_t pc)
+        {
+            guard_int(b, pc);
+            guard_int(c, pc);
+            e.load(RAX, val(b));
+            switch (op)
+            {
+            case OP_ADD: case OP_ADD_AUG: e.op_r_m(0x03, RAX, val(c)); break;
+            case OP_SUB: case OP_SUB_AUG: e.op_r_m(0x2B, RAX, val(c)); break;
+            case OP_MUL: e.imul_r_m(RAX, val(c)); break;
+            case OP_BAND: case OP_BAND_AUG: e.op_r_m(0x23, RAX, val(c)); break;
+            case OP_BOR: case OP_BOR_AUG: e.op_r_m(0x0B, RAX, val(c)); break;
+            default: e.op_r_m(0x33, RAX, val(c)); break;
+            }
+            store_int(a);
+        }
+
+        /* R[A] = R[B].fields[C] of a script instance (a struct or anything else leaves at pc) */
+        void getfield(int a, int b, int c, int32_t pc)
+        {
+            const int32_t out = pc | kGuardExit;
+            e.cmp_byte(slot(b), VAL_OBJ);
+            add_fix(e.jcc(0x85), out, true);
+            e.load(RAX, val(b));
+            e.byte(0x80), e.byte(0x38), e.byte(OBJ_INSTANCE); /* cmp byte [rax], OBJ_INSTANCE */
+            add_fix(e.jcc(0x85), out, true);
+            e.byte(0x81), e.byte(0x78), e.byte((uint8_t)offsetof(ObjInstance, num_fields)); /* cmp dword [rax+n], C */
+            e.u32((uint32_t)c);
+            add_fix(e.jcc(0x8E), out, true); /* num_fields <= C: out */
+            e.byte(0x48), e.byte(0x8B), e.byte(0x40), e.byte((uint8_t)offsetof(ObjInstance, fields)); /* mov rax, [rax+fields] */
+            e.byte(0x48), e.byte(0x05), e.u32((uint32_t)(16 * c));                                 /* add rax, 16*C */
+            e.copy16_from_rax(slot(a));
         }
 
         /* R[A] = R[B] % k (k != 0) with Python's sign: the remainder takes the sign of the divisor */
@@ -423,22 +461,8 @@ namespace zen
             case OP_BOR_AUG:
             case OP_BXOR:
             case OP_BXOR_AUG:
-            {
-                guard_int(b, pc);
-                guard_int(c, pc);
-                e.load(RAX, val(b));
-                switch (op)
-                {
-                case OP_ADD: case OP_ADD_AUG: e.op_r_m(0x03, RAX, val(c)); break;
-                case OP_SUB: case OP_SUB_AUG: e.op_r_m(0x2B, RAX, val(c)); break;
-                case OP_MUL: e.imul_r_m(RAX, val(c)); break;
-                case OP_BAND: case OP_BAND_AUG: e.op_r_m(0x23, RAX, val(c)); break;
-                case OP_BOR: case OP_BOR_AUG: e.op_r_m(0x0B, RAX, val(c)); break;
-                default: e.op_r_m(0x33, RAX, val(c)); break;
-                }
-                store_int(a);
+                binop(op, a, b, c, pc);
                 return 1;
-            }
 
             /* R[A] = R[B] op imm8 */
             case OP_ADDI:
@@ -589,6 +613,44 @@ namespace zen
                 branch(0, pc + 1 + ZEN_SBX(i));
                 return 1;
 
+            /* R[A] = R[B].fields[C] of a script instance (a struct or anything else leaves here) */
+            case OP_GETFIELD_IDX:
+                getfield(a, b, c, pc);
+                return 1;
+
+            /* word 1 R[A] = R[B].fields[C], word 2 a whole MUL / SUB the interpreter can run alone: a failed check
+            ** in it leaves at pc + 1 (with the field already loaded, as the interpreter does) */
+            case OP_GETFIELD_MUL:
+            case OP_GETFIELD_SUB:
+            {
+                const uint32_t i2 = fn->code[pc + 1];
+                const OpCode op2 = (OpCode)ZEN_OP(i2);
+                if (op2 != OP_MUL && op2 != OP_SUB)
+                    return 0;
+                getfield(a, b, c, pc);
+                binop(op2, ZEN_A(i2), ZEN_B(i2), ZEN_C(i2), pc + 1);
+                return 2;
+            }
+
+            /* R[A] = globals[Bx]: a None (maybe undefined) or a string (the interpreter marks it shared) leaves here */
+            case OP_GETGLOBAL:
+            {
+                const int32_t out = pc | kGuardExit;
+                e.mov_imm64(RAX, (int64_t)(uintptr_t)vm->globals_address());
+                e.byte(0x48), e.byte(0x8B), e.byte(0x00);                   /* mov rax, [rax]: the array now */
+                e.byte(0x48), e.byte(0x05), e.u32((uint32_t)(16 * ZEN_BX(i))); /* add rax, 16*Bx */
+                e.byte(0x80), e.byte(0x38), e.byte(VAL_NIL);                /* cmp byte [rax], VAL_NIL */
+                add_fix(e.jcc(0x84), out, true);
+                e.byte(0x80), e.byte(0x38), e.byte(VAL_OBJ);                /* cmp byte [rax], VAL_OBJ */
+                const size_t not_obj = e.jcc(0x85);
+                e.byte(0x48), e.byte(0x8B), e.byte(0x48), e.byte(8);        /* mov rcx, [rax+8]: the object */
+                e.byte(0x80), e.byte(0x39), e.byte(OBJ_STRING);             /* cmp byte [rcx], OBJ_STRING */
+                add_fix(e.jcc(0x84), out, true);
+                e.patch32(not_obj, (uint32_t)((int32_t)e.len - (int32_t)(not_obj + 4)));
+                e.copy16_from_rax(slot(a));
+                return 1;
+            }
+
             /* if (not) R[A]: pc += sBx, for a bool or an int (0 is false); anything else leaves here */
             case OP_JMPIFNOT:
             case OP_JMPIF:
@@ -719,11 +781,12 @@ namespace zen
         return (JitLoopFn)mem;
     }
 
-    static void compile(ObjFunc *fn, JitLoop *loop)
+    static void compile(VM *vm, ObjFunc *fn, JitLoop *loop)
     {
         loop->state = JIT_FAILED;
         const uint32_t i = fn->code[loop->pc];
         Translator t;
+        t.vm = vm;
         t.fn = fn;
         t.end = loop->pc;
         t.body = loop->pc + 1 + ZEN_SBX(i);
@@ -756,7 +819,7 @@ namespace zen
         loop->code = nullptr;
     }
 
-    int32_t jit_backedge(ObjFunc *fn, int32_t pc, Value *R)
+    int32_t jit_backedge(VM *vm, ObjFunc *fn, int32_t pc, Value *R)
     {
         read_settings();
         JitInfo *ji = fn->jit;
@@ -794,7 +857,7 @@ namespace zen
         }
         if (loop->state == JIT_WARM)
         {
-            compile(fn, loop);
+            compile(vm, fn, loop);
             if (loop->state == JIT_COMPILED)
                 ji->any_compiled = true;
         }

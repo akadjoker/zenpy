@@ -133,6 +133,8 @@ namespace zen
         Value get_global(const char *name) const;
         void set_global(const char *name, Value val);
         int num_globals() const { return num_globals_; }
+        /* Where the globals array pointer lives (the array moves when it grows; the JIT reads it through this). */
+        Value *const *globals_address() const { return &globals_; }
         /* Trim global table back to `n` — used to undo speculative compilation */
         void shrink_globals(int n) { if (n < num_globals_) num_globals_ = n; }
         const char *global_name(int idx) const { return global_names_[idx] ? global_names_[idx]->chars : nullptr; }

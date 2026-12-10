@@ -249,6 +249,11 @@ namespace zen
         const uint32_t i = at[0];
         const int a = ZEN_A(i), nargs = ZEN_B(i), nresults = ZEN_C(i);
         const Value callee = globals_[ZEN_BX(at[1])];
+        if (is_closure(callee) && !(nargs & 0xC0))
+        {
+            R[a] = callee;
+            return jit_call_closure(R, a, as_closure(callee), nargs, nresults, at + 2);
+        }
         if (!is_native(callee) || (nargs & 0xC0) || as_native(callee)->generic_arity != 0)
             return JIT_CALL_NOT;
         R[a] = callee;
@@ -278,6 +283,8 @@ namespace zen
     {
         const uint32_t i = at[0];
         const int a = ZEN_A(i), nargs = ZEN_B(i), nresults = ZEN_C(i);
+        if (is_closure(R[a]) && !(nargs & 0xC0))
+            return jit_call_closure(R, a, as_closure(R[a]), nargs, nresults, at + 1);
         if (!is_native(R[a]) || (nargs & 0xC0))
             return JIT_CALL_NOT;
         for (int ai = 0; ai < nargs; ai++)
@@ -747,6 +754,58 @@ namespace zen
         for (; p < end; p++)
             *p = val_nil_bare();
     }
+
+#if ZEN_JIT
+    /* J40: a script function called from compiled code (CALL, CALLGLOBAL), the common case of op_call_shared only:
+    ** exact argument count, no defaults, not generic, not a generator, one result. The frame is pushed as the
+    ** interpreter pushes it (the caller's ip saved after the call). Compiled, its code runs right here and the
+    ** frame is popped as OP_RETURN pops it; still cold, the frame is left for the interpreter to run (PUSHED);
+    ** its code stopped half way (a check failed), the frame is left with its ip there (PUSHED). */
+    int VM::jit_call_closure(Value *R, int a, ObjClosure *cl, int nargs, int nresults, const Instruction *next)
+    {
+        ObjFunc *fn = cl->func;
+        if ((fn->generic_arity | fn->default_count | (int32_t)fn->is_generator) != 0 || fn->arity != nargs ||
+            nresults != 1)
+            return JIT_CALL_NOT;
+        ObjFiber *fb = current_fiber_;
+        Value *cbase = &R[a + 1];
+        if (fb->frame_count >= kMaxFrames || cbase + fn->num_regs > fb->stack_end || c_stack_low())
+            return JIT_CALL_NOT; /* the interpreter raises */
+        bool failed = false;
+        const JitCodeFn code = jit_function(this, fn, cbase, nargs, &failed);
+        if (failed)
+            return JIT_CALL_NOT;
+        CallFrame *caller = &fb->frames[fb->frame_count - 1];
+        caller->ip = (Instruction *)next;
+        CallFrame *nf = &fb->frames[fb->frame_count++];
+        nf->closure = cl;
+        nf->constants = fn->constants;
+        nf->upvalues = cl->upvalues;
+        nf->func = fn;
+        nf->ip = fn->code;
+        nf->base = cbase;
+        nf->ret_reg = a;
+        nf->ret_count = nresults;
+        fb->stack_top = cbase + fn->num_regs;
+        clear_new_regs(cbase, nargs, fn->num_regs);
+        if (!code)
+            return JIT_CALL_PUSHED;
+        const int32_t r = jit_run_function(fn, code, cbase);
+        if (r & kJitReturn)
+        {
+            const Value v = cbase[r & 0xFF];
+            fb->frame_count--;
+            fb->stack_top = caller->base + caller->func->num_regs;
+            R[a] = v;
+            return gc_.bytes_allocated > gc_.next_gc ? JIT_CALL_GC_DUE : JIT_CALL_DONE;
+        }
+        if (r & kJitErrorExit)
+            return JIT_CALL_ERROR; /* raised by a native inside: the frames and their ips are in place */
+        if (!(r & kJitReload))
+            nf->ip = fn->code + r;
+        return JIT_CALL_PUSHED;
+    }
+#endif
 
     static inline const char *val_type_str(Value v)
     {

@@ -6004,11 +6004,14 @@
                 const int32_t jit_to = jit_backedge(this, frame->func, (int32_t)(ip - frame->func->code), R);
                 if (jit_to >= 0)
                 {
-                    if (__builtin_expect(jit_to & kJitErrorExit, 0))
+                    if (__builtin_expect(jit_to & (kJitErrorExit | kJitReload), 0))
                     {
-                        /* a native called from the compiled code raised; the frame's ip is already saved there */
-                        ip = frame->func->code + (jit_to & ~kJitErrorExit);
-                        ERROR_EXIT();
+                        /* a native called from the compiled code raised, or a script function it called is left
+                        ** on the fiber: every frame's ip is saved, go on from the top one */
+                        LOAD_STATE();
+                        if (jit_to & kJitErrorExit)
+                            ERROR_EXIT();
+                        DISPATCH();
                     }
                     ip = frame->func->code + jit_to;
                     DISPATCH();

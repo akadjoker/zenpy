@@ -30,6 +30,19 @@ namespace zen
     /* or'ed into jit_backedge's pc when a native called from compiled code raised: the error is set and the
     ** frame's ip already saved (to that pc); the interpreter goes straight to its error path */
     static const int32_t kJitErrorExit = 0x20000000;
+    /* returned instead when a script function called from compiled code did not finish there: its frame (and maybe
+    ** more above it) is on the fiber with its ip saved; the interpreter reloads the top frame and goes on in it */
+    static const int32_t kJitReload = 0x10000000;
+    /* what a compiled function's code returns at its RETURN, or'ed with the register holding the result */
+    static const int32_t kJitReturn = 0x08000000;
+
+    typedef int32_t (*JitCodeFn)(Value *R);
+
+    /* The machine code of fn as a whole function, for a call with these arguments: nullptr while fn is still cold
+    ** (*failed false: run it in the interpreter, it is counted) or when it cannot be compiled (*failed true). */
+    JitCodeFn jit_function(VM *vm, ObjFunc *fn, const Value *args, int nargs, bool *failed);
+    /* Runs it on the frame just pushed at base; returns what the code returned, kGuardExit taken off (and counted) */
+    int32_t jit_run_function(ObjFunc *fn, JitCodeFn code, Value *base);
 
     /* what VM::jit_call_global / jit_call_mod / jit_call_reg return to compiled code */
     enum JitCall
@@ -38,6 +51,7 @@ namespace zen
         JIT_CALL_NOT = 1,    /* not a plain native call: nothing done, the interpreter runs the instruction */
         JIT_CALL_ERROR = 2,  /* the native raised (error set, frame ip saved) */
         JIT_CALL_GC_DUE = 3, /* called, but a collection is due: leave for the interpreter's safepoint */
+        JIT_CALL_PUSHED = 4, /* a script function's frame is left on the fiber: leave with kJitReload */
     };
 }
 

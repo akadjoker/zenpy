@@ -818,6 +818,7 @@ namespace zen
         int jit_call_global(Value *R, const Instruction *at);
         int jit_call_mod(Value *R, const Instruction *at, const Value *K);
         int jit_call_reg(Value *R, const Instruction *at);
+        int jit_call_closure(Value *R, int a, ObjClosure *cl, int nargs, int nresults, const Instruction *next);
 #endif
 
         /* --- Running untrusted scripts ---

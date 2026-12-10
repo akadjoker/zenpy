@@ -51,7 +51,7 @@ namespace zen
     static const int32_t kGuardExit = 0x40000000; /* or'ed into the returned pc by a failed type check */
     static const int kMaxGuardExits = 64;         /* a loop that keeps failing its checks is given up */
     static const int kMaxLoops = 16;
-    static const int kMaxRecompiles = 2;          /* new type profiles before a loop is given up */              /* loops tracked per function */
+    static const int kMaxRecompiles = 2;          /* new type profiles before a loop is given up */
 
     enum JitState : uint8_t
     {
@@ -76,6 +76,8 @@ namespace zen
         JitLoop loops[kMaxLoops];
         int count;
         bool any_compiled;
+        JitLoop func;  /* the whole function, called from compiled code (pc unused) */
+        int32_t calls; /* such calls while it is cold */
     };
 
     /* ---- settings (environment, read once) ---- */
@@ -383,8 +385,12 @@ namespace zen
         Fixup *fix = nullptr;
         int nfix = 0, capfix = 0;
         const char *why = nullptr; /* the reason it did not compile */
-        uint8_t prof[256];         /* each register's type when the loop was compiled: which path each op takes */
-        const Value *R0 = nullptr; /* the registers then (the receiver of a field read tells its index) */
+        /* A sample of each register when the code is compiled: its type picks the path each op takes, and an
+        ** instance tells a field's index. A loop takes the registers at its back edge as they are; a whole function
+        ** starts from its arguments and follows every instruction in order (learn), so a register written by a
+        ** field read gets the field's value, by an add of two floats a float, and so on. */
+        Value samp[256];
+        bool func_mode = false;
 
         ~Translator()
         {
@@ -427,7 +433,7 @@ namespace zen
             add_fix(cc ? e.jcc(cc) : e.jmp(), to, !inside);
         }
 
-        bool isf(int r) const { return prof[r] == VAL_FLOAT; }
+        bool isf(int r) const { return samp[r].type == VAL_FLOAT; }
 
         /* R[r] must be a float, or leave at `pc` */
         void guard_float(int r, int32_t pc)
@@ -584,6 +590,8 @@ namespace zen
             add_fix(e.jcc(0x84), pc | kGuardExit, true);
             e.byte(0x83), e.byte(0xF8), e.byte(JIT_CALL_ERROR); /* cmp eax, 2 */
             add_fix(e.jcc(0x84), err_pc | kJitErrorExit, true);
+            e.byte(0x83), e.byte(0xF8), e.byte(JIT_CALL_PUSHED); /* cmp eax, 4 */
+            add_fix(e.jcc(0x84), kJitReload, true);
             add_fix(e.jmp(), pc + words, true);
             e.patch32(done, (uint32_t)((int32_t)e.len - (int32_t)(done + 4)));
         }
@@ -931,9 +939,9 @@ namespace zen
                     return 0;
                 const int32_t out = pc | kGuardExit;
                 int32_t fi = -1;
-                if (b < fn->num_regs && is_instance(R0[b]))
+                if (is_instance(samp[b]))
                 {
-                    const ObjClass *k = as_instance(R0[b])->klass;
+                    const ObjClass *k = as_instance(samp[b])->klass;
                     for (int32_t f = 0; f < k->num_fields && fi < 0; f++)
                         if (k->field_names[f] == as_string(*kn))
                             fi = f;
@@ -1098,7 +1106,7 @@ namespace zen
             case OP_CALLGLOBAL:
             {
                 const Value g = (*vm->globals_address())[ZEN_BX(fn->code[pc + 1])];
-                if (!is_native(g) || (b & 0xC0) || as_native(g)->generic_arity != 0)
+                if ((b & 0xC0) || !(is_closure(g) || (is_native(g) && as_native(g)->generic_arity == 0)))
                     return 0;
                 native_call((const void *)&call_global_thunk, pc, 2, pc + 2, nullptr);
                 return 2;
@@ -1139,9 +1147,110 @@ namespace zen
                 e.patch32(over, (uint32_t)((int32_t)e.len - (int32_t)(over + 4)));
                 return 1;
             }
+            /* a whole function's return of one value: the register goes back to the caller (VM::jit_call_closure
+            ** pops the frame); other returns leave here for the interpreter */
+            case OP_RETURN:
+                if (!func_mode)
+                    return 0;
+                if (b != 1)
+                {
+                    add_fix(e.jmp(), pc | kGuardExit, true);
+                    return 1;
+                }
+                e.ret_imm(kJitReturn | a);
+                return 1;
+            case OP_RETURNNIL:
+                if (!func_mode)
+                    return 0;
+                e.store_imm32(slot(0), VAL_NIL);
+                e.store_imm32(val(0), 0);
+                e.ret_imm(kJitReturn | 0);
+                return 1;
+            case OP_HALT: /* after the last return of a function, never reached */
+                if (!func_mode)
+                    return 0;
+                add_fix(e.jmp(), pc | kGuardExit, true);
+                return 1;
             default:
                 return 0;
             }
+        }
+
+        /* A whole function: what instruction pc leaves in its target register, as a sample (see samp) */
+        void learn(int32_t pc)
+        {
+            const uint32_t i = fn->code[pc];
+            const int a = ZEN_A(i), b = ZEN_B(i), c = ZEN_C(i);
+            Value v = val_nil_bare();
+            switch ((OpCode)ZEN_OP(i))
+            {
+            case OP_LOADI: v = val_int(0); break;
+            case OP_LOADK: if (ZEN_BX(i) < fn->const_count) v = fn->constants[ZEN_BX(i)]; break;
+            case OP_MOVE: v = samp[b]; break;
+            case OP_ADD: case OP_ADD_AUG: case OP_SUB: case OP_SUB_AUG: case OP_MUL:
+                if (isf(b) || isf(c))
+                    v = val_float(0);
+                else if (samp[b].type == VAL_INT && samp[c].type == VAL_INT)
+                    v = val_int(0);
+                break;
+            case OP_BAND: case OP_BAND_AUG: case OP_BOR: case OP_BOR_AUG: case OP_BXOR: case OP_BXOR_AUG:
+            case OP_MOD: case OP_MODK: case OP_MODI: case OP_LEN:
+                v = val_int(0);
+                break;
+            case OP_ADDI: case OP_SUBI: case OP_MULI:
+                v = isf(b) ? val_float(0) : val_int(0);
+                break;
+            case OP_ADDK: case OP_SUBK: case OP_MULK:
+            {
+                const Value *kv = constant(c);
+                v = (isf(b) || (kv && kv->type == VAL_FLOAT)) ? val_float(0) : val_int(0);
+                break;
+            }
+            case OP_DIV: case OP_DIVK: v = val_float(0); break;
+            case OP_NEG: v = samp[b]; break;
+            case OP_LT: case OP_LE: case OP_EQ: v = val_bool(false); break;
+            case OP_GETFIELD_IDX:
+                if (is_instance(samp[b]) && c < as_instance(samp[b])->num_fields)
+                    v = as_instance(samp[b])->fields[c];
+                break;
+            case OP_GETFIELD:
+            {
+                const Value *kn = constant(c);
+                if (kn && is_string(*kn) && is_instance(samp[b]))
+                {
+                    const ObjInstance *in = as_instance(samp[b]);
+                    for (int32_t f = 0; f < in->klass->num_fields && f < in->num_fields; f++)
+                        if (in->klass->field_names[f] == as_string(*kn))
+                            v = in->fields[f];
+                }
+                break;
+            }
+            case OP_GETINDEX:
+                if (is_array(samp[b]) && arr_count(as_array(samp[b])) > 0)
+                    v = as_array(samp[b])->data[0];
+                break;
+            case OP_GETGLOBAL: v = (*vm->globals_address())[ZEN_BX(i)]; break;
+            case OP_FORPREP:
+                for (int k = 0; k < 4 && a + k < 256; k++)
+                    samp[a + k] = val_int(0);
+                return;
+            case OP_GETFIELD_MUL: case OP_GETFIELD_SUB:
+            {
+                /* the field, then the whole MUL / SUB of word 2 */
+                if (is_instance(samp[b]) && c < as_instance(samp[b])->num_fields)
+                    samp[a] = as_instance(samp[b])->fields[c];
+                else
+                    samp[a] = val_nil_bare();
+                const uint32_t i2 = fn->code[pc + 1];
+                const int b2 = ZEN_B(i2), c2 = ZEN_C(i2);
+                samp[ZEN_A(i2)] = isf(b2) || isf(c2) ? val_float(0) : val_int(0);
+                return;
+            }
+            /* calls and everything else that writes R[A]: not known */
+            case OP_CALL: case OP_CALLGLOBAL: case OP_CALLMOD: break;
+            default: return; /* jumps, stores, returns: no register written */
+            }
+            samp[a] = v;
         }
 
         /* The FORLOOP at `end`, with R[a] the counter, R[a+1] the iterations left, R[a+2] the step and R[a+3] the
@@ -1170,11 +1279,13 @@ namespace zen
             for (int32_t p = body; p <= end; p++)
                 label[p - body] = -1;
 
-            const size_t enter = e.jmp(); /* the compiled code starts at the FORLOOP */
-            for (int32_t pc = body; pc < end;)
+            const size_t enter = func_mode ? 0 : e.jmp(); /* a loop's code starts at its FORLOOP */
+            for (int32_t pc = body; func_mode ? pc <= end : pc < end;)
             {
                 label[pc - body] = (int32_t)e.len;
                 const int words = instruction(pc);
+                if (func_mode && words > 0)
+                    learn(pc);
                 if (words == 0)
                 {
                     why = "opcode";
@@ -1184,15 +1295,18 @@ namespace zen
                     return false;
                 }
                 pc += words;
-                if (pc > end)
+                if (pc > end + (func_mode ? 1 : 0))
                 {
                     why = "shape";
                     return false;
                 }
             }
-            label[end - body] = (int32_t)e.len;
-            e.patch32(enter + 0, (uint32_t)((int32_t)e.len - (int32_t)(enter + 4)));
-            forloop(end);
+            if (!func_mode)
+            {
+                label[end - body] = (int32_t)e.len;
+                e.patch32(enter + 0, (uint32_t)((int32_t)e.len - (int32_t)(enter + 4)));
+                forloop(end);
+            }
 
             /* exit stubs, one per distinct pc, then every jump patched */
             for (int f = 0; f < nfix; f++)
@@ -1260,8 +1374,7 @@ namespace zen
         t.vm = vm;
         t.fn = fn;
         for (int r = 0; r < 256; r++)
-            t.prof[r] = r < fn->num_regs ? (uint8_t)R[r].type : (uint8_t)VAL_NIL;
-        t.R0 = R;
+            t.samp[r] = r < fn->num_regs ? R[r] : val_nil_bare();
         t.end = loop->pc;
         t.body = loop->pc + 1 + ZEN_SBX(i);
         if (t.body < 0 || t.body > t.end || !t.translate())
@@ -1381,10 +1494,96 @@ namespace zen
         return to;
     }
 
+    /* ---- whole functions, called from compiled code (VM::jit_call_closure) ---- */
+
+    static JitInfo *info_of(ObjFunc *fn)
+    {
+        if (!fn->jit)
+            fn->jit = (JitInfo *)calloc(1, sizeof(JitInfo));
+        return fn->jit;
+    }
+
+    static void compile_function(VM *vm, ObjFunc *fn, JitLoop *f, const Value *args, int nargs)
+    {
+        f->state = JIT_FAILED;
+        if (fn->code_count < 1)
+            return;
+        Translator t;
+        t.vm = vm;
+        t.fn = fn;
+        t.func_mode = true;
+        for (int r = 0; r < 256; r++)
+            t.samp[r] = r < nargs ? args[r] : val_nil_bare();
+        t.body = 0;
+        t.end = fn->code_count - 1;
+        if (!t.translate())
+            return;
+        f->code = install(t.e.buf, t.e.len, &f->code_bytes);
+        if (!f->code)
+            return;
+        f->state = JIT_COMPILED;
+        if (g_verbose)
+            fprintf(stderr, "[jit] %s: whole function, %zu bytes\n", fn->name ? fn->name->chars : "<script>", t.e.len);
+    }
+
+    JitCodeFn jit_function(VM *vm, ObjFunc *fn, const Value *args, int nargs, bool *failed)
+    {
+        read_settings();
+        *failed = false;
+        JitInfo *ji = info_of(fn);
+        if (!ji)
+        {
+            *failed = true;
+            return nullptr;
+        }
+        JitLoop *f = &ji->func;
+        if (f->state == JIT_COMPILED)
+            return f->code;
+        if (f->state == JIT_FAILED)
+        {
+            *failed = true;
+            return nullptr;
+        }
+        if (f->recompiles == 0 && ++ji->calls < g_threshold)
+            return nullptr; /* cold: the interpreter runs it */
+        compile_function(vm, fn, f, args, nargs);
+        if (f->state != JIT_COMPILED)
+        {
+            *failed = true;
+            return nullptr;
+        }
+        return f->code;
+    }
+
+    int32_t jit_run_function(ObjFunc *fn, JitCodeFn code, Value *base)
+    {
+        JitLoop *f = &fn->jit->func;
+        f->active++;
+        int32_t r = code(base);
+        f->active--;
+        if (r & kGuardExit)
+        {
+            r &= ~kGuardExit;
+            if (++f->guard_exits >= kMaxGuardExits && f->active == 0)
+            {
+                const bool again = f->recompiles < kMaxRecompiles;
+                if (g_verbose)
+                    fprintf(stderr, "[jit] %s: whole function keeps failing its checks at pc %d, %s\n",
+                            fn->name ? fn->name->chars : "<script>", r, again ? "compiled again" : "given up");
+                release(f);
+                f->guard_exits = 0;
+                f->recompiles++;
+                f->state = again ? JIT_WARM : JIT_FAILED;
+            }
+        }
+        return r;
+    }
+
     void jit_free(ObjFunc *fn)
     {
         if (!fn->jit)
             return;
+        release(&fn->jit->func);
         for (int k = 0; k < fn->jit->count; k++)
             release(&fn->jit->loops[k]);
         free(fn->jit);

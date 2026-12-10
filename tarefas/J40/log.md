@@ -160,3 +160,29 @@ conta); igual ao intérprete. Diferencial: 226 testes e 12 demos iguais (em duas
 A chamada no intérprete custa ~15-25 ns; o resto é o corpo interpretado. Softbody (perf, sem JIT): 75 % no
 intérprete, 6 % `invoke_operator`, 6 % GC, 3,5 % `new_instance`. O ganho está em compilar o corpo das funções
 chamadas.
+
+### Passo 5a: funções zenpy chamadas do código compilado (`CALL`, `CALLGLOBAL`)
+
+Funções compiladas inteiras (`JitInfo::func`): o código começa no pc 0, o `RETURN` de um valor devolve
+`kJitReturn | registo`, outros `RETURN` saem para o intérprete. Os tipos de uma função vêm dos argumentos da chamada
+que a compila e seguem as instruções por ordem (`Translator::learn`): um campo lido fica com o valor do campo na
+instância de amostra, uma soma de floats é float, uma chamada é desconhecida. Os ciclos continuam com o perfil da
+volta de trás.
+
+A chamada (`VM::jit_call_closure`): o caso comum do `op_call_shared` (argumentos certos, sem omissões, não genérica,
+não gerador, um resultado). Empilha o frame como o intérprete, com o ip do chamador depois da chamada. Compilada, a
+função corre ali e o frame sai como no `OP_RETURN`. Ainda fria (conta chamadas até ao limiar), o frame fica para o
+intérprete e o código sai com `kJitReload`: o `FORLOOP` faz `LOAD_STATE` do frame de cima e continua nele. Uma guarda
+que falha dentro da função também deixa o frame, com o ip nesse pc; em cada nível o código sai com `kJitReload`. Um
+erro dentro sai com `kJitErrorExit` e o intérprete faz `LOAD_STATE` antes do caminho de erro (o traceback tem os
+frames todos). Uma função que não compila: `JIT_CALL_NOT`, e o ciclo acaba abandonado pelas guardas.
+
+Teste 209: 15 casos novos (valores do CPython): tipos que mudam dentro da função, erro apanhado e erro a dois
+níveis, `fib` recursivo, guarda que falha a meio (`p.tag == None` com uma tag), ciclo dentro da função, global
+trocada para outra função. Igual com JIT desligado e com limiares 1, 50 e 1000. Diferencial: 226 testes e 12 demos
+iguais.
+
+10 M chamadas a `dot(a, b)`: intérprete 0,57 s, JIT 0,36 s. O corpo compilado custa ~6 ns; a cadeia de funções
+auxiliares em C++ (thunk, `jit_call_global`, `jit_call_closure`, `jit_function`, `jit_run_function`) ~30 ns. Próximo:
+empilhar o frame e chamar o código em código máquina, o C++ só para os casos raros.
+Visto de passagem: `GETFIELD` de um campo None sai sempre para o intérprete (não distingue None de em falta).

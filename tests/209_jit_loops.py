@@ -452,4 +452,132 @@ def strs(n):
     return t
 check(strs(200000), 19999900000)
 
+
+# Script functions called from compiled code (J40 step 5): compiled whole, types that change inside the callee,
+# an error raised two calls down, recursion, a check failing half way through a callee, a loop inside one, a global
+# rebound to another function.
+class JP:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+        self.tag = None
+
+def dot(a, b):
+    return a.x * b.x + a.y * b.y
+def run_dot(ps, n):
+    t = 0
+    for i in range(n):
+        t = t + dot(ps[i % len(ps)], ps[(i + 1) % len(ps)])
+    return t
+check(run_dot([JP(1.5, 2.0), JP(0.5, 3.0)], 300), 2025.0)
+check(run_dot([JP(1, 2), JP(3, 4)], 300), 3300)
+check(run_dot([JP(1, 2.5), JP(3, 4)], 300), 3900.0)
+
+def parse(s):
+    return int(s) * 2
+def run_parse(xs):
+    t = 0
+    for i in range(len(xs)):
+        try:
+            t = t + parse(xs[i])
+        except ValueError:
+            t = t - 1
+    return t
+def run_parse2(xs):
+    t = 0
+    for i in range(len(xs)):
+        t = t + parse(xs[i])
+    return t
+check(run_parse(["1", "2", "x"] * 100), 500)
+try:
+    check(run_parse2(["1"] * 200 + ["q"]), "not reached")
+except ValueError as e:
+    check("caught " + str(e), "caught invalid literal for int() with base 10: 'q'")
+
+def fib(n):
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+def run_fib(n):
+    t = 0
+    for i in range(n):
+        t = t + fib(i % 15)
+    return t
+check(run_fib(300), 19720)
+
+def tagged(p):
+    if p.tag == None:
+        return p.x
+    return p.tag.x + 100
+def run_tag(ps, n):
+    t = 0
+    for i in range(n):
+        t = t + tagged(ps[i % len(ps)])
+    return t
+q = JP(5, 6)
+r = JP(1, 1)
+r.tag = q
+check(run_tag([JP(1, 2), JP(3, 4)], 300), 600)
+check(run_tag([JP(1, 2), r, JP(3, 4)], 300), 10900)
+
+def summ(n):
+    s = 0
+    for k in range(n):
+        s = s + k
+    return s
+def run_summ(n):
+    t = 0
+    for i in range(n):
+        t = t + summ(i % 20)
+    return t
+check(run_summ(500), 28500)
+
+def inner(x):
+    return abs(x) + 1
+def outer(x):
+    return inner(x - 5) * 2
+def run_outer(n):
+    t = 0
+    for i in range(n):
+        t = t + outer(i)
+    return t
+check(run_outer(400), 156460)
+
+def f1(x):
+    return x + 1
+def f2(x):
+    return x * 10
+def run_g(n):
+    t = 0
+    for i in range(n):
+        t = t + g(i)
+    return t
+g = f1
+check(run_g(300), 45150)
+g = f2
+check(run_g(300), 448500)
+
+def neg(x):
+    return -x
+def run_neg(n):
+    t = 0.0
+    for i in range(n):
+        t = t + neg(i * 0.5)
+    return t
+check(run_neg(300), -22425.0)
+
+def lvl2(s):
+    return int(s)
+def lvl1(s):
+    return lvl2(s) + 1
+def run_lvl(xs):
+    t = 0
+    for i in range(len(xs)):
+        t = t + lvl1(xs[i])
+    return t
+try:
+    run_lvl(["3"] * 300 + ["nope"])
+except ValueError as e:
+    check(str(e), "invalid literal for int() with base 10: 'nope'")
+
 print("ok")

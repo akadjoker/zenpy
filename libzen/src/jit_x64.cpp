@@ -41,6 +41,8 @@ namespace zen
     static_assert(VAL_INT == 2, "the JIT compares the type byte with 2");
     static_assert(offsetof(Obj, type) == 0 && sizeof(((Obj *)nullptr)->type) == 1, "the JIT checks Obj::type as a byte");
     static_assert(offsetof(ObjInstance, num_fields) < 128 && offsetof(ObjInstance, fields) < 128, "disp8 addressing of an instance");
+    static_assert(offsetof(ObjInstance, klass) < 128 && offsetof(ObjClass, num_fields) < 128 &&
+                  offsetof(ObjClass, field_names) < 128, "disp8 addressing of a class");
     static_assert(offsetof(ObjArray, data) < 128 && offsetof(ObjArray, end) < 128, "disp8 addressing of a list");
 
     typedef int32_t (*JitLoopFn)(Value *R);
@@ -372,6 +374,7 @@ namespace zen
         int nfix = 0, capfix = 0;
         const char *why = nullptr; /* the reason it did not compile */
         uint8_t prof[256];         /* each register's type when the loop was compiled: which path each op takes */
+        const Value *R0 = nullptr; /* the registers then (the receiver of a field read tells its index) */
 
         ~Translator()
         {
@@ -883,6 +886,93 @@ namespace zen
                 return 1;
             }
 
+            /* R[A] = R[B].<name K[C]> of a script instance. The index comes from the instance the register held
+            ** at compile time; at run time the check is the interpreter's own: klass->field_names[fi] is that
+            ** interned name (whatever the class). A None (or missing) field, a property, a method, any other
+            ** receiver: the interpreter, from here. */
+            case OP_GETFIELD:
+            {
+                const Value *kn = constant(c);
+                if (!kn || !is_string(*kn))
+                    return 0;
+                const int32_t out = pc | kGuardExit;
+                int32_t fi = -1;
+                if (b < fn->num_regs && is_instance(R0[b]))
+                {
+                    const ObjClass *k = as_instance(R0[b])->klass;
+                    for (int32_t f = 0; f < k->num_fields && fi < 0; f++)
+                        if (k->field_names[f] == as_string(*kn))
+                            fi = f;
+                }
+                if (fi < 0 || fi > 0x7ffffff)
+                {
+                    add_fix(e.jmp(), out, true); /* not seen on an instance: always the interpreter */
+                    return 1;
+                }
+                e.cmp_byte(slot(b), VAL_OBJ);
+                add_fix(e.jcc(0x85), out, true);
+                e.load(RAX, val(b));
+                e.byte(0x80), e.byte(0x38), e.byte(OBJ_INSTANCE);                                     /* cmp byte [rax], INSTANCE */
+                add_fix(e.jcc(0x85), out, true);
+                e.byte(0x81), e.byte(0x78), e.byte((uint8_t)offsetof(ObjInstance, num_fields)), e.u32((uint32_t)fi);
+                add_fix(e.jcc(0x8E), out, true);                                                      /* inst->num_fields <= fi */
+                e.byte(0x48), e.byte(0x8B), e.byte(0x48), e.byte((uint8_t)offsetof(ObjInstance, klass)); /* mov rcx, [rax+klass] */
+                e.byte(0x81), e.byte(0x79), e.byte((uint8_t)offsetof(ObjClass, num_fields)), e.u32((uint32_t)fi);
+                add_fix(e.jcc(0x8E), out, true);                                                      /* klass->num_fields <= fi */
+                e.byte(0x48), e.byte(0x8B), e.byte(0x49), e.byte((uint8_t)offsetof(ObjClass, field_names)); /* mov rcx, [rcx+names] */
+                e.mov_imm64(RDX, (int64_t)(uintptr_t)as_string(*kn));
+                e.byte(0x48), e.byte(0x39), e.byte(0x91), e.u32((uint32_t)(8 * fi));                  /* cmp [rcx+8*fi], rdx */
+                add_fix(e.jcc(0x85), out, true);
+                e.byte(0x48), e.byte(0x8B), e.byte(0x40), e.byte((uint8_t)offsetof(ObjInstance, fields)); /* mov rax, [rax+fields] */
+                e.byte(0x48), e.byte(0x05), e.u32((uint32_t)(16 * fi));                               /* add rax, 16*fi */
+                e.byte(0x80), e.byte(0x38), e.byte(VAL_NIL);                                          /* None or missing */
+                add_fix(e.jcc(0x84), out, true);
+                e.copy16_from_rax(slot(a));
+                return 1;
+            }
+
+            /* R[A] = R[B] % R[C] for two ints, Python's sign; a zero divisor leaves here (the interpreter raises) */
+            case OP_MOD:
+            {
+                guard_int(b, pc);
+                guard_int(c, pc);
+                e.load(RCX, val(c));
+                e.byte(0x48), e.byte(0x85), e.byte(0xC9);     /* test rcx, rcx */
+                add_fix(e.jcc(0x84), pc | kGuardExit, true);  /* zero */
+                e.byte(0x31), e.byte(0xD2);                   /* xor edx, edx: x % -1 == 0 */
+                e.byte(0x48), e.byte(0x83), e.byte(0xF9), e.byte(0xFF); /* cmp rcx, -1 */
+                const size_t minus_one = e.jcc(0x84);
+                e.load(RAX, val(b));
+                e.byte(0x48), e.byte(0x99);                   /* cqo */
+                e.byte(0x48), e.byte(0xF7), e.byte(0xF9);     /* idiv rcx: remainder in rdx */
+                e.byte(0x48), e.byte(0x85), e.byte(0xD2);     /* test rdx, rdx */
+                e.byte(0x74), e.byte(11);                     /* je: 0 stays 0 */
+                e.byte(0x48), e.byte(0x89), e.byte(0xD0);     /* mov rax, rdx */
+                e.byte(0x48), e.byte(0x31), e.byte(0xC8);     /* xor rax, rcx */
+                e.byte(0x79), e.byte(3);                      /* jns: same sign */
+                e.byte(0x48), e.byte(0x01), e.byte(0xCA);     /* add rdx, rcx */
+                e.patch32(minus_one, (uint32_t)((int32_t)e.len - (int32_t)(minus_one + 4)));
+                e.store_imm32(slot(a), VAL_INT);
+                e.store(val(a), RDX);
+                return 1;
+            }
+
+            /* if R[A] is (not) None: an instance leaves here (it may have __eq__) */
+            case OP_JMPIFEQNIL:
+            case OP_JMPIFNEQNIL:
+            {
+                const int32_t to = pc + 1 + ZEN_SBX(i);
+                e.cmp_byte(slot(a), VAL_OBJ);
+                const size_t not_obj = e.jcc(0x85);
+                e.load(RAX, val(a));
+                e.byte(0x80), e.byte(0x38), e.byte(OBJ_INSTANCE);
+                add_fix(e.jcc(0x84), pc | kGuardExit, true);
+                e.patch32(not_obj, (uint32_t)((int32_t)e.len - (int32_t)(not_obj + 4)));
+                e.cmp_byte(slot(a), VAL_NIL);
+                branch(op == OP_JMPIFEQNIL ? 0x84 : 0x85, to);
+                return 1;
+            }
+
             /* An inner loop: its FORLOOP goes back to its own body, inside this code */
             case OP_FORLOOP:
             {
@@ -1109,6 +1199,7 @@ namespace zen
         t.fn = fn;
         for (int r = 0; r < 256; r++)
             t.prof[r] = r < fn->num_regs ? (uint8_t)R[r].type : (uint8_t)VAL_NIL;
+        t.R0 = R;
         t.end = loop->pc;
         t.body = loop->pc + 1 + ZEN_SBX(i);
         if (t.body < 0 || t.body > t.end || !t.translate())

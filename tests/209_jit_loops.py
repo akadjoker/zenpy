@@ -359,4 +359,34 @@ def lens(xs, n):
 check(lens([1, 2, 3], 4), 12)
 check(lens("abcd", 3), 12)
 
+class Ball:
+    def __init__(self, x, vx):
+        self.x = x
+        self.vx = vx
+class Box:
+    def __init__(self, x):
+        self.w = 1
+        self.vx = 0.5
+        self.x = x
+        self.tag = None
+
+def step(objs, n):
+    t = 0.0
+    for i in range(n):
+        o = objs[i % len(objs)]
+        t = t + o.x + o.vx
+    return repr(t)
+check(step([Ball(1.0, 2.0), Ball(3, 4)], 10), "50.0")
+check(step([Ball(1.0, 2.0), Box(7.0)], 10), "52.5")
+check(step([Box(2.0)], 6), "15.0")
+
+def tags(objs, n):
+    k = 0
+    for i in range(n):
+        o = objs[i]
+        if o.tag == None:
+            k = k + 1
+    return k
+check(tags([Box(1), Box(2)], 2), 2)
+
 print("ok")

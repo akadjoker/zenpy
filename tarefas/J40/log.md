@@ -99,3 +99,17 @@ partilhada). `LEN` de lista. Teste 209: grelha com ciclos encaixados, intervalos
 Diferencial: 226 testes e 12 demos iguais. Compilam agora 18 ciclos no softbody, 4 no cpu, 1 no interp; o softbody
 não acelera (0,47 s nos dois): os ciclos quentes param em `GETFIELD` por nome (8), `CALL` (4), `MOD` (4),
 `INVOKE_VT_R` (4), `INVOKE_R` (3).
+
+### Passo 3: `GETFIELD` por nome, `MOD`, `== None`
+
+- `GETFIELD` por nome: o índice do campo vem da instância que o registo tinha ao compilar; em execução a
+  verificação é a do próprio intérprete, `klass->field_names[fi] == nome` (string internada, viva nas constantes):
+  certo para qualquer classe, também uma reciclada no mesmo endereço. Campo None/em falta, propriedade, método ou
+  outro recetor: o intérprete. Sem instância no perfil: a instrução é sempre uma saída.
+- `MOD` int/int com o sinal de Python (divisor 0 sai; -1 dá 0 sem `idiv`).
+- `JMPIFEQNIL`/`JMPIFNEQNIL` (uma instância sai: pode ter `__eq__`).
+
+Teste 209: duas classes com o mesmo campo em índices diferentes no mesmo ciclo, campo None. Diferencial: 226 testes
+e 12 demos iguais. Compilam: cas 9, codec 4, cpu 4, chess 3, interp 1, softbody 18 (12 recompilações, 6
+abandonados). O softbody continua igual em tempo (0,46 s / 0,48 s): o que falta nos ciclos quentes são só chamadas
+(`CALLGLOBAL` 6, `INVOKE_VT_R` 5, `INVOKE_R` 5, `CALL` 4, `INVOKE` 2).

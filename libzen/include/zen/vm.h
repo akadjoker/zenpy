@@ -821,6 +821,7 @@ namespace zen
         int jit_call_mod(Value *R, const Instruction *at, const Value *K);
         int jit_call_reg(Value *R, const Instruction *at);
         int jit_call_method(Value *R, const Instruction *at);
+        int jit_call_operator(Value *R, const Instruction *at);
         int jit_call_closure(Value *R, int ret, int base, int so, ObjClosure *cl, int nargs, int nresults,
                              const Instruction *next, ObjClass *construct = nullptr);
         int jit_construct(Value *R, int a, ObjClass *klass, int nargs, int nresults, const Instruction *next);

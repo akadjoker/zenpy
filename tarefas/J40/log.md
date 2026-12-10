@@ -236,3 +236,19 @@ cas, cpu). Softbody igual (1,95 s): compilam `V2.cross` e `V3.dot`; os ciclos qu
 intérprete: ~25 ns de cadeia C++ por construção). Teste 209 com 8 casos de construção; diferencial 226 testes e 12
 demos iguais; GC stress com JIT (`ZEN_GC_STRESS_EVERY` 20 e 50) igual nos testes das chamadas, 209, softbody, cas,
 cpu e game. Softbody igual (2,0 s): 11 ciclos abandonados por guardas; falta ver quais.
+
+### Passo 5e: operadores entre instâncias e igualdade entre floats
+
+- `+ - * /` (e `_AUG`) com uma instância no perfil: o método `__add__` & co. do slot de operador da classe, ou o
+  refletido (`2.0 * v`: só quando o da esquerda é int ou float, como `try_binary_operator`). O frame vai por cima
+  do frame inteiro do chamador, como em `invoke_operator` (self, other), com `ret_reg` = A: se o método parar a meio
+  e o intérprete o acabar, o `RETURN` dele escreve no registo certo. Código máquina (`CALL_OPERATOR`) e C++
+  (`VM::jit_call_operator`, que conta e compila o método enquanto está frio). As operações com constante
+  (`v * 0.5`) fazem o que o `ZEN_CONST_DEOPT` do intérprete faz: a constante no outro registo da palavra 2, e a
+  palavra 2 como operador.
+- `EQJMPIFNOT`/`NEJMPIFNOT` de dois floats (NaN diferente).
+- Visto de passagem, não é do JIT: `NoOp() + 1` não levanta `TypeError` no zen (no CPython levanta).
+
+3 M `a + b` com `__add__`: intérprete ~340 ms, JIT 186 ms; `V2(...)` 108 ms. Teste 209 com 7 casos de operadores;
+diferencial 226 testes e 12 demos iguais; GC stress igual (testes das chamadas, 209, softbody, cas, game, physics).
+Softbody igual (2,0 s): compilam 15 funções, 12 ciclos ainda abandonados por guardas.

@@ -336,6 +336,44 @@ namespace zen
         return jit_call_closure(R, base, base, 1, as_closure(mval), nargs, nresults, at + 2);
     }
 
+    /* ADD / SUB / MUL / DIV (and _AUG) at `at` with an instance: try_binary_operator's choice (the left one's
+    ** method, else the right one's reflected method), the frame above the caller's whole frame as invoke_operator
+    ** lays it out (self, other), the result to R[A]. A native method, or no such method: the interpreter. */
+    static bool instance_has_method_slot(Value receiver, int slot);
+
+    int VM::jit_call_operator(Value *R, const Instruction *at)
+    {
+        const uint32_t i = at[0];
+        int fwd, refl;
+        switch ((OpCode)ZEN_OP(i))
+        {
+        case OP_ADD: case OP_ADD_AUG: fwd = SLOT_ADD, refl = SLOT_RADD; break;
+        case OP_SUB: case OP_SUB_AUG: fwd = SLOT_SUB, refl = SLOT_RSUB; break;
+        case OP_MUL: fwd = SLOT_MUL, refl = SLOT_RMUL; break;
+        case OP_DIV: fwd = SLOT_DIV, refl = SLOT_RDIV; break;
+        default: return JIT_CALL_NOT;
+        }
+        const int a = ZEN_A(i), b = ZEN_B(i), c = ZEN_C(i);
+        int self_r, other_r, slot;
+        if (instance_has_method_slot(R[b], fwd))
+            self_r = b, other_r = c, slot = fwd;
+        else if (instance_has_method_slot(R[c], refl))
+            self_r = c, other_r = b, slot = refl;
+        else
+            return JIT_CALL_NOT;
+        const Value m = as_instance(R[self_r])->klass->operator_slots[slot];
+        if (!is_closure(m))
+            return JIT_CALL_NOT;
+        ObjFiber *fb = current_fiber_;
+        const int nr = fb->frames[fb->frame_count - 1].func->num_regs;
+        if (&R[nr + 2] > fb->stack_end)
+            return JIT_CALL_NOT;
+        const Value self = R[self_r], other = R[other_r];
+        R[nr] = self;
+        R[nr + 1] = other;
+        return jit_call_closure(R, a, nr, 1, as_closure(m), 1, 1, at + 1);
+    }
+
     int VM::jit_call_mod(Value *R, const Instruction *at, const Value *K)
     {
         const uint32_t i = at[0];

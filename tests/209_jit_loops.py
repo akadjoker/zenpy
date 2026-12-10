@@ -805,4 +805,99 @@ def k_keep(n):
     return t
 check(k_keep(3000), 4501500)
 
+
+# Operators on instances from compiled code (J40 step 5e): + - * / with __add__ & co, the reflected 2.0 * v, a
+# constant (v * 0.5, v / 2.0), an error inside one, a check failing inside one, numbers then an instance in the same
+# place.
+class o_V:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+    def __add__(self, o):
+        return o_V(self.x + o.x, self.y + o.y)
+    def __sub__(self, o):
+        return o_V(self.x - o.x, self.y - o.y)
+    def __mul__(self, s):
+        return o_V(self.x * s, self.y * s)
+    def __rmul__(self, s):
+        return o_V(self.x * s, self.y * s)
+    def __truediv__(self, s):
+        return o_V(self.x / s, self.y / s)
+class o_Cnt:
+    def __init__(self, n):
+        self.n = n
+        self.extra = None
+    def __add__(self, k):
+        if self.extra == None:
+            return o_Cnt(self.n + k)
+        return o_Cnt(self.n + k + self.extra)
+class o_Strict:
+    def __init__(self, v):
+        self.v = v
+    def __add__(self, o):
+        return o_Strict(self.v + int(o))
+
+def o_ops(n):
+    p = o_V(0.0, 0.0)
+    q = o_V(1.0, 2.0)
+    for i in range(n):
+        p = p + q * 0.5
+        p = p - q / 4.0
+        p = 2.0 * p - p
+    return [p.x, p.y]
+check(o_ops(300), [75.0, 150.0])
+
+def o_ops2(n):
+    p = o_V(1, 2)
+    t = 0
+    for i in range(n):
+        p = (p + o_V(i, 1)) * 1
+        t = t + p.x - p.y
+    return t
+check(o_ops2(300), 4454500)
+
+def o_cnt(xs, n):
+    t = 0
+    for i in range(n):
+        c = xs[i % len(xs)] + i
+        t = t + c.n
+    return t
+a = o_Cnt(1)
+b = o_Cnt(2)
+b.extra = 10
+check(o_cnt([a, a], 300), 45150)
+check(o_cnt([a, b], 300), 46800)
+
+
+def o_strict(xs):
+    s = o_Strict(0)
+    for i in range(len(xs)):
+        try:
+            s = s + xs[i]
+        except ValueError:
+            s = s + 100
+    return s.v
+check(o_strict(["1", "2", "q"] * 100), 10300)
+
+def o_mixed(n):
+    t = 0.0
+    for i in range(n):
+        v = o_V(1.0, 1.0) * 3.0 if i % 2 == 0 else 2.0 * o_V(1.0, 2.0)
+        t = t + v.x + v.y
+    return t
+check(o_mixed(300), 1800.0)
+
+def o_numbers_too(n):
+    t = 0
+    x = 3
+    for i in range(n):
+        if i == 200:
+            x = o_V(1, 1)
+        if i < 200:
+            t = t + x * 2
+        else:
+            t = t + (x * 2).x
+    return t
+check(o_numbers_too(300), 1400)
+
 print("ok")

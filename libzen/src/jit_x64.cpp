@@ -368,6 +368,7 @@ namespace zen
     static int call_reg_thunk(VM *vm, Value *R, const Instruction *at) { return vm->jit_call_reg(R, at); }
     /* a new instance for compiled code's `C(args)`; may collect (everything lives in the registers on the stack) */
     static Obj *new_instance_thunk(VM *vm, ObjClass *klass) { return (Obj *)new_instance(&vm->get_gc(), klass); }
+    static int call_operator_thunk(VM *vm, Value *R, const Instruction *at) { return vm->jit_call_operator(R, at); }
     static int call_method_thunk(VM *vm, Value *R, const Instruction *at) { return vm->jit_call_method(R, at); }
     static int call_mod_thunk(VM *vm, Value *R, const Instruction *at, const Value *K)
     {
@@ -570,6 +571,8 @@ namespace zen
         /* R[A] = R[B] op R[C] for two ints, wrapping as the interpreter's uint64 arithmetic */
         void binop(OpCode op, int a, int b, int c, int32_t pc)
         {
+            if (operator_call(op, a, b, c, nullptr, pc, pc + 1))
+                return;
             const bool arith = op == OP_ADD || op == OP_ADD_AUG || op == OP_SUB || op == OP_SUB_AUG || op == OP_MUL;
             if (arith && (isf(b) || isf(c)))
             {
@@ -631,6 +634,33 @@ namespace zen
             add_fix(e.jcc(0x85), out, true);
         }
 
+        /* A K op on an instance: as the interpreter's ZEN_CONST_DEOPT, the constant goes into word 2's other
+        ** register and word 2 (a plain ADD / SUB / MUL / DIV) runs, here as an operator call at pc + 1 */
+        bool konst_operator(int a, int b, const Value *kv, int32_t pc)
+        {
+            (void)a;
+            const uint32_t w2 = fn->code[pc + 1];
+            const OpCode op2 = (OpCode)ZEN_OP(w2);
+            if (op2 != OP_ADD && op2 != OP_SUB && op2 != OP_MUL && op2 != OP_DIV)
+                return false;
+            const int other = ZEN_B(w2) == b ? ZEN_C(w2) : ZEN_B(w2);
+            if (ZEN_B(w2) != b && ZEN_C(w2) != b)
+                return false;
+            guard_type_obj(b, pc); /* the constant is written only when the interpreter would write it too */
+            e.mov_imm64(RAX, (int64_t)(uintptr_t)kv);
+            e.copy16_from_rax(slot(other));
+            samp[other] = *kv;
+            if (!operator_call(op2, ZEN_A(w2), ZEN_B(w2), ZEN_C(w2), nullptr, pc + 1, pc + 2))
+                add_fix(e.jmp(), (pc + 1) | kGuardExit, true);
+            return true;
+        }
+        /* R[r] is an object (not an int or a float: a K op with it goes to its word 2), or leave at pc */
+        void guard_type_obj(int r, int32_t pc)
+        {
+            e.cmp_byte(slot(r), VAL_OBJ);
+            add_fix(e.jcc(0x85), pc | kGuardExit, true);
+        }
+
         /* R[A] = R[B] % k (k != 0) with Python's sign: the remainder takes the sign of the divisor */
         void modulo(int a, int b, int64_t k, int32_t pc)
         {
@@ -669,7 +699,45 @@ namespace zen
         ** function that did not finish goes to jit_unfinished (error, or frames left for the interpreter).
         ** rdi R, rsi closure, rdx fn, rcx its JitInfo, r8 fiber, r9 callee base, r10 new stack top, r11 new frame.
         ** stack_top after the return is the end of this function's frame (rdi + 16 * num_regs). */
-        enum CallKind { CALL_REG, CALL_GLOBAL, CALL_METHOD, CALL_CONSTRUCT };
+        enum CallKind { CALL_REG, CALL_GLOBAL, CALL_METHOD, CALL_CONSTRUCT, CALL_OPERATOR };
+        /* CALL_OPERATOR: `self` (a register) op `other` (a register, or a constant), the method in self's class
+        ** operator slot; num_r >= 0: a register that must hold an int or a float (the reflected form, `2 * v`: the
+        ** interpreter only gets to v.__rmul__ when the left one is not an instance with __mul__) */
+        struct OpCall
+        {
+            int self_r, other_r;
+            const Value *other_k;
+            int slot, num_r;
+        } opc{};
+
+        bool isinst(int r) const { return is_instance(samp[r]); }
+        bool isnum(int r) const { return samp[r].type == VAL_INT || samp[r].type == VAL_FLOAT; }
+
+        /* R[A] = R[B] op R[C] when the profile has an instance there: its __add__ & co, or the reflected one of an
+        ** instance on the right of a number; ints / floats / anything else at run time leave at pc (the interpreter).
+        ** next = the pc after the whole instruction. True when emitted. */
+        bool operator_call(OpCode op, int a, int b, int c, const Value *ck, int32_t pc, int32_t next)
+        {
+            int fwd, refl;
+            switch (op)
+            {
+            case OP_ADD: case OP_ADD_AUG: fwd = VM::SLOT_ADD, refl = VM::SLOT_RADD; break;
+            case OP_SUB: case OP_SUB_AUG: fwd = VM::SLOT_SUB, refl = VM::SLOT_RSUB; break;
+            case OP_MUL: fwd = VM::SLOT_MUL, refl = VM::SLOT_RMUL; break;
+            case OP_DIV: fwd = VM::SLOT_DIV, refl = VM::SLOT_RDIV; break;
+            default: return false;
+            }
+            if (isinst(b))
+                opc = OpCall{b, ck ? -1 : c, ck, fwd, -1};
+            else if (!ck && isinst(c) && isnum(b))
+                opc = OpCall{c, b, nullptr, refl, b};
+            else
+                return false;
+            const size_t done = script_call(a, 1, pc, next - pc, CALL_OPERATOR);
+            native_call((const void *)&call_operator_thunk, pc, next - pc, next, nullptr);
+            patch_here(done);
+            return true;
+        }
         /* kind CALL_REG / CALL_GLOBAL: the result to R[a], the frame at R[a + 1]; CALL_METHOD: the receiver in
         ** R[a] is self, the frame and the result at R[a], the method from its class's vtable slot `sel` */
         size_t script_call(int a, int nargs, int32_t pc, int words, CallKind kind, int sel = 0)
@@ -677,8 +745,10 @@ namespace zen
             enum { rAX = 0, rCX = 1, rDX = 2, rSI = 6, rDI = 7, r8 = 8, r9 = 9, r10 = 10, r11 = 11 };
             const bool global = kind == CALL_GLOBAL;
             const bool ctor = kind == CALL_CONSTRUCT;
-            const int cb = kind == CALL_METHOD || ctor ? a : a + 1; /* the callee's base register */
-            const int so = kind == CALL_METHOD || ctor ? 1 : 0;
+            const bool oper = kind == CALL_OPERATOR;
+            /* the callee's base register: an operator's frame goes above this whole frame, as the interpreter's */
+            const int cb = oper ? fn->num_regs : kind == CALL_METHOD || ctor ? a : a + 1;
+            const int so = kind == CALL_METHOD || ctor || oper ? 1 : 0;
             const int isel = vm->init_selector();
             const int32_t jf = (int32_t)offsetof(JitInfo, func);
             const int32_t gidx16 = global ? 16 * (int32_t)ZEN_BX(fn->code[pc + 1]) : 0;
@@ -690,6 +760,24 @@ namespace zen
                 mov_imm(rAX, (uint64_t)(uintptr_t)vm->globals_address());
                 ld(rAX, rAX, 0);
                 lea(rAX, rAX, gidx16);
+            }
+            else if (oper)
+            {
+                if (opc.num_r >= 0)
+                {
+                    /* the left one an int or a float (VAL_INT 2, VAL_FLOAT 3: type - 2 below 2) */
+                    e.byte(0x0F), e.byte(0xB6), e.byte(0x87), e.u32((uint32_t)slot(opc.num_r)); /* movzx eax, byte */
+                    e.byte(0x83), e.byte(0xE8), e.byte(VAL_INT);                               /* sub eax, 2 */
+                    e.byte(0x83), e.byte(0xF8), e.byte(1);                                     /* cmp eax, 1 */
+                    outs[nout++] = e.jcc(0x87);                                                /* ja */
+                }
+                cmp_byte_imm(rDI, slot(opc.self_r), VAL_OBJ);
+                outs[nout++] = e.jcc(0x85);
+                ld(rAX, rDI, val(opc.self_r));
+                cmp_byte_imm(rAX, 0, OBJ_INSTANCE);
+                outs[nout++] = e.jcc(0x85);
+                ld(rCX, rAX, (int32_t)offsetof(ObjInstance, klass));
+                lea(rAX, rCX, (int32_t)offsetof(ObjClass, operator_slots) + 16 * opc.slot);
             }
             else if (ctor)
             {
@@ -771,9 +859,23 @@ namespace zen
             e.byte(0x4D), e.byte(0x01), e.byte(0xCA);                          /* add r10, r9 */
             rm(0x3B, true, r10, r8, (int32_t)offsetof(ObjFiber, stack_end));   /* cmp r10, stack_end */
             outs[nout++] = e.jcc(0x87);                                        /* ja: no room */
+            if (oper)
+            {
+                /* self and other into the new frame (no strings marked: invoke_operator copies them as they are) */
+                e.movups_load(0, slot(opc.self_r));
+                rex_rm(false, 0, r9), e.byte(0x0F), e.byte(0x11), modrm_disp(0, r9, 0);       /* movups [r9], xmm0 */
+                if (opc.other_k)
+                {
+                    mov_imm(r11, (uint64_t)(uintptr_t)opc.other_k);
+                    rex_rm(false, 0, r11), e.byte(0x0F), e.byte(0x10), modrm_disp(0, r11, 0); /* movups xmm0, [r11] */
+                }
+                else
+                    e.movups_load(0, slot(opc.other_r));
+                rex_rm(false, 0, r9), e.byte(0x0F), e.byte(0x11), modrm_disp(0, r9, 16);      /* movups [r9+16], xmm0 */
+            }
             /* string arguments marked shared, as the interpreter does before any call (rax is free here: eax is
             ** reloaded from frame_count below) */
-            for (int r = cb + so; r < cb + so + nargs; r++)
+            for (int r = cb + so; !oper && r < cb + so + nargs; r++)
             {
                 cmp_byte_imm(rDI, slot(r), VAL_OBJ);
                 const size_t not_obj = e.jcc(0x85);
@@ -990,6 +1092,8 @@ namespace zen
             case OP_MULK:
             {
                 const Value *kv = constant(c);
+                if (kv && isinst(b) && konst_operator(a, b, kv, pc))
+                    return 2;
                 if (kv && (kv->type == VAL_FLOAT || (kv->type == VAL_INT && isf(b))))
                 {
                     /* the interpreter: a float x, or an int x with a float constant, in doubles */
@@ -1024,6 +1128,8 @@ namespace zen
 
             /* R[A] = R[B] / R[C], always a float; a zero (or NaN) divisor leaves here (the interpreter raises) */
             case OP_DIV:
+                if (operator_call(op, a, b, c, nullptr, pc, pc + 1))
+                    return 1;
                 fload(0, b, pc);
                 fload(1, c, pc);
                 e.xorpd(2, 2);
@@ -1036,6 +1142,8 @@ namespace zen
             case OP_DIVK:
             {
                 const Value *kv = constant(c);
+                if (kv && isinst(b) && konst_operator(a, b, kv, pc))
+                    return 2;
                 if (!kv || (kv->type != VAL_INT && kv->type != VAL_FLOAT))
                     return 0;
                 fload(0, b, pc);
@@ -1127,13 +1235,29 @@ namespace zen
             case OP_NEJMPIFNOT:
             {
                 const int32_t to = pc + 2 + ZEN_SBX(fn->code[pc + 1]);
-                if ((op == OP_LTJMPIFNOT || op == OP_LEJMPIFNOT) && isf(b) && isf(c))
+                if (isf(b) && isf(c))
                 {
                     guard_float(b, pc);
                     guard_float(c, pc);
                     e.movsd_load(0, val(b));
                     e.movsd_load(1, val(c));
-                    fjump_unless_less(0, 1, op == OP_LEJMPIFNOT, to);
+                    if (op == OP_LTJMPIFNOT || op == OP_LEJMPIFNOT)
+                    {
+                        fjump_unless_less(0, 1, op == OP_LEJMPIFNOT, to);
+                        return 2;
+                    }
+                    /* == of two floats: unordered (NaN) is unequal; ucomisd sets ZF and PF then */
+                    e.ucomisd(0, 1);
+                    if (op == OP_EQJMPIFNOT)
+                    {
+                        branch(0x85, to); /* jne: unequal */
+                        branch(0x8A, to); /* jp: NaN */
+                    }
+                    else
+                    {
+                        e.byte(0x7A), e.byte(6); /* jp over the je (6 bytes): NaN is not equal, no jump */
+                        branch(0x84, to);        /* je */
+                    }
                     return 2;
                 }
                 guard_int(b, pc);
@@ -1599,7 +1723,9 @@ namespace zen
             case OP_LOADK: if (ZEN_BX(i) < fn->const_count) v = fn->constants[ZEN_BX(i)]; break;
             case OP_MOVE: v = samp[b]; break;
             case OP_ADD: case OP_ADD_AUG: case OP_SUB: case OP_SUB_AUG: case OP_MUL:
-                if (isf(b) || isf(c))
+                if (isinst(b) || isinst(c))
+                    v = func_mode ? val_nil_bare() : back[a]; /* an operator method's result */
+                else if (isf(b) || isf(c))
                     v = val_float(0);
                 else if (samp[b].type == VAL_INT && samp[c].type == VAL_INT)
                     v = val_int(0);
@@ -1611,13 +1737,25 @@ namespace zen
             case OP_ADDI: case OP_SUBI: case OP_MULI:
                 v = isf(b) ? val_float(0) : val_int(0);
                 break;
-            case OP_ADDK: case OP_SUBK: case OP_MULK:
+            case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_DIVK:
             {
+                if (isinst(b))
+                {
+                    /* the K op wrote the constant into word 2's other register, word 2 the result */
+                    const uint32_t w2 = fn->code[pc + 1];
+                    const int other = ZEN_B(w2) == b ? ZEN_C(w2) : ZEN_B(w2);
+                    if (constant(c))
+                        samp[other] = *constant(c);
+                    samp[ZEN_A(w2)] = func_mode ? val_nil_bare() : back[ZEN_A(w2)];
+                    return;
+                }
                 const Value *kv = constant(c);
-                v = (isf(b) || (kv && kv->type == VAL_FLOAT)) ? val_float(0) : val_int(0);
+                v = (ZEN_OP(i) == OP_DIVK || isf(b) || (kv && kv->type == VAL_FLOAT)) ? val_float(0) : val_int(0);
                 break;
             }
-            case OP_DIV: case OP_DIVK: v = val_float(0); break;
+            case OP_DIV:
+                v = isinst(b) || isinst(c) ? (func_mode ? val_nil_bare() : back[a]) : val_float(0);
+                break;
             case OP_NEG: v = samp[b]; break;
             case OP_LT: case OP_LE: case OP_EQ: v = val_bool(false); break;
             case OP_GETFIELD_IDX:

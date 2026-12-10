@@ -252,3 +252,15 @@ cpu e game. Softbody igual (2,0 s): 11 ciclos abandonados por guardas; falta ver
 3 M `a + b` com `__add__`: intérprete ~340 ms, JIT 186 ms; `V2(...)` 108 ms. Teste 209 com 7 casos de operadores;
 diferencial 226 testes e 12 demos iguais; GC stress igual (testes das chamadas, 209, softbody, cas, game, physics).
 Softbody igual (2,0 s): compilam 15 funções, 12 ciclos ainda abandonados por guardas.
+
+### Passo 5f: aritmética com dois caminhos (int e float) e o campo do `GETFIELD_MUL`
+
+- `num_arith`: `ADD/SUB/MUL(+_AUG)`, `ADDI/SUBI/MULI`, `ADDK/SUBK/MULK` primeiro pelo caminho que o perfil viu e,
+  se o tipo for outro, o caminho completo do intérprete (dois ints em int64; um float de qualquer lado, tudo em
+  double) em vez de uma saída. Só um valor que não é número sai. `DIV`/`DIVK` convertem qualquer número. Um método
+  chamado umas vezes com ints e outras com floats (`V2.__mul__(s)`) deixava de ser abandonado só por isso.
+- `GETFIELD_MUL`/`_SUB`: a palavra 2 é especializada com o valor do campo acabado de ler (antes via o valor antigo
+  do registo: `self.gravity * h` não era visto como operador de um `V2`).
+
+Teste 209 com 2 casos de tipos alternados; diferencial 226 testes e 12 demos iguais; 209 em GC stress igual.
+Softbody: de 12 ciclos abandonados para 4 (`keep_area`, `push_out`, `collide_world`, `collide_bodies`).

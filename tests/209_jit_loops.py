@@ -900,4 +900,33 @@ def o_numbers_too(n):
     return t
 check(o_numbers_too(300), 1400)
 
+
+# Arithmetic whose operands change between int and float (J40 step 5f): the path the profile saw first, the
+# other one after it instead of an exit; a bool leaves for the interpreter.
+def n_mix(x, y):
+    a = x * y + x - y
+    b = a * 3 - 2 + x * 0.5
+    c = (b + 1) * 2 - a
+    return [a, b, c, x / 2, y / 4.0]
+def n_run_mix(n):
+    out = []
+    for i in range(n):
+        if i % 3 == 0:
+            out.append(n_mix(i, i + 1))
+        elif i % 3 == 1:
+            out.append(n_mix(i * 0.25, 2))
+        else:
+            out.append(n_mix(3, i * 1.5))
+    return out[-3:] + [len(out)]
+check(n_run_mix(300), [[88505, 265661.5, 442820.0, 148.5, 74.5], [221.5, 699.75, 1180.0, 37.25, 0.5], [900.0, 2699.5, 4501.0, 1.5, 112.125], 300])
+
+def n_flips(xs):
+    t = 0
+    for i in range(len(xs)):
+        v = xs[i]
+        t = t + v * 2 - 1
+        t = t - v
+    return t
+check(n_flips([1, 2.5, 3, 4.25, True, 5] * 40), 430.0)
+
 print("ok")

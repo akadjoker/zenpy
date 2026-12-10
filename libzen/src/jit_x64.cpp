@@ -569,17 +569,131 @@ namespace zen
         }
 
         /* R[A] = R[B] op R[C] for two ints, wrapping as the interpreter's uint64 arithmetic */
+        /* An operand of a numeric op: a register, an immediate int, or a constant of the pool (int or float) */
+        struct Opnd
+        {
+            enum Kind { REG, IMM, KONST } kind;
+            int r;
+            int64_t imm;
+            const Value *k;
+        };
+        static Opnd oreg(int r) { return Opnd{Opnd::REG, r, 0, nullptr}; }
+        static Opnd oimm(int64_t v) { return Opnd{Opnd::IMM, 0, v, nullptr}; }
+        static Opnd okonst(const Value *k) { return Opnd{Opnd::KONST, 0, 0, k}; }
+        bool can_int(const Opnd &o) const { return o.kind != Opnd::KONST || o.k->type == VAL_INT; }
+        bool prof_float(const Opnd &o) const
+        {
+            return o.kind == Opnd::REG ? isf(o.r) : o.kind == Opnd::KONST && o.k->type == VAL_FLOAT;
+        }
+        /* the register (if any) is an int, or jump to the rel32 returned (0: nothing to check) */
+        size_t check_int(const Opnd &o)
+        {
+            if (o.kind != Opnd::REG)
+                return 0;
+            e.cmp_byte(slot(o.r), VAL_INT);
+            return e.jcc(0x85);
+        }
+        void int_load(Reg to, const Opnd &o)
+        {
+            if (o.kind == Opnd::REG)
+                e.load(to, val(o.r));
+            else
+                e.mov_imm64(to, o.kind == Opnd::IMM ? o.imm : o.k->as.integer);
+        }
+        /* xmm_x = o as a double; a register neither int nor float leaves at pc */
+        void float_load_any(int x, const Opnd &o, int32_t pc)
+        {
+            if (o.kind == Opnd::IMM)
+            {
+                fload_imm(x, o.imm);
+                return;
+            }
+            if (o.kind == Opnd::KONST)
+            {
+                fload_k(x, o.k);
+                return;
+            }
+            e.cmp_byte(slot(o.r), VAL_FLOAT);
+            const size_t is_float = e.jcc(0x84);
+            guard_int(o.r, pc);
+            e.cvtsi2sd_load(x, val(o.r));
+            const size_t over = e.jmp();
+            patch_here(is_float);
+            e.movsd_load(x, val(o.r));
+            patch_here(over);
+        }
+        /* R[A] = x op y for numbers, as the interpreter: two ints in int64 (wrapping), else both as doubles. The
+        ** path the profile saw comes first; the other one follows instead of an exit; only a value that is not a
+        ** number leaves (at pc). iop: 0x01 add, 0x29 sub, 0 imul; sop: 0x58 / 0x5C / 0x59. */
+        void num_arith(uint8_t iop, uint8_t sop, int a, const Opnd &x, const Opnd &y, int32_t pc)
+        {
+            const bool ints = can_int(x) && can_int(y);
+            size_t to_done[3];
+            int ndone = 0;
+            size_t gen[2] = {0, 0};
+            auto int_path = [&](size_t *fail) {
+                fail[0] = check_int(x);
+                fail[1] = check_int(y);
+                int_load(RAX, x);
+                int_load(RCX, y);
+                if (iop)
+                    e.op_rax_rcx(iop);
+                else
+                    e.imul_rax_rcx();
+                store_int(a);
+            };
+            if (ints && !prof_float(x) && !prof_float(y))
+            {
+                int_path(gen);
+                to_done[ndone++] = e.jmp();
+                for (size_t g : gen)
+                    if (g)
+                        patch_here(g);
+            }
+            else if (ints)
+            {
+                /* the profile saw a float: both floats first (no conversion), then the full path */
+                size_t notf[2] = {0, 0};
+                if (x.kind == Opnd::REG)
+                    e.cmp_byte(slot(x.r), VAL_FLOAT), notf[0] = e.jcc(0x85);
+                if (y.kind == Opnd::REG)
+                    e.cmp_byte(slot(y.r), VAL_FLOAT), notf[1] = e.jcc(0x85);
+                if (x.kind == Opnd::REG && y.kind == Opnd::REG)
+                {
+                    e.movsd_load(0, val(x.r));
+                    e.movsd_load(1, val(y.r));
+                    e.sse(sop, 0, 1);
+                    store_float(a, 0);
+                    to_done[ndone++] = e.jmp();
+                }
+                for (size_t g : notf)
+                    if (g)
+                        patch_here(g);
+                size_t fail[2] = {0, 0};
+                int_path(fail);
+                to_done[ndone++] = e.jmp();
+                for (size_t g : fail)
+                    if (g)
+                        patch_here(g);
+            }
+            float_load_any(0, x, pc);
+            float_load_any(1, y, pc);
+            e.sse(sop, 0, 1);
+            store_float(a, 0);
+            for (int k = 0; k < ndone; k++)
+                patch_here(to_done[k]);
+        }
+
         void binop(OpCode op, int a, int b, int c, int32_t pc)
         {
             if (operator_call(op, a, b, c, nullptr, pc, pc + 1))
                 return;
             const bool arith = op == OP_ADD || op == OP_ADD_AUG || op == OP_SUB || op == OP_SUB_AUG || op == OP_MUL;
-            if (arith && (isf(b) || isf(c)))
+            if (arith)
             {
-                fload(0, b, pc);
-                fload(1, c, pc);
-                e.sse(op == OP_MUL ? 0x59 : (op == OP_SUB || op == OP_SUB_AUG) ? 0x5C : 0x58, 0, 1);
-                store_float(a, 0);
+                const bool sub = op == OP_SUB || op == OP_SUB_AUG;
+                num_arith(op == OP_MUL ? 0 : sub ? 0x29 : 0x01, op == OP_MUL ? 0x59 : sub ? 0x5C : 0x58, a, oreg(b),
+                          oreg(c), pc);
                 return;
             }
             guard_int(b, pc);
@@ -1057,33 +1171,10 @@ namespace zen
             /* R[A] = R[B] op imm8 */
             case OP_ADDI:
             case OP_SUBI:
-                if (isf(b))
-                {
-                    guard_float(b, pc);
-                    e.movsd_load(0, val(b));
-                    fload_imm(1, (int8_t)c);
-                    e.sse(op == OP_ADDI ? 0x58 : 0x5C, 0, 1);
-                    store_float(a, 0);
-                    return 1;
-                }
-                guard_int(b, pc);
-                e.load(RAX, val(b));
-                e.op_rax_imm8(op == OP_ADDI ? 0 : 5, (int8_t)c);
-                store_int(a);
+                num_arith(op == OP_ADDI ? 0x01 : 0x29, op == OP_ADDI ? 0x58 : 0x5C, a, oreg(b), oimm((int8_t)c), pc);
                 return 1;
             case OP_MULI: /* 2 words: the second is the generic fallback, never run here */
-                if (isf(b))
-                {
-                    guard_float(b, pc);
-                    e.movsd_load(0, val(b));
-                    fload_imm(1, (int8_t)c);
-                    e.sse(0x59, 0, 1);
-                    store_float(a, 0);
-                    return 2;
-                }
-                guard_int(b, pc);
-                e.imul_rax_m_imm32(val(b), (int8_t)c);
-                store_int(a);
+                num_arith(0, 0x59, a, oreg(b), oimm((int8_t)c), pc);
                 return 2;
 
             /* R[A] = R[B] op K[C], the constant read now (the pool never changes) */
@@ -1094,27 +1185,13 @@ namespace zen
                 const Value *kv = constant(c);
                 if (kv && isinst(b) && konst_operator(a, b, kv, pc))
                     return 2;
-                if (kv && (kv->type == VAL_FLOAT || (kv->type == VAL_INT && isf(b))))
-                {
-                    /* the interpreter: a float x, or an int x with a float constant, in doubles */
-                    fload(0, b, pc);
-                    fload_k(1, kv);
-                    e.sse(op == OP_MULK ? 0x59 : op == OP_SUBK ? 0x5C : 0x58, 0, 1);
-                    store_float(a, 0);
-                    return 2;
-                }
-            }
-                if (!constant_int(c, &k))
+                if (!kv || (kv->type != VAL_INT && kv->type != VAL_FLOAT))
                     return 0;
-                guard_int(b, pc);
-                e.load(RAX, val(b));
-                e.mov_imm64(RCX, k);
-                if (op == OP_MULK)
-                    e.imul_rax_rcx();
-                else
-                    e.op_rax_rcx(op == OP_ADDK ? 0x01 : 0x29);
-                store_int(a);
+                /* the interpreter: two ints in int64, a float on either side in doubles */
+                num_arith(op == OP_MULK ? 0 : op == OP_SUBK ? 0x29 : 0x01, op == OP_MULK ? 0x59 : op == OP_SUBK ? 0x5C : 0x58,
+                          a, oreg(b), okonst(kv), pc);
                 return 2;
+            }
             case OP_MODK:
                 if (!constant_int(c, &k) || k == 0)
                     return 0;
@@ -1130,8 +1207,8 @@ namespace zen
             case OP_DIV:
                 if (operator_call(op, a, b, c, nullptr, pc, pc + 1))
                     return 1;
-                fload(0, b, pc);
-                fload(1, c, pc);
+                float_load_any(0, oreg(b), pc);
+                float_load_any(1, oreg(c), pc);
                 e.xorpd(2, 2);
                 e.ucomisd(1, 2);
                 add_fix(e.jcc(0x84), pc | kGuardExit, true); /* je: zero, or unordered */
@@ -1146,7 +1223,7 @@ namespace zen
                     return 2;
                 if (!kv || (kv->type != VAL_INT && kv->type != VAL_FLOAT))
                     return 0;
-                fload(0, b, pc);
+                float_load_any(0, oreg(b), pc);
                 fload_k(1, kv);
                 e.sse(0x5E, 0, 1);
                 store_float(a, 0);
@@ -1352,6 +1429,9 @@ namespace zen
                 if (op2 != OP_MUL && op2 != OP_SUB)
                     return 0;
                 getfield(a, b, c, pc);
+                /* word 2 is specialized on the field just read (learn runs after the whole instruction) */
+                samp[a] = is_instance(samp[b]) && c < as_instance(samp[b])->num_fields ? as_instance(samp[b])->fields[c]
+                                                                                    : val_nil_bare();
                 binop(op2, ZEN_A(i2), ZEN_B(i2), ZEN_C(i2), pc + 1);
                 return 2;
             }

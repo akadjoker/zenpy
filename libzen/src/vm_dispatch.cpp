@@ -372,6 +372,11 @@ namespace zen
         return gc_.bytes_allocated > gc_.next_gc ? JIT_CALL_GC_DUE : JIT_CALL_DONE;
     }
 
+    void VM::jit_native_results(Value *dst, int nret)
+    {
+        copy_native_results(&gc_, dst, dst + 1, nret, 1);
+    }
+
     /* OP_CALL with a native in R[A] and plain arguments (the branch after the closure one in op_call_shared) */
     int VM::jit_call_reg(Value *R, const Instruction *at)
     {

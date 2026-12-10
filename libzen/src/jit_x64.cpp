@@ -547,6 +547,24 @@ namespace zen
     /* the C++ side of a native call (VM::jit_call_global / jit_call_mod, vm_dispatch.cpp) */
     static int call_global_thunk(VM *vm, Value *R, const Instruction *at) { return vm->jit_call_global(R, at); }
     static int call_reg_thunk(VM *vm, Value *R, const Instruction *at) { return vm->jit_call_reg(R, at); }
+    /* a native compiled code calls itself (direct_native), as call_native (vm_dispatch.cpp) calls it once the checks
+    ** are done: the GC paused around it unless it is GC-safe, the fiber's stack top put back. kNativeRaised when it
+    ** raised, else what it returned */
+    static constexpr int kNativeRaised = (int)0x80000000;
+    template <bool kPaused>
+    static int native_direct(VM *vm, Value *args, int nargs, ObjNative *nat)
+    {
+        ObjFiber *fb = *vm->current_fiber_address();
+        Value *const saved = fb->stack_top;
+        if (kPaused)
+            gc_pause(&vm->get_gc());
+        const int ret = nat->fn(vm, args, nargs);
+        if (kPaused)
+            gc_resume(&vm->get_gc());
+        fb->stack_top = saved;
+        return vm->had_error() ? kNativeRaised : ret;
+    }
+    static void native_results_thunk(VM *vm, Value *dst, int nret) { vm->jit_native_results(dst, nret); }
     static int op_thunk(VM *vm, Value *R, const Instruction *at) { return vm->jit_op(R, at); }
     /* a new instance for compiled code's `C(args)`; may collect (everything lives in the registers on the stack) */
     static Obj *new_instance_thunk(VM *vm, ObjClass *klass) { return (Obj *)new_instance(&vm->get_gc(), klass); }
@@ -3861,6 +3879,69 @@ namespace zen
             lea(rAX, rAX, 16 * isel);
         }
 
+        /* R[A] = nat(R[A+1..A+B]) for CALLGLOBAL (2 words) while G[Bx] is still that native (pinned): called here as
+        ** VM::jit_call_global calls it (the callee in R[A], string arguments marked shared, the frame's ip on, then
+        ** native_direct); one result copied here, any other count by the VM; raised: out with kJitErrorExit at pc + 2;
+        ** a collection due: out at pc + 2. Another value in G[Bx]: the general helper (native_call). */
+        void direct_native(int a, int nargs, int32_t pc, ObjNative *nat)
+        {
+            enum { rAX = 0, rCX = 1, rDX = 2, rSI = 6, rDI = 7, r8 = 8 };
+            calls_out = true;
+            fuse_reads(pc);
+            const int32_t gs = 16 * (int32_t)ZEN_BX(fn->code[pc + 1]);
+            mov_imm(rAX, (uint64_t)(uintptr_t)vm->globals_address());
+            ld(rAX, rAX, 0);
+            e.byte(0x80), e.byte(0xB8), e.u32((uint32_t)gs), e.byte(VAL_OBJ);   /* cmp byte [rax+gs], VAL_OBJ */
+            const size_t other1 = e.jcc(0x85);
+            mov_imm(rCX, (uint64_t)(uintptr_t)nat);
+            rm(0x39, true, rCX, rAX, gs + 8);                                   /* cmp [rax+gs+8], rcx */
+            const size_t other2 = e.jcc(0x85);
+            e.store_imm32(slot(a), VAL_OBJ);                                    /* R[A] = the native */
+            st(rDI, val(a), rCX);
+            for (int k = 0; k < nargs; k++)
+                share_if_string(a + 1 + k);
+            /* the top frame's ip = the next instruction (an error names this line) */
+            mov_imm(r8, (uint64_t)(uintptr_t)vm->current_fiber_address());
+            ld(r8, r8, 0);
+            rm(0x8B, false, rAX, r8, (int32_t)offsetof(ObjFiber, frame_count)); /* mov eax, frame_count */
+            e.byte(0x6B), e.byte(0xC0), e.byte((uint8_t)sizeof(CallFrame));    /* imul eax, eax, sizeof */
+            ld(rCX, r8, (int32_t)offsetof(ObjFiber, frames));
+            e.byte(0x48), e.byte(0x01), e.byte(0xC1);                          /* add rcx, rax */
+            mov_imm(rAX, (uint64_t)(uintptr_t)&fn->code[pc + 2]);
+            st(rCX, (int32_t)offsetof(CallFrame, ip) - (int32_t)sizeof(CallFrame), rAX);
+            e.byte(0x57);                                                      /* push rdi: rsp 16-aligned */
+            lea(rSI, rDI, slot(a + 1));
+            mov_imm(rDI, (uint64_t)(uintptr_t)vm);
+            mov_imm(rDX, (uint64_t)(uint32_t)nargs);
+            mov_imm(rCX, (uint64_t)(uintptr_t)nat);
+            mov_imm(rAX, (uint64_t)(uintptr_t)((nat->flags & ZEN_NATIVE_GC_SAFE) ? &native_direct<false>
+                                                                                  : &native_direct<true>));
+            e.byte(0xFF), e.byte(0xD0);                                        /* call rax */
+            e.byte(0x5F);                                                      /* pop rdi */
+            e.byte(0x83), e.byte(0xF8), e.byte(1);                             /* cmp eax, 1 */
+            const size_t not_one = e.jcc(0x85);
+            e.copy16(slot(a), slot(a + 1));
+            const size_t over = e.jmp();
+            patch_here(not_one);
+            e.byte(0x3D), e.u32((uint32_t)kNativeRaised);                      /* cmp eax, kNativeRaised */
+            add_fix(e.jcc(0x84), (pc + 2) | kJitErrorExit, true);
+            e.byte(0x57);                                                      /* push rdi */
+            e.byte(0x89), e.byte(0xC2);                                        /* mov edx, eax */
+            lea(rSI, rDI, slot(a));
+            mov_imm(rDI, (uint64_t)(uintptr_t)vm);
+            mov_imm(rAX, (uint64_t)(uintptr_t)&native_results_thunk);
+            e.byte(0xFF), e.byte(0xD0);                                        /* call rax */
+            e.byte(0x5F);                                                      /* pop rdi */
+            patch_here(over);
+            all_dirty(); /* (R[] may have changed, the xmm registers are lost) */
+            gc_due_exit(pc + 2);
+            const size_t done = e.jmp();
+            patch_here(other1);
+            patch_here(other2);
+            native_call((const void *)&call_global_thunk, pc, 2, pc + 2, nullptr);
+            patch_here(done);
+        }
+
         /* A native call through a helper: helper(vm, R, &code[pc] [, K]). Its answer (JitCall): done, on to the
         ** next instruction; not a native, out at pc (nothing done); raised, out with kJitErrorExit at err_pc (the
         ** ip the helper saved); a collection due, out at the next instruction, pc + words (the call is done). */
@@ -4777,6 +4858,16 @@ namespace zen
                     return 2;
                 if ((b & 0xC0) || !(is_closure(g) || is_class(g) || (is_native(g) && as_native(g)->generic_arity == 0)))
                     return 0;
+                if (is_native(g) && c == 1 && !inl)
+                {
+                    const ObjNative *nat = as_native(g);
+                    const int cap = nat->flags >> 8;
+                    if ((cap == 0 || b < cap) && pin(g.as.obj))
+                    {
+                        direct_native(a, b, pc, as_native(g));
+                        return 2;
+                    }
+                }
                 {
                     const bool cls = is_class(g) && vm->init_selector() >= 0;
                     ObjClosure *pinit = cls && c == 1 ? plain_init(as_class(g), b, vm->init_selector()) : nullptr;

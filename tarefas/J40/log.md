@@ -571,3 +571,41 @@ lá deixa no fim da volta; o `MOVE R[2] = R[11]` passava-o ao `v`, e o `dot` ver
 `CALLGLOBAL` de uma classe tem como amostra uma instância dela vista nos registos (`instance_sample`), ou nada; e o
 `self` de um método em linha só leva amostra de número onde o tipo é conhecido (como os outros argumentos).
 vec3 94 → 65 ms.
+
+## Passo 8f: virtuais que passam de uma volta à seguinte (feito)
+
+Depois do 8d o `v = v + g` do vec3 já não alocava dentro da volta, mas no fim de cada volta os objetos que seguem
+para a próxima (`v`, `p`) eram materializados (2 alocações por volta), e a volta seguinte começava com objetos reais
+e desconhecidos: cada leitura de campo com as verificações todas e soma int/float escolhida em tempo de execução.
+
+- O ciclo exterior aprende, numa passagem, que registos chegam virtuais ao fim da volta (na primeira: os que são
+  virtuais em algum caminho e lidos depois, `anyv`; a seguir: os que todos os caminhos trazem, `cand`). Na passagem
+  seguinte a entrada do ciclo verifica cada um (instância, classe, número e tipo dos campos, nenhum par o mesmo objeto),
+  copia os campos para o slot e guarda o objeto em `JitInfo::vorigin[slot]`; esses registos ficam virtuais desde a
+  entrada (`carry_in`). Se não assentar até à passagem 4, nada é levado nesta compilação.
+- Identidade: enquanto o slot não for construído de novo (o `inline_construct` põe `vorigin` a zero), o virtual é
+  aquele objeto: materializado, é ele (`VSnapEnt::orig`), e não uma cópia (`p is start` continua verdadeiro).
+- Escritas: um `SETFIELD` num objeto real com virtuais levados vivos compara-o com os objetos de origem; se for um
+  deles, sai antes (`v_store_check`), e o intérprete escreve depois de os materializar.
+- Junções com o registo em slots diferentes (o `v = V(...)` do `if` contra o `v + g` do outro caminho): os campos são
+  copiados para o slot que a etiqueta espera (`VMove`, só no código de fora).
+- Construir uma instância com `__init__` simples na raiz (`CALLGLOBAL`) é virtual também, sem chamada geral com
+  virtuais vivos (uma verificação falhada sai) e sem os materializar (só os argumentos).
+- Um slot é construído outra vez só se nenhum registo vivo da cadeia ainda o usa (`vslot_busy`).
+
+Erros encontrados pelo caminho (alguns já vinham de antes):
+- A liveness marcava A nos saltos com comparação (`LTKJMPIFNOT` e família leem R[B]; `LTJMPIFNOT` lê B e C), e não
+  matava o R[A] de uma chamada com um resultado: um virtual lido só pela comparação podia ser largado sem ser feito
+  real. As segundas palavras de uma instrução não tinham liveness (o operador de um `MULK` corre na segunda): o
+  `materialize_all` largava o virtual e a chamada geral lia memória velha (`o_mixed` do teste 209).
+- A liveness ignorava os `try` (os handlers são uma tabela, não código): uma função com handlers fica sem tabela.
+- O `v_check` lia o C imediato de `ADDI` & co. como registo (o `n += 1` materializava o R[1]); o `NEG` de um número
+  materializava tudo. Registos acima de `num_regs` (quadros de operadores) nunca estão vivos.
+- `flow()` conhece agora `NEWARRAY`, `NEWMAP`, `SETGLOBAL`, `RAISE`, `POW`, `CONTAINS`, `GETSLICE` e outros (antes,
+  qualquer um deles tirava a liveness à função inteira).
+
+Resultados (mesma saída): vec3 96 → 36 ms (2,52 G → 1,11 G instruções sem alocações na volta); softbody 5,23 G → 4,67 G
+instruções, ciclos −6 %. Teste 221 (valores do CPython: bounce, identidade ao sair antes de reconstruir, dois nomes
+para o mesmo objeto, escrita por outro nome e pela lista, escrita no próprio, tipos que mudam, ciclo interior com GC,
+`while`; o `store3` falha se a verificação das escritas for desligada) nos modos JIT desligado, limiar 1, 50, normal e
+NOVIRT; 209–221, as 4 apps e o softbody iguais; diferencial de todos os testes igual; ASAN + GC stress 33 de 33.

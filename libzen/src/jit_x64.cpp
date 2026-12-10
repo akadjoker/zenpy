@@ -123,6 +123,7 @@ namespace zen
         ** in varea (kVSlots, made at the first use; no call runs while one lives, so nothing else uses it), and
         ** the lists their exits materialize them from (vsnaps: kept as long as the function) */
         Value *varea;
+        Obj **vorigin; /* per slot of a virtual a loop's entry took from a real object (8f): that object */
         struct VSnap **vsnaps;
         int nvsnaps, capvsnaps;
     };
@@ -130,16 +131,18 @@ namespace zen
     static const int kMaxVSnaps = 4096;
 
     /* What jit_materialize makes: for each register of a virtual object (reg_off: bytes from the R it gets), an
-    ** instance of k with the nf fields at varea[slot]; registers with the same slot get the same instance */
+    ** instance of k with the nf fields at varea[slot]; registers with the same slot get the same instance. A slot
+    ** a loop carries (orig) may still hold the object its entry took the fields from: that object, not a copy. */
     struct VSnapEnt
     {
-        int32_t reg_off, slot, nf, pad;
+        int32_t reg_off, slot, nf, orig;
         ObjClass *k;
     };
     struct VSnap
     {
         int32_t n, pad;
         Value *area;
+        Obj **origin;
         VSnapEnt e[1];
     };
 
@@ -208,6 +211,8 @@ namespace zen
             for (int j = 0; j < i && !o; j++)
                 if (s->e[j].slot == en.slot)
                     o = made[j];
+            if (!o && en.orig)
+                o = s->origin[en.slot];
             if (!o)
             {
                 ObjInstance *in = new_instance(&vm->get_gc(), en.k);
@@ -658,6 +663,19 @@ namespace zen
         Shape v_res_shape{};
         bool v_res_virtual = false;
         int v_clobber = -1;        /* an inline method's frame starts here: registers from it on are its */
+        /* ---- virtuals a loop carries round (J40 8f) ----
+        ** The outermost loop: what its body brings to the back edge virtual (cand, this pass) the next pass's entry
+        ** takes from the real objects (carry: checks the class and the field types, copies the fields to the
+        ** slot, keeps the object in vorigin[slot]), so they stay virtual round after round. Until the slot is
+        ** built again (inline_construct clears vorigin) the virtual is that object: made real, it is that object,
+        ** and a store into it (another register may hold it) leaves first (v_store_check). */
+        VEnt carry[kMaxV], cand[kMaxV], anyv[kMaxV];
+        int ncarry = 0, ncand = 0, nanyv = 0;
+        bool cand_seen = false, cand_rec = false, carry_off = false;
+        uint8_t carry_own[kVSlots] = {};
+        const uint8_t *vcarry = nullptr; /* the outermost's carry_own (shared down the chain) */
+        int32_t carried(int slot) const { return vcarry && slot >= 0 && slot < kVSlots && vcarry[slot] ? 1 : 0; }
+        Obj **vorigin_at(int slot) const { return vji->vorigin + slot; }
 
         /* the outermost code: virtual objects on, the area of ji's function made at the first use */
         void v_setup(JitInfo *root)
@@ -667,8 +685,11 @@ namespace zen
                 return;
             if (!root->varea)
                 root->varea = (Value *)calloc(kVSlots, sizeof(Value));
-            if (!root->varea)
+            if (!root->vorigin)
+                root->vorigin = (Obj **)calloc(kVSlots, sizeof(Obj *));
+            if (!root->varea || !root->vorigin)
                 return;
+            vcarry = carry_own;
             vji = root;
             vnext = &vnext_own;
             vnext_start = 0;
@@ -683,6 +704,8 @@ namespace zen
         static void ball(uint64_t *b) { b[0] = b[1] = b[2] = b[3] = ~0ull; }
         bool live_at(int32_t pc, int r) const
         {
+            if (r >= fn->num_regs && r < 256)
+                return false; /* above the frame: a callee's frame, done with */
             if (!lv || pc < 0 || pc >= fn->code_count || r < 0 || r >= 256)
                 return true;
             return (lv[pc][r >> 6] >> (r & 63)) & 1;
@@ -700,7 +723,35 @@ namespace zen
             auto range = [&](int from) { for (int r = from; r < 256; r++) bset(rd, r); };
             switch (op)
             {
-            case OP_LOADI: case OP_LOADK: case OP_LOADNIL: case OP_GETGLOBAL:
+            case OP_LOADI: case OP_LOADK: case OP_LOADNIL: case OP_GETGLOBAL: case OP_NEWARRAY: case OP_NEWMAP:
+                break;
+            case OP_SETGLOBAL:
+                bset(rd, a);
+                break;
+            case OP_IDIVK:
+                bset(rd, b);
+                break;
+            case OP_POW: case OP_CONTAINS:
+                bset(rd, b), bset(rd, c);
+                break;
+            case OP_DELINDEX:
+                bset(rd, a), bset(rd, b);
+                break;
+            case OP_GETSLICE:
+                bset(rd, b);
+                for (int r = c; r <= c + 2; r++)
+                    bset(rd, r);
+                break;
+            case OP_ASSERT:
+                bset(rd, a), bset(rd, b);
+                break;
+            case OP_RAISE: /* (no handler here: out of the function) */
+                bset(rd, a);
+                falls = false;
+                break;
+            case OP_JMPIFEQNIL: case OP_JMPIFNEQNIL:
+                bset(rd, a);
+                succ[(*nsucc)++] = pc + 1 + ZEN_SBX(i);
                 break;
             case OP_LOADBOOL:
                 if (c)
@@ -742,14 +793,15 @@ namespace zen
                 bset(rd, a);
                 succ[(*nsucc)++] = pc + 1 + ZEN_SBX(i);
                 break;
+            /* (R[B] against R[C] / K[C] / the imm8 C; A too, to be safe) */
             case OP_LTJMPIFNOT: case OP_LEJMPIFNOT: case OP_EQJMPIFNOT: case OP_NEJMPIFNOT:
-                bset(rd, a), bset(rd, b);
+                bset(rd, a), bset(rd, b), bset(rd, c);
                 succ[(*nsucc)++] = pc + 2 + ZEN_SBX(fn->code[pc + 1]);
                 break;
             case OP_LTKJMPIFNOT: case OP_LEKJMPIFNOT: case OP_GTKJMPIFNOT: case OP_GEKJMPIFNOT:
             case OP_LTIJMPIFNOT: case OP_LEIJMPIFNOT: case OP_GTIJMPIFNOT: case OP_GEIJMPIFNOT:
             case OP_EQIJMPIFNOT: case OP_NEIJMPIFNOT:
-                bset(rd, a);
+                bset(rd, a), bset(rd, b);
                 succ[(*nsucc)++] = pc + 2 + ZEN_SBX(fn->code[pc + 1]);
                 break;
             case OP_FORLOOP: case OP_FORPREP:
@@ -768,11 +820,30 @@ namespace zen
             case OP_RETURNNIL: case OP_HALT:
                 falls = false;
                 break;
-            case OP_CALL: case OP_CALLGLOBAL: case OP_CALLMOD:
+            /* a call reads its arguments (R[A+1..A+B]; a spread or keywords: everything from A on) */
+            case OP_CALL: case OP_CALLGLOBAL:
+                if (b & 0xC0)
+                    range(a);
+                else
+                {
+                    if (op == OP_CALL)
+                        bset(rd, a);
+                    for (int r = a + 1; r <= a + b; r++)
+                        bset(rd, r);
+                }
+                break;
+            case OP_CALLMOD:
                 range(a);
                 break;
             case OP_INVOKE: case OP_INVOKE_VT: case OP_INVOKE_R: case OP_INVOKE_VT_R:
-                range(op == OP_INVOKE_R || op == OP_INVOKE_VT_R ? std::min(a, c) : a);
+                if (b & 0xC0)
+                    range(op == OP_INVOKE_R || op == OP_INVOKE_VT_R ? std::min(a, c) : a);
+                else
+                {
+                    bset(rd, op == OP_INVOKE_R || op == OP_INVOKE_VT_R ? c : a);
+                    for (int r = a + 1; r <= a + b; r++)
+                        bset(rd, r);
+                }
                 break;
             default:
                 return false;
@@ -791,7 +862,7 @@ namespace zen
             const int32_t n = fn->code_count;
             uint64_t (*t)[4] = (uint64_t(*)[4])calloc((size_t)n, sizeof *t);
             uint8_t *start = (uint8_t *)calloc((size_t)n, 1);
-            bool known_all = t && start;
+            bool known_all = t && start && fn->handler_count == 0; /* (a handler reads registers from anywhere) */
             for (int32_t pc = 0; pc < n && known_all; pc += instruction_word_count(fn->code[pc]))
             {
                 start[pc] = 1;
@@ -822,8 +893,16 @@ namespace zen
                             out[q] |= t[succ[k]][q];
                     }
                     int wr[8];
-                    const int nw = writes(pc, wr);
+                    int nw = writes(pc, wr);
                     const OpCode op = (OpCode)ZEN_OP(fn->code[pc]);
+                    {
+                        /* a call with one result writes R[A] whatever else it does */
+                        const uint32_t ci = fn->code[pc];
+                        const bool one = ((op == OP_CALL || op == OP_CALLGLOBAL) && ZEN_C(ci) == 1) || op == OP_INVOKE ||
+                                         op == OP_INVOKE_VT || op == OP_INVOKE_R || op == OP_INVOKE_VT_R;
+                        if (nw < 0 && one && !(ZEN_B(ci) & 0xC0))
+                            wr[0] = ZEN_A(ci), nw = 1;
+                    }
                     if (op != OP_FORLOOP && op != OP_FOR_NEXT && op != OP_FORPREP)
                         for (int k = 0; k < nw; k++)
                             if (wr[k] >= 0 && wr[k] < 256)
@@ -835,6 +914,10 @@ namespace zen
                             t[pc][q] = in[q], changed = true;
                 }
             }
+            /* the other words of an instruction (a K op's operator runs at its second word): its own */
+            for (int32_t pc = 0; pc < n && known_all; pc++)
+                if (!start[pc] && pc > 0)
+                    memcpy(t[pc], t[pc - 1], sizeof t[pc]);
             free(start);
             if (known_all)
                 lv = t;
@@ -889,7 +972,7 @@ namespace zen
             VSnapEnt all[64];
             int m = 0;
             for (int k = 0; k < n && m < 64; k++)
-                all[m++] = VSnapEnt{16 * ents[k].r, ents[k].slot, ents[k].s.nf, 0, ents[k].s.k};
+                all[m++] = VSnapEnt{16 * ents[k].r, ents[k].slot, ents[k].s.nf, carried(ents[k].slot), ents[k].s.k};
             int32_t below = 0;
             for (const Translator *t = this; chain && t->inl_parent; t = t->inl_parent)
             {
@@ -897,7 +980,7 @@ namespace zen
                 const Translator *p = t->inl_parent;
                 for (int r = 0; r < p->vhi && m < 64; r++)
                     if (p->vr[r] && !(p->v_clobber >= 0 && r >= p->v_clobber))
-                        all[m++] = VSnapEnt{16 * r - below, p->vslot[r], p->shp[r].nf, 0, p->shp[r].k};
+                        all[m++] = VSnapEnt{16 * r - below, p->vslot[r], p->shp[r].nf, carried(p->vslot[r]), p->shp[r].k};
             }
             if (m == 0)
                 return nullptr; /* nothing virtual for it (the caller's own list was empty, its parents' left out) */
@@ -924,6 +1007,7 @@ namespace zen
                 return snap_full = true, nullptr;
             sn->n = m;
             sn->area = vji->varea;
+            sn->origin = vji->vorigin;
             memcpy(sn->e, all, sizeof(VSnapEnt) * (size_t)m);
             vji->vsnaps[vji->nvsnaps++] = sn;
             return sn;
@@ -1509,6 +1593,210 @@ namespace zen
                 memset(kt, 0, 256);
             memcpy(t.used, kt, 256);
         }
+        /* the copies v_edge found for its way (from slot -> to slot), and their code: the fields, and the object
+        ** behind a carried slot */
+        struct VMove
+        {
+            int16_t from, to;
+            uint8_t nf;
+        };
+        VMove vmove[kMaxV];
+        int nvmove = 0;
+        void emit_vmoves(const VMove *mv, int n)
+        {
+            enum { rAX = 0, rCX = 1, rDX = 2 };
+            for (int k = 0; k < n; k++)
+            {
+                mov_imm(rCX, (uint64_t)(uintptr_t)varea_at(mv[k].from));
+                mov_imm(rDX, (uint64_t)(uintptr_t)varea_at(mv[k].to));
+                for (int f = 0; f < mv[k].nf; f++)
+                {
+                    e.byte(0x0F), rm(0x10, false, 0, rCX, 16 * f); /* movups xmm0, [rcx + 16f] */
+                    e.byte(0x0F), rm(0x11, false, 0, rDX, 16 * f); /* movups [rdx + 16f], xmm0 */
+                }
+                if (carried(mv[k].to))
+                {
+                    mov_imm(rDX, (uint64_t)(uintptr_t)vorigin_at(mv[k].to));
+                    if (carried(mv[k].from))
+                    {
+                        mov_imm(rCX, (uint64_t)(uintptr_t)vorigin_at(mv[k].from));
+                        ld(rAX, rCX, 0);
+                        st(rDX, 0, rAX);
+                    }
+                    else
+                        st_imm32(rDX, 0, 0, true);
+                }
+            }
+        }
+        /* a way to the back edge brings st: cand keeps what every way brings (same register, slot and class) */
+        void cand_meet(const VEnt *st, int n)
+        {
+            if (!cand_seen)
+            {
+                memcpy(cand, st, sizeof(VEnt) * (size_t)n), ncand = n, cand_seen = true;
+                return;
+            }
+            for (int i = 0; i < ncand;)
+            {
+                int j = 0;
+                while (j < n && !(st[j].r == cand[i].r && st[j].slot == cand[i].slot && st[j].s.k == cand[i].s.k))
+                    j++;
+                if (j == n)
+                {
+                    cand[i] = cand[--ncand];
+                    continue;
+                }
+                for (int f = 0; f < 8; f++)
+                    if (cand[i].s.ft[f] != st[j].s.ft[f])
+                        cand[i].s.ft[f] = 0;
+                i++;
+            }
+        }
+        /* the next pass's carry: this one's met with what the back edge got (the first time: what it got, one
+        ** register per slot, a register of this frame, a class with 1..8 fields); true when it changed */
+        bool carry_next()
+        {
+            VEnt nc[kMaxV];
+            int nn = 0;
+            const VEnt *from = ncarry ? carry : anyv;
+            const int nf = ncarry ? ncarry : nanyv;
+            for (int i = 0; i < nf; i++)
+            {
+                VEnt v = from[i];
+                if (!v.s.k || v.s.nf < 1 || v.s.nf > 8 || v.r >= fn->num_regs || v.slot < 0 || v.slot + v.s.nf > kVSlots)
+                    continue;
+                bool shared = false;
+                for (int j = 0; j < nf; j++)
+                    shared |= j != i && from[j].slot == v.slot;
+                if (shared)
+                    continue;
+                if (ncarry)
+                {
+                    int j = 0;
+                    while (j < (cand_seen ? ncand : 0) && !(cand[j].r == v.r && cand[j].slot == v.slot && cand[j].s.k == v.s.k))
+                        j++;
+                    if (j == (cand_seen ? ncand : 0))
+                        continue;
+                    for (int f = 0; f < 8; f++)
+                        if (v.s.ft[f] != cand[j].s.ft[f])
+                            v.s.ft[f] = 0;
+                }
+                nc[nn++] = v;
+            }
+            bool changed = nn != ncarry;
+            for (int i = 0; i < nn && !changed; i++)
+                changed = memcmp(&nc[i], &carry[i], sizeof(VEnt)) != 0;
+            memcpy(carry, nc, sizeof(VEnt) * (size_t)nn);
+            ncarry = nn;
+            return changed;
+        }
+        /* the loop's entry: the carried registers' objects checked (an instance of the class, the field types,
+        ** no two the same object) and copied into their slots, those registers virtual from here on */
+        void carry_in()
+        {
+            enum { rAX = 0, rCX = 1, rDX = 2, rDI = 7 };
+            const int32_t out = end | kGuardExit | kEntryExit;
+            for (int k = 0; k < ncarry; k++)
+            {
+                const VEnt &v = carry[k];
+                cmp_byte_imm(rDI, slot(v.r), VAL_OBJ);
+                add_fix(e.jcc(0x85), out, true);
+                ld(rAX, rDI, val(v.r));
+                cmp_byte_imm(rAX, 0, OBJ_INSTANCE);
+                add_fix(e.jcc(0x85), out, true);
+                mov_imm(rCX, (uint64_t)(uintptr_t)v.s.k);
+                rm(0x3B, true, rCX, rAX, (int32_t)offsetof(ObjInstance, klass)); /* cmp rcx, [rax + klass] */
+                add_fix(e.jcc(0x85), out, true);
+                cmp_dword_imm(rAX, (int32_t)offsetof(ObjInstance, num_fields), v.s.nf);
+                add_fix(e.jcc(0x8C), out, true); /* fewer fields: out */
+                for (int j = 0; j < k; j++)
+                {
+                    rm(0x3B, true, rAX, rDI, val(carry[j].r)); /* the same object as another: out */
+                    add_fix(e.jcc(0x84), out, true);
+                }
+                ld(rCX, rAX, (int32_t)offsetof(ObjInstance, fields));
+                for (int f = 0; f < v.s.nf; f++)
+                    if (v.s.ft[f])
+                    {
+                        cmp_byte_imm(rCX, 16 * f, (uint8_t)(v.s.ft[f] - 1));
+                        add_fix(e.jcc(0x85), out, true);
+                    }
+                mov_imm(rDX, (uint64_t)(uintptr_t)varea_at(v.slot));
+                for (int f = 0; f < v.s.nf; f++)
+                {
+                    e.byte(0x0F), rm(0x10, false, 0, rCX, 16 * f); /* movups xmm0, [rcx + 16f] */
+                    e.byte(0x0F), rm(0x11, false, 0, rDX, 16 * f); /* movups [rdx + 16f], xmm0 */
+                }
+                mov_imm(rDX, (uint64_t)(uintptr_t)vorigin_at(v.slot));
+                st(rDX, 0, rAX);
+            }
+            for (int k = 0; k < ncarry; k++)
+            {
+                const int r = carry[k].r;
+                vr[r] = true, vslot[r] = carry[k].slot, shp[r] = carry[k].s;
+                vmark(r);
+                kt[r] = 0;
+            }
+            const int32_t at[2] = {end, body};
+            for (int q = 0; q < 2; q++)
+            {
+                const int ix = target_of(at[q]);
+                if (ix < 0)
+                    continue;
+                memcpy(tg[ix].vc, carry, sizeof(VEnt) * (size_t)ncarry);
+                tg[ix].nvc = ncarry, tg[ix].v_cur = true;
+            }
+        }
+        /* SETFIELD into a real object while carried virtuals live: if it is one of their objects, out first (the
+        ** interpreter stores into it after they are made real, that object) */
+        void v_store_check(int a, int32_t pc)
+        {
+            enum { rAX = 0, rCX = 1, rDI = 7 };
+            if (vr[a])
+                return; /* (made real first: v_check) */
+            int slots[kMaxV], ns = 0;
+            for (const Translator *t = this, *c = nullptr; t; c = t, t = t->inl_parent)
+                for (int r = 0; r < t->vhi && ns < kMaxV; r++)
+                    if (t->vr[r] && carried(t->vslot[r]) && !(c && t->v_clobber >= 0 && r >= t->v_clobber))
+                    {
+                        bool dup = false;
+                        for (int q = 0; q < ns; q++)
+                            dup |= slots[q] == t->vslot[r];
+                        if (!dup)
+                            slots[ns++] = t->vslot[r];
+                    }
+            if (!ns)
+                return;
+            ld(rAX, rDI, val(a));
+            for (int q = 0; q < ns; q++)
+            {
+                mov_imm(rCX, (uint64_t)(uintptr_t)vorigin_at(slots[q]));
+                rm(0x3B, true, rAX, rCX, 0); /* cmp rax, [rcx] */
+                add_fix(e.jcc(0x84), pc | kGuardExit, true);
+            }
+        }
+        /* building into slot vs (nf fields) while another live register of the chain is virtual there (the
+        ** carried one it replaces, still read after): not virtual then */
+        bool vslot_busy(int vs, int nf, int a, int32_t after) const
+        {
+            if (!vcarry)
+                return false;
+            const Translator *c = nullptr;
+            for (const Translator *t = this; t; c = t, t = t->inl_parent)
+                for (int r = 0; r < t->vhi; r++)
+                {
+                    if (!t->vr[r] || t->vslot[r] >= vs + nf || vs >= t->vslot[r] + t->shp[r].nf)
+                        continue;
+                    if (!c)
+                    {
+                        if (r != a && live_at(after, r))
+                            return true;
+                    }
+                    else if (!(t->v_clobber >= 0 && r >= t->v_clobber) && r != c->inl_a && t->live_at(c->inl_resume, r))
+                        return true;
+                }
+            return false;
+        }
         /* A way into the label of `to` with the virtuals alive now: the ones it brings beyond what the label assumes
         ** go to ex (made real on this way); the label's assumption lowered to what this way brings */
         int v_edge(int32_t to, VEnt *ex)
@@ -1521,9 +1809,23 @@ namespace zen
                     st[j] = st[--n];
                 else
                     j++;
+            nvmove = 0;
+            /* (any register virtual on some way and read at the back edge: what the first carry tries) */
+            for (int j = 0; j < n && cand_rec; j++)
+            {
+                bool have = false;
+                for (int q = 0; q < nanyv && !have; q++)
+                    have = anyv[q].r == st[j].r;
+                if (!have && nanyv < kMaxV && st[j].r < fn->num_regs && live_at(end, st[j].r))
+                    anyv[nanyv++] = st[j];
+            }
             const int ix = target_of(to);
             if (ix < 0)
+            {
+                if (cand_rec && to == end)
+                    cand_meet(st, n);
                 return 0;
+            }
             Target &t = tg[ix];
             if (!t.v_cur)
             {
@@ -1533,6 +1835,28 @@ namespace zen
                     memcpy(t.vc, st, sizeof(VEnt) * (size_t)n), t.nvc = n;
                 t.v_cur = true;
             }
+            /* the label has the register in another slot (built on another way): its fields copied there on this
+            ** way, when no other register of this way is in either slot (outermost code only) */
+            for (int i = 0; i < t.nvc && !inl; i++)
+            {
+                int j = 0;
+                while (j < n && !(st[j].r == t.vc[i].r && st[j].s.k == t.vc[i].s.k && st[j].s.nf == t.vc[i].s.nf))
+                    j++;
+                if (j == n || st[j].slot == t.vc[i].slot || nvmove == kMaxV)
+                    continue;
+                const int from = st[j].slot, to_s = t.vc[i].slot;
+                bool clash = carried(from) && !carried(to_s);
+                for (int q = 0; q < n && !clash; q++)
+                    clash = st[q].slot == to_s || (q != j && st[q].slot == from);
+                for (int q = 0; q < nvmove && !clash; q++)
+                    clash = vmove[q].to == to_s;
+                if (clash)
+                    continue;
+                vmove[nvmove++] = VMove{(int16_t)from, (int16_t)to_s, st[j].s.nf};
+                st[j].slot = (int16_t)to_s;
+            }
+            if (cand_rec && to == end)
+                cand_meet(st, n);
             for (int i = 0; i < t.nvc;)
             {
                 int j = 0;
@@ -1614,8 +1938,20 @@ namespace zen
         {
             VEnt ex[kMaxV];
             const int n = v_edge(to, ex);
-            if (!n)
+            VMove mv[kMaxV];
+            const int nmv = nvmove;
+            memcpy(mv, vmove, sizeof(VMove) * (size_t)nmv);
+            if (!n && !nmv)
                 return false;
+            if (!n)
+            {
+                const size_t over = cc ? e.jcc((uint8_t)(cc ^ 1)) : 0;
+                emit_vmoves(mv, nmv);
+                add_fix_snap(e.jmp(), to, false, nullptr);
+                if (over)
+                    patch_here(over);
+                return true;
+            }
             /* every register of those slots */
             VEnt all[kMaxV];
             int m = 0;
@@ -1640,6 +1976,7 @@ namespace zen
             const size_t over = cc ? e.jcc((uint8_t)(cc ^ 1)) : 0;
             emit_materialize(sn);
             reload_all_cache();
+            emit_vmoves(mv, nmv);
             if (inl)
                 inl_allocates = true;
             else
@@ -1700,10 +2037,12 @@ namespace zen
         ** before one that may run code (a call: frames above this one, anything at all) in the outermost code */
         void v_check(int32_t pc)
         {
-            if (!v_on || !vlive())
-                return;
             const uint32_t i = fn->code[pc];
             const OpCode op = (OpCode)ZEN_OP(i);
+            if (v_on && vcarry && (op == OP_SETFIELD || op == OP_SETFIELD_IDX || op == OP_SETFIELD_IDXC))
+                v_store_check(ZEN_A(i), pc);
+            if (!v_on || !vlive())
+                return;
             const int a = ZEN_A(i), b = ZEN_B(i), c = ZEN_C(i);
             VEnt rd[4];
             int nrd = 0;
@@ -1751,25 +2090,47 @@ namespace zen
                 if (!(inl && vret_on))
                     read(a);
                 break;
+            case OP_NEG: /* a number's (checked, leaves otherwise); an instance's runs its __neg__ */
+                read(b);
+                if (isinst(b) && !inl)
+                    all = true;
+                break;
             /* inline, a call is an exit (its stub makes them real); in the outermost code it runs: all made real */
             case OP_CALLGLOBAL: case OP_CALLMOD: case OP_CALL:
                 if (op == OP_CALLGLOBAL && minmax_kind(pc) >= 0)
                     break; /* min/max of two floats: nothing runs, the arguments are numbers */
+                if (!inl && construct_only(pc))
+                {
+                    for (int r = a + 1; r <= a + b; r++)
+                        read(r); /* (stored into a real instance) */
+                    break;
+                }
                 if (!inl)
                     all = true;
                 break;
-            /* read their operands, never run code */
-            case OP_EQ: case OP_LT: case OP_LE: case OP_IS: case OP_NOT:
-            case OP_JMPIF: case OP_JMPIFNOT: case OP_JMPIFNIL: case OP_JMPIFNOTNIL:
-            case OP_LTJMPIFNOT: case OP_LEJMPIFNOT: case OP_EQJMPIFNOT: case OP_NEJMPIFNOT:
+            /* read their operands (only the registers among them), never run code */
+            case OP_ADDI: case OP_SUBI: case OP_MULI: case OP_MODI: case OP_IDIVI: case OP_MODK: case OP_NOT:
             case OP_LTKJMPIFNOT: case OP_LEKJMPIFNOT: case OP_GTKJMPIFNOT: case OP_GEKJMPIFNOT:
             case OP_LTIJMPIFNOT: case OP_LEIJMPIFNOT: case OP_GTIJMPIFNOT: case OP_GEIJMPIFNOT:
             case OP_EQIJMPIFNOT: case OP_NEIJMPIFNOT:
-            case OP_GETINDEX: case OP_SETINDEX: case OP_SETFIELD: case OP_SETFIELD_IDX: case OP_SETFIELD_IDXC:
-            case OP_FOR_NEXT: case OP_ADDI: case OP_SUBI: case OP_MULI: case OP_MOD: case OP_MODK: case OP_MODI:
-            case OP_IDIV: case OP_IDIVI: case OP_SHL: case OP_SHR: case OP_BAND: case OP_BAND_AUG: case OP_BOR:
-            case OP_BOR_AUG: case OP_BXOR: case OP_BXOR_AUG:
+                read(b);
+                break;
+            case OP_JMPIF: case OP_JMPIFNOT: case OP_JMPIFNIL: case OP_JMPIFNOTNIL:
+                read(a);
+                break;
+            case OP_EQ: case OP_LT: case OP_LE: case OP_IS:
+            case OP_LTJMPIFNOT: case OP_LEJMPIFNOT: case OP_EQJMPIFNOT: case OP_NEJMPIFNOT:
+            case OP_GETINDEX: case OP_MOD: case OP_IDIV: case OP_SHL: case OP_SHR: case OP_BAND: case OP_BAND_AUG:
+            case OP_BOR: case OP_BOR_AUG: case OP_BXOR: case OP_BXOR_AUG:
+                read(b), read(c);
+                break;
+            case OP_SETFIELD: case OP_SETFIELD_IDX: case OP_SETFIELD_IDXC: /* (B a name or an index) */
+                read(a), read(c);
+                break;
+            case OP_SETINDEX: case OP_FOR_NEXT:
                 read(a), read(b), read(c);
+                if (op == OP_FOR_NEXT)
+                    read(b + 1);
                 break;
             default:
                 read(a), read(b), read(c);
@@ -2683,6 +3044,15 @@ namespace zen
 
         /* The __init__ of klass when it only copies its arguments into fields (`self.x = x`...: SETFIELD_IDX R0 with
         ** an argument, then return self), the constructor VM::jit_construct would run for nargs; else null */
+        /* CALLGLOBAL at pc builds an instance of a class with a plain __init__ here (inline_construct): no code runs */
+        bool construct_only(int32_t pc) const
+        {
+            const uint32_t i = fn->code[pc];
+            if (ZEN_OP(i) != OP_CALLGLOBAL || (ZEN_B(i) & 0xC0) || ZEN_C(i) != 1 || vm->init_selector() < 0)
+                return false;
+            const Value g = (*vm->globals_address())[ZEN_BX(fn->code[pc + 1])];
+            return is_class(g) && plain_init(as_class(g), ZEN_B(i), vm->init_selector());
+        }
         ObjClosure *plain_init(ObjClass *klass, int nargs, int isel) const
         {
             if (!klass->constructable || klass->persistent || isel < 0 || isel >= klass->vtable_size)
@@ -2749,9 +3119,15 @@ namespace zen
                 v_res = a, v_res_shape = sh;
             /* inline, every field set by __init__: not made at all (virtual, its fields in the area; the collector
             ** never runs while it lives, so they may be anything) */
-            const int vs = v_on && inl && whole ? vslot_alloc(sh.nf) : -1;
+            const int vs = v_on && (inl || !func_mode) && whole && vnext && !vslot_busy(*vnext, sh.nf, a, pc + words) ? vslot_alloc(sh.nf) : -1;
             if (vs >= 0)
             {
+                for (int f = 0; f < sh.nf; f++)
+                    if (carried(vs + f))
+                    {
+                        mov_imm(rAX, (uint64_t)(uintptr_t)vorigin_at(vs + f));
+                        st_imm32(rAX, 0, 0, true); /* a new object now (mov qword [rax], 0) */
+                    }
                 for (int r = a + 1; r <= a + nargs; r++)
                     share_if_string(r); /* (as when stored into a real one) */
                 for (int32_t q = 0; ZEN_OP(f->code[q]) == OP_SETFIELD_IDX; q++)
@@ -2906,6 +3282,7 @@ namespace zen
                 sub->v_on = v_on;
                 sub->vji = vji;
                 sub->vnext = vnext;
+                sub->vcarry = vcarry;
                 sub->vnext_start = vnext ? *vnext : 0;
                 sub->vret_on = v_on && !real_ret;
                 for (int k = 0; k <= nargs && v_on; k++)
@@ -4174,7 +4551,17 @@ namespace zen
                 {
                     const bool cls = is_class(g) && vm->init_selector() >= 0;
                     ObjClosure *pinit = cls && c == 1 ? plain_init(as_class(g), b, vm->init_selector()) : nullptr;
+                    /* virtuals alive: their area holds no roots, so no general call; built here, else out */
+                    const bool vkeep = pinit && !inl && v_on && (!func_mode || chain_live());
                     const size_t fast = pinit ? inline_construct(a, b, pc, 2, as_class(g), pinit, vm->init_selector()) : 0;
+                    if (vkeep && fast)
+                    {
+                        add_fix(e.jmp(), pc | kGuardExit, true);
+                        patch_here(fast);
+                        all_dirty(); /* (the xmm registers lost in the call) */
+                        pure_a = true;
+                        return 2;
+                    }
                     const size_t done = c == 1 && (is_closure(g) || cls)
                                             ? script_call(a, b, pc, 2, cls ? CALL_CONSTRUCT : CALL_GLOBAL) : 0;
                     native_call((const void *)&call_global_thunk, pc, 2, pc + 2, nullptr);
@@ -4692,6 +5079,13 @@ namespace zen
             v_res = v_clobber = -1;
             if (vnext)
                 *vnext = vnext_start;
+            ncand = nanyv = 0, cand_seen = cand_rec = false;
+            if (!inl && !func_mode)
+            {
+                memset(carry_own, 0, sizeof carry_own);
+                for (int k = 0; k < ncarry && v_on; k++)
+                    carry_own[carry[k].slot] = 1;
+            }
             for (int k = 0; k < 8 && func_mode; k++)
                 if (shin[k].k)
                     shp[k] = shin[k], vmark(k);
@@ -4728,11 +5122,14 @@ namespace zen
             }
             else
             {
+                if (v_on && ncarry)
+                    carry_in();
                 arrive(end, eg);
                 if (v_on)
                 {
                     VEnt ex[kMaxV];
-                    v_edge(end, ex); /* (none alive at the entry) */
+                    v_edge(end, ex); /* (none alive at the entry but the carried ones, assumed there) */
+                    cand_rec = true; /* (the ways to the back edge from here on) */
                 }
                 enter = e.jmp();
                 dead = true;
@@ -4745,8 +5142,12 @@ namespace zen
                     /* falling into a jump target: what it does not assume made real before its label */
                     VEnt ex[kMaxV];
                     const int n = v_edge(pc, ex);
+                    VMove mv[kMaxV];
+                    const int nmv = nvmove;
+                    memcpy(mv, vmove, sizeof(VMove) * (size_t)nmv);
                     if (n)
                         materialize(ex, n, pc);
+                    emit_vmoves(mv, nmv);
                 }
                 label[pc - body] = (int32_t)e.len;
                 cur_pc = pc;
@@ -4821,8 +5222,12 @@ namespace zen
                 {
                     VEnt ex[kMaxV];
                     const int n = v_edge(end, ex);
+                    VMove mv[kMaxV];
+                    const int nmv = nvmove;
+                    memcpy(mv, vmove, sizeof(VMove) * (size_t)nmv);
                     if (n)
                         materialize(ex, n, end);
+                    emit_vmoves(mv, nmv);
                 }
                 label[end - body] = (int32_t)e.len;
                 cur_pc = end;
@@ -4888,6 +5293,26 @@ namespace zen
                         memcpy(tg[k].vp, tg[k].vc, sizeof(VEnt) * (size_t)tg[k].nvc);
                         tg[k].nvp = tg[k].nvc, tg[k].v_prev = true;
                     }
+                if (!func_mode && !inl && v_on && !no_entry && !carry_off)
+                {
+                    const bool grew = ncarry == 0;
+                    if (carry_next())
+                    {
+                        if (pass >= 4)
+                        {
+                            /* not settling: none carried, the passes left for the rest */
+                            ncarry = 0, carry_off = true;
+                            for (int k = 0; k < ntg; k++)
+                                tg[k].v_prev = false;
+                        }
+                        settled = false;
+                        for (int k = 0; k < ntg && grew; k++)
+                            tg[k].v_prev = false; /* (assumed from what comes now) */
+                    }
+                    if (g_verbose && ncarry && settled)
+                        fprintf(stderr, "[jit] %s: loop at pc %d carries %d virtual%s\n", fn->name ? fn->name->chars : "<script>",
+                                end, ncarry, ncarry > 1 ? "s" : "");
+                }
                 for (int k = 0; k < ntg; k++)
                 {
                     Target &t = tg[k];
@@ -5485,6 +5910,7 @@ namespace zen
             free(fn->jit->vsnaps[k]);
         free(fn->jit->vsnaps);
         free(fn->jit->varea);
+        free(fn->jit->vorigin);
         free(fn->jit);
         fn->jit = nullptr;
     }

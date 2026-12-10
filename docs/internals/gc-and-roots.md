@@ -86,7 +86,7 @@ pela alocação de buffers que ele próprio fizer.
 Dois parâmetros no `GC` decidem *quando* corre o próximo ciclo (o *como* não
 muda):
 
-- `min_threshold` (por omissão **8 MB**, `kGCDefaultMinThreshold`): o heap
+- `min_threshold` (por omissão **512 KB**, `kGCDefaultMinThreshold`): o heap
   mínimo que dispara uma colecção. A primeira corre quando `bytes_allocated`
   passa este valor.
 - `grow_factor` (por omissão **2.0**, `kGCDefaultGrowFactor`, o "pause de 200 %"

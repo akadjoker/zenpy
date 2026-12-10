@@ -387,6 +387,15 @@ namespace zen
             u32((uint32_t)imm);
         }
         /* mov qword [rdi + disp], imm32 (sign-extended) */
+        /* xorps xmm0, xmm0: for store_zero16 */
+        void zero_xmm0() { byte(0x0F), byte(0x57), byte(0xC0); }
+        /* [rdi + disp] = None (all zero) in one 16-byte store; xmm0 must be zero (zero_xmm0) */
+        void store_zero16(int32_t disp)
+        {
+            wrote(disp, VAL_NIL + 1);
+            wrote_payload(disp);
+            byte(0x0F), byte(0x11), mem(0, disp); /* movups [rdi + disp], xmm0 */
+        }
         void store_imm32(int32_t disp, int32_t imm)
         {
             wrote(disp, imm >= 0 && imm <= VAL_VEC3 ? (uint8_t)(imm + 1) : kWroteMixed);
@@ -3545,11 +3554,10 @@ namespace zen
                     if (!(v_on && vr[r]))
                         share_if_string(r);
             /* its other registers None, as clear_new_regs: a frame made real at an exit holds no stale value */
+            if (cb + 1 + nargs < cb + cf->num_regs)
+                e.zero_xmm0();
             for (int r = cb + 1 + nargs; r < cb + cf->num_regs; r++)
-            {
-                e.store_imm32(slot(r), VAL_NIL);
-                e.store_imm32(val(r), 0);
-            }
+                e.store_zero16(slot(r));
             lea(rDI, rDI, 16 * cb);
             const size_t off = e.len;
             e.bytes(sub->e.buf, sub->e.len);

@@ -664,3 +664,6 @@ trocado a meio de um ciclo compilado, tipos que mudam no chamado, uma closure co
 chamador: hoje essa closure não compila e a chamada sai do ciclo, o caso fica para quando compilar). Modos JIT
 desligado, limiar 1, 50, normal e NOVIRT iguais ao CPython; 209–223, apps e softbody iguais; diferencial igual; ASAN +
 GC stress 37 de 37.
+- O mesmo nas chamadas em linha: os registos da moldura de um método em linha passam a `None` com um `movups` de
+  zeros cada (`Emitter::store_zero16`, que conta a escrita como o `store_imm32`), em vez de duas escritas imediatas de
+  8 bytes. vec3: ciclos ~401 M → ~379 M (com o resto do 8i); poly igual. Verificações iguais (ASAN 37 de 37).

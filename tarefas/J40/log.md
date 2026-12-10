@@ -332,3 +332,13 @@ Diferencial 238 iguais (só bench_full e bench_math, que imprimem tempos); GC st
 
 Softbody: **JIT 1036 ms, intérprete 2033 ms (2,0x)**. Teste 209 com 12 casos novos, igual nos 4 modos.
 Diferencial 238 iguais (só bench_full e bench_math); GC stress igual em 209, softbody e cas.
+
+### Antes do item 4: apps de teste (`tests/manual/jitapps`)
+
+typechaos, raytrace, forth e ecosim, iguais ao CPython com JIT desligado, no limiar 1, por omissão, em GC stress e em ASAN.
+- Bug 167 (do intérprete, não do JIT): um gerador retomado por baixo de uma chamada nativa parava a meio (stop depth da
+  fibra errada). Corrigido em `bfe64f4`, teste 210.
+- raytrace 240×120: JIT 346 ms, sem JIT 478 ms (CPython 1125 ms).
+- forth: 732 → 682 ms. O ciclo quente é um `while True` numa função chamada ~30 vezes, e o salto para trás de um
+  `while` nunca chama o JIT (só o `FORLOOP` e o `FOR_NEXT`). Próximo passo antes do item 4: entrada no JIT pelos
+  `while`.

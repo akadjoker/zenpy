@@ -136,6 +136,7 @@ namespace zen
         /* Where the globals array pointer lives (the array moves when it grows; the JIT reads it through this). */
         Value *const *globals_address() const { return &globals_; }
         ObjFiber *const *current_fiber_address() const { return &current_fiber_; } /* J40: read by compiled code */
+        int init_selector() const { return init_selector_; }
         /* Trim global table back to `n` — used to undo speculative compilation */
         void shrink_globals(int n) { if (n < num_globals_) num_globals_ = n; }
         const char *global_name(int idx) const { return global_names_[idx] ? global_names_[idx]->chars : nullptr; }
@@ -821,7 +822,8 @@ namespace zen
         int jit_call_reg(Value *R, const Instruction *at);
         int jit_call_method(Value *R, const Instruction *at);
         int jit_call_closure(Value *R, int ret, int base, int so, ObjClosure *cl, int nargs, int nresults,
-                             const Instruction *next);
+                             const Instruction *next, ObjClass *construct = nullptr);
+        int jit_construct(Value *R, int a, ObjClass *klass, int nargs, int nresults, const Instruction *next);
 #endif
 
         /* --- Running untrusted scripts ---

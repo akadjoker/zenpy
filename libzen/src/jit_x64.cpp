@@ -366,6 +366,8 @@ namespace zen
     /* the C++ side of a native call (VM::jit_call_global / jit_call_mod, vm_dispatch.cpp) */
     static int call_global_thunk(VM *vm, Value *R, const Instruction *at) { return vm->jit_call_global(R, at); }
     static int call_reg_thunk(VM *vm, Value *R, const Instruction *at) { return vm->jit_call_reg(R, at); }
+    /* a new instance for compiled code's `C(args)`; may collect (everything lives in the registers on the stack) */
+    static Obj *new_instance_thunk(VM *vm, ObjClass *klass) { return (Obj *)new_instance(&vm->get_gc(), klass); }
     static int call_method_thunk(VM *vm, Value *R, const Instruction *at) { return vm->jit_call_method(R, at); }
     static int call_mod_thunk(VM *vm, Value *R, const Instruction *at, const Value *K)
     {
@@ -394,6 +396,7 @@ namespace zen
         ** starts from its arguments and follows every instruction in order (learn), so a register written by a
         ** field read gets the field's value, by an add of two floats a float, and so on. */
         Value samp[256];
+        Value back[256]; /* a loop: the registers at its back edge, kept for what learn cannot know (a call's result) */
         bool func_mode = false;
 
         /* ---- generic forms on any of the 16 registers: op [base + disp32] (base never rsp or r12) ---- */
@@ -608,6 +611,26 @@ namespace zen
             e.copy16_from_rax(slot(a));
         }
 
+        /* R[r] is a script instance whose class has field `idx` named `name` (and the instance holds it), as the
+        ** interpreter's _IDXC check; else out. Leaves rax = the instance. */
+        void field_check(int r, int idx, const ObjString *name, int32_t out)
+        {
+            e.cmp_byte(slot(r), VAL_OBJ);
+            add_fix(e.jcc(0x85), out, true);
+            e.load(RAX, val(r));
+            e.byte(0x80), e.byte(0x38), e.byte(OBJ_INSTANCE);
+            add_fix(e.jcc(0x85), out, true);
+            e.byte(0x81), e.byte(0x78), e.byte((uint8_t)offsetof(ObjInstance, num_fields)), e.u32((uint32_t)idx);
+            add_fix(e.jcc(0x8E), out, true);
+            e.byte(0x48), e.byte(0x8B), e.byte(0x48), e.byte((uint8_t)offsetof(ObjInstance, klass));    /* rcx = klass */
+            e.byte(0x81), e.byte(0x79), e.byte((uint8_t)offsetof(ObjClass, num_fields)), e.u32((uint32_t)idx);
+            add_fix(e.jcc(0x8E), out, true);
+            e.byte(0x48), e.byte(0x8B), e.byte(0x49), e.byte((uint8_t)offsetof(ObjClass, field_names)); /* rcx = names */
+            e.mov_imm64(RDX, (int64_t)(uintptr_t)name);
+            e.byte(0x48), e.byte(0x39), e.byte(0x91), e.u32((uint32_t)(8 * idx));                     /* cmp [rcx+8i], rdx */
+            add_fix(e.jcc(0x85), out, true);
+        }
+
         /* R[A] = R[B] % k (k != 0) with Python's sign: the remainder takes the sign of the divisor */
         void modulo(int a, int b, int64_t k, int32_t pc)
         {
@@ -646,15 +669,17 @@ namespace zen
         ** function that did not finish goes to jit_unfinished (error, or frames left for the interpreter).
         ** rdi R, rsi closure, rdx fn, rcx its JitInfo, r8 fiber, r9 callee base, r10 new stack top, r11 new frame.
         ** stack_top after the return is the end of this function's frame (rdi + 16 * num_regs). */
-        enum CallKind { CALL_REG, CALL_GLOBAL, CALL_METHOD };
+        enum CallKind { CALL_REG, CALL_GLOBAL, CALL_METHOD, CALL_CONSTRUCT };
         /* kind CALL_REG / CALL_GLOBAL: the result to R[a], the frame at R[a + 1]; CALL_METHOD: the receiver in
         ** R[a] is self, the frame and the result at R[a], the method from its class's vtable slot `sel` */
         size_t script_call(int a, int nargs, int32_t pc, int words, CallKind kind, int sel = 0)
         {
             enum { rAX = 0, rCX = 1, rDX = 2, rSI = 6, rDI = 7, r8 = 8, r9 = 9, r10 = 10, r11 = 11 };
             const bool global = kind == CALL_GLOBAL;
-            const int cb = kind == CALL_METHOD ? a : a + 1; /* the callee's base register */
-            const int so = kind == CALL_METHOD ? 1 : 0;
+            const bool ctor = kind == CALL_CONSTRUCT;
+            const int cb = kind == CALL_METHOD || ctor ? a : a + 1; /* the callee's base register */
+            const int so = kind == CALL_METHOD || ctor ? 1 : 0;
+            const int isel = vm->init_selector();
             const int32_t jf = (int32_t)offsetof(JitInfo, func);
             const int32_t gidx16 = global ? 16 * (int32_t)ZEN_BX(fn->code[pc + 1]) : 0;
             size_t outs[12];
@@ -665,6 +690,12 @@ namespace zen
                 mov_imm(rAX, (uint64_t)(uintptr_t)vm->globals_address());
                 ld(rAX, rAX, 0);
                 lea(rAX, rAX, gidx16);
+            }
+            else if (ctor)
+            {
+                /* G[Bx] is a class the interpreter builds with no native constructor up its parents (the loop
+                ** over them), constructable, its __init__ in the vtable; rax = &that slot */
+                class_init_slot(pc, outs, &nout, isel);
             }
             else if (kind == CALL_METHOD)
             {
@@ -702,6 +733,33 @@ namespace zen
             outs[nout++] = e.jcc(0x84);
             cmp_dword_imm(rCX, jf + (int32_t)offsetof(JitLoop, fast_nargs), nargs);
             outs[nout++] = e.jcc(0x85);
+            if (ctor)
+            {
+                /* the instance, R[A] = it (the slow path reads the class again from the global), then the
+                ** registers the allocation took are found again the same way */
+                push(rDI);
+                mov_imm(rSI, 0);
+                mov_imm(rAX, (uint64_t)(uintptr_t)vm->globals_address());
+                ld(rAX, rAX, 0);
+                ld(rSI, rAX, (int32_t)ZEN_BX(fn->code[pc + 1]) * 16 + 8);
+                mov_imm(rDI, (uint64_t)(uintptr_t)vm);
+                mov_imm(rAX, (uint64_t)(uintptr_t)&new_instance_thunk);
+                e.byte(0xFF), e.byte(0xD0);                                    /* call rax */
+                pop(rDI);
+                st_imm32(rDI, slot(a), VAL_OBJ, true);
+                st(rDI, val(a), rAX);
+                size_t again[8];
+                int nagain = 0;
+                class_init_slot(pc, again, &nagain, isel);                     /* (cannot fail now) */
+                ld(rSI, rAX, 8);
+                ld(rDX, rSI, (int32_t)offsetof(ObjClosure, func));
+                ld(rCX, rDX, (int32_t)offsetof(ObjFunc, jit));
+                const size_t over = e.jmp();
+                for (int k = 0; k < nagain; k++)
+                    patch_here(again[k]);
+                e.byte(0x0F), e.byte(0x0B);                                    /* ud2 */
+                patch_here(over);
+            }
             mov_imm(r8, (uint64_t)(uintptr_t)vm->current_fiber_address());
             ld(r8, r8, 0);
             rm(0x8B, false, rAX, r8, (int32_t)offsetof(ObjFiber, frame_count)); /* mov eax, frame_count */
@@ -805,6 +863,34 @@ namespace zen
             for (int k = 0; k < nout; k++)
                 patch_here(outs[k]);
             return done;
+        }
+
+        /* rax = &the __init__ slot of the class in G[Bx of word 2], the checks of VM::jit_construct on the way */
+        void class_init_slot(int32_t pc, size_t *outs, int *nout, int isel)
+        {
+            enum { rAX = 0, rCX = 1, rSI = 6 };
+            mov_imm(rAX, (uint64_t)(uintptr_t)vm->globals_address());
+            ld(rAX, rAX, 0);
+            lea(rAX, rAX, 16 * (int32_t)ZEN_BX(fn->code[pc + 1]));
+            cmp_byte_imm(rAX, 0, VAL_OBJ);
+            outs[(*nout)++] = e.jcc(0x85);
+            ld(rSI, rAX, 8);
+            cmp_byte_imm(rSI, 0, OBJ_CLASS);
+            outs[(*nout)++] = e.jcc(0x85);
+            cmp_byte_imm(rSI, (int32_t)offsetof(ObjClass, constructable), 0);
+            outs[(*nout)++] = e.jcc(0x84);
+            mov_rr(rCX, rSI);
+            const size_t walk = e.len;                                         /* no native_ctor up the parents */
+            rm(0x83, true, 7, rCX, (int32_t)offsetof(ObjClass, native_ctor));  /* cmp qword [rcx+ctor], 0 */
+            e.byte(0);
+            outs[(*nout)++] = e.jcc(0x85);
+            ld(rCX, rCX, (int32_t)offsetof(ObjClass, parent));
+            e.byte(0x48), e.byte(0x85), e.byte(0xC9);                          /* test rcx, rcx */
+            e.byte(0x0F), e.byte(0x85), e.u32((uint32_t)((int32_t)walk - (int32_t)(e.len + 4))); /* jnz walk */
+            cmp_dword_imm(rSI, (int32_t)offsetof(ObjClass, vtable_size), isel);
+            outs[(*nout)++] = e.jcc(0x8E);                                     /* jle: size <= sel */
+            ld(rAX, rSI, (int32_t)offsetof(ObjClass, vtable));
+            lea(rAX, rAX, 16 * isel);
         }
 
         /* A native call through a helper: helper(vm, R, &code[pc] [, K]). Its answer (JitCall): done, on to the
@@ -1322,6 +1408,64 @@ namespace zen
                 return 1;
             }
 
+            /* R[A].fields[B] = R[C] of a script instance that has the field (no barrier, as the interpreter); a
+            ** string value (the interpreter marks it shared), a missing field, anything else: the interpreter */
+            case OP_SETFIELD_IDX:
+            {
+                const int32_t out = pc | kGuardExit;
+                e.cmp_byte(slot(c), VAL_OBJ);
+                const size_t not_obj = e.jcc(0x85);
+                e.load(RAX, val(c));
+                e.byte(0x80), e.byte(0x38), e.byte(OBJ_STRING);                                       /* cmp byte [rax] */
+                add_fix(e.jcc(0x84), out, true);
+                e.patch32(not_obj, (uint32_t)((int32_t)e.len - (int32_t)(not_obj + 4)));
+                e.cmp_byte(slot(a), VAL_OBJ);
+                add_fix(e.jcc(0x85), out, true);
+                e.load(RAX, val(a));
+                e.byte(0x80), e.byte(0x38), e.byte(OBJ_INSTANCE);
+                add_fix(e.jcc(0x85), out, true);
+                e.byte(0x81), e.byte(0x78), e.byte((uint8_t)offsetof(ObjInstance, num_fields)), e.u32((uint32_t)b);
+                add_fix(e.jcc(0x8E), out, true);                                                      /* num_fields <= B */
+                e.byte(0x48), e.byte(0x8B), e.byte(0x40), e.byte((uint8_t)offsetof(ObjInstance, fields)); /* mov rax, fields */
+                e.movups_load(0, slot(c));
+                e.byte(0x0F), e.byte(0x11), e.byte(0x80), e.u32((uint32_t)(16 * b));                  /* movups [rax+16B] */
+                return 1;
+            }
+
+            /* word 1 R[A] = R[B].fields[C] when the class has the field of word 2's name at C (None too, as the
+            ** interpreter); else word 2, the GETFIELD by name, in the interpreter */
+            case OP_GETFIELD_IDXC:
+            {
+                const Value *kn = constant(ZEN_C(fn->code[pc + 1]));
+                if (!kn || !is_string(*kn))
+                    return 0;
+                field_check(b, c, as_string(*kn), (pc + 1) | kGuardExit);
+                e.byte(0x48), e.byte(0x8B), e.byte(0x40), e.byte((uint8_t)offsetof(ObjInstance, fields));
+                e.byte(0x48), e.byte(0x05), e.u32((uint32_t)(16 * c));                                 /* add rax, 16C */
+                e.copy16_from_rax(slot(a));
+                return 2;
+            }
+            /* word 1 R[A].fields[B] = R[C] under the same check (a string value marked shared); else word 2 */
+            case OP_SETFIELD_IDXC:
+            {
+                const Value *kn = constant(ZEN_B(fn->code[pc + 1]));
+                if (!kn || !is_string(*kn))
+                    return 0;
+                field_check(a, b, as_string(*kn), (pc + 1) | kGuardExit);
+                e.cmp_byte(slot(c), VAL_OBJ);
+                const size_t not_obj = e.jcc(0x85);
+                e.load(RCX, val(c));
+                e.byte(0x80), e.byte(0x39), e.byte(OBJ_STRING);                                       /* cmp byte [rcx] */
+                const size_t not_str = e.jcc(0x85);
+                e.byte(0x80), e.byte(0x49), e.byte((uint8_t)offsetof(Obj, flags)), e.byte(OBJ_FLAG_SHARED); /* or */
+                e.patch32(not_obj, (uint32_t)((int32_t)e.len - (int32_t)(not_obj + 4)));
+                e.patch32(not_str, (uint32_t)((int32_t)e.len - (int32_t)(not_str + 4)));
+                e.byte(0x48), e.byte(0x8B), e.byte(0x40), e.byte((uint8_t)offsetof(ObjInstance, fields));
+                e.movups_load(0, slot(c));
+                e.byte(0x0F), e.byte(0x11), e.byte(0x80), e.u32((uint32_t)(16 * b));                  /* movups [rax+16B] */
+                return 2;
+            }
+
             /* R[A] = len(R[B]) of a list; anything else leaves here */
             case OP_LEN:
             {
@@ -1343,10 +1487,12 @@ namespace zen
             case OP_CALLGLOBAL:
             {
                 const Value g = (*vm->globals_address())[ZEN_BX(fn->code[pc + 1])];
-                if ((b & 0xC0) || !(is_closure(g) || (is_native(g) && as_native(g)->generic_arity == 0)))
+                if ((b & 0xC0) || !(is_closure(g) || is_class(g) || (is_native(g) && as_native(g)->generic_arity == 0)))
                     return 0;
                 {
-                    const size_t done = is_closure(g) && c == 1 ? script_call(a, b, pc, 2, CALL_GLOBAL) : 0;
+                    const bool cls = is_class(g) && vm->init_selector() >= 0;
+                    const size_t done = c == 1 && (is_closure(g) || cls)
+                                            ? script_call(a, b, pc, 2, cls ? CALL_CONSTRUCT : CALL_GLOBAL) : 0;
                     native_call((const void *)&call_global_thunk, pc, 2, pc + 2, nullptr);
                     if (done)
                         patch_here(done);
@@ -1439,7 +1585,9 @@ namespace zen
             }
         }
 
-        /* A whole function: what instruction pc leaves in its target register, as a sample (see samp) */
+        /* What instruction pc leaves in its target register, as a sample (see samp). A loop starts from its back
+        ** edge and follows its body the same way: a register is often reused (a callee's frame clears the ones it
+        ** overlaps), so its value at the back edge says little about what it holds half way through. */
         void learn(int32_t pc)
         {
             const uint32_t i = fn->code[pc];
@@ -1473,6 +1621,7 @@ namespace zen
             case OP_NEG: v = samp[b]; break;
             case OP_LT: case OP_LE: case OP_EQ: v = val_bool(false); break;
             case OP_GETFIELD_IDX:
+            case OP_GETFIELD_IDXC:
                 if (is_instance(samp[b]) && c < as_instance(samp[b])->num_fields)
                     v = as_instance(samp[b])->fields[c];
                 break;
@@ -1509,9 +1658,12 @@ namespace zen
                 samp[ZEN_A(i2)] = isf(b2) || isf(c2) ? val_float(0) : val_int(0);
                 return;
             }
-            /* calls and everything else that writes R[A]: not known */
+            /* calls: not known (a loop keeps what the register held at its back edge, likely the same call's) */
             case OP_CALL: case OP_CALLGLOBAL: case OP_CALLMOD:
-            case OP_INVOKE: case OP_INVOKE_VT: case OP_INVOKE_R: case OP_INVOKE_VT_R: break;
+            case OP_INVOKE: case OP_INVOKE_VT: case OP_INVOKE_R: case OP_INVOKE_VT_R:
+                if (!func_mode)
+                    v = back[a];
+                break;
             default: return; /* jumps, stores, returns: no register written */
             }
             samp[a] = v;
@@ -1548,7 +1700,7 @@ namespace zen
             {
                 label[pc - body] = (int32_t)e.len;
                 const int words = instruction(pc);
-                if (func_mode && words > 0)
+                if (words > 0)
                     learn(pc);
                 if (words == 0)
                 {
@@ -1638,7 +1790,7 @@ namespace zen
         t.vm = vm;
         t.fn = fn;
         for (int r = 0; r < 256; r++)
-            t.samp[r] = r < fn->num_regs ? R[r] : val_nil_bare();
+            t.back[r] = t.samp[r] = r < fn->num_regs ? R[r] : val_nil_bare();
         t.end = loop->pc;
         t.body = loop->pc + 1 + ZEN_SBX(i);
         if (t.body < 0 || t.body > t.end || !t.translate())

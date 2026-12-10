@@ -711,4 +711,98 @@ def m_nomethod(n):
     return t
 check(m_nomethod(300), 51000)
 
+
+# Instances built from compiled code (J40 step 5d): __init__ compiled whole, an inherited one, none at all, one with a
+# default (the interpreter's), an error inside it, a string kept in a field, many instances (collections) and instances
+# kept in a list.
+class k_V:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+    def __add__(self, o):
+        return k_V(self.x + o.x, self.y + o.y)
+class k_W(k_V):
+    def norm1(self):
+        return abs(self.x) + abs(self.y)
+class k_Empty:
+    pass
+class k_Opt:
+    def __init__(self, a, b=10):
+        self.s = a + b
+class k_Bad:
+    def __init__(self, s):
+        self.v = int(s)
+class k_Named:
+    def __init__(self, name):
+        self.name = name
+        self.name += "!"
+
+def k_make(n):
+    t = 0.0
+    for i in range(n):
+        v = k_V(i * 0.5, 1.0)
+        t = t + v.x + v.y
+    return t
+check(k_make(300), 22725.0)
+
+def k_make_w(n):
+    t = 0
+    for i in range(n):
+        w = k_W(i - 150, 2)
+        t = t + w.norm1()
+    return t
+check(k_make_w(300), 23100)
+
+def k_make_e(n):
+    k = 0
+    for i in range(n):
+        e = k_Empty()
+        k = k + 1
+    return k
+check(k_make_e(300), 300)
+
+def k_make_opt(n):
+    t = 0
+    for i in range(n):
+        t = t + k_Opt(i).s
+    return t
+check(k_make_opt(300), 47850)
+
+def k_make_bad(xs):
+    t = 0
+    for i in range(len(xs)):
+        try:
+            t = t + k_Bad(xs[i]).v
+        except ValueError:
+            t = t - 7
+    return t
+check(k_make_bad(["1", "z", "2"] * 100), -400)
+
+def k_make_named(n):
+    base = "nm"
+    t = 0
+    for i in range(n):
+        t = t + len(k_Named(base).name)
+    return [t, base]
+check(k_make_named(300), [900, 'nm'])
+
+def k_many(n):
+    t = 0.0
+    acc = k_V(0.0, 0.0)
+    for i in range(n):
+        acc = acc + k_V(1.0, 0.5)
+        t = t + acc.y
+    return t
+check(k_many(200000), 10000050000.0)
+
+def k_keep(n):
+    xs = []
+    for i in range(n):
+        xs.append(k_V(i, i + 1))
+    t = 0
+    for i in range(n):
+        t = t + xs[i].y
+    return t
+check(k_keep(3000), 4501500)
+
 print("ok")

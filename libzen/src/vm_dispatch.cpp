@@ -254,6 +254,11 @@ namespace zen
             R[a] = callee;
             return jit_call_closure(R, a, a + 1, 0, as_closure(callee), nargs, nresults, at + 2);
         }
+        if (is_class(callee) && !(nargs & 0xC0))
+        {
+            R[a] = callee;
+            return jit_construct(R, a, as_class(callee), nargs, nresults, at + 2);
+        }
         if (!is_native(callee) || (nargs & 0xC0) || as_native(callee)->generic_arity != 0)
             return JIT_CALL_NOT;
         R[a] = callee;
@@ -285,6 +290,8 @@ namespace zen
         const int a = ZEN_A(i), nargs = ZEN_B(i), nresults = ZEN_C(i);
         if (is_closure(R[a]) && !(nargs & 0xC0))
             return jit_call_closure(R, a, a + 1, 0, as_closure(R[a]), nargs, nresults, at + 1);
+        if (is_class(R[a]) && !(nargs & 0xC0))
+            return jit_construct(R, a, as_class(R[a]), nargs, nresults, at + 1);
         if (!is_native(R[a]) || (nargs & 0xC0))
             return JIT_CALL_NOT;
         for (int ai = 0; ai < nargs; ai++)
@@ -786,8 +793,35 @@ namespace zen
     ** pushed as the interpreter pushes it (string arguments marked shared, the caller's ip saved after the call).
     ** Compiled, its code runs right here and the frame is popped as OP_RETURN pops it; still cold, the frame is left
     ** for the interpreter to run (PUSHED); its code stopped half way, the frame is left with its ip there. */
+    /* `C(args)` for a class the interpreter would build with no native constructor anywhere up its parents and a
+    ** plain script __init__ (or none, and no arguments): the instance is made only once every check has passed
+    ** (the interpreter, on a CALL it runs again, reads the class back from R[A]), then __init__ runs as a method
+    ** whose frame starts at the instance; it returns self. */
+    int VM::jit_construct(Value *R, int a, ObjClass *klass, int nargs, int nresults, const Instruction *next)
+    {
+        if (!klass->constructable || nresults != 1)
+            return JIT_CALL_NOT;
+        for (const ObjClass *c = klass; c; c = c->parent)
+            if (c->native_ctor)
+                return JIT_CALL_NOT;
+        const Value init = (init_selector_ >= 0 && init_selector_ < klass->vtable_size) ? klass->vtable[init_selector_]
+                                                                                       : val_nil_bare();
+        if (is_nil(init))
+        {
+            if (nargs > 0)
+                return JIT_CALL_NOT;
+            ObjFiber *fb = current_fiber_;
+            fb->frames[fb->frame_count - 1].ip = (Instruction *)next;
+            R[a] = val_obj((Obj *)new_instance(&gc_, klass));
+            return gc_.bytes_allocated > gc_.next_gc ? JIT_CALL_GC_DUE : JIT_CALL_DONE;
+        }
+        if (!is_closure(init))
+            return JIT_CALL_NOT;
+        return jit_call_closure(R, a, a, 1, as_closure(init), nargs, nresults, next, klass);
+    }
+
     int VM::jit_call_closure(Value *R, int a, int base, int so, ObjClosure *cl, int nargs, int nresults,
-                             const Instruction *next)
+                             const Instruction *next, ObjClass *construct)
     {
         ObjFunc *fn = cl->func;
         if ((fn->generic_arity | fn->default_count | (int32_t)fn->is_generator) != 0 || fn->arity != nargs ||
@@ -797,15 +831,17 @@ namespace zen
         Value *cbase = &R[base];
         if (fb->frame_count >= kMaxFrames || cbase + fn->num_regs > fb->stack_end || c_stack_low())
             return JIT_CALL_NOT; /* the interpreter raises */
-        for (int ai = so; ai < so + nargs; ai++)
-            if (is_string(cbase[ai]))
-                cbase[ai].as.obj->flags |= OBJ_FLAG_SHARED;
         bool failed = false;
         const JitCodeFn code = jit_function(this, fn, cbase, so + nargs, &failed);
         if (failed)
             return JIT_CALL_NOT;
+        for (int ai = so; ai < so + nargs; ai++)
+            if (is_string(cbase[ai]))
+                cbase[ai].as.obj->flags |= OBJ_FLAG_SHARED;
         CallFrame *caller = &fb->frames[fb->frame_count - 1];
         caller->ip = (Instruction *)next;
+        if (construct)
+            cbase[0] = val_obj((Obj *)new_instance(&gc_, construct)); /* self; may collect: all is on the stack */
         CallFrame *nf = &fb->frames[fb->frame_count++];
         nf->closure = cl;
         nf->constants = fn->constants;

@@ -218,3 +218,21 @@ está no teste 209 (`s += "!"` dentro do método, a string de quem chama fica ig
 50 e 1000; diferencial 226 testes e 12 demos iguais; GC stress com JIT igual (testes das chamadas, 209, softbody,
 cas, cpu). Softbody igual (1,95 s): compilam `V2.cross` e `V3.dot`; os ciclos quentes são abandonados por guardas
 (operadores entre `V2`/`V3` e construção de instâncias) e param em `FOR_NEXT`, `SETFIELD_IDX`, `IS`, `NOT`, `SHR`.
+
+### Passo 5d: construção de instâncias, `SETFIELD_IDX`, `_IDXC`, e tipos seguidos também nos ciclos
+
+- `C(args)`: em C++ (`VM::jit_construct`) para `CALL` e `CALLGLOBAL`, todas as verificações antes de alocar e de
+  escrever `R[A]` (o intérprete, num `CALL` que repete, lê a classe de `R[A]`); em código máquina para `CALLGLOBAL`
+  (`CALL_CONSTRUCT`): classe construível sem construtor nativo nos pais (ciclo sobre os pais), `__init__` compilado
+  no slot da vtable; aloca por `new_instance`, `R[A]` = a instância, e o `__init__` corre como método. Uma
+  verificação tardia que falha vai para o caminho auxiliar, que relê a classe da global.
+- `SETFIELD_IDX` (string sai), `GETFIELD_IDXC` e `SETFIELD_IDXC` (verificação do nome como o intérprete; a segunda
+  palavra, por nome, fica para o intérprete).
+- Os ciclos também seguem os tipos instrução a instrução a partir da volta de trás (`learn`): o frame de um
+  `__init__` sobrepõe-se aos registos do chamador e limpa-os, e o perfil da volta de trás dizia None onde a meio do
+  corpo há um float (o ciclo era abandonado). O resultado de uma chamada fica com o valor da volta de trás.
+
+5 M `V2(a.x + b.x, a.y + b.y)`: intérprete 556 ms, JIT 367 ms (pela função auxiliar era mais lento que o
+intérprete: ~25 ns de cadeia C++ por construção). Teste 209 com 8 casos de construção; diferencial 226 testes e 12
+demos iguais; GC stress com JIT (`ZEN_GC_STRESS_EVERY` 20 e 50) igual nos testes das chamadas, 209, softbody, cas,
+cpu e game. Softbody igual (2,0 s): 11 ciclos abandonados por guardas; falta ver quais.

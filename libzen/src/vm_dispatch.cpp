@@ -1211,8 +1211,26 @@ namespace zen
             {
                 ObjArray *xa = as_array(a), *xb = as_array(b);
                 int32_t k = 0;
-                while (k < arr_count(xa) && k < arr_count(xb) && values_deep_equal(xa->data[k], xb->data[k]))
-                    k++;
+                for (; k < arr_count(xa) && k < arr_count(xb); k++)
+                {
+                    /* ints and strings (most tuple keys) are ordered in one comparison, not equal-then-less */
+                    const Value x = xa->data[k], y = xb->data[k];
+                    if (x.type == VAL_INT && y.type == VAL_INT)
+                    {
+                        if (x.as.integer != y.as.integer)
+                            return x.as.integer < y.as.integer;
+                        continue;
+                    }
+                    if (is_string(x) && is_string(y))
+                    {
+                        const int c = values_compare(x, y);
+                        if (c != 0)
+                            return c < 0;
+                        continue;
+                    }
+                    if (!values_deep_equal(x, y))
+                        break;
+                }
                 if (k < arr_count(xa) && k < arr_count(xb))
                 {
                     a = xa->data[k];

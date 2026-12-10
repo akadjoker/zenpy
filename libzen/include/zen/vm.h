@@ -120,6 +120,8 @@ namespace zen
         Value call_global(int idx, Value *args, int nargs);
         Value call_global(const char *name, Value *args, int nargs);
         Value call_fn(Value callee, Value *args, int nargs); /* call any callable from native */
+        /* list.sort() and sorted(): arr sorted in place (keyfn nil for none). False with the error set. */
+        bool sort_list(ObjArray *arr, Value keyfn, bool reverse);
 
         /* --- Globals (by index — O(1), used at runtime) --- */
         int def_global(const char *name, Value val); /* returns index */
@@ -724,8 +726,6 @@ namespace zen
         bool call_make_struct(Value *R, int a, int nargs, Value callee);
         void call_make_native_struct(Value *R, int a, int nargs, Value callee);
         ObjFunc *compile_eval_source(const char *source);
-        /* list.sort(). False with the error set. */
-        bool sort_list(ObjArray *arr, Value keyfn, bool reverse);
         /* Innermost list.sort() in progress; slot 0 links to the one around it. */
         ObjArray *sort_hold_ = nullptr;
 

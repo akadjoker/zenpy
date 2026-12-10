@@ -67,9 +67,9 @@ namespace zen
         Value pack_args(VM *vm, Value *args, int nargs)
         {
             GC *gc = &vm->get_gc();
-            ObjArray *list = new_array(gc);
+            ObjArray *list = nargs > 0 ? new_array_inline(gc, nargs) : new_array(gc);
             for (int i = 0; i < nargs; i++)
-                array_push(gc, list, args[i]);
+                *list->end++ = args[i];
             return val_obj((Obj *)list);
         }
 
@@ -160,6 +160,8 @@ namespace zen
             *text = msg;
             for (const ExcSpec &spec : kSpecs)
             {
+                if (msg[0] != spec.name[0])
+                    continue;
                 const size_t n = strlen(spec.name);
                 if (strncmp(msg, spec.name, n) != 0)
                     continue;
@@ -209,6 +211,49 @@ namespace zen
             return VM::EXC_RUNTIME;
         }
 
+        /* classify() of a runtime_error message, remembered per format: the class comes from the format's own
+        ** words, and a caught error raised in a loop (an IndexError, a ZeroDivisionError) would otherwise run the
+        ** whole strstr chain each time. Only formats with no %s or %c are kept (an argument could bring the words
+        ** that decide), and the format's address is checked with its length and hash (it may be a reused buffer). */
+        VM::ExcKind classify_format(const char *fmt, const char *msg, const char **text)
+        {
+            struct Entry
+            {
+                const char *fmt;
+                uint32_t hash, len;
+                uint16_t text_off;
+                uint8_t kind;
+            };
+            static thread_local Entry cache[64];
+            uint32_t h = 2166136261u;
+            size_t len = 0, first_conv = (size_t)-1;
+            bool keep = true;
+            for (const char *p = fmt; *p; p++, len++)
+            {
+                h = (h ^ (uint8_t)*p) * 16777619u;
+                if (*p != '%')
+                    continue;
+                if (first_conv == (size_t)-1)
+                    first_conv = len;
+                const char *c = p + 1;
+                while (*c && strchr("-+ #0123456789.*lhzjtL", *c))
+                    c++;
+                if (*c == 's' || *c == 'c' || *c == 0)
+                    keep = false;
+            }
+            Entry &e = cache[(((uintptr_t)fmt >> 3) ^ h) & 63];
+            if (keep && e.fmt == fmt && e.hash == h && e.len == (uint32_t)len)
+            {
+                *text = msg + e.text_off;
+                return (VM::ExcKind)e.kind;
+            }
+            const VM::ExcKind kind = classify(msg, text);
+            const size_t off = (size_t)(*text - msg);
+            if (keep && off <= first_conv && off <= len && off < 65536)
+                e = Entry{fmt, h, (uint32_t)len, (uint16_t)off, (uint8_t)kind};
+            return kind;
+        }
+
         const char *kind_name(VM::ExcKind kind)
         {
             for (const ExcSpec &spec : kSpecs)
@@ -232,6 +277,55 @@ namespace zen
                 const char *src = func->source ? func->source->chars : "?";
                 char buf[256];
                 const int n = snprintf(buf, sizeof buf, "  File \"%s\", line %d, in %s\n", src, line, fname);
+                out.append(buf, (size_t)(n < (int)sizeof buf ? n : (int)sizeof buf - 1));
+            }
+        }
+
+        /* The frames of a raise, innermost first, as one flat list [file, line, function, ...]
+        ** (file and function a str or None): one allocation and no formatting, because most
+        ** exceptions are caught and their trace never shown. trace_render makes the text. */
+        Value trace_capture(VM *vm)
+        {
+            ObjFiber *fiber = vm->current_fiber();
+            if (!fiber || fiber->frame_count <= 0)
+                return val_nil();
+            GC *gc = &vm->get_gc();
+            gc_pause(gc);
+            ObjArray *list = new_array_inline(gc, fiber->frame_count * 3);
+            gc_resume(gc);
+            Value *out = list->data;
+            for (int i = fiber->frame_count - 1; i >= 0; i--)
+            {
+                const CallFrame *frame = &fiber->frames[i];
+                const ObjFunc *func = frame->func;
+                const int offset = (int)(frame->ip - func->code - 1);
+                *out++ = func->source ? val_obj((Obj *)func->source) : val_nil();
+                *out++ = val_int((offset >= 0 && offset < func->code_count) ? func->lines[offset] : 0);
+                *out++ = func->name ? val_obj((Obj *)func->name) : val_nil();
+            }
+            list->end = out;
+            return val_obj((Obj *)list);
+        }
+
+        /* The text of a trace_capture list, the same lines trace_text writes; a str is shown as it is. */
+        void trace_render(Value trace, ct::String &out)
+        {
+            if (is_string(trace))
+            {
+                out.append(as_string(trace)->chars, (size_t)as_string(trace)->length);
+                return;
+            }
+            if (!is_array(trace))
+                return;
+            const ObjArray *list = as_array(trace);
+            for (int32_t i = 0; i + 2 < arr_count(list); i += 3)
+            {
+                const Value src = list->data[i], line = list->data[i + 1], name = list->data[i + 2];
+                char buf[256];
+                const int n = snprintf(buf, sizeof buf, "  File \"%s\", line %d, in %s\n",
+                                       is_string(src) ? as_string(src)->chars : "?",
+                                       is_int(line) ? (int)line.as.integer : 0,
+                                       is_string(name) ? as_string(name)->chars : "<script>");
                 out.append(buf, (size_t)(n < (int)sizeof buf ? n : (int)sizeof buf - 1));
             }
         }
@@ -321,8 +415,8 @@ namespace zen
             return val_nil();
         gc_pause(&gc_);
         ObjInstance *inst = as_instance(make_instance(klass));
-        ObjArray *list = new_array(&gc_);
-        array_push(&gc_, list, val_obj((Obj *)make_string(message)));
+        ObjArray *list = new_array_inline(&gc_, 1);
+        *list->end++ = val_obj((Obj *)make_string(message));
         if (inst->num_fields > kFieldArgs)
             inst->fields[kFieldArgs] = val_obj((Obj *)list);
         gc_resume(&gc_);
@@ -449,14 +543,12 @@ namespace zen
             }
             header += '\n';
             emit_error_text(header.c_str(), (int)header.size());
-            if (inst->num_fields > kFieldTrace && is_string(inst->fields[kFieldTrace]))
-                emit_error_text(as_string(inst->fields[kFieldTrace])->chars, as_string(inst->fields[kFieldTrace])->length);
+            ct::String trace;
+            if (inst->num_fields > kFieldTrace && (is_string(inst->fields[kFieldTrace]) || is_array(inst->fields[kFieldTrace])))
+                trace_render(inst->fields[kFieldTrace], trace);
             else
-            {
-                ct::String trace;
                 trace_text(this, trace);
-                emit_error_text(trace.c_str(), (int)trace.size());
-            }
+            emit_error_text(trace.c_str(), (int)trace.size());
         }
         if (current_fiber_ && current_fiber_ != main_fiber_)
             current_fiber_->state = FIBER_ERROR;
@@ -487,11 +579,7 @@ namespace zen
         }
         ObjInstance *inst = as_instance(value);
         if (!reraise && inst->num_fields > kFieldTrace)
-        {
-            ct::String trace;
-            trace_text(this, trace);
-            inst->fields[kFieldTrace] = val_obj((Obj *)make_string(trace.c_str(), (int)trace.size()));
-        }
+            inst->fields[kFieldTrace] = trace_capture(this);
         had_error_ = true;
         if (handler_in_reach())
         {
@@ -528,15 +616,13 @@ namespace zen
         if (exception_classes_[EXC_BASE] && handler_in_reach())
         {
             const char *text;
-            const ExcKind kind = classify(msg, &text);
+            const ExcKind kind = classify_format(fmt, msg, &text);
             Value exc = make_exception(kind, text);
             if (!is_nil(exc))
             {
                 ObjInstance *inst = as_instance(exc);
-                ct::String trace;
-                trace_text(this, trace);
                 if (inst->num_fields > kFieldTrace)
-                    inst->fields[kFieldTrace] = val_obj((Obj *)make_string(trace.c_str(), (int)trace.size()));
+                    inst->fields[kFieldTrace] = trace_capture(this);
                 pending_exception_ = exc;
                 return;
             }

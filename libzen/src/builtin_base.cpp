@@ -1882,13 +1882,6 @@ namespace zen
     ** maps (keys) and sets.
     ** ========================================================= */
 #define ZEN_INTLIKE_V(v) ((v).type == VAL_INT || (v).type == VAL_BOOL)
-    /* Element plus its sort key (sorted(key=...)); ct::stable_sort keeps
-    ** the original order of equal keys, as Python's sort does. */
-    struct KeyedValue
-    {
-        Value key;
-        Value val;
-    };
     static void py_reverse(ct::Vector<Value> &v)
     {
         for (size_t i = 0, j = v.size(); i + 1 < j; i++, j--)
@@ -2479,6 +2472,8 @@ namespace zen
         return 1;
     }
 
+    /* A new list sorted by list.sort (VM::sort_list): the same fast paths for numbers and strings,
+    ** and the keys kept where the collector sees them. */
     static int nat_sorted(VM *vm, Value *args, int nargs)
     {
         if (nargs < 1) { vm->runtime_error("sorted() takes one argument"); return -1; }
@@ -2487,30 +2482,10 @@ namespace zen
         Value kv;
         bool reverse = (nargs >= 2 && py_truthy(vm, args[1])) || (kwarg_get(vm, "reverse", &kv) && py_truthy(vm, kv));
         Value keyfn;
-        bool has_key = kwarg_get(vm, "key", &keyfn) && !is_nil(keyfn);
-        ct::Vector<KeyedValue> keyed;
-        keyed.reserve(items.size());
-        for (size_t i = 0; i < items.size(); i++)
-        {
-            KeyedValue kv;
-            kv.val = items[i];
-            kv.key = items[i];
-            if (has_key)
-            {
-                Value arg = items[i];
-                kv.key = vm->call_fn(keyfn, &arg, 1);
-                if (vm->had_error()) return -1;
-            }
-            keyed.push_back(kv);
-        }
-        ct::stable_sort(keyed.begin(), keyed.end(), [vm, reverse](const KeyedValue &a, const KeyedValue &b) {
-            if (vm->had_error())
-                return false;
-            return zen_order(vm, reverse ? b.key : a.key, reverse ? a.key : b.key, false) > 0;
-        });
-        if (vm->had_error()) return -1;
-        for (size_t i = 0; i < keyed.size(); i++) items[i] = keyed[i].val;
+        if (!kwarg_get(vm, "key", &keyfn))
+            keyfn = val_nil();
         args[0] = py_array_from(vm, items);
+        if (!vm->sort_list(as_array(args[0]), keyfn, reverse)) return -1;
         return 1;
     }
 

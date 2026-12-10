@@ -883,6 +883,8 @@ namespace zen
 
     void array_push_n(GC *gc, ObjArray *arr, const Value *vals, int32_t n)
     {
+        if (n <= 0)
+            return; /* vals may be null then (the data of an empty list) */
         int32_t count = arr_count(arr);
         int32_t new_count = count + n;
         int32_t cur_cap = arr_capacity(arr);

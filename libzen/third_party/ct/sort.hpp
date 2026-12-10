@@ -238,6 +238,8 @@ namespace ct
                 {
                     T *mid = p + width;
                     T *end = (hi - p > static_cast<std::ptrdiff_t>(2 * width)) ? p + 2 * width : hi;
+                    if (!cmp(*mid, *(mid - 1)))
+                        continue; /* already in order (a sorted or nearly sorted input): nothing to merge */
                     if (mid - p <= end - mid)
                         merge_forward(p, mid, end, buf, cmp);
                     else

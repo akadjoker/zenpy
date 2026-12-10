@@ -3583,6 +3583,9 @@ namespace zen
         int val = expression(reg);
         if (val != reg)
             emit_move(reg, val);
+        /* `yield a, b` was read as the targets of a multi-assign ("Expected '='") */
+        if (check(TOK_COMMA))
+            error_at_current("A tuple needs parentheses here: write 'yield (a, b)'.");
 
         /* Emit OP_YIELD: A=dest for resumed value, B=value to yield */
         state_->emitter.emit_abc(OP_YIELD, reg, reg, 0, previous_.line);

@@ -1293,6 +1293,17 @@ namespace zen
         loop->code = nullptr;
     }
 
+    /* Whether fn has a loop worth a look at every back edge: compiled, or to be compiled again now. Once its last
+    ** loop is given up the counter goes back to the threshold; else each back edge would come here only to hear no
+    ** (a loop given up after its recompiles made the whole function slower than the plain interpreter). */
+    static void refresh(JitInfo *ji)
+    {
+        ji->any_compiled = false;
+        for (int k = 0; k < ji->count; k++)
+            if (ji->loops[k].state == JIT_COMPILED || (ji->loops[k].state == JIT_WARM && ji->loops[k].recompiles > 0))
+                ji->any_compiled = true;
+    }
+
     int32_t jit_backedge(VM *vm, ObjFunc *fn, int32_t pc, Value *R)
     {
         read_settings();
@@ -1334,8 +1345,7 @@ namespace zen
         if (loop->state == JIT_WARM)
         {
             compile(vm, fn, loop, R);
-            if (loop->state == JIT_COMPILED)
-                ji->any_compiled = true;
+            refresh(ji);
         }
         fn->jit_counter = ji->any_compiled ? 1 : g_threshold;
         if (loop->state != JIT_COMPILED)
@@ -1364,6 +1374,8 @@ namespace zen
                 loop->guard_exits = 0;
                 loop->recompiles++;
                 loop->state = again ? JIT_WARM : JIT_FAILED;
+                refresh(ji);
+                fn->jit_counter = ji->any_compiled ? 1 : g_threshold;
             }
         }
         return to;

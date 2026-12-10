@@ -139,3 +139,24 @@ contra 6,3 MB com 3 M voltas). Valores do CPython. Diferencial: 226 testes e 12 
 Ciclo com 3 nativas por volta (5 M voltas): intérprete ~330 ms, JIT ~220 ms, CPython 1094 ms. O softbody fica igual
 (2,0 s, 240 frames): os ciclos quentes param agora só em métodos e funções zenpy (`INVOKE_R` 7, `INVOKE` 2,
 `INVOKE_VT_R` 2, `CALLGLOBAL` de uma função zenpy 1). `try` dentro do ciclo também não compila.
+
+### Correção: ciclo abandonado deixava a função mais lenta
+
+Um ciclo compilado, recompilado 2 vezes e abandonado deixava `JitInfo::any_compiled` a verdadeiro: o contador ficava
+em 1 e cada volta chamava `jit_backedge` só para devolver -1. `c = a + b` com `V2.__add__`, 3 M voltas: intérprete
+340 ms, JIT 426 ms. Agora `refresh()` recalcula depois de compilar e de abandonar (um ciclo à espera de recompilar
+conta); igual ao intérprete. Diferencial: 226 testes e 12 demos iguais (em duas partes, cada uma abaixo de 1 min).
+
+### Medição antes das chamadas a funções zenpy (3 M voltas)
+
+| ciclo | intérprete | JIT | CPython |
+|---|---|---|---|
+| `t + a.x*b.x + a.y*b.y` escrito no ciclo | 144 | 30 | 171 |
+| `t + a.dot(b)` (método) | 186 | 199 | 319 |
+| `t + dot(a, b)` (função) | 221 | 181 | 272 |
+| `V2(a.x + b.x, ...)` | 245 | 230 | 694 |
+| `a + b` (`__add__`) | 340 | 357 | 934 |
+
+A chamada no intérprete custa ~15-25 ns; o resto é o corpo interpretado. Softbody (perf, sem JIT): 75 % no
+intérprete, 6 % `invoke_operator`, 6 % GC, 3,5 % `new_instance`. O ganho está em compilar o corpo das funções
+chamadas.

@@ -403,14 +403,12 @@ namespace zen
             mem(7, disp);
             byte(imm);
         }
-        /* movups xmm0, [rdi + disp] / movups [rdi + disp], xmm0 */
+        /* xmm0 = [rdi + from] in two halves / movups [rdi + to], xmm0 */
         void copy16(int32_t to, int32_t from)
         {
             wrote(to, kWroteMixed);
             wrote_payload(to);
-            byte(0x0F);
-            byte(0x10);
-            mem(0, from);
+            movups_load(0, from);
             byte(0x0F);
             byte(0x11);
             mem(0, to);
@@ -463,10 +461,15 @@ namespace zen
         }
 
         /* movups xmm_x, [rdi + disp] */
+        /* xmm_x = the 16 bytes of a register, read as its two 8-byte halves: the code writes a register's type and
+        ** payload apart (8 bytes each), and one 16-byte read over two such writes waits until they reach the cache
+        ** (store forwarding fails); two halves each match a write (or sit inside a 16-byte one) */
         void movups_load(int x, int32_t disp)
         {
-            byte(0x0F), byte(0x10);
+            byte(0xF3), byte(0x0F), byte(0x7E); /* movq xmm_x, [rdi + disp] */
             mem((uint8_t)x, disp);
+            byte(0x0F), byte(0x16);             /* movhps xmm_x, [rdi + disp + 8] */
+            mem((uint8_t)x, disp + 8);
         }
 
         /* cmp qword [rdi + disp], imm8 */

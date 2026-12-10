@@ -626,3 +626,16 @@ vec3 (2 M voltas) 1,11 G → 0,87 G instruções, ciclos −6 %; softbody igual 
 `reads`, `reads2` (chamada, `is`, escrita por lista), `reads3` (ints, escrita direta), `reads4` (levado e escrito por
 uma lista); modos JIT desligado, limiar 1, 50, normal e NOVIRT; 209–221, apps e softbody iguais; diferencial igual;
 ASAN + GC stress 33 de 33. (Builds com `nice -j2`, um de cada vez: a máquina é partilhada.)
+
+## Passo 8h: leituras de 16 bytes em duas metades (store forwarding)
+
+Medido com `perf record -e instructions:u` por endereço no código do vec3: as amostras amontoavam-se logo a seguir aos
+`movups` que leem um registo inteiro (construção de um objeto, argumentos de um método em linha, `MOVE`). O código
+escreve o tipo (`movq $T`) e o valor (`movsd`/`mov`) de um registo em separado, 8 bytes cada; uma leitura de 16 bytes
+sobre duas escritas assim não pode ser servida pelo store buffer e espera que elas cheguem à cache (~12 ciclos).
+`Emitter::movups_load` (e o `copy16`, que o usa) lê agora as duas metades (`movq` + `movhps`): cada uma cabe numa
+escrita (ou dentro de uma de 16 bytes), e é servida logo. vec3: ciclos 551 M → 404 M (−27 %), instruções +4 %.
+Resultados (mesma saída): luabench vec3 35,5 → 24,9 ms, mandel 11,9 → 8,0, listops 25,0 → 18,5, os outros iguais;
+softbody ciclos 2,48 G → 2,37 G (−4 %). 209–221 nos modos todos, apps e softbody iguais; diferencial igual; ASAN + GC
+stress 33 de 33. (Esperar por outros builds: `pgrep -x` com os nomes dos processos; `pgrep -f` apanha as shells das
+outras sessões que só mencionam "ninja" e nunca acaba.)

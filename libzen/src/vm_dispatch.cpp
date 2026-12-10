@@ -1460,14 +1460,7 @@ namespace zen
                           def->name->chars, def->num_fields, nargs);
             return false;
         }
-        ObjStruct *s = (ObjStruct *)zen_alloc_now(&gc_, sizeof(ObjStruct));
-        s->obj.type = OBJ_STRUCT;
-        s->obj.color = gc_.born_val;
-        s->obj.interned = 0;
-        s->obj.flags = 0;
-        s->obj.hash = 0;
-        s->obj.gc_next = gc_.objects;
-        gc_.objects = (Obj *)s;
+        ObjStruct *s = (ObjStruct *)gc_new_obj(&gc_, sizeof(ObjStruct), OBJ_STRUCT);
         s->def = def;
         s->fields = (Value *)zen_alloc_now(&gc_, sizeof(Value) * def->num_fields);
         for (int fi = 0; fi < def->num_fields; fi++)
@@ -1479,14 +1472,7 @@ namespace zen
     ZEN_NOINLINE void VM::call_make_native_struct(Value *R, int a, int nargs, Value callee)
     {
         NativeStructDef *def = as_native_struct_def(callee);
-        ObjNativeStruct *ns = (ObjNativeStruct *)zen_alloc_now(&gc_, sizeof(ObjNativeStruct));
-        ns->obj.type = OBJ_NATIVE_STRUCT;
-        ns->obj.color = gc_.born_val;
-        ns->obj.hash = 0;
-        ns->obj.interned = 0;
-        ns->obj.flags = 0;
-        ns->obj.gc_next = gc_.objects;
-        gc_.objects = (Obj *)ns;
+        ObjNativeStruct *ns = (ObjNativeStruct *)gc_new_obj(&gc_, sizeof(ObjNativeStruct), OBJ_NATIVE_STRUCT);
         ns->def = def;
         ns->data = zen_alloc_now(&gc_, def->struct_size);
         memset(ns->data, 0, def->struct_size);

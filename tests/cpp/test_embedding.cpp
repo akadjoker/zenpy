@@ -1535,10 +1535,13 @@ static void test_compiled_function_stays_alive()
         return;
 
     auto listed = [&vm](const void *p) {
-        for (Obj *o = vm.get_gc().objects; o; o = o->gc_next)
-            if (o == p)
-                return true;
-        return false;
+        struct Find { const void *p; bool found; } f = {p, false};
+        gc_for_each_obj(&vm.get_gc(), [](Obj *o, void *ud) {
+            Find *f = (Find *)ud;
+            if (o == f->p)
+                f->found = true;
+        }, &f);
+        return f.found;
     };
     gc_collect(&vm);
     vm.run(a);
@@ -2511,9 +2514,9 @@ static void test_gc_tuning()
     size_t mn = 0;
     float fac = 0.0f;
 
-    TEST("defaults are 4 MB / 2.0 and the first cycle waits for 4 MB");
+    TEST("defaults are 512 KB / 2.0 and the first cycle waits for 512 KB");
     vm.gc_tuning(&mn, &fac);
-    CHECK(mn == kGCDefaultMinThreshold && mn == 4u * 1024 * 1024 && fac == 2.0f &&
+    CHECK(mn == kGCDefaultMinThreshold && mn == 512u * 1024 && fac == 2.0f &&
           gc.next_gc == mn,
           "unexpected defaults");
 

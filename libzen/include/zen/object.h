@@ -18,11 +18,11 @@ namespace zen
     **   GRAY  = visitado mas filhos não processados
     **   BLACK = visitado e filhos processados
     **
-    ** Todos os Obj vivem numa linked list (gc_next) para varrer.
+    ** Os Obj vivem em páginas da arena só de objectos; o sweep percorre as páginas.
     ** O tipo (ObjType) permite cast seguro sem virtual/RTTI.
     **
     ** Layout em memória:
-    **   [Obj header (24 bytes)] [dados específicos do tipo]
+    **   [Obj header (8 bytes)] [dados específicos do tipo]
     **   Sem vtable, sem RTTI, sem new/delete — tudo via zen::alloc().
     */
 
@@ -62,7 +62,6 @@ namespace zen
         uint8_t interned; /* 1 = in intern table (immutable) */
         uint8_t flags;    /* bit 0 = shared (string stored in field/array/upvalue) */
         uint32_t hash;    /* hash para strings; 0 para outros */
-        Obj *gc_next;     /* linked list de todos os objectos */
     };
 
     /* Helpers para cast seguro (sem RTTI, sem dynamic_cast) */

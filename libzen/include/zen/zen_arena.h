@@ -33,6 +33,26 @@ struct ArenaChunk
     ArenaBlock *blocks;
 };
 
+/* Object pages: chunks that hold only GC objects, so the collector sweeps them in address order. A free block has
+** kArenaFreeColor in byte 1 (where Obj keeps its colour) and the free-list link at offset 8. */
+static const uint8_t kArenaFreeColor = 0xFF;
+
+struct ObjPage
+{
+    char *base;
+    int block_size;
+    int bucket;
+};
+
+/* An object over kArenaMaxBlockSize: malloc'd with this header in front, kept in Arena::big. */
+struct BigObj
+{
+    BigObj *next;
+    size_t size;
+};
+
+inline void *&obj_block_next(void *block) { return *(void **)((char *)block + 8); }
+
 struct Arena
 {
     ArenaChunk *chunks;
@@ -40,6 +60,12 @@ struct Arena
     int chunk_capacity;
 
     ArenaBlock *free_lists[kArenaNumBuckets];
+
+    ObjPage *pages;
+    int page_count;
+    int page_capacity;
+    void *obj_free[kArenaNumBuckets];
+    BigObj *big;
 
     size_t bytes_allocated;
     size_t bytes_reserved;
@@ -58,6 +84,10 @@ void out_of_memory(size_t size);
 /* p, or out_of_memory(size) when it is null. */
 void *checked(void *p, size_t size);
 void  arena_free(Arena *a, void *p, size_t size);
+/* GC objects; *taken is the block size used (what the collector counts). Never collects. */
+void *arena_alloc_obj(Arena *a, size_t size, size_t *taken);
+/* The block size an object of this size takes (the size itself above kArenaMaxBlockSize). */
+size_t arena_obj_block_size(size_t size);
 void *arena_realloc(Arena *a, void *p, size_t old_size, size_t new_size);
 
 } /* namespace zen */

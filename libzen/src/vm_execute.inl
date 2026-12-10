@@ -2774,13 +2774,7 @@
             ObjFunc *fn = as_func(K[ZEN_BX(i)]);
 
             int nuv = fn->upvalue_count;
-            ObjClosure *cl = (ObjClosure *)zen_alloc_now(&gc_, sizeof(ObjClosure));
-            cl->obj.type = OBJ_CLOSURE;
-            cl->obj.color = gc_.born_val;
-            cl->obj.interned = 0;
-            cl->obj.hash = 0;
-            cl->obj.gc_next = gc_.objects;
-            gc_.objects = (Obj *)cl;
+            ObjClosure *cl = (ObjClosure *)gc_new_obj(&gc_, sizeof(ObjClosure), OBJ_CLOSURE);
             cl->func = fn;
             cl->upvalues = nullptr;
             cl->upvalue_count = 0;
@@ -6131,13 +6125,7 @@
             R[a] = val_obj((Obj *)fn);
 
             /* Wrap fn in a no-upvalue closure */
-            ObjClosure *cl = (ObjClosure *)zen_alloc_now(&gc_, sizeof(ObjClosure));
-            cl->obj.type = OBJ_CLOSURE;
-            cl->obj.color = gc_.born_val;
-            cl->obj.interned = 0;
-            cl->obj.hash = 0;
-            cl->obj.gc_next = gc_.objects;
-            gc_.objects = (Obj *)cl;
+            ObjClosure *cl = (ObjClosure *)gc_new_obj(&gc_, sizeof(ObjClosure), OBJ_CLOSURE);
             cl->func = fn;
             cl->upvalues = nullptr;
             cl->upvalue_count = 0;

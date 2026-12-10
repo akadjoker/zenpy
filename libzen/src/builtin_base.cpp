@@ -1563,10 +1563,8 @@ namespace zen
         (void)nargs;
         GC *gc = &vm->get_gc();
 
-        /* Count objects in linked list */
         int64_t obj_count = 0;
-        for (Obj *o = gc->objects; o != nullptr; o = o->gc_next)
-            obj_count++;
+        gc_for_each_obj(gc, [](Obj *, void *ud) { (*(int64_t *)ud)++; }, &obj_count);
 
         // map_set(gc, map, val_obj((Obj *)k_used), val_int((int64_t)gc->bytes_allocated));
         // map_set(gc, map, val_obj((Obj *)k_next), val_int((int64_t)gc->next_gc));
@@ -1608,8 +1606,7 @@ namespace zen
         (void)nargs;
         GC *gc = &vm->get_gc();
         int64_t obj_count = 0;
-        for (Obj *o = gc->objects; o != nullptr; o = o->gc_next)
-            obj_count++;
+        gc_for_each_obj(gc, [](Obj *, void *ud) { (*(int64_t *)ud)++; }, &obj_count);
 
         ObjMap *m = new_map(gc);
         args[0] = val_obj((Obj *)m); /* rooted in the args window */

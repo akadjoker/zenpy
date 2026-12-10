@@ -98,7 +98,6 @@ namespace zen
 
     void gc_init(GC *gc)
     {
-        gc->objects = nullptr;
         gc->white_val = GC_WHITE;
         gc->black_val = GC_BLACK;
         gc->born_val = GC_WHITE;
@@ -134,13 +133,13 @@ namespace zen
     ** Alocação de objectos — regista na linked list do GC.
     ** ========================================================= */
 
-    static Obj *alloc_obj(GC *gc, size_t size, ObjType type)
+    /* Never collects: the object is in the heap before it is reachable from any root, and a collection here would
+    ** sweep it. The next zen_alloc/zen_realloc after it is rooted collects. */
+    Obj *gc_new_obj(GC *gc, size_t size, ObjType type)
     {
-        /* Use zen_alloc_now to avoid triggering GC during object construction.
-           Objects are added to the GC list before they are reachable from any
-           root — a GC cycle here would sweep them immediately. The GC will naturally run at the next
-           zen_alloc/zen_realloc call after the object is rooted. */
-        Obj *obj = (Obj *)zen_alloc_now(gc, size);
+        size_t taken;
+        Obj *obj = (Obj *)arena_alloc_obj(&gc->arena, size, &taken);
+        gc->bytes_allocated += taken;
         obj->type = type;
         obj->color = gc->born_val;
         obj->interned = 0;
@@ -148,21 +147,31 @@ namespace zen
         ** here would silently pessimize string appends forever. */
         obj->flags = 0;
         obj->hash = 0;
-        obj->gc_next = gc->objects;
-        gc->objects = obj;
         return obj;
     }
-    // static Obj *alloc_obj_now(GC *gc, size_t size, ObjType type)
-    // {
-    //     Obj *obj = (Obj *)zen_alloc_now(gc, size);  // não dispara GC
-    //     obj->type = type;
-    //     obj->color = GC_BLACK;
-    //     obj->interned = 0;
-    //     obj->hash = 0;
-    //     obj->gc_next = gc->objects;
-    //     gc->objects = obj;
-    //     return obj;
-    // }
+
+    static inline Obj *alloc_obj(GC *gc, size_t size, ObjType type)
+    {
+        return gc_new_obj(gc, size, type);
+    }
+
+    void gc_for_each_obj(GC *gc, void (*fn)(Obj *, void *), void *ud)
+    {
+        Arena *a = &gc->arena;
+        for (int i = 0; i < a->page_count; i++)
+        {
+            const ObjPage pg = a->pages[i];
+            const int n = kArenaChunkSize / pg.block_size;
+            for (int j = 0; j < n; j++)
+            {
+                Obj *o = (Obj *)(pg.base + (size_t)pg.block_size * j);
+                if (o->color != kArenaFreeColor)
+                    fn(o, ud);
+            }
+        }
+        for (BigObj *h = a->big; h; h = h->next)
+            fn((Obj *)(h + 1), ud);
+    }
 
     /* =========================================================
     ** Strings — interned, hash pré-calculado, buffer inline.
@@ -221,7 +230,7 @@ namespace zen
         size_t total = sizeof(ObjString) + length + 1;
         ObjString *str = (ObjString *)alloc_obj(gc, total, OBJ_STRING);
         str->length = length;
-        str->capacity = 0; /* tight allocation: obj_size uses length + 1 */
+        str->capacity = 0; /* tight allocation: length + 1 */
         memcpy(str->chars, chars, length);
         str->chars[length] = '\0';
         str->obj.hash = hash;
@@ -294,61 +303,6 @@ namespace zen
         return str;
     }
 
-    // ObjString *string_append_inplace(GC *gc, ObjString *a, ObjString *b)
-    // {
-    //     /* Can we realloc in-place? Only if NOT interned */
-    //     if (a->obj.interned || a->length == 0)
-    //         return new_string_concat(gc, a, b);
-    //     if (b->length == 0)
-    //         return a;
-
-    //     int new_len = a->length + b->length;
-    //     int needed = new_len + 1;
-
-    //     if (a->capacity >= needed)
-    //     {
-    //         /* Enough room — just append */
-    //         memcpy(a->chars + a->length, b->chars, b->length);
-    //         a->length = new_len;
-    //         a->chars[new_len] = '\0';
-    //         a->obj.hash = 0; /* invalidate hash */
-    //         return a;
-    //     }
-
-    //     /* Grow with geometric strategy (1.5x or needed, whichever is larger) */
-    //     int new_cap = a->capacity + (a->capacity >> 1);
-    //     if (new_cap < needed)
-    //         new_cap = needed;
-    //     /* Round up to 8-byte boundary */
-    //     new_cap = (new_cap + 7) & ~7;
-
-    //     int old_cap = a->capacity > 0 ? a->capacity : a->length + 1;
-    //     size_t old_size = sizeof(ObjString) + old_cap;
-    //     size_t new_size = sizeof(ObjString) + new_cap;
-
-    //     /* Must fix gc_next linked list if realloc moves the pointer */
-    //     ObjString *result = (ObjString *)zen_realloc(gc, a, old_size, new_size);
-    //     if (result != a)
-    //     {
-    //         /* Pointer moved — patch GC linked list */
-    //         Obj **pp = &gc->objects;
-    //         while (*pp)
-    //         {
-    //             if (*pp == (Obj *)a)
-    //             {
-    //                 *pp = (Obj *)result;
-    //                 break;
-    //             }
-    //             pp = &(*pp)->gc_next;
-    //         }
-    //     }
-    //     memcpy(result->chars + result->length, b->chars, b->length);
-    //     result->length = new_len;
-    //     result->capacity = new_cap;
-    //     result->chars[new_len] = '\0';
-    //     result->obj.hash = 0;
-    //     return result;
-    // }
     ObjString *string_append_inplace(GC *gc, ObjString *a, ObjString *b)
 {
     if (a->obj.interned || a->length == 0 || (a->obj.flags & OBJ_FLAG_SHARED))
@@ -1864,7 +1818,6 @@ namespace zen
             inst->obj.color = gc->born_val;
             inst->obj.interned = 0;
             inst->obj.hash = 0;
-            inst->obj.gc_next = nullptr; /* not in any list */
         }
         else
         {
@@ -2221,59 +2174,8 @@ namespace zen
     }
 
     /* Calcula tamanho de um objecto para desalocar */
-    static size_t obj_size(Obj *obj)
-    {
-        switch (obj->type)
-        {
-        case OBJ_STRING:
-        {
-            ObjString *s = (ObjString *)obj;
-            int32_t cap = s->capacity > 0 ? s->capacity : s->length + 1;
-            return sizeof(ObjString) + cap;
-        }
-        case OBJ_FUNC:
-            return sizeof(ObjFunc);
-        case OBJ_NATIVE:
-            return sizeof(ObjNative);
-        case OBJ_CLOSURE:
-            return sizeof(ObjClosure);
-        case OBJ_UPVALUE:
-            return sizeof(ObjUpvalue);
-        case OBJ_FIBER:
-            return sizeof(ObjFiber);
-        case OBJ_ARRAY:
-            return sizeof(ObjArray);
-        case OBJ_MAP:
-            return sizeof(ObjMap);
-        case OBJ_SET:
-            return sizeof(ObjSet);
-        case OBJ_BUFFER:
-            return sizeof(ObjBuffer);
-        case OBJ_STRUCT_DEF:
-            return sizeof(ObjStructDef);
-        case OBJ_STRUCT:
-            return sizeof(ObjStruct);
-        case OBJ_NATIVE_STRUCT_DEF:
-            return sizeof(NativeStructDef);
-        case OBJ_NATIVE_STRUCT:
-            return sizeof(ObjNativeStruct);
-        case OBJ_CLASS:
-            return sizeof(ObjClass);
-        case OBJ_INSTANCE:
-        {
-            ObjInstance *inst = (ObjInstance *)obj;
-            return sizeof(ObjInstance) + sizeof(Value) * inst->inline_field_count;
-        }
-        case OBJ_RANGE:
-            return sizeof(ObjRange);
-        case OBJ_BOUND_METHOD:
-            return sizeof(ObjBoundMethod);
-        }
-        return 0;
-    }
-
-    /* Liberta um objecto e os seus buffers internos */
-    static void free_obj(GC *gc, Obj *obj)
+    /* Frees what an object owns (not its block) */
+    static void free_obj_contents(GC *gc, Obj *obj)
     {
         switch (obj->type)
         {
@@ -2440,9 +2342,30 @@ namespace zen
             break;
         }
         }
+    }
 
-        size_t sz = obj_size(obj);
-        zen_free(gc, obj, sz);
+    /* Strings, ranges, bound methods, upvalues, natives, closures without upvalues and instances with inline fields
+    ** own nothing: their block goes straight back. */
+    static inline bool obj_owns_memory(const Obj *o)
+    {
+        switch (o->type)
+        {
+        case OBJ_STRING:
+        case OBJ_NATIVE:
+        case OBJ_RANGE:
+        case OBJ_BOUND_METHOD:
+        case OBJ_UPVALUE:
+            return false;
+        case OBJ_INSTANCE:
+        {
+            const ObjInstance *inst = (const ObjInstance *)o;
+            return inst->native_data || (inst->fields && !inst->fields_inline);
+        }
+        case OBJ_CLOSURE:
+            return ((const ObjClosure *)o)->upvalues != nullptr;
+        default:
+            return true;
+        }
     }
 
     /* Sweep: percorre TODOS os objectos, free os WHITE */
@@ -2478,10 +2401,10 @@ namespace zen
     /* A vtable slot written past class_vtable_set is not in vtable_used and would be swept while the class lives. */
     static void gc_check_vtables(GC *gc)
     {
-        for (Obj *o = gc->objects; o; o = o->gc_next)
-        {
+        gc_for_each_obj(gc, [](Obj *o, void *ud) {
+            GC *gc = (GC *)ud;
             if (o->type != OBJ_CLASS || o->color == gc->white_val)
-                continue;
+                return;
             const ObjClass *k = (const ObjClass *)o;
             for (int32_t i = 0; i < k->vtable_size; i++)
             {
@@ -2493,64 +2416,145 @@ namespace zen
                     abort();
                 }
             }
-        }
+        }, gc);
     }
 #endif
 
+    /* Sweeps the object pages in address order: a white block dies, and each size class gets its free list back in
+    ** address order, so the next allocations are sequential. A native destructor may allocate during the sweep: it
+    ** gets a new page, which is not swept and is joined to the free list at the end. */
+    static const int kGCEmptyPagesKept = 4;
+
     static void gc_sweep(GC *gc)
     {
-
-        Obj **ptr = &gc->objects;
-        while (*ptr)
+        Arena *a = &gc->arena;
+        const uint8_t white = (uint8_t)gc->white_val;
+        void *head[kArenaNumBuckets];
+        void **tail[kArenaNumBuckets];
+        for (int b = 0; b < kArenaNumBuckets; b++)
         {
-            if ((*ptr)->color == gc->white_val)
+            head[b] = nullptr;
+            tail[b] = &head[b];
+            a->obj_free[b] = nullptr;
+        }
+        size_t freed = 0;
+        int empty_kept[kArenaNumBuckets] = {};
+        int released = 0;
+        const int npages = a->page_count;
+        for (int i = 0; i < npages; i++)
+        {
+            const ObjPage pg = a->pages[i];
+            const size_t bs = (size_t)pg.block_size;
+            char *p = pg.base;
+            char *const end = p + (kArenaChunkSize / bs) * bs;
+            void **const t0 = tail[pg.bucket];
+            void **t = t0;
+            bool live = false;
+            for (; p < end; p += bs)
             {
-                Obj *dead = *ptr;
-                *ptr = dead->gc_next;
+                Obj *o = (Obj *)p;
+                const uint8_t c = o->color;
+                if (c != white)
+                {
+                    if (c != kArenaFreeColor)
+                    {
+                        live = true;
+                        continue;
+                    }
+                }
+                else
+                {
+                    if (o->type == OBJ_STRING)
+                    {
+                        if (o->interned)
+                            intern_table_remove(gc, (ObjString *)o);
+                    }
+                    else if (obj_owns_memory(o))
+                        free_obj_contents(gc, o);
+                    o->color = (GCColor)kArenaFreeColor;
+                    freed += bs;
+                }
+                *t = p;
+                t = &obj_block_next(p);
+            }
+            /* An empty page beyond the few kept per size class goes back to the system, so a heap that has shrunk
+            ** is not swept at its peak size. */
+            if (!live && empty_kept[pg.bucket]++ >= kGCEmptyPagesKept)
+            {
+                *t0 = nullptr;
+                t = t0;
+                free(pg.base);
+                a->pages[i].base = nullptr;
+                a->bytes_reserved -= kArenaChunkSize;
+                released++;
+            }
+            tail[pg.bucket] = t;
+        }
+        if (released)
+        {
+            int k = 0;
+            for (int i = 0; i < a->page_count; i++)
+                if (a->pages[i].base)
+                    a->pages[k++] = a->pages[i];
+            a->page_count = k;
+        }
+        for (int b = 0; b < kArenaNumBuckets; b++)
+        {
+            *tail[b] = a->obj_free[b];
+            a->obj_free[b] = head[b];
+        }
 
-                if (dead->type == OBJ_STRING && dead->interned)
-                    intern_table_remove(gc, (ObjString *)dead);
-                free_obj(gc, dead);
+        BigObj **pp = &a->big;
+        while (*pp)
+        {
+            BigObj *h = *pp;
+            Obj *o = (Obj *)(h + 1);
+            if (o->color != white)
+            {
+                pp = &h->next;
+                continue;
+            }
+            *pp = h->next;
+            if (o->type == OBJ_STRING)
+            {
+                if (o->interned)
+                    intern_table_remove(gc, (ObjString *)o);
             }
             else
-            {
-                /* Survivor: stays black_val; the epoch flip at the end of
-                ** gc_collect turns it white for the next cycle (no repaint). */
-                ptr = &(*ptr)->gc_next;
-            }
+                free_obj_contents(gc, o);
+            freed += h->size;
+            a->bytes_allocated -= h->size;
+            free(h);
         }
+        a->bytes_allocated -= freed;
+        gc->bytes_allocated -= freed;
     }
 
     /* gc_sweep_all — free ALL objects unconditionally (used in VM destructor) */
     void gc_sweep_all(GC *gc)
     {
-        Obj *obj = gc->objects;
-        while (obj)
+        gc_for_each_obj(gc, [](Obj *o, void *ud) {
+            GC *gc = (GC *)ud;
+            if (o->type == OBJ_STRING && o->interned)
+                intern_table_remove(gc, (ObjString *)o);
+            else if (o->type != OBJ_STRING)
+                free_obj_contents(gc, o);
+        }, gc);
+        Arena *a = &gc->arena;
+        for (int i = 0; i < a->page_count; i++)
         {
-            Obj *next = obj->gc_next;
-            if (obj->type == OBJ_STRING)
-            {
-                ObjString *s = (ObjString *)obj;
-                if (s->obj.interned)
-                {
-                    uint32_t idx = s->obj.hash & (gc->string_capacity - 1);
-                    while (gc->strings[idx] != s)
-                    {
-                        if (gc->strings[idx] == nullptr)
-                            break;
-                        idx = (idx + 1) & (gc->string_capacity - 1);
-                    }
-                    if (gc->strings[idx] == s)
-                    {
-                        gc->strings[idx] = nullptr;
-                        gc->string_count--;
-                    }
-                }
-            }
-            free_obj(gc, obj);
-            obj = next;
+            free(a->pages[i].base);
+            a->bytes_reserved -= kArenaChunkSize;
         }
-        gc->objects = nullptr;
+        a->page_count = 0;
+        for (int b = 0; b < kArenaNumBuckets; b++)
+            a->obj_free[b] = nullptr;
+        while (a->big)
+        {
+            BigObj *next = a->big->next;
+            free(a->big);
+            a->big = next;
+        }
     }
 
     /* gc_collect — chamado pelo VM quando bytes_allocated > next_gc */

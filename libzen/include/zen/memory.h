@@ -32,7 +32,6 @@ namespace zen
 
     struct GC
     {
-        Obj *objects;    /* linked list de TODOS os objectos */
         Obj *gray_stack; /* lista de objectos gray (para processar) */
         int gray_count;
         int gray_capacity;
@@ -88,6 +87,11 @@ namespace zen
     void *zen_alloc_now(GC *gc, size_t size); /* alloc sem trigger GC (para objetos temporários durante construção) */
     void *zen_realloc(GC *gc, void *ptr, size_t old_size, size_t new_size);
     void zen_free(GC *gc, void *ptr, size_t size);
+
+    /* A new GC object in the object pages, header set (colour born_val), the rest not initialised. Never collects. */
+    Obj *gc_new_obj(GC *gc, size_t size, ObjType type);
+    /* Calls fn on every object in the heap. */
+    void gc_for_each_obj(GC *gc, void (*fn)(Obj *, void *), void *ud);
 
     /* Criação de objectos (aloca + regista no GC) */
     ObjString *new_string(GC *gc, const char *chars, int length);

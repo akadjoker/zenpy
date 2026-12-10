@@ -941,14 +941,7 @@ namespace
             if (!fn)
                 return false;
             GC *gc = &vm->get_gc();
-            ObjClosure *cl = (ObjClosure *)zen_alloc(gc, sizeof(ObjClosure));
-            cl->obj.type = OBJ_CLOSURE;
-            cl->obj.color = gc->born_val;
-            cl->obj.interned = 0;
-            cl->obj.flags = 0;
-            cl->obj.hash = 0;
-            cl->obj.gc_next = gc->objects;
-            gc->objects = (Obj *)cl;
+            ObjClosure *cl = (ObjClosure *)gc_new_obj(gc, sizeof(ObjClosure), OBJ_CLOSURE);
             cl->func = fn;
             cl->upvalues = nullptr;
             cl->upvalue_count = 0;

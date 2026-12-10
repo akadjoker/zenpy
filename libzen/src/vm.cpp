@@ -226,12 +226,7 @@ namespace zen
         ** Fix: bump the GC threshold so no collection happens until we're done. */
         gc_pause(&gc_);
 
-        ObjFiber *fiber = (ObjFiber *)zen_alloc(&gc_, sizeof(ObjFiber));
-        fiber->obj.type = OBJ_FIBER;
-        fiber->obj.color = gc_.born_val;
-        fiber->obj.interned = 0;
-        fiber->obj.flags = 0;
-        fiber->obj.hash = 0;
+        ObjFiber *fiber = (ObjFiber *)gc_new_obj(&gc_, sizeof(ObjFiber), OBJ_FIBER);
 
         /* Initialize ALL fields BEFORE linking to GC list */
         fiber->state = FIBER_READY;
@@ -248,9 +243,6 @@ namespace zen
         fiber->yield_dest = -1;
         fiber->error = nullptr;
 
-        /* Link to GC list */
-        fiber->obj.gc_next = gc_.objects;
-        gc_.objects = (Obj *)fiber;
 
         /* Allocate stack and frames (GC suppressed — safe) */
         fiber->stack_capacity = stack_size;
@@ -301,13 +293,8 @@ namespace zen
            Pause GC: zen_alloc below can trigger a collection which would reset
            func to WHITE (it is not yet a GC root) and sweep it. */
         gc_.pause_depth++;
-        ObjClosure *cl = (ObjClosure *)zen_alloc(&gc_, sizeof(ObjClosure));
+        ObjClosure *cl = (ObjClosure *)gc_new_obj(&gc_, sizeof(ObjClosure), OBJ_CLOSURE);
         gc_.pause_depth--;
-        cl->obj.type = OBJ_CLOSURE;
-        cl->obj.color = gc_.born_val;
-        cl->obj.hash = 0;
-        cl->obj.gc_next = gc_.objects;
-        gc_.objects = (Obj *)cl;
         cl->func = func;
         cl->upvalues = nullptr;
         cl->upvalue_count = 0;
@@ -1804,12 +1791,7 @@ namespace zen
         }
 
         /* Cria novo upvalue */
-        ObjUpvalue *created = (ObjUpvalue *)zen_alloc_now(&gc_, sizeof(ObjUpvalue));
-        created->obj.type = OBJ_UPVALUE;
-        created->obj.color = gc_.born_val;
-        created->obj.hash = 0;
-        created->obj.gc_next = gc_.objects;
-        gc_.objects = (Obj *)created;
+        ObjUpvalue *created = (ObjUpvalue *)gc_new_obj(&gc_, sizeof(ObjUpvalue), OBJ_UPVALUE);
         created->location = local;
         created->closed = val_nil();
         created->next = upval;
@@ -2292,14 +2274,7 @@ namespace zen
 
     VM::StructBuilder::StructBuilder(VM *vm, const char *name) : vm_(vm)
     {
-        def_ = (ObjStructDef *)zen_alloc(&vm_->gc_, sizeof(ObjStructDef));
-        def_->obj.type = OBJ_STRUCT_DEF;
-        def_->obj.color = vm_->gc_.born_val;
-        def_->obj.interned = 0;
-        def_->obj.flags = 0;
-        def_->obj.hash = 0;
-        def_->obj.gc_next = vm_->gc_.objects;
-        vm_->gc_.objects = (Obj *)def_;
+        def_ = (ObjStructDef *)gc_new_obj(&vm_->gc_, sizeof(ObjStructDef), OBJ_STRUCT_DEF);
         def_->name = vm_->make_string(name);
         def_->num_fields = 0;
         def_->field_names = nullptr;
@@ -2339,14 +2314,7 @@ namespace zen
         : vm_(vm)
     {
         gc_pause(&vm->gc_);
-        def_ = (NativeStructDef *)zen_alloc(&vm->gc_, sizeof(NativeStructDef));
-        def_->obj.type = OBJ_NATIVE_STRUCT_DEF;
-        def_->obj.color = vm->gc_.born_val;
-        def_->obj.hash = 0;
-        def_->obj.interned = 0;
-        def_->obj.flags = 0;
-        def_->obj.gc_next = vm->gc_.objects;
-        vm->gc_.objects = (Obj *)def_;
+        def_ = (NativeStructDef *)gc_new_obj(&vm->gc_, sizeof(NativeStructDef), OBJ_NATIVE_STRUCT_DEF);
         def_->name = intern_string(&vm->gc_, name, (int)strlen(name),
                                    hash_string(name, (int)strlen(name)));
         def_->struct_size = size;
@@ -2381,14 +2349,7 @@ namespace zen
 
     Value VM::make_native_struct(NativeStructDef *def, Value *args, int nargs)
     {
-        ObjNativeStruct *ns = (ObjNativeStruct *)zen_alloc_now(&gc_, sizeof(ObjNativeStruct));
-        ns->obj.type = OBJ_NATIVE_STRUCT;
-        ns->obj.color = gc_.born_val;
-        ns->obj.hash = 0;
-        ns->obj.interned = 0;
-        ns->obj.flags = 0;
-        ns->obj.gc_next = gc_.objects;
-        gc_.objects = (Obj *)ns;
+        ObjNativeStruct *ns = (ObjNativeStruct *)gc_new_obj(&gc_, sizeof(ObjNativeStruct), OBJ_NATIVE_STRUCT);
         ns->def = def;
         ns->data = zen_alloc_now(&gc_, def->struct_size);
         memset(ns->data, 0, def->struct_size);
@@ -2585,14 +2546,7 @@ namespace zen
         fn->constants = (Value *)zen_alloc_now(&gc_, sizeof(Value));
         fn->constants[0] = val_obj((Obj *)name);
 
-        ObjClosure *cl = (ObjClosure *)zen_alloc_now(&gc_, sizeof(ObjClosure));
-        cl->obj.type = OBJ_CLOSURE;
-        cl->obj.color = gc_.born_val;
-        cl->obj.interned = 0;
-        cl->obj.flags = 0;
-        cl->obj.hash = 0;
-        cl->obj.gc_next = gc_.objects;
-        gc_.objects = (Obj *)cl;
+        ObjClosure *cl = (ObjClosure *)gc_new_obj(&gc_, sizeof(ObjClosure), OBJ_CLOSURE);
         cl->func = fn;
         cl->upvalues = nullptr;
         cl->upvalue_count = 0;
@@ -3504,13 +3458,8 @@ namespace zen
         /* Execute module in a separate fiber so we don't clobber the caller's state.
         ** We wrap mod_func in a closure, create a new fiber, and execute it. */
         gc_.pause_depth++;
-        ObjClosure *mod_cl = (ObjClosure *)zen_alloc(&gc_, sizeof(ObjClosure));
+        ObjClosure *mod_cl = (ObjClosure *)gc_new_obj(&gc_, sizeof(ObjClosure), OBJ_CLOSURE);
         gc_.pause_depth--;
-        mod_cl->obj.type = OBJ_CLOSURE;
-        mod_cl->obj.color = gc_.born_val;
-        mod_cl->obj.hash = 0;
-        mod_cl->obj.gc_next = gc_.objects;
-        gc_.objects = (Obj *)mod_cl;
         mod_cl->func = mod_func;
         mod_cl->upvalues = nullptr;
         mod_cl->upvalue_count = 0;

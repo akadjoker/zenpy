@@ -1957,7 +1957,7 @@ Agora `Compiler::compile` troca CR LF (e CR) por LF antes de ler o texto; os nú
 antigo.
 J33: uma cadeia com um alvo `x[i]` ou `o.f` guarda o valor da esquerda para a direita (`tests/154_chained_assignment.py`); as cadeias só de nomes ficam como estavam.
 
-### 102. Código válido que o zen recusa, visto na J29 (menor; por corrigir) — por corrigir: decorador no corpo da classe e `else` de `for`/`while`; `(x[1]) = 3` e `match = 3` FORA
+### 102. Código válido que o zen recusa, visto na J29 (menor) — FECHADO com erros claros: decorador no corpo da classe (J37) e `else` de `for`/`while` (diz como fazer com uma flag); `(x[1]) = 3` e `match = 3` FORA
 - `while False: pass` numa linha seguido de `else:` -> `Expected expression.`
 - `@staticmethod` (qualquer decorador) dentro do corpo de uma classe -> `Expected method definition in class body.`
 - `(x[1]) = 3` (alvo entre parênteses).
@@ -2202,7 +2202,7 @@ segundo `for` (ou `list(s)`) sobre o mesmo set dentro do ciclo volta a registar 
 mudança feita antes dele. Mudança de comportamento: `remove`, `discard` e `clear` no próprio `for` passam a levantar; nenhum
 dos 2190 scripts dos jogos o faz.
 
-### 141. `del d[k]` / `d.pop(k)` dentro de `for k in d` não levanta (menor; ABERTO)
+### 141. `del d[k]` / `d.pop(k)` dentro de `for k in d` não levanta (menor; POR DESENHO, documentado)
 O CPython levanta `RuntimeError`; o zenpy percorre as chaves que restam (os nós não mudam de sítio). Mais permissivo, sem
 valores errados.
 
@@ -2247,9 +2247,12 @@ escrever o motor falso da secção 1. Só o caminho dos nativos. Teste: `tests/1
 `xs.append` (`builtin_method_value`): `f(obj, x)` corre com `obj` como `self`. Também `getattr(Cls, "m")`. Só o caminho
 lento (`GETFIELD` numa classe). Ver também 164. Teste: `tests/188`.
 
-### 148. `Base.x = v` depois de definida a subclasse não chega à subclasse (menor; ABERTO)
+### 148. `Base.x = v` depois de definida a subclasse não chega à subclasse (menor; FECHADO na J37 com erro claro)
 Os campos de classe são copiados para a subclasse quando ela é criada: `A.i = 50` deixa `B.i` no valor antigo (o CPython lê o
 de `A`). Fechar mexeria no esquema dos campos.
+Fechado na J37 (`64088f9`): escrever uma variável de classe pela classe é `AttributeError` (ao compilar pelo nome, em
+execução por variável ou `setattr`), documentado. J39: um atributo novo numa classe (`k = A; k.novo = 5`) dizia "methods
+cannot be changed"; agora "methods and class attributes cannot be added or changed" (`tests/errors/class_new_attribute.py`).
 
 ### 149. Importar um módulo que importa um módulo podia rebentar (CRÍTICO; CORRIGIDO na J36)
 Segfault (heap use-after-free): a fiber do módulo do meio só estava numa variável local C++, e uma recolha durante o import
@@ -2327,9 +2330,12 @@ o faz. Teste `tests/183_hypot_argument_count.py`.
 J37: `math.hypot(*xs)` aceita qualquer número de argumentos, como o Python 3.8+ (`hypot()` é 0, `hypot(x)` é `abs(x)`, a
 norma em N dimensões escalada pelo maior, `inf` ganha a `nan`). Teste reescrito: `tests/183`.
 
-### 160. `File.read()` sem tamanho devolve `""` em `/proc`, pipes e outros ficheiros sem tamanho (menor; ABERTO)
+### 160. `File.read()` sem tamanho devolve `""` em `/proc`, pipes e outros ficheiros sem tamanho (menor; CORRIGIDO na J39)
 O tamanho vem de um `seek` ao fim, que ali dá 0. `read(n)` funciona. Achado pela medida de memória da secção 3.
 \n
+Correção (J39): `read_to_end` (`text_internal.h`) lê aos blocos até ao EOF; o tamanho do `seek` é só uma pista. Usado
+em `File.read`/`readlines`/`readbytes` e `io.read`/`readlines`/`readbytes`. De caminho: `read(-1)` dava `""` (agora lê tudo) e
+`readbytes(n)` além do fim dava `n` bytes com zeros no fim. Teste `tests/205_read_to_end.py`.
 
 ### 161. Com um programa grande carregado, cada recolha custa ~2 ms e um frame pesado faz dezenas (desempenho; ABERTO)
 Com o motor falso (~150 classes): 8845 objetos, 3.5 MB, 2.2 ms por `collect()` (programa vazio: 0.01 ms). Perfil de uma

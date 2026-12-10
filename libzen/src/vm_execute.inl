@@ -3598,7 +3598,7 @@
                 }
                 /* Setting a method on a class object */
                 if (klass->sealed)
-                    RT_ERROR("class '%s' is closed; methods cannot be changed at runtime", klass->name->chars);
+                    RT_ERROR("class '%s' is closed; methods and class attributes cannot be added or changed at runtime", klass->name->chars);
                 map_set(&gc_, klass->methods, val_obj((Obj *)name), val);
                 /* Fill operator_slots for dunder methods (__add__, __eq__, etc.) */
                 {

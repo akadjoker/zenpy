@@ -273,8 +273,8 @@ namespace zen
 
     ObjString *create_string(GC *gc, const char *chars, int length)
     {
-        uint32_t hash = hash_string(chars, length);
-        return alloc_string_raw(gc, chars, length, hash);
+        /* hash on first use (hash_value): most pieces of a split or a format never become keys */
+        return alloc_string_raw(gc, chars, length, 0);
     }
 
     ObjString *new_string_concat(GC *gc, ObjString *a, ObjString *b)

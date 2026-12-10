@@ -30,6 +30,7 @@
 #include "module.h"
 #include "vm.h"
 #include "memory.h"
+#include "text_internal.h"
 #include <cstdio>
 #include <cerrno>
 #include <cstring>
@@ -100,26 +101,12 @@ namespace zen
         if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.read)"); return -1; }
         if (!fd->readable) { vm->runtime_error("OSError: File.read: file not open for reading"); return -1; }
         const ZenCallbacks &cb = vm->callbacks();
-        long size = -1;
-        if (nargs >= 1 && is_int(args[0]))
-        {
-            size = (long)args[0].as.integer;
-        }
-        else
-        {
-            long cur = cb.io.seek(fd->handle, 0, 1, cb.userdata);
-            long end = cb.io.seek(fd->handle, 0, 2, cb.userdata);
-            size = end - cur;
-            cb.io.seek(fd->handle, cur, 0, cb.userdata);
-        }
-        if (size <= 0) { args[0] = val_obj((Obj *)vm->make_string("", 0)); return 1; }
-        if (size > 100*1024*1024) { vm->runtime_error("OSError: File.read: cannot read it (a directory, or over 100 MB)"); return -1; }
-        char *buf = (char *)malloc((size_t)size + 1);
-        if (!buf) { vm->runtime_error("MemoryError: File.read: out of memory"); return -1; }
-        long n = cb.io.read(fd->handle, buf, size, cb.userdata);
-        if (n < 0) n = 0;
-        buf[n] = '\0';
-        ObjString *s = vm->make_string(buf, (int)n);
+        /* read(), read(-1) and read(None): up to the end, also of /proc files and pipes (no size from a seek) */
+        const long want = nargs >= 1 && is_int(args[0]) && args[0].as.integer >= 0 ? (long)args[0].as.integer : -1;
+        long n = 0;
+        char *buf = read_to_end(cb, fd->handle, want, 100L * 1024 * 1024, &n);
+        if (!buf) { vm->runtime_error(n == -1 ? "OSError: File.read: cannot read it (a directory, or over 100 MB)" : n == -2 ? "MemoryError: File.read: out of memory" : "OSError: File.read: cannot read it (a directory?)"); return -1; }
+        ObjString *s = create_string(&vm->get_gc(), buf, (int)n);
         free(buf);
         args[0] = val_obj((Obj *)s);
         return 1;
@@ -133,22 +120,12 @@ namespace zen
         if (!fd->readable) { vm->runtime_error("OSError: File.readlines: file not open for reading"); return -1; }
         const ZenCallbacks &cb = vm->callbacks();
 
-        long cur = cb.io.seek(fd->handle, 0, 1, cb.userdata);
-        long end = cb.io.seek(fd->handle, 0, 2, cb.userdata);
-        cb.io.seek(fd->handle, cur, 0, cb.userdata);
-        long size = end - cur;
-
         GC *gc = &vm->get_gc();
         ObjArray *arr = new_array(gc);
         args[0] = val_obj((Obj *)arr); /* root array against GC during string creation */
-        if (size <= 0) { return 1; }
-        if (size > 100 * 1024 * 1024) { vm->runtime_error("OSError: File.readlines: cannot read it (a directory, or over 100 MB)"); return -1; }
-
-        char *raw = (char *)malloc((size_t)size + 1);
-        if (!raw) { vm->runtime_error("MemoryError: File.readlines: out of memory"); return -1; }
-        long n = cb.io.read(fd->handle, raw, size, cb.userdata);
-        if (n < 0) n = 0;
-        raw[n] = '\0';
+        long n = 0;
+        char *raw = read_to_end(cb, fd->handle, -1, 100L * 1024 * 1024, &n);
+        if (!raw) { vm->runtime_error(n == -1 ? "OSError: File.readlines: cannot read it (a directory, or over 100 MB)" : n == -2 ? "MemoryError: File.readlines: out of memory" : "OSError: File.readlines: cannot read it (a directory?)"); return -1; }
 
         const char *p = raw;
         const char *e = raw + n;
@@ -240,23 +217,14 @@ namespace zen
         if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.readbytes)"); return -1; }
         if (!fd->readable) { vm->runtime_error("OSError: File.readbytes: file not open for reading"); return -1; }
         const ZenCallbacks &cb = vm->callbacks();
-        long size = -1;
-        if (nargs >= 1 && is_int(args[0]))
-        {
-            size = (long)args[0].as.integer;
-        }
-        else
-        {
-            long cur = cb.io.seek(fd->handle, 0, 1, cb.userdata);
-            long end = cb.io.seek(fd->handle, 0, 2, cb.userdata);
-            size = end - cur;
-            cb.io.seek(fd->handle, cur, 0, cb.userdata);
-        }
-        if (size <= 0) { args[0] = val_obj((Obj *)new_buffer(&vm->get_gc(), BUF_UINT8, 0)); return 1; }
-        if (size > 100*1024*1024) { vm->runtime_error("OSError: File.readbytes: cannot read it (a directory, or over 100 MB)"); return -1; }
-        GC *gc = &vm->get_gc();
-        ObjBuffer *buf = new_buffer(gc, BUF_UINT8, (int32_t)size);
-        cb.io.read(fd->handle, buf->data, size, cb.userdata);
+        /* only the bytes there are: a short read made a buffer of `size` with zeros at the end */
+        const long want = nargs >= 1 && is_int(args[0]) && args[0].as.integer >= 0 ? (long)args[0].as.integer : -1;
+        long n = 0;
+        char *raw = read_to_end(cb, fd->handle, want, 100L * 1024 * 1024, &n);
+        if (!raw) { vm->runtime_error(n == -1 ? "OSError: File.readbytes: cannot read it (a directory, or over 100 MB)" : n == -2 ? "MemoryError: File.readbytes: out of memory" : "OSError: File.readbytes: cannot read it (a directory?)"); return -1; }
+        ObjBuffer *buf = new_buffer(&vm->get_gc(), BUF_UINT8, (int32_t)n);
+        memcpy(buf->data, raw, (size_t)n);
+        free(raw);
         args[0] = val_obj((Obj *)buf);
         return 1;
     }
@@ -289,17 +257,11 @@ namespace zen
         const ZenCallbacks &cb = vm->callbacks();
         ZenFile f = cb.io.open(as_cstring(args[0]), "rb", cb.userdata);
         if (!f) { vm->runtime_error("FileNotFoundError: io.read: cannot open '%s'", as_cstring(args[0])); return -1; }
-        long end = cb.io.seek(f, 0, 2, cb.userdata);
-        cb.io.seek(f, 0, 0, cb.userdata);
-        if (end < 0 || end > 100*1024*1024)
-        { cb.io.close(f, cb.userdata); vm->runtime_error("io.read: too large"); return -1; }
-        char *buf = (char *)malloc((size_t)end + 1);
-        if (!buf) { cb.io.close(f, cb.userdata); vm->runtime_error("io.read: OOM"); return -1; }
-        long n = cb.io.read(f, buf, end, cb.userdata);
+        long n = 0;
+        char *buf = read_to_end(cb, f, -1, 100L * 1024 * 1024, &n);
         cb.io.close(f, cb.userdata);
-        if (n < 0) n = 0;
-        buf[n] = '\0';
-        ObjString *s = vm->make_string(buf, (int)n);
+        if (!buf) { vm->runtime_error(n == -1 ? "OSError: io.read: cannot read it (a directory, or over 100 MB)" : n == -2 ? "MemoryError: io.read: out of memory" : "OSError: io.read: cannot read it (a directory?)"); return -1; }
+        ObjString *s = create_string(&vm->get_gc(), buf, (int)n);
         free(buf);
         args[0] = val_obj((Obj *)s);
         return 1;
@@ -341,14 +303,13 @@ namespace zen
         const ZenCallbacks &cb = vm->callbacks();
         ZenFile f = cb.io.open(as_cstring(args[0]), "rb", cb.userdata);
         if (!f) { vm->runtime_error("FileNotFoundError: io.readbytes: cannot open '%s'", as_cstring(args[0])); return -1; }
-        long end = cb.io.seek(f, 0, 2, cb.userdata);
-        cb.io.seek(f, 0, 0, cb.userdata);
-        if (end < 0 || end > 100*1024*1024)
-        { cb.io.close(f, cb.userdata); vm->runtime_error("io.readbytes: too large"); return -1; }
-        GC *gc = &vm->get_gc();
-        ObjBuffer *buf = new_buffer(gc, BUF_UINT8, (int32_t)end);
-        cb.io.read(f, buf->data, end, cb.userdata);
+        long n = 0;
+        char *raw = read_to_end(cb, f, -1, 100L * 1024 * 1024, &n);
         cb.io.close(f, cb.userdata);
+        if (!raw) { vm->runtime_error(n == -1 ? "OSError: io.readbytes: cannot read it (a directory, or over 100 MB)" : n == -2 ? "MemoryError: io.readbytes: out of memory" : "OSError: io.readbytes: cannot read it (a directory?)"); return -1; }
+        ObjBuffer *buf = new_buffer(&vm->get_gc(), BUF_UINT8, (int32_t)n);
+        memcpy(buf->data, raw, (size_t)n);
+        free(raw);
         args[0] = val_obj((Obj *)buf);
         return 1;
     }
@@ -400,16 +361,10 @@ namespace zen
         const ZenCallbacks &cb = vm->callbacks();
         ZenFile f = cb.io.open(as_cstring(args[0]), "rb", cb.userdata);
         if (!f) { vm->runtime_error("FileNotFoundError: io.readlines: cannot open '%s'", as_cstring(args[0])); return -1; }
-        long end = cb.io.seek(f, 0, 2, cb.userdata);
-        cb.io.seek(f, 0, 0, cb.userdata);
-        if (end < 0 || end > 100*1024*1024)
-        { cb.io.close(f, cb.userdata); vm->runtime_error("io.readlines: too large"); return -1; }
-        char *raw = (char *)malloc((size_t)end + 1);
-        if (!raw) { cb.io.close(f, cb.userdata); vm->runtime_error("io.readlines: OOM"); return -1; }
-        long n = cb.io.read(f, raw, end, cb.userdata);
+        long n = 0;
+        char *raw = read_to_end(cb, f, -1, 100L * 1024 * 1024, &n);
         cb.io.close(f, cb.userdata);
-        if (n < 0) n = 0;
-        raw[n] = '\0';
+        if (!raw) { vm->runtime_error(n == -1 ? "OSError: io.readlines: cannot read it (a directory, or over 100 MB)" : n == -2 ? "MemoryError: io.readlines: out of memory" : "OSError: io.readlines: cannot read it (a directory?)"); return -1; }
 
         /* GC_SAFE: the collector stays live in here. The array is rooted
         ** through the args window (marked fiber stack); each line gets one

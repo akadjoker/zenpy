@@ -7,6 +7,80 @@
 
 namespace zen
 {
+    /* Read what is left of a file up to its end, in blocks: the size from a seek is only a hint (0 in /proc, pipes and
+    ** other files without a size). Returns a malloc'd, NUL-terminated buffer and *out_n bytes; on failure nullptr and
+    ** *out_n = -1 (over `limit` bytes), -2 (no memory) or -3 (the read failed: a directory). `want` >= 0 stops there. */
+    inline char *read_to_end(const ZenCallbacks &cb, ZenFile h, long want, long limit, long *out_n)
+    {
+        long hint = 0;
+        if (want < 0)
+        {
+            const long cur = cb.io.seek(h, 0, 1, cb.userdata);
+            const long end = cb.io.seek(h, 0, 2, cb.userdata);
+            cb.io.seek(h, cur, 0, cb.userdata);
+            if (cur >= 0 && end > cur)
+                hint = end - cur;
+        }
+        else
+            hint = want;
+        if (hint > limit)
+        {
+            *out_n = -1;
+            return nullptr;
+        }
+        long cap = (want >= 0 ? hint : hint + 1) + 1;
+        if (cap < 4096 && want < 0)
+            cap = 4096;
+        char *buf = (char *)malloc((size_t)cap);
+        if (!buf)
+        {
+            *out_n = -2;
+            return nullptr;
+        }
+        long n = 0;
+        for (;;)
+        {
+            long room = cap - 1 - n;
+            if (want >= 0 && room > want - n)
+                room = want - n;
+            if (room <= 0)
+            {
+                if (want >= 0 && n >= want)
+                    break;
+                if (cap - 1 >= limit)
+                {
+                    free(buf);
+                    *out_n = -1;
+                    return nullptr;
+                }
+                long grown_cap = cap * 2 > limit + 1 ? limit + 1 : cap * 2;
+                char *grown = (char *)realloc(buf, (size_t)grown_cap);
+                if (!grown)
+                {
+                    free(buf);
+                    *out_n = -2;
+                    return nullptr;
+                }
+                buf = grown;
+                cap = grown_cap;
+                continue;
+            }
+            const long got = cb.io.read(h, buf + n, room, cb.userdata);
+            if (got < 0 && n == 0)
+            {
+                free(buf);
+                *out_n = -3;
+                return nullptr;
+            }
+            if (got <= 0)
+                break;
+            n += got;
+        }
+        buf[n] = '\0';
+        *out_n = n;
+        return buf;
+    }
+
     /* buf needs 21 bytes; returns the length. */
     inline int int_to_cstr(int64_t n, char *buf)
     {

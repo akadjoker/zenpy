@@ -97,26 +97,12 @@ namespace zen
         if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.read)"); return -1; }
         if (!fd->readable) { vm->runtime_error("OSError: File.read: file not open for reading"); return -1; }
         const ZenCallbacks &cb = vm->callbacks();
-        long size = -1;
-        if (nargs >= 1 && is_int(args[0]))
-        {
-            size = (long)args[0].as.integer;
-        }
-        else
-        {
-            long cur = cb.io.seek(fd->handle, 0, 1, cb.userdata);
-            long end = cb.io.seek(fd->handle, 0, 2, cb.userdata);
-            size = end - cur;
-            cb.io.seek(fd->handle, cur, 0, cb.userdata);
-        }
-        if (size <= 0) { args[0] = val_obj((Obj *)vm->make_string("", 0)); return 1; }
-        if (size > 100 * 1024 * 1024) { vm->runtime_error("OSError: File.read: cannot read it (a directory, or over 100 MB)"); return -1; }
-        char *buf = (char *)malloc((size_t)size + 1);
-        if (!buf) { vm->runtime_error("MemoryError: File.read: out of memory"); return -1; }
-        long n = cb.io.read(fd->handle, buf, size, cb.userdata);
-        if (n < 0) n = 0;
-        buf[n] = '\0';
-        ObjString *s = vm->make_string(buf, (int)n);
+        /* read(), read(-1) and read(None): up to the end, also of /proc files and pipes (no size from a seek) */
+        const long want = nargs >= 1 && is_int(args[0]) && args[0].as.integer >= 0 ? (long)args[0].as.integer : -1;
+        long n = 0;
+        char *buf = read_to_end(cb, fd->handle, want, 100L * 1024 * 1024, &n);
+        if (!buf) { vm->runtime_error(n == -1 ? "OSError: File.read: cannot read it (a directory, or over 100 MB)" : n == -2 ? "MemoryError: File.read: out of memory" : "OSError: File.read: cannot read it (a directory?)"); return -1; }
+        ObjString *s = create_string(&vm->get_gc(), buf, (int)n);
         free(buf);
         args[0] = val_obj((Obj *)s);
         return 1;
@@ -129,22 +115,12 @@ namespace zen
         if (!fd->readable) { vm->runtime_error("OSError: File.readlines: file not open for reading"); return -1; }
         const ZenCallbacks &cb = vm->callbacks();
 
-        long cur = cb.io.seek(fd->handle, 0, 1, cb.userdata);
-        long end = cb.io.seek(fd->handle, 0, 2, cb.userdata);
-        cb.io.seek(fd->handle, cur, 0, cb.userdata);
-        long size = end - cur;
-
         GC *gc = &vm->get_gc();
         ObjArray *arr = new_array(gc);
         args[0] = val_obj((Obj *)arr); /* root array against GC during string creation */
-        if (size <= 0) { return 1; }
-        if (size > 100 * 1024 * 1024) { vm->runtime_error("OSError: File.readlines: cannot read it (a directory, or over 100 MB)"); return -1; }
-
-        char *raw = (char *)malloc((size_t)size + 1);
-        if (!raw) { vm->runtime_error("MemoryError: File.readlines: out of memory"); return -1; }
-        long n = cb.io.read(fd->handle, raw, size, cb.userdata);
-        if (n < 0) n = 0;
-        raw[n] = '\0';
+        long n = 0;
+        char *raw = read_to_end(cb, fd->handle, -1, 100L * 1024 * 1024, &n);
+        if (!raw) { vm->runtime_error(n == -1 ? "OSError: File.readlines: cannot read it (a directory, or over 100 MB)" : n == -2 ? "MemoryError: File.readlines: out of memory" : "OSError: File.readlines: cannot read it (a directory?)"); return -1; }
 
         const char *p = raw;
         const char *e = raw + n;
@@ -1310,6 +1286,15 @@ namespace zen
                              : is_float(args[arg_idx]) ? (int64_t)args[arg_idx].as.number
                              : is_bool(args[arg_idx]) ? (args[arg_idx].as.boolean ? 1 : 0)
                              : 0;
+                if (si == 2 && (conv == 'd' || conv == 'i' || conv == 'u'))
+                {
+                    /* plain %d: the digits straight into the output, no snprintf */
+                    if (!grow(24))
+                        goto too_large;
+                    len += int_to_cstr(sval, out + len);
+                    arg_idx++;
+                    continue;
+                }
                 bool f_left = false, f_plus = false, f_space = false, f_zero = false, f_alt = false;
                 int width = 0, prec = -1;
                 const char *q = spec + 1;
@@ -1497,7 +1482,8 @@ namespace zen
         }
 
         *consumed = arg_idx;
-        args[0] = val_obj((Obj *)vm->make_string(out, len));
+        /* not interned, hash on first use: most formatted text is printed or joined, never a key */
+        args[0] = val_obj((Obj *)create_string(&vm->get_gc(), out, len));
         free(out);
         return 1;
     incomplete:
@@ -2933,11 +2919,11 @@ namespace zen
     Value zen_percent_format(VM *vm, Value fmt, Value rhs)
     {
         ct::Vector<Value> a;
-        a.push_back(fmt);
         if (is_map(rhs) && is_string(fmt) && strstr(as_string(fmt)->chars, "%("))
         {
             /* "%(name)s" % mapping: each %(name) becomes a plain % and the value joins the arguments */
             ct::String rewritten;
+            a.push_back(fmt);
             const char *f = as_string(fmt)->chars;
             const char *fend = f + as_string(fmt)->length;
             while (f < fend)
@@ -2976,22 +2962,36 @@ namespace zen
             int n = nat_format(vm, a.data(), (int)a.size());
             return n > 0 ? a[0] : val_nil();
         }
-        if (is_array(rhs))
+        /* up to 16 values on the C stack: a ct::Vector here was a malloc for every "%d" % x */
+        Value small[17];
+        Value *args = small;
+        int count = 1;
+        const int32_t many = is_array(rhs) ? arr_count(as_array(rhs)) : 1;
+        if (many > 16)
         {
-            ObjArray *arr = as_array(rhs);
-            for (int32_t k = 0; k < arr_count(arr); k++)
-                a.push_back(arr->data[k]);
+            a.push_back(fmt);
+            for (int32_t k = 0; k < many; k++)
+                a.push_back(as_array(rhs)->data[k]);
+            args = a.data();
+            count = (int)a.size();
         }
         else
-            a.push_back(rhs);
+        {
+            small[0] = fmt;
+            if (is_array(rhs))
+                for (int32_t k = 0; k < many; k++)
+                    small[count++] = as_array(rhs)->data[k];
+            else
+                small[count++] = rhs;
+        }
         int consumed;
-        int n = format_impl(vm, a.data(), (int)a.size(), &consumed, is_string(fmt));
-        if (n > 0 && consumed < (int)a.size())
+        int n = format_impl(vm, args, count, &consumed, is_string(fmt));
+        if (n > 0 && consumed < count)
         {
             vm->runtime_error("TypeError: not all arguments converted during string formatting");
             return val_nil();
         }
-        return n > 0 ? a[0] : val_nil();
+        return n > 0 ? args[0] : val_nil();
     }
 
     /* Keyword arguments of the native call in progress (vm->kwargs()). */

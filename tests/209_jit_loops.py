@@ -162,4 +162,53 @@ def turns_float(xs, n):
 check(turns_float([2], 10), 20)
 check(turns_float([2.5], 10), 25.0)
 
+def index_sum(xs, n):
+    t = 0
+    for i in range(n):
+        t = t + xs[i % 5] + xs[-1] - xs[-5]
+    return t
+check(index_sum([1, 2, 3, 4, 5], 100), 700)
+check(index_sum({0: 1, 1: 2, 2: 3, 3: 4, 4: 5, -1: 5, -5: 1}, 100), 700)
+
+def index_out(xs, n):
+    t = 0
+    try:
+        for i in range(n):
+            t = t + xs[i]
+    except IndexError:
+        return t, "IndexError"
+    return t, "none"
+check(index_out([1, 2, 3], 10), (6, "IndexError"))
+check(index_out([1, 2, 3], 3), (6, "none"))
+
+def index_mixed(xs, n):
+    t = 0
+    for i in range(n):
+        v = xs[i % 3]
+        t = t + v
+    return t
+check(index_mixed([1, 2.5, 3], 6), 13.0)
+check(index_mixed(["a", "b", "c"], 0), 0)
+
+def consts(n):
+    t = 0
+    s = ""
+    for i in range(n):
+        s = "abc"
+        t = t + 1000000007 % 11 + i % 7 + i % -3
+    return t, s
+check(consts(21), (21 * (1000000007 % 11) + sum([i % 7 + i % -3 for i in range(21)]), "abc"))
+
+def bools2(n):
+    lt = le = eq = 0
+    for i in range(n):
+        a = i < 5
+        b = i <= 5
+        c = i == 5
+        if a: lt += 1
+        if b: le += 1
+        if c: eq += 1
+    return lt, le, eq, a, b, c
+check(bools2(10), (5, 6, 1, False, False, False))
+
 print("ok")

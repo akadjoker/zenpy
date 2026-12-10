@@ -22,6 +22,7 @@
 
 #include "opcodes.h"
 #include "value.h"
+#include "object.h"
 
 #include <cstddef>
 #include <stdlib.h>
@@ -36,6 +37,8 @@ namespace zen
     static_assert(offsetof(Value, type) == 0, "the JIT checks the type byte at offset 0");
     static_assert(offsetof(Value, as) == 8, "the JIT reads the int64 at offset 8");
     static_assert(VAL_INT == 2, "the JIT compares the type byte with 2");
+    static_assert(offsetof(Obj, type) == 0 && sizeof(((Obj *)nullptr)->type) == 1, "the JIT checks Obj::type as a byte");
+    static_assert(offsetof(ObjArray, data) < 128 && offsetof(ObjArray, end) < 128, "disp8 addressing of a list");
 
     typedef int32_t (*JitLoopFn)(Value *R);
 
@@ -233,6 +236,34 @@ namespace zen
             byte(0x11);
             mem(0, to);
         }
+        /* cmp qword [rdi + disp], imm8 */
+        void cmp_qword_imm8(int32_t disp, int8_t imm)
+        {
+            byte(0x48);
+            byte(0x83);
+            mem(7, disp);
+            byte((uint8_t)imm);
+        }
+        /* movups xmm0, [rax]; movups [rdi + disp], xmm0 */
+        void copy16_from_rax(int32_t to)
+        {
+            byte(0x0F);
+            byte(0x10);
+            byte(0x00);
+            byte(0x0F);
+            byte(0x11);
+            mem(0, to);
+        }
+        /* setcc al; movzx eax, al (cc = 0x94 sete, 0x9C setl, 0x9E setle) */
+        void setcc_eax(uint8_t cc)
+        {
+            byte(0x0F);
+            byte(cc);
+            byte(0xC0);
+            byte(0x0F);
+            byte(0xB6);
+            byte(0xC0);
+        }
         /* jcc rel32 (cc = 0x84 je, 0x85 jne, 0x8C jl, 0x8D jge, 0x8E jle, 0x8F jg); returns where rel32 is */
         size_t jcc(uint8_t cc)
         {
@@ -331,6 +362,37 @@ namespace zen
             return true;
         }
 
+        /* R[A] = R[B] % k (k != 0) with Python's sign: the remainder takes the sign of the divisor */
+        void modulo(int a, int b, int64_t k, int32_t pc)
+        {
+            guard_int(b, pc);
+            if (k == -1)
+            {
+                e.store_imm32(slot(a), VAL_INT); /* x % -1 == 0, and idiv would trap on INT64_MIN */
+                e.store_imm32(val(a), 0);
+                return;
+            }
+            e.load(RAX, val(b));
+            if (k > 0 && (k & (k - 1)) == 0)
+            {
+                /* a power of two: the floor modulo is the low bits, negative x included */
+                e.mov_imm64(RCX, k - 1);
+                e.op_rax_rcx(0x21); /* and rax, rcx */
+                store_int(a);
+                return;
+            }
+            e.mov_imm64(RCX, k);
+            e.byte(0x48), e.byte(0x99);              /* cqo */
+            e.byte(0x48), e.byte(0xF7), e.byte(0xF9); /* idiv rcx: remainder in rdx */
+            e.byte(0x48), e.byte(0x85), e.byte(0xD2); /* test rdx, rdx */
+            e.byte(k > 0 ? 0x79 : 0x7E);              /* k > 0: jns over; k < 0: jle over */
+            e.byte(3);
+            e.byte(0x48), e.byte(0x01), e.byte(0xCA); /* add rdx, rcx */
+            e.store_imm32(slot(a), VAL_INT);
+            e.byte(0x48), e.byte(0x89);               /* mov [rdi + val(a)], rdx */
+            e.mem(RDX, val(a));
+        }
+
         /* one instruction at pc; returns its words, 0 when it cannot be compiled */
         int instruction(int32_t pc)
         {
@@ -408,36 +470,63 @@ namespace zen
                 store_int(a);
                 return 2;
             case OP_MODK:
-                /* Python's modulo: the remainder takes the sign of the divisor */
                 if (!constant_int(c, &k) || k == 0)
                     return 0;
-                guard_int(b, pc);
-                if (k == -1)
-                {
-                    e.store_imm32(slot(a), VAL_INT); /* x % -1 == 0, and idiv would trap on INT64_MIN */
-                    e.store_imm32(val(a), 0);
-                    return 2;
-                }
-                e.load(RAX, val(b));
-                if (k > 0 && (k & (k - 1)) == 0)
-                {
-                    /* a power of two: the floor modulo is the low bits, negative x included */
-                    e.mov_imm64(RCX, k - 1);
-                    e.op_rax_rcx(0x21); /* and rax, rcx */
-                    store_int(a);
-                    return 2;
-                }
-                e.mov_imm64(RCX, k);
-                e.byte(0x48), e.byte(0x99);              /* cqo */
-                e.byte(0x48), e.byte(0xF7), e.byte(0xF9); /* idiv rcx: remainder in rdx */
-                e.byte(0x48), e.byte(0x85), e.byte(0xD2); /* test rdx, rdx */
-                e.byte(k > 0 ? 0x79 : 0x7E);              /* k > 0: jns over; k < 0: jle over */
-                e.byte(3);
-                e.byte(0x48), e.byte(0x01), e.byte(0xCA); /* add rdx, rcx */
-                e.store_imm32(slot(a), VAL_INT);
-                e.byte(0x48), e.byte(0x89);               /* mov [rdi + val(a)], rdx */
-                e.mem(RDX, val(a));
+                modulo(a, b, k, pc);
                 return 2;
+            case OP_MODI: /* 2 words, the divisor an imm8 */
+                if ((int8_t)c == 0)
+                    return 0;
+                modulo(a, b, (int8_t)c, pc);
+                return 2;
+
+            /* R[A] = K[Bx]: the 16 bytes of the constant, read from the pool (it lives as long as fn) */
+            case OP_LOADK:
+                if (ZEN_BX(i) >= fn->const_count)
+                    return 0;
+                e.mov_imm64(RAX, (int64_t)(uintptr_t)&fn->constants[ZEN_BX(i)]);
+                e.copy16_from_rax(slot(a));
+                return 1;
+
+            /* R[A] = bool(R[B] op R[C]) for two ints */
+            case OP_LT:
+            case OP_LE:
+            case OP_EQ:
+                guard_int(b, pc);
+                guard_int(c, pc);
+                e.load(RAX, val(b));
+                e.op_r_m(0x3B, RAX, val(c));
+                e.setcc_eax(op == OP_LT ? 0x9C : op == OP_LE ? 0x9E : 0x94); /* setl / setle / sete */
+                e.store_imm32(slot(a), VAL_BOOL);
+                e.store(val(a), RAX);
+                return 1;
+
+            /* R[A] = R[B][R[C]] for a list and an int; anything else (a dict, a string, out of range: the
+            ** interpreter raises) leaves at this instruction */
+            case OP_GETINDEX:
+            {
+                const int32_t out = pc | kGuardExit;
+                e.cmp_byte(slot(b), VAL_OBJ);
+                add_fix(e.jcc(0x85), out, true);
+                guard_int(c, pc);
+                e.load(RAX, val(b));                                /* rax = the object */
+                e.byte(0x80), e.byte(0x38), e.byte(OBJ_ARRAY);      /* cmp byte [rax], OBJ_ARRAY */
+                add_fix(e.jcc(0x85), out, true);
+                e.load(RCX, val(c));                                /* rcx = index */
+                e.byte(0x48), e.byte(0x8B), e.byte(0x50), e.byte((uint8_t)offsetof(ObjArray, end));  /* mov rdx, [rax+end] */
+                e.byte(0x48), e.byte(0x8B), e.byte(0x40), e.byte((uint8_t)offsetof(ObjArray, data)); /* mov rax, [rax+data] */
+                e.byte(0x48), e.byte(0x29), e.byte(0xC2);           /* sub rdx, rax */
+                e.byte(0x48), e.byte(0xC1), e.byte(0xFA), e.byte(4); /* sar rdx, 4: the count */
+                e.byte(0x48), e.byte(0x85), e.byte(0xC9);           /* test rcx, rcx */
+                e.byte(0x79), e.byte(3);                            /* jns: not negative */
+                e.byte(0x48), e.byte(0x01), e.byte(0xD1);           /* add rcx, rdx: xs[-1] is the last */
+                e.byte(0x48), e.byte(0x39), e.byte(0xD1);           /* cmp rcx, rdx */
+                add_fix(e.jcc(0x83), out, true);                    /* jae: out of range (or still negative) */
+                e.byte(0x48), e.byte(0xC1), e.byte(0xE1), e.byte(4); /* shl rcx, 4 */
+                e.byte(0x48), e.byte(0x01), e.byte(0xC8);           /* add rax, rcx */
+                e.copy16_from_rax(slot(a));
+                return 1;
+            }
 
             /* if !(cond): pc += sBx of the next word; the jump lands at pc + 2 + sBx */
             case OP_LTJMPIFNOT:
@@ -499,6 +588,25 @@ namespace zen
             case OP_JMP:
                 branch(0, pc + 1 + ZEN_SBX(i));
                 return 1;
+
+            /* if (not) R[A]: pc += sBx, for a bool or an int (0 is false); anything else leaves here */
+            case OP_JMPIFNOT:
+            case OP_JMPIF:
+            {
+                const int32_t to = pc + 1 + ZEN_SBX(i);
+                const uint8_t taken = op == OP_JMPIFNOT ? 0x84 : 0x85; /* je when false / jne when true */
+                e.cmp_byte(slot(a), VAL_BOOL);
+                const size_t to_bool = e.jcc(0x84);
+                guard_int(a, pc);
+                e.cmp_qword_imm8(val(a), 0);
+                branch(taken, to);
+                const size_t over = e.jmp();
+                e.patch32(to_bool, (uint32_t)((int32_t)e.len - (int32_t)(to_bool + 4)));
+                e.cmp_byte(val(a), 0);
+                branch(taken, to);
+                e.patch32(over, (uint32_t)((int32_t)e.len - (int32_t)(over + 4)));
+                return 1;
+            }
             default:
                 return 0;
             }

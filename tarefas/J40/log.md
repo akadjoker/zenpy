@@ -47,3 +47,15 @@ encaixados), `MODI`, `LT` (comparação que dá bool). Nas demos compilou quase 
 Próximo (ainda nível 1, baratos): `LOADK` (cópia de 16 bytes do pool), `MODI`, comparações que dão bool,
 `GETINDEX` de lista com índice int (verificar `OBJ_ARRAY`, limites, copiar 16 bytes). Depois nível 2 (guardas só à
 entrada, valores em registos da máquina, floats SSE2).
+
+### Mais opcodes no nível 1
+
+`LOADK` (cópia dos 16 bytes da constante, endereço fixo no código), `MODI`, `LT/LE/EQ` que dão bool (`setcc`),
+`JMPIF/JMPIFNOT` para bool e int, `GETINDEX` de lista com índice int (verifica `VAL_OBJ` e `OBJ_ARRAY`, índice
+negativo somado ao tamanho, fora do alcance sai para o intérprete, que levanta o `IndexError`; um dict sai também).
+Teste 209 com índices negativos, fora do alcance apanhado, dict no lugar da lista, floats na lista, constantes,
+`% imm`, bools.
+
+Diferencial (JIT desligado contra limiar 1, mesmo binário): 226 testes iguais (fora os 2 que imprimem tempos), 11
+demos iguais. Compilam agora 3 ciclos no cas e 1 no cpu; o resto das demos continua bloqueado por `GETFIELD`,
+globais e chamadas.

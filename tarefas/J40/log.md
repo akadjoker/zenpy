@@ -362,3 +362,44 @@ forth: 815 → 290 ms (2,8×). luabench `dispatch`: 109 → 38 ms. softbody: 1,8
 Testes 211 (`while`) e 212 (`//`, `raise`, `is None`, `<<`, `pop`), valores do CPython, passam nos 4 modos e em GC stress.
 As 4 apps iguais ao CPython nos 4 modos, em GC stress e em ASAN. As 12 demos: diferencial sem diferenças.
 Falta: `IDIVK` (`//` com constante float), `GETSLICE`.
+
+### Passo 7 (item 4): tipos conhecidos, valores em registos da máquina, divisão por constante
+
+**7a, tipos conhecidos (`a547670`).** O tradutor sabe o tipo de cada registo em cada ponto do código (`kt[]`):
+- Factos vêm de um tipo que o próprio código escreve (LOADI, soma de dois ints conhecidos, MOVE de um registo
+  conhecido, LOADK), de uma verificação que passou (sai quando falha) e das verificações à entrada do código
+  (ciclo: os ints/floats dos registos no salto para trás; função: os argumentos).
+- Dentro de uma instrução, um registo que ela já escreveu não é conhecido (`Emitter::wt`). Depois dela, os registos
+  que escreve (`writes()`) ficam com o tipo escrito em todos os caminhos; uma instrução que chama fora esquece tudo
+  (uma closure pode mudar qualquer registo).
+- Um alvo de salto junta os factos de todas as entradas. Um salto para trás só se conhece no fim, por isso o
+  `translate` repete passagens até nenhum alvo assumir mais do que as entradas lhe dão (os factos só diminuem; ao
+  fim de 8 passagens, nenhum facto). A primeira passagem de um ciclo é otimista: o início do corpo tem os tipos da
+  entrada.
+- Verificação à entrada que falha: saída com `kEntryExit`; a compilação seguinte não assume nada à entrada
+  (`entry_off`), para não desistir de um ciclo cujos tipos variam à entrada.
+- Com tipos conhecidos: `num_arith` só com o caminho certo (sem verificação nem recurso), guardas omitidas, o tipo
+  não é reescrito quando já é o mesmo, saltos com constante sem o caminho float.
+- `intloop`: o corpo ficou sem nenhuma verificação; `mandel`: o ciclo interior passou de 1777 para 647 bytes.
+
+**7b, valores em registos da máquina (escrita direta).** Os registos mais usados enquanto se sabe que são ints
+(rbx, r12–r15, guardados no prólogo) ou floats (xmm8–xmm15) ficam também num registo da máquina:
+- `R[]` em memória continua a ser a verdade: toda a escrita vai para lá e o registo da máquina segue-a
+  (`store_int`/`store_float`/`st_payload`), ou é carregado de novo no fim da instrução (outra escrita, uma
+  chamada). Por isso as saídas não precisam de nada, só do epílogo que repõe os GPRs.
+- As leituras usam o registo da máquina enquanto está em dia (`mr`). Um salto condicional com um registo
+  desatualizado nunca acontece hoje; se acontecer, a compilação desiste dos registos (`cache_broken`).
+- A escolha: contagens de uso de cada registo enquanto conhecido int/float na última passagem.
+
+**7c, `%` e `//` por constante sem `idiv`.** Multiplicação pelo número mágico (Hacker's Delight, com sinal) e a
+correção para o chão do Python. Verificado em C contra a divisão exata (128 bits) em ~10 milhões de pares, as
+pontas incluídas; teste 214 com valores do CPython.
+
+Testes 213 (tipos que mudam onde o código compilado podia assumir o antigo: a meio do ciclo, depois de um `if`,
+por uma closure, à entrada de uma função polimórfica, num `continue`) e 214.
+
+Medição (máquina carregada, load ~15; as proporções contam), luabench zen JIT / Lua 5.4: intloop 0,28× (era ~0,6×),
+mandel 0,25× (0,40×), dispatch 0,23×, vec3 0,22×, fib 0,5×, sieve 0,7×, poly 0,24×, strings 0,4×, listops 0,55×.
+forth 0,33 → 0,28 s; softbody igual (custo em chamadas e instâncias). Diferencial 243 casos sem diferenças (só
+bench_full e bench_math, que imprimem tempos); testes 209–214, as 4 apps e softbody iguais em GC stress + ASAN.
+Próximo: instâncias temporárias (V3) e custo por chamada, onde estão vec3/poly/softbody.

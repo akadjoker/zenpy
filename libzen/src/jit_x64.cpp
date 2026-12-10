@@ -28,6 +28,7 @@
 #include "vm.h"
 #include "memory.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <stdint.h>
 #include <stdlib.h>
@@ -146,6 +147,14 @@ namespace zen
         ** different ones or 16 bytes of any type (the Translator reads it, see known) */
         uint8_t wt[256];
         static const uint8_t kWroteMixed = 0xFF;
+        /* the registers whose payload the current instruction wrote to memory since the machine register that keeps
+        ** it was last brought up to date (Translator::mreg) */
+        uint8_t dirty[256];
+        void wrote_payload(int32_t disp)
+        {
+            if (disp >= 0 && disp < 16 * 256)
+                dirty[disp >> 4] = 1;
+        }
 
         ~Emitter() { free(buf); }
 
@@ -207,6 +216,7 @@ namespace zen
         /* mov [rdi + disp], r64 */
         void store(int32_t disp, Reg r)
         {
+            wrote_payload(disp);
             byte(0x48);
             byte(0x89);
             mem(r, disp);
@@ -261,6 +271,7 @@ namespace zen
         void store_imm32(int32_t disp, int32_t imm)
         {
             wrote(disp, imm >= 0 && imm <= VAL_VEC3 ? (uint8_t)(imm + 1) : kWroteMixed);
+            wrote_payload(disp);
             byte(0x48);
             byte(0xC7);
             mem(0, disp);
@@ -277,6 +288,7 @@ namespace zen
         void copy16(int32_t to, int32_t from)
         {
             wrote(to, kWroteMixed);
+            wrote_payload(to);
             byte(0x0F);
             byte(0x10);
             mem(0, from);
@@ -292,6 +304,7 @@ namespace zen
         }
         void movsd_store(int32_t disp, int x)
         {
+            wrote_payload(disp);
             byte(0xF2), byte(0x0F), byte(0x11);
             mem((uint8_t)x, disp);
         }
@@ -349,6 +362,7 @@ namespace zen
         void copy16_from_rax(int32_t to)
         {
             wrote(to, kWroteMixed);
+            wrote_payload(to);
             byte(0x0F);
             byte(0x10);
             byte(0x00);
@@ -471,6 +485,152 @@ namespace zen
         int bfact_r[8];
 
         int known(int r) const { return r >= 0 && r < 256 && !e.wt[r] && kt[r] ? kt[r] - 1 : -1; }
+
+        /* ---- payloads kept in machine registers, written through ----
+        ** A few registers of the frame (the most used ones whose type is known as an int or a float) also live in a
+        ** machine register: rbx, r12..r15 (kept by C calls; the code saves them) or xmm8..xmm15. R[] in memory stays
+        ** the truth: every write still goes there, and the machine register follows it (store_int / store_float),
+        ** or is loaded again after the instruction (any other write, a call). So an exit needs nothing. Reads take the
+        ** machine register while it is up to date (mr). A conditional jump inside the code with one out of date
+        ** (never seen) gives up the registers for this compile (cache_broken). */
+        bool use_cache = false, cache_broken = false;
+        int8_t mreg[256];         /* -1, a GPR number, or 16 + an xmm number */
+        int ncache = 0, cache_r[13];
+        int nsaved = 0;           /* GPRs pushed by the prologue (rbx, r12..r15 in that order) */
+        int32_t icount[256], fcount[256]; /* uses of each register while known as an int / a float (the choice) */
+        size_t *epi = nullptr;    /* jumps to the shared epilogue (it pops the GPRs) */
+        int nepi = 0, capepi = 0;
+
+        int mr(int r) const { return use_cache && r >= 0 && r < 256 && mreg[r] >= 0 && !e.dirty[r] ? mreg[r] : -1; }
+        void sse_rr(uint8_t pfx, bool w, uint8_t op, int reg, int rmr)
+        {
+            if (pfx)
+                e.byte(pfx);
+            const uint8_t rex = (uint8_t)(0x40 | (w ? 8 : 0) | ((reg >> 3) << 2) | (rmr >> 3));
+            if (rex != 0x40)
+                e.byte(rex);
+            e.byte(0x0F), e.byte(op), e.byte((uint8_t)(0xC0 | ((reg & 7) << 3) | (rmr & 7)));
+        }
+        void sse_rm(uint8_t pfx, uint8_t op, int reg, int32_t disp) /* op xmm, [rdi + disp] */
+        {
+            if (pfx)
+                e.byte(pfx);
+            if (reg >= 8)
+                e.byte(0x44);
+            e.byte(0x0F), e.byte(op), e.byte((uint8_t)(0x80 | ((reg & 7) << 3) | 7));
+            e.u32((uint32_t)disp);
+        }
+        /* GPR `to` = R[r]'s payload */
+        void ld_int(int to, int r)
+        {
+            const int m = mr(r);
+            if (m < 0)
+                ld(to, 7, val(r));
+            else if (m >= 16)
+                sse_rr(0x66, true, 0x7E, m - 16, to); /* movq to, xmm */
+            else if (m != to)
+                mov_rr(to, m);
+        }
+        /* cmp rax, R[r] */
+        void cmp_rax_reg(int r)
+        {
+            if (mr(r) >= 0)
+                ld_int(RCX, r), e.op_rax_rcx(0x39);
+            else
+                e.op_r_m(0x3B, RAX, val(r));
+        }
+        /* xmm x = R[r]'s payload (a float's bits) */
+        void ld_f(int x, int r)
+        {
+            const int m = mr(r);
+            if (m < 0)
+                e.movsd_load(x, val(r));
+            else if (m >= 16)
+                sse_rr(0x66, false, 0x28, x, m - 16); /* movapd x, xmm (the whole register: no false dependency) */
+            else
+                sse_rr(0x66, true, 0x6E, x, m);       /* movq x, gpr */
+        }
+        /* xmm x = R[r] (an int) as a double */
+        void cvt_f(int x, int r)
+        {
+            const int m = mr(r);
+            if (m < 0)
+                e.cvtsi2sd_load(x, val(r));
+            else if (m < 16)
+                sse_rr(0xF2, true, 0x2A, x, m);       /* cvtsi2sd x, gpr */
+            else
+            {
+                sse_rr(0x66, true, 0x7E, m - 16, RAX);
+                e.cvtsi2sd_rax(x);
+            }
+        }
+        /* the machine register of R[a] takes the payload just written from GPR g (or xmm x) */
+        void sync_gpr(int a, int g)
+        {
+            if (!use_cache || a < 0 || a >= 256 || mreg[a] < 0)
+                return;
+            const int m = mreg[a];
+            if (m >= 16)
+                sse_rr(0x66, true, 0x6E, m - 16, g);
+            else if (m != g)
+                mov_rr(m, g);
+            e.dirty[a] = 0;
+        }
+        void sync_xmm(int a, int x)
+        {
+            if (!use_cache || a < 0 || a >= 256 || mreg[a] < 0)
+                return;
+            const int m = mreg[a];
+            if (m >= 16)
+                sse_rr(0x66, false, 0x28, m - 16, x); /* movapd */
+            else
+                sse_rr(0x66, true, 0x7E, x, m); /* movq gpr, x */
+            e.dirty[a] = 0;
+        }
+        /* mov [rdi + val(a)], g and its machine register */
+        void st_payload(int a, Reg g)
+        {
+            e.store(val(a), g);
+            sync_gpr(a, g);
+        }
+        /* the machine registers of R[] out of date loaded again */
+        void reload_dirty()
+        {
+            for (int k = 0; k < ncache && use_cache; k++)
+            {
+                const int r = cache_r[k];
+                if (!e.dirty[r])
+                    continue;
+                const int m = mreg[r];
+                if (m >= 16)
+                    sse_rm(0xF2, 0x10, m - 16, val(r));
+                else
+                    ld(m, 7, val(r));
+            }
+        }
+        /* mov eax, v; ret, through the epilogue when the prologue saved GPRs */
+        void emit_ret(int32_t v)
+        {
+            if (!nsaved)
+            {
+                e.ret_imm(v);
+                return;
+            }
+            e.byte(0xB8), e.u32((uint32_t)v);
+            if (nepi == capepi)
+            {
+                const int ncap = capepi ? capepi * 2 : 32;
+                size_t *ne = (size_t *)realloc(epi, sizeof(size_t) * (size_t)ncap);
+                if (!ne)
+                {
+                    e.oom = true;
+                    return;
+                }
+                epi = ne;
+                capepi = ncap;
+            }
+            epi[nepi++] = e.jmp();
+        }
         bool kint(int r) const { return known(r) == VAL_INT; }
         bool kflt(int r) const { return known(r) == VAL_FLOAT; }
         /* a check of R[r] passed on every path from here on in this instruction */
@@ -551,6 +711,7 @@ namespace zen
             free(fix);
             free(tg);
             free(tix);
+            free(epi);
         }
 
         void add_fix(size_t at, int32_t target, bool exit)
@@ -588,12 +749,22 @@ namespace zen
                 e.wt[a] = e.wt[a] ? Emitter::kWroteMixed : (uint8_t)(VAL_INT + 1);
             else
                 e.store_imm32(slot(a), VAL_INT); /* type = 2, the rest of the first word 0 */
-            e.store(val(a), RAX);
+            st_payload(a, RAX);
         }
         /* a jump to pc `to`: inside the loop to its label, anywhere else out of the compiled code */
         void branch(uint8_t cc, int32_t to)
         {
             const bool inside = to >= body && to <= end;
+            if (inside && use_cache)
+                for (int k = 0; k < ncache; k++)
+                    if (e.dirty[cache_r[k]])
+                    {
+                        if (cc)
+                            cache_broken = true; /* (not seen: no instruction writes, then jumps on a condition) */
+                        else
+                            reload_dirty();
+                        break;
+                    }
             add_fix(cc ? e.jcc(cc) : e.jmp(), to, !inside);
             if (inside)
             {
@@ -746,6 +917,8 @@ namespace zen
                     if (e.wt[r] || in_list(r, w, n))
                         kt[r] = in_list(r, w, n) && e.wt[r] != Emitter::kWroteMixed ? e.wt[r] : 0;
             memset(e.wt, 0, sizeof e.wt);
+            reload_dirty();
+            memset(e.dirty, 0, sizeof e.dirty);
             calls_out = false;
             nbfact = 0;
             const OpCode op = (OpCode)ZEN_OP(fn->code[pc]);
@@ -805,6 +978,7 @@ namespace zen
             else
                 e.store_imm32(slot(a), VAL_FLOAT);
             e.movsd_store(val(a), x);
+            sync_xmm(a, x);
         }
         /* if !(p < q) (or !(p <= q)) jump to `to`: ucomisd q, p sets CF when q < p and on NaN, ZF when equal or NaN */
         void fjump_unless_less(int p, int q, bool or_equal, int32_t to)
@@ -855,7 +1029,7 @@ namespace zen
         void int_load(Reg to, const Opnd &o)
         {
             if (o.kind == Opnd::REG)
-                e.load(to, val(o.r));
+                ld_int(to, o.r);
             else
                 e.mov_imm64(to, o.kind == Opnd::IMM ? o.imm : o.k->as.integer);
         }
@@ -874,12 +1048,12 @@ namespace zen
             }
             if (kflt(o.r))
             {
-                e.movsd_load(x, val(o.r));
+                ld_f(x, o.r);
                 return;
             }
             if (kint(o.r))
             {
-                e.cvtsi2sd_load(x, val(o.r));
+                cvt_f(x, o.r);
                 return;
             }
             e.cmp_byte(slot(o.r), VAL_FLOAT);
@@ -911,7 +1085,7 @@ namespace zen
         {
             if (kflt(r))
             {
-                e.movsd_load(x, val(r));
+                ld_f(x, r);
                 return;
             }
             const bool ki = kint(r);
@@ -922,12 +1096,12 @@ namespace zen
                 is_float = e.jcc(0x84);
                 guard_int(r, pc, false);
             }
-            e.load(RAX, val(r));
+            ld_int(RAX, r);
             e.mov_imm64(RCX, (int64_t)1 << 53);
             e.byte(0x48), e.byte(0x01), e.byte(0xC1);              /* add rcx, rax */
             e.byte(0x48), e.byte(0xC1), e.byte(0xE9), e.byte(54);  /* shr rcx, 54: 0 for -2^53 <= rax < 2^53 */
             add_fix(e.jcc(0x85), pc | kGuardExit, true);
-            e.cvtsi2sd_load(x, val(r));
+            e.cvtsi2sd_rax(x);
             if (ki)
                 return;
             const size_t over = e.jmp();
@@ -1035,7 +1209,22 @@ namespace zen
             }
             guard_int(b, pc);
             guard_int(c, pc);
-            e.load(RAX, val(b));
+            ld_int(RAX, b);
+            if (mr(c) >= 0)
+            {
+                ld_int(RCX, c);
+                switch (op)
+                {
+                case OP_ADD: case OP_ADD_AUG: e.op_rax_rcx(0x01); break;
+                case OP_SUB: case OP_SUB_AUG: e.op_rax_rcx(0x29); break;
+                case OP_MUL: e.imul_rax_rcx(); break;
+                case OP_BAND: case OP_BAND_AUG: e.op_rax_rcx(0x21); break;
+                case OP_BOR: case OP_BOR_AUG: e.op_rax_rcx(0x09); break;
+                default: e.op_rax_rcx(0x31); break;
+                }
+                store_int(a);
+                return;
+            }
             switch (op)
             {
             case OP_ADD: case OP_ADD_AUG: e.op_r_m(0x03, RAX, val(c)); break;
@@ -1125,6 +1314,78 @@ namespace zen
             e.byte(0x48), e.byte(0xFF), e.byte(0xC8); /* dec rax */
         }
 
+        /* Hacker's Delight, signed division by a constant d (|d| >= 2, d != INT64_MIN): trunc(x / d) is hi(M * x)
+        ** (+ x when d > 0 and M < 0, - x when d < 0 and M > 0) >> s, plus 1 when negative. Checked against exact
+        ** floor division for ~10M (x, d) pairs, the edges included (J40 step 7c) */
+        static void magic_s64(int64_t d, int64_t *M, int *s)
+        {
+            const uint64_t two63 = 1ull << 63;
+            const uint64_t ad = d < 0 ? (uint64_t)0 - (uint64_t)d : (uint64_t)d;
+            const uint64_t t = two63 + ((uint64_t)d >> 63);
+            const uint64_t anc = t - 1 - t % ad;
+            int p = 63;
+            uint64_t q1 = two63 / anc, r1 = two63 - q1 * anc;
+            uint64_t q2 = two63 / ad, r2 = two63 - q2 * ad;
+            uint64_t delta;
+            do
+            {
+                p++;
+                q1 *= 2, r1 *= 2;
+                if (r1 >= anc)
+                    q1++, r1 -= anc;
+                q2 *= 2, r2 *= 2;
+                if (r2 >= ad)
+                    q2++, r2 -= ad;
+                delta = ad - r2;
+            } while (q1 < delta || (q1 == delta && r1 == 0));
+            const uint64_t m = q2 + 1;
+            *M = d < 0 ? (int64_t)((uint64_t)0 - m) : (int64_t)m;
+            *s = p - 64;
+        }
+        /* rax = x // k (floor) or x % k (Python's sign) for a constant k, |k| >= 2, k != INT64_MIN, by a multiply
+        ** (no idiv); clobbers rcx, rdx, r8 */
+        void const_divmod(int64_t k, bool rem)
+        {
+            int64_t M;
+            int sh;
+            magic_s64(k, &M, &sh);
+            const bool k32 = k >= INT32_MIN && k <= INT32_MAX;
+            e.byte(0x48), e.byte(0x89), e.byte(0xC1);                       /* mov rcx, rax: x */
+            e.mov_imm64(RAX, M);
+            e.byte(0x48), e.byte(0xF7), e.byte(0xE9);                       /* imul rcx: rdx = hi(M * x) */
+            if (k > 0 && M < 0)
+                e.byte(0x48), e.byte(0x01), e.byte(0xCA);                   /* add rdx, rcx */
+            if (k < 0 && M > 0)
+                e.byte(0x48), e.byte(0x29), e.byte(0xCA);                   /* sub rdx, rcx */
+            if (sh)
+                e.byte(0x48), e.byte(0xC1), e.byte(0xFA), e.byte((uint8_t)sh); /* sar rdx, s */
+            e.byte(0x48), e.byte(0x89), e.byte(0xD0);                       /* mov rax, rdx */
+            e.byte(0x48), e.byte(0xC1), e.byte(0xE8), e.byte(63);           /* shr rax, 63 */
+            e.byte(0x48), e.byte(0x01), e.byte(0xC2);                       /* add rdx, rax: q = trunc(x / k) */
+            e.byte(0x48), e.byte(0x89), e.byte(0xD0);                       /* mov rax, rdx */
+            if (!k32)
+                e.byte(0x49), e.byte(0xB8), e.u64((uint64_t)k);             /* mov r8, k */
+            if (k32)
+                e.byte(0x48), e.byte(0x69), e.byte(0xC0), e.u32((uint32_t)(int32_t)k); /* imul rax, rax, k */
+            else
+                e.byte(0x49), e.byte(0x0F), e.byte(0xAF), e.byte(0xC0);     /* imul rax, r8 */
+            e.byte(0x48), e.byte(0x29), e.byte(0xC1);                       /* sub rcx, rax: r = x - q * k */
+            e.byte(0x48), e.byte(0x85), e.byte(0xC9);                       /* test rcx, rcx */
+            /* floor: a remainder of the other sign than k moves one k over (q one less) */
+            const uint8_t skip = rem ? (k32 ? 7 : 3) : 3;
+            e.byte(k > 0 ? 0x79 : 0x7E), e.byte(skip);                      /* jns / jle: no fix */
+            if (rem && k32)
+                e.byte(0x48), e.byte(0x81), e.byte(0xC1), e.u32((uint32_t)(int32_t)k); /* add rcx, k */
+            else if (rem)
+                e.byte(0x4C), e.byte(0x01), e.byte(0xC1);                   /* add rcx, r8 */
+            else
+                e.byte(0x48), e.byte(0xFF), e.byte(0xCA);                   /* dec rdx */
+            if (rem)
+                e.byte(0x48), e.byte(0x89), e.byte(0xC8);                   /* mov rax, rcx */
+            else
+                e.byte(0x48), e.byte(0x89), e.byte(0xD0);                   /* mov rax, rdx */
+        }
+
         void modulo(int a, int b, int64_t k, int32_t pc)
         {
             guard_int(b, pc);
@@ -1134,7 +1395,7 @@ namespace zen
                 e.store_imm32(val(a), 0);
                 return;
             }
-            e.load(RAX, val(b));
+            ld_int(RAX, b);
             if (k > 0 && (k & (k - 1)) == 0)
             {
                 /* a power of two: the floor modulo is the low bits, negative x included */
@@ -1143,16 +1404,20 @@ namespace zen
                 store_int(a);
                 return;
             }
-            e.mov_imm64(RCX, k);
-            e.byte(0x48), e.byte(0x99);              /* cqo */
-            e.byte(0x48), e.byte(0xF7), e.byte(0xF9); /* idiv rcx: remainder in rdx */
-            e.byte(0x48), e.byte(0x85), e.byte(0xD2); /* test rdx, rdx */
-            e.byte(k > 0 ? 0x79 : 0x7E);              /* k > 0: jns over; k < 0: jle over */
-            e.byte(3);
-            e.byte(0x48), e.byte(0x01), e.byte(0xCA); /* add rdx, rcx */
-            e.store_imm32(slot(a), VAL_INT);
-            e.byte(0x48), e.byte(0x89);               /* mov [rdi + val(a)], rdx */
-            e.mem(RDX, val(a));
+            if (k == 1 || k == INT64_MIN)
+            {
+                e.mov_imm64(RCX, k);
+                e.byte(0x48), e.byte(0x99);              /* cqo */
+                e.byte(0x48), e.byte(0xF7), e.byte(0xF9); /* idiv rcx: remainder in rdx */
+                e.byte(0x48), e.byte(0x85), e.byte(0xD2); /* test rdx, rdx */
+                e.byte(k > 0 ? 0x79 : 0x7E);              /* k > 0: jns over; k < 0: jle over */
+                e.byte(3);
+                e.byte(0x48), e.byte(0x01), e.byte(0xCA); /* add rdx, rcx */
+                e.byte(0x48), e.byte(0x89), e.byte(0xD0); /* mov rax, rdx */
+            }
+            else
+                const_divmod(k, true);
+            store_int(a);
         }
 
         /* A script function compiled whole, called the plain way (nargs exact, one result), in machine code: the
@@ -1432,6 +1697,7 @@ namespace zen
             /* every failed check lands here: the helper path follows */
             for (int k = 0; k < nout; k++)
                 patch_here(outs[k]);
+            all_dirty();
             return done;
         }
 
@@ -1488,6 +1754,12 @@ namespace zen
             add_fix(e.jcc(0x84), kJitReload, true);
             add_fix(e.jmp(), pc + words, true);
             e.patch32(done, (uint32_t)((int32_t)e.len - (int32_t)(done + 4)));
+            all_dirty(); /* (R[] may have changed, the xmm registers are lost) */
+        }
+        void all_dirty()
+        {
+            for (int k = 0; k < ncache; k++)
+                e.dirty[cache_r[k]] = 1;
         }
 
         /* one instruction at pc; returns its words, 0 when it cannot be compiled */
@@ -1633,14 +1905,17 @@ namespace zen
                 if (isf(b))
                 {
                     guard_float(b, pc);
-                    e.load(RAX, val(b));
+                    ld_int(RAX, b);
                     e.byte(0x48), e.byte(0x0F), e.byte(0xBA), e.byte(0xF8), e.byte(63); /* btc rax, 63: the sign */
-                    e.store_imm32(slot(a), VAL_FLOAT);
-                    e.store(val(a), RAX);
+                    if (kflt(a))
+                        e.wt[a] = VAL_FLOAT + 1;
+                    else
+                        e.store_imm32(slot(a), VAL_FLOAT);
+                    st_payload(a, RAX);
                     return 1;
                 }
                 guard_int(b, pc);
-                e.load(RAX, val(b));
+                ld_int(RAX, b);
                 e.byte(0x48), e.byte(0xF7), e.byte(0xD8); /* neg rax */
                 store_int(a);
                 return 1;
@@ -1678,11 +1953,14 @@ namespace zen
                 }
                 guard_int(b, pc);
                 guard_int(c, pc);
-                e.load(RAX, val(b));
-                e.op_r_m(0x3B, RAX, val(c));
+                ld_int(RAX, b);
+                cmp_rax_reg(c);
                 e.setcc_eax(op == OP_LT ? 0x9C : op == OP_LE ? 0x9E : 0x94); /* setl / setle / sete */
-                e.store_imm32(slot(a), VAL_BOOL);
-                e.store(val(a), RAX);
+                if (known(a) != VAL_BOOL)
+                    e.store_imm32(slot(a), VAL_BOOL);
+                else
+                    e.wt[a] = VAL_BOOL + 1;
+                st_payload(a, RAX);
                 return 1;
 
             /* R[A] = R[B][R[C]] for a list and an int; anything else (a dict, a string, out of range: the
@@ -1696,7 +1974,7 @@ namespace zen
                 e.load(RAX, val(b));                                /* rax = the object */
                 e.byte(0x80), e.byte(0x38), e.byte(OBJ_ARRAY);      /* cmp byte [rax], OBJ_ARRAY */
                 add_fix(e.jcc(0x85), out, true);
-                e.load(RCX, val(c));                                /* rcx = index */
+                ld_int(RCX, c);                                     /* rcx = index */
                 e.byte(0x48), e.byte(0x8B), e.byte(0x50), e.byte((uint8_t)offsetof(ObjArray, end));  /* mov rdx, [rax+end] */
                 e.byte(0x48), e.byte(0x8B), e.byte(0x40), e.byte((uint8_t)offsetof(ObjArray, data)); /* mov rax, [rax+data] */
                 e.byte(0x48), e.byte(0x29), e.byte(0xC2);           /* sub rdx, rax */
@@ -1757,8 +2035,8 @@ namespace zen
                 }
                 guard_int(b, pc);
                 guard_int(c, pc);
-                e.load(RAX, val(b));
-                e.op_r_m(0x3B, RAX, val(c)); /* cmp rax, R[C] */
+                ld_int(RAX, b);
+                cmp_rax_reg(c); /* cmp rax, R[C] */
                 const uint8_t cc = op == OP_LTJMPIFNOT ? 0x8D   /* !(b < c): jge */
                                  : op == OP_LEJMPIFNOT ? 0x8F   /* !(b <= c): jg */
                                  : op == OP_EQJMPIFNOT ? 0x85   /* jne */
@@ -1795,7 +2073,7 @@ namespace zen
                 size_t not_int = 0;
                 if (!ki)
                     e.cmp_byte(slot(b), VAL_INT), not_int = e.jcc(0x85);
-                e.load(RAX, val(b));
+                ld_int(RAX, b);
                 e.mov_imm64(RCX, kv->as.integer);
                 e.op_rax_rcx(0x39); /* cmp rax, rcx: flags of x - k */
                 const uint8_t cc = op == OP_LTKJMPIFNOT ? 0x8D   /* !(x < k): jge */
@@ -1855,7 +2133,7 @@ namespace zen
                 size_t not_int = 0;
                 if (!ki)
                     e.cmp_byte(slot(b), VAL_INT), not_int = e.jcc(0x85);
-                e.load(RAX, val(b));
+                ld_int(RAX, b);
                 e.op_rax_imm8(7, (int8_t)c); /* cmp rax, imm8 */
                 const uint8_t cc = op == OP_LTIJMPIFNOT ? 0x8D
                                  : op == OP_LEIJMPIFNOT ? 0x8F
@@ -1971,13 +2249,13 @@ namespace zen
             {
                 guard_int(b, pc);
                 guard_int(c, pc);
-                e.load(RCX, val(c));
+                ld_int(RCX, c);
                 e.byte(0x48), e.byte(0x85), e.byte(0xC9);     /* test rcx, rcx */
                 add_fix(e.jcc(0x84), pc | kGuardExit, true);  /* zero */
                 e.byte(0x31), e.byte(0xD2);                   /* xor edx, edx: x % -1 == 0 */
                 e.byte(0x48), e.byte(0x83), e.byte(0xF9), e.byte(0xFF); /* cmp rcx, -1 */
                 const size_t minus_one = e.jcc(0x84);
-                e.load(RAX, val(b));
+                ld_int(RAX, b);
                 e.byte(0x48), e.byte(0x99);                   /* cqo */
                 e.byte(0x48), e.byte(0xF7), e.byte(0xF9);     /* idiv rcx: remainder in rdx */
                 e.byte(0x48), e.byte(0x85), e.byte(0xD2);     /* test rdx, rdx */
@@ -1987,8 +2265,8 @@ namespace zen
                 e.byte(0x79), e.byte(3);                      /* jns: same sign */
                 e.byte(0x48), e.byte(0x01), e.byte(0xCA);     /* add rdx, rcx */
                 e.patch32(minus_one, (uint32_t)((int32_t)e.len - (int32_t)(minus_one + 4)));
-                e.store_imm32(slot(a), VAL_INT);
-                e.store(val(a), RDX);
+                e.byte(0x48), e.byte(0x89), e.byte(0xD0);     /* mov rax, rdx */
+                store_int(a);
                 return 1;
             }
 
@@ -2010,8 +2288,8 @@ namespace zen
             {
                 guard_int(b, pc);
                 guard_int(c, pc);
-                e.load(RCX, val(c));
-                e.load(RAX, val(b));
+                ld_int(RCX, c);
+                ld_int(RAX, b);
                 e.byte(0x48), e.byte(0x85), e.byte(0xC9);               /* test rcx, rcx */
                 add_fix(e.jcc(0x84), pc, true);                         /* zero: the interpreter raises (not a check) */
                 e.byte(0x48), e.byte(0x83), e.byte(0xF9), e.byte(0xFF); /* cmp rcx, -1 */
@@ -2032,7 +2310,7 @@ namespace zen
                 if (k == 0 || k == -1)
                     return 0;
                 guard_int(b, pc);
-                e.load(RAX, val(b));
+                ld_int(RAX, b);
                 if (k > 0 && (k & (k - 1)) == 0)
                 {
                     int sh = 0;
@@ -2041,10 +2319,7 @@ namespace zen
                     e.byte(0x48), e.byte(0xC1), e.byte(0xF8), e.byte((uint8_t)sh); /* sar rax, sh: the floor */
                 }
                 else
-                {
-                    e.mov_imm64(RCX, k);
-                    floor_div_rcx();
-                }
+                    const_divmod(k, false); /* |k| >= 2 (0 and -1 not compiled; 1 a power of two) */
                 store_int(a);
                 return 2;
             }
@@ -2129,7 +2404,7 @@ namespace zen
                 e.load(RAX, val(a));
                 e.byte(0x80), e.byte(0x38), e.byte(OBJ_ARRAY);      /* cmp byte [rax], OBJ_ARRAY */
                 add_fix(e.jcc(0x85), out, true);
-                e.load(RCX, val(b));
+                ld_int(RCX, b);
                 e.byte(0x48), e.byte(0x8B), e.byte(0x50), e.byte((uint8_t)offsetof(ObjArray, end));  /* mov rdx, [rax+end] */
                 e.byte(0x48), e.byte(0x8B), e.byte(0x40), e.byte((uint8_t)offsetof(ObjArray, data)); /* mov rax, [rax+data] */
                 e.byte(0x48), e.byte(0x29), e.byte(0xC2);           /* sub rdx, rax */
@@ -2325,10 +2600,10 @@ namespace zen
             case OP_SHL:
                 guard_int(b, pc);
                 guard_int(c, pc);
-                e.load(RCX, val(c));
+                ld_int(RCX, c);
                 e.byte(0x48), e.byte(0x83), e.byte(0xF9), e.byte(63);   /* cmp rcx, 63 */
                 add_fix(e.jcc(0x87), pc, true);                         /* ja: negative or too big */
-                e.load(RAX, val(b));
+                ld_int(RAX, b);
                 e.byte(0x48), e.byte(0x89), e.byte(0xC2);               /* mov rdx, rax */
                 e.byte(0x48), e.byte(0xD3), e.byte(0xE2);               /* shl rdx, cl */
                 e.byte(0x49), e.byte(0x89), e.byte(0xD0);               /* mov r8, rdx */
@@ -2342,10 +2617,10 @@ namespace zen
             case OP_SHR:
                 guard_int(b, pc);
                 guard_int(c, pc);
-                e.load(RCX, val(c));
+                ld_int(RCX, c);
                 e.byte(0x48), e.byte(0x83), e.byte(0xF9), e.byte(63);   /* cmp rcx, 63 */
                 add_fix(e.jcc(0x87), pc | kGuardExit, true);            /* ja: negative or too big */
-                e.load(RAX, val(b));
+                ld_int(RAX, b);
                 e.byte(0x48), e.byte(0xD3), e.byte(0xF8);               /* sar rax, cl */
                 store_int(a);
                 return 1;
@@ -2424,6 +2699,8 @@ namespace zen
                 {
                     if (known(a) == VAL_BOOL)
                         e.cmp_byte(val(a), 0);
+                    else if (mr(a) >= 0)
+                        ld_int(RAX, a), e.byte(0x48), e.byte(0x85), e.byte(0xC0); /* test rax, rax */
                     else
                         e.cmp_qword_imm8(val(a), 0);
                     branch(taken, to);
@@ -2465,7 +2742,7 @@ namespace zen
                     add_fix(e.jmp(), pc, true); /* the interpreter returns them (not a failed check) */
                     return 1;
                 }
-                e.ret_imm(kJitReturn | (pc << 8) | a);
+                emit_ret(kJitReturn | (pc << 8) | a);
                 return 1;
             case OP_RETURNNIL:
                 if (!func_mode)
@@ -2475,7 +2752,7 @@ namespace zen
                 }
                 e.store_imm32(slot(0), VAL_NIL);
                 e.store_imm32(val(0), 0);
-                e.ret_imm(kJitReturn | (pc << 8) | 0);
+                emit_ret(kJitReturn | (pc << 8) | 0);
                 return 1;
             case OP_HALT: /* after the last return of a function, never reached */
                 if (!func_mode)
@@ -2603,13 +2880,16 @@ namespace zen
         {
             const uint32_t i = fn->code[pc];
             const int a = ZEN_A(i);
-            e.load(RAX, val(a + 1));
+            ld_int(RAX, a + 1);
             e.op_rax_imm8(5, 1); /* sub rax, 1 */
             branch(0x8E, pc + 1); /* left <= 0: done, on to the next instruction (out, for the outermost) */
-            e.store(val(a + 1), RAX);
-            e.load(RAX, val(a));
-            e.op_r_m(0x03, RAX, val(a + 2));
-            e.store(val(a), RAX);
+            st_payload(a + 1, RAX);
+            ld_int(RAX, a);
+            if (mr(a + 2) >= 0)
+                ld_int(RCX, a + 2), e.op_rax_rcx(0x01);
+            else
+                e.op_r_m(0x03, RAX, val(a + 2));
+            st_payload(a, RAX);
             store_int(a + 3);
             state_fact(a, VAL_INT), state_fact(a + 1, VAL_INT), state_fact(a + 3, VAL_INT);
             branch(0, pc + 1 + ZEN_SBX(i));
@@ -2680,8 +2960,13 @@ namespace zen
             e.len = 0;
             e.oom = false;
             nfix = 0;
+            nepi = 0;
+            cache_broken = false;
             memset(e.wt, 0, sizeof e.wt);
+            memset(e.dirty, 0, sizeof e.dirty);
             memset(kt, 0, sizeof kt);
+            memset(icount, 0, sizeof icount);
+            memset(fcount, 0, sizeof fcount);
             calls_out = false;
             nbfact = 0;
             for (int r = 0; r < 256; r++)
@@ -2693,6 +2978,12 @@ namespace zen
             /* the entry: its checks (what the code assumes from its start), then on to the back edge's code (a
             ** loop's runs start at its FORLOOP, FOR_NEXT or JMP) or into the function */
             const int32_t entry_pc = func_mode ? body : end;
+            /* the prologue: the GPRs that keep registers saved (rsp stays 16-aligned for the calls) */
+            static const int kSaved[5] = {3, 12, 13, 14, 15}; /* rbx, r12..r15 */
+            for (int k = 0; k < nsaved; k++)
+                push(kSaved[k]);
+            if (nsaved & 1)
+                e.byte(0x48), e.byte(0x83), e.byte(0xEC), e.byte(8); /* sub rsp, 8 */
             uint8_t eg[256];
             for (int r = 0; r < 256; r++)
                 eg[r] = blind || (entry_used && entry_used[r] != entry[r]) ? 0 : entry[r];
@@ -2702,6 +2993,10 @@ namespace zen
                     e.cmp_byte(slot(r), (uint8_t)(eg[r] - 1));
                     add_fix(e.jcc(0x85), entry_pc | kGuardExit | kEntryExit, true);
                 }
+            for (int k = 0; k < ncache && use_cache; k++)
+                e.dirty[cache_r[k]] = 1;
+            reload_dirty(); /* the machine registers from R[] */
+            memset(e.dirty, 0, sizeof e.dirty);
             size_t enter = 0;
             if (func_mode)
             {
@@ -2741,6 +3036,13 @@ namespace zen
                     memset(kt, 0, sizeof kt);
                     dead = true;
                     continue;
+                }
+                {
+                    const uint32_t w = fn->code[pc];
+                    const int ops[3] = {ZEN_A(w), ZEN_B(w), ZEN_C(w)};
+                    for (int k = 0; k < 3; k++)
+                        if (ops[k] < fn->num_regs && ops[k] < 256)
+                            icount[ops[k]] += kint(ops[k]), fcount[ops[k]] += kflt(ops[k]);
                 }
                 const int words = instruction(pc);
                 if (words > 0)
@@ -2846,6 +3148,24 @@ namespace zen
                 for (int32_t p = 0; p < n; p++)
                     label[p] = -1;
             }
+            if (!blind && choose_cache())
+            {
+                /* once more with the machine registers (the same facts: nothing it reads changed) */
+                use_cache = true;
+                for (int32_t p = 0; p < n; p++)
+                    label[p] = -1;
+                if (!emit_pass(samp0, have_entry_used ? entry_used : nullptr))
+                    return false;
+                if (cache_broken)
+                {
+                    use_cache = false;
+                    nsaved = ncache = 0;
+                    for (int32_t p = 0; p < n; p++)
+                        label[p] = -1;
+                    if (!emit_pass(samp0, have_entry_used ? entry_used : nullptr))
+                        return false;
+                }
+            }
 
             /* exit stubs, one per distinct pc, then every jump patched */
             for (int f = 0; f < nfix; f++)
@@ -2869,7 +3189,7 @@ namespace zen
                     else
                     {
                         dest = (int32_t)e.len;
-                        e.ret_imm(fix[f].target);
+                        emit_ret(fix[f].target);
                     }
                 }
                 else
@@ -2883,7 +3203,49 @@ namespace zen
                 }
                 e.patch32(fix[f].at, (uint32_t)(dest - (int32_t)(fix[f].at + 4)));
             }
+            if (nsaved)
+            {
+                /* the epilogue: the saved GPRs back, eax already set */
+                for (int k = 0; k < nepi; k++)
+                    patch_here(epi[k]);
+                static const int kSaved[5] = {3, 12, 13, 14, 15};
+                if (nsaved & 1)
+                    e.byte(0x48), e.byte(0x83), e.byte(0xC4), e.byte(8); /* add rsp, 8 */
+                for (int k = nsaved - 1; k >= 0; k--)
+                    pop(kSaved[k]);
+                e.byte(0xC3);
+            }
             return !e.oom;
+        }
+
+        /* the registers kept in machine registers: the most used while known as ints (5 GPRs) and floats (8 xmm),
+        ** from the counts of the last pass */
+        bool choose_cache()
+        {
+            static const int kSaved[5] = {3, 12, 13, 14, 15};
+            memset(mreg, -1, sizeof mreg);
+            ncache = nsaved = 0;
+            int nx = 0;
+            for (;;)
+            {
+                int best = -1;
+                int32_t bc = 1; /* at least 2 uses */
+                for (int r = 0; r < 256; r++)
+                    if (mreg[r] < 0 && std::max(icount[r], fcount[r]) > bc)
+                    {
+                        const bool f = fcount[r] > icount[r];
+                        if ((f && nx < 8) || (!f && nsaved < 5))
+                            best = r, bc = std::max(icount[r], fcount[r]);
+                    }
+                if (best < 0)
+                    break;
+                if (fcount[best] > icount[best])
+                    mreg[best] = (int8_t)(16 + 8 + nx++);
+                else
+                    mreg[best] = (int8_t)kSaved[nsaved++];
+                cache_r[ncache++] = best;
+            }
+            return ncache > 0;
         }
     };
 

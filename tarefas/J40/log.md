@@ -202,3 +202,19 @@ caminho com a função auxiliar, logo a seguir. Novas formas no emissor para os 
 Teste 209 com limiares 1, 50 e 1000; diferencial: 226 testes e 12 demos iguais.
 GC stress com JIT (`build-jit-stress`, clang RelWithDebInfo, `-DZEN_DEBUG_STRESS_GC`, `ZEN_GC_STRESS_EVERY=50`,
 limiar 1): teste 209, os 15 casos das chamadas, softbody (10 frames), cas e cpu iguais ao intérprete.
+
+### Passo 5c: métodos zenpy (`INVOKE`, `INVOKE_R`, `INVOKE_VT`, `INVOKE_VT_R`) e strings partilhadas
+
+`script_call` com `CALL_METHOD`: recetor instância, o método no slot da vtable da classe (fora do tamanho ou vazio:
+o caminho auxiliar, que procura também nos pais, `VM::jit_call_method`); o frame começa no recetor (self) e o
+resultado volta a `R[A]`. As formas `_R` copiam primeiro o recetor, como o intérprete. `jit_call_closure` ganhou
+`base`/`so` (self) para servir funções e métodos.
+
+Corrigido de 5a/5b: o intérprete marca como partilhadas as strings passadas a uma função antes de a chamar (a função
+pode crescê-las no lugar com `+=`); as duas chamadas do JIT (C++ e código máquina) não o faziam. Agora fazem; o caso
+está no teste 209 (`s += "!"` dentro do método, a string de quem chama fica igual).
+
+3 M chamadas a `a.dot(b)`: intérprete 153 ms, JIT 64 ms. Teste 209 com 11 casos de métodos (do CPython), limiares 1,
+50 e 1000; diferencial 226 testes e 12 demos iguais; GC stress com JIT igual (testes das chamadas, 209, softbody,
+cas, cpu). Softbody igual (1,95 s): compilam `V2.cross` e `V3.dot`; os ciclos quentes são abandonados por guardas
+(operadores entre `V2`/`V3` e construção de instâncias) e param em `FOR_NEXT`, `SETFIELD_IDX`, `IS`, `NOT`, `SHR`.

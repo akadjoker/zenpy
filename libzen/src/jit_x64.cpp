@@ -366,6 +366,7 @@ namespace zen
     /* the C++ side of a native call (VM::jit_call_global / jit_call_mod, vm_dispatch.cpp) */
     static int call_global_thunk(VM *vm, Value *R, const Instruction *at) { return vm->jit_call_global(R, at); }
     static int call_reg_thunk(VM *vm, Value *R, const Instruction *at) { return vm->jit_call_reg(R, at); }
+    static int call_method_thunk(VM *vm, Value *R, const Instruction *at) { return vm->jit_call_method(R, at); }
     static int call_mod_thunk(VM *vm, Value *R, const Instruction *at, const Value *K)
     {
         return vm->jit_call_mod(R, at, K);
@@ -645,12 +646,18 @@ namespace zen
         ** function that did not finish goes to jit_unfinished (error, or frames left for the interpreter).
         ** rdi R, rsi closure, rdx fn, rcx its JitInfo, r8 fiber, r9 callee base, r10 new stack top, r11 new frame.
         ** stack_top after the return is the end of this function's frame (rdi + 16 * num_regs). */
-        size_t script_call(int a, int nargs, int32_t pc, int words, bool global)
+        enum CallKind { CALL_REG, CALL_GLOBAL, CALL_METHOD };
+        /* kind CALL_REG / CALL_GLOBAL: the result to R[a], the frame at R[a + 1]; CALL_METHOD: the receiver in
+        ** R[a] is self, the frame and the result at R[a], the method from its class's vtable slot `sel` */
+        size_t script_call(int a, int nargs, int32_t pc, int words, CallKind kind, int sel = 0)
         {
             enum { rAX = 0, rCX = 1, rDX = 2, rSI = 6, rDI = 7, r8 = 8, r9 = 9, r10 = 10, r11 = 11 };
+            const bool global = kind == CALL_GLOBAL;
+            const int cb = kind == CALL_METHOD ? a : a + 1; /* the callee's base register */
+            const int so = kind == CALL_METHOD ? 1 : 0;
             const int32_t jf = (int32_t)offsetof(JitInfo, func);
             const int32_t gidx16 = global ? 16 * (int32_t)ZEN_BX(fn->code[pc + 1]) : 0;
-            size_t outs[8];
+            size_t outs[12];
             int nout = 0;
             /* rax = &the callee value */
             if (global)
@@ -658,6 +665,21 @@ namespace zen
                 mov_imm(rAX, (uint64_t)(uintptr_t)vm->globals_address());
                 ld(rAX, rAX, 0);
                 lea(rAX, rAX, gidx16);
+            }
+            else if (kind == CALL_METHOD)
+            {
+                /* a script instance, its class's vtable slot (a slot past the end, or empty: the helper path,
+                ** which also looks in the parents) */
+                cmp_byte_imm(rDI, slot(a), VAL_OBJ);
+                outs[nout++] = e.jcc(0x85);
+                ld(rAX, rDI, val(a));
+                cmp_byte_imm(rAX, 0, OBJ_INSTANCE);
+                outs[nout++] = e.jcc(0x85);
+                ld(rCX, rAX, (int32_t)offsetof(ObjInstance, klass));
+                cmp_dword_imm(rCX, (int32_t)offsetof(ObjClass, vtable_size), sel);
+                outs[nout++] = e.jcc(0x8E);                                    /* jle: size <= sel */
+                ld(rAX, rCX, (int32_t)offsetof(ObjClass, vtable));
+                lea(rAX, rAX, 16 * sel);
             }
             else
                 lea(rAX, rDI, slot(a));
@@ -685,12 +707,27 @@ namespace zen
             rm(0x8B, false, rAX, r8, (int32_t)offsetof(ObjFiber, frame_count)); /* mov eax, frame_count */
             e.byte(0x3D), e.u32((uint32_t)kMaxFrames);                         /* cmp eax, kMaxFrames */
             outs[nout++] = e.jcc(0x8D);                                        /* jge */
-            lea(r9, rDI, slot(a + 1));
+            lea(r9, rDI, slot(cb));
             rm(0x63, true, r10, rDX, (int32_t)offsetof(ObjFunc, num_regs));      /* movsxd r10, num_regs */
             e.byte(0x49), e.byte(0xC1), e.byte(0xE2), e.byte(4);               /* shl r10, 4 */
             e.byte(0x4D), e.byte(0x01), e.byte(0xCA);                          /* add r10, r9 */
             rm(0x3B, true, r10, r8, (int32_t)offsetof(ObjFiber, stack_end));   /* cmp r10, stack_end */
             outs[nout++] = e.jcc(0x87);                                        /* ja: no room */
+            /* string arguments marked shared, as the interpreter does before any call (rax is free here: eax is
+            ** reloaded from frame_count below) */
+            for (int r = cb + so; r < cb + so + nargs; r++)
+            {
+                cmp_byte_imm(rDI, slot(r), VAL_OBJ);
+                const size_t not_obj = e.jcc(0x85);
+                ld(r11, rDI, val(r));
+                cmp_byte_imm(r11, 0, OBJ_STRING);
+                const size_t not_str = e.jcc(0x85);
+                rm(0x80, false, 1, r11, (int32_t)offsetof(Obj, flags));        /* or byte [r11+flags], SHARED */
+                e.byte(OBJ_FLAG_SHARED);
+                patch_here(not_obj);
+                patch_here(not_str);
+            }
+            rm(0x8B, false, rAX, r8, (int32_t)offsetof(ObjFiber, frame_count)); /* mov eax, frame_count */
             /* the frames: the caller's (count - 1) gets its ip, the new one (count) is filled */
             e.byte(0x6B), e.byte(0xC0), e.byte((uint8_t)sizeof(CallFrame));    /* imul eax, eax, sizeof */
             ld(r11, r8, (int32_t)offsetof(ObjFiber, frames));
@@ -710,8 +747,8 @@ namespace zen
             st_imm32(r11, (int32_t)offsetof(CallFrame, ret_count), 1, false);
             inc_dword(r8, (int32_t)offsetof(ObjFiber, frame_count));
             st(r8, (int32_t)offsetof(ObjFiber, stack_top), r10);
-            /* clear_new_regs: from base + nargs up to the new top */
-            lea(rAX, r9, 16 * nargs);
+            /* clear_new_regs: from base + self + nargs up to the new top */
+            lea(rAX, r9, 16 * (so + nargs));
             const size_t clear_top = e.len;
             e.byte(0x4C), e.byte(0x39), e.byte(0xD0);                          /* cmp rax, r10 */
             const size_t clear_done = e.jcc(0x83);                             /* jae */
@@ -1309,7 +1346,7 @@ namespace zen
                 if ((b & 0xC0) || !(is_closure(g) || (is_native(g) && as_native(g)->generic_arity == 0)))
                     return 0;
                 {
-                    const size_t done = is_closure(g) && c == 1 ? script_call(a, b, pc, 2, true) : 0;
+                    const size_t done = is_closure(g) && c == 1 ? script_call(a, b, pc, 2, CALL_GLOBAL) : 0;
                     native_call((const void *)&call_global_thunk, pc, 2, pc + 2, nullptr);
                     if (done)
                         patch_here(done);
@@ -1322,12 +1359,28 @@ namespace zen
                 if (b & 0xC0)
                     return 0;
                 {
-                    const size_t done = c == 1 ? script_call(a, b, pc, 1, false) : 0;
+                    const size_t done = c == 1 ? script_call(a, b, pc, 1, CALL_REG) : 0;
                     native_call((const void *)&call_reg_thunk, pc, 1, pc + 1, nullptr);
                     if (done)
                         patch_here(done);
                 }
                 return 1;
+            /* obj.m(args) with a script method: the _R forms copy the receiver in first; one result only */
+            case OP_INVOKE:
+            case OP_INVOKE_VT:
+            case OP_INVOKE_R:
+            case OP_INVOKE_VT_R:
+            {
+                const bool r_form = op == OP_INVOKE_R || op == OP_INVOKE_VT_R;
+                if ((b & 0xC0) || (!r_form && c > 1))
+                    return 0;
+                if (r_form && a != c)
+                    e.copy16(slot(a), slot(c));
+                const size_t done = script_call(a, b, pc, 2, CALL_METHOD, (int)(fn->code[pc + 1] >> 16));
+                native_call((const void *)&call_method_thunk, pc, 2, pc + 2, nullptr);
+                patch_here(done);
+                return 2;
+            }
             /* `math.sqrt(x)`: CALLMOD and the 2-word INVOKE behind it, for a module's native; anything else leaves
             ** at the CALLMOD (which falls into the INVOKE in the interpreter) */
             case OP_CALLMOD:
@@ -1457,7 +1510,8 @@ namespace zen
                 return;
             }
             /* calls and everything else that writes R[A]: not known */
-            case OP_CALL: case OP_CALLGLOBAL: case OP_CALLMOD: break;
+            case OP_CALL: case OP_CALLGLOBAL: case OP_CALLMOD:
+            case OP_INVOKE: case OP_INVOKE_VT: case OP_INVOKE_R: case OP_INVOKE_VT_R: break;
             default: return; /* jumps, stores, returns: no register written */
             }
             samp[a] = v;

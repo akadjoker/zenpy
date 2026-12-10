@@ -252,7 +252,7 @@ namespace zen
         if (is_closure(callee) && !(nargs & 0xC0))
         {
             R[a] = callee;
-            return jit_call_closure(R, a, as_closure(callee), nargs, nresults, at + 2);
+            return jit_call_closure(R, a, a + 1, 0, as_closure(callee), nargs, nresults, at + 2);
         }
         if (!is_native(callee) || (nargs & 0xC0) || as_native(callee)->generic_arity != 0)
             return JIT_CALL_NOT;
@@ -284,7 +284,7 @@ namespace zen
         const uint32_t i = at[0];
         const int a = ZEN_A(i), nargs = ZEN_B(i), nresults = ZEN_C(i);
         if (is_closure(R[a]) && !(nargs & 0xC0))
-            return jit_call_closure(R, a, as_closure(R[a]), nargs, nresults, at + 1);
+            return jit_call_closure(R, a, a + 1, 0, as_closure(R[a]), nargs, nresults, at + 1);
         if (!is_native(R[a]) || (nargs & 0xC0))
             return JIT_CALL_NOT;
         for (int ai = 0; ai < nargs; ai++)
@@ -303,6 +303,30 @@ namespace zen
         else
             copy_native_results(&gc_, &R[a], &R[a + 1], nret, nresults);
         return gc_.bytes_allocated > gc_.next_gc ? JIT_CALL_GC_DUE : JIT_CALL_DONE;
+    }
+
+    /* INVOKE / INVOKE_R / INVOKE_VT / INVOKE_VT_R on a script instance whose method is a script function: the
+    ** method found as op_invoke_entry finds it (the vtable slot, then the parents); anything else is the
+    ** interpreter's. The _R forms first copy the receiver into the call base, as the interpreter does. */
+    int VM::jit_call_method(Value *R, const Instruction *at)
+    {
+        const uint32_t i = at[0];
+        const OpCode op = (OpCode)ZEN_OP(i);
+        const int base = ZEN_A(i), nargs = ZEN_B(i);
+        const int nresults = (op == OP_INVOKE || op == OP_INVOKE_VT) ? (ZEN_C(i) ? ZEN_C(i) : 1) : 1;
+        if (op == OP_INVOKE_R || op == OP_INVOKE_VT_R)
+            R[base] = R[ZEN_C(i)];
+        if (!is_instance(R[base]) || (nargs & 0xC0))
+            return JIT_CALL_NOT;
+        const ObjClass *klass = as_instance(R[base])->klass;
+        const uint16_t sel = (uint16_t)(at[1] >> 16);
+        Value mval = sel < klass->vtable_size ? klass->vtable[sel] : val_nil_bare();
+        for (const ObjClass *search = klass->parent; is_nil(mval) && search; search = search->parent)
+            if (sel < search->vtable_size)
+                mval = search->vtable[sel];
+        if (!is_closure(mval))
+            return JIT_CALL_NOT;
+        return jit_call_closure(R, base, base, 1, as_closure(mval), nargs, nresults, at + 2);
     }
 
     int VM::jit_call_mod(Value *R, const Instruction *at, const Value *K)
@@ -756,23 +780,28 @@ namespace zen
     }
 
 #if ZEN_JIT
-    /* J40: a script function called from compiled code (CALL, CALLGLOBAL), the common case of op_call_shared only:
-    ** exact argument count, no defaults, not generic, not a generator, one result. The frame is pushed as the
-    ** interpreter pushes it (the caller's ip saved after the call). Compiled, its code runs right here and the
-    ** frame is popped as OP_RETURN pops it; still cold, the frame is left for the interpreter to run (PUSHED);
-    ** its code stopped half way (a check failed), the frame is left with its ip there (PUSHED). */
-    int VM::jit_call_closure(Value *R, int a, ObjClosure *cl, int nargs, int nresults, const Instruction *next)
+    /* J40: a script function or method called from compiled code (CALL, CALLGLOBAL, INVOKE...), the common case
+    ** of op_call_shared / op_invoke_entry only: exact argument count, no defaults, not generic, not a generator, one
+    ** result. The frame starts at R[base] (so = 1 when that is the receiver, self), the result goes to R[ret]. It is
+    ** pushed as the interpreter pushes it (string arguments marked shared, the caller's ip saved after the call).
+    ** Compiled, its code runs right here and the frame is popped as OP_RETURN pops it; still cold, the frame is left
+    ** for the interpreter to run (PUSHED); its code stopped half way, the frame is left with its ip there. */
+    int VM::jit_call_closure(Value *R, int a, int base, int so, ObjClosure *cl, int nargs, int nresults,
+                             const Instruction *next)
     {
         ObjFunc *fn = cl->func;
         if ((fn->generic_arity | fn->default_count | (int32_t)fn->is_generator) != 0 || fn->arity != nargs ||
             nresults != 1)
             return JIT_CALL_NOT;
         ObjFiber *fb = current_fiber_;
-        Value *cbase = &R[a + 1];
+        Value *cbase = &R[base];
         if (fb->frame_count >= kMaxFrames || cbase + fn->num_regs > fb->stack_end || c_stack_low())
             return JIT_CALL_NOT; /* the interpreter raises */
+        for (int ai = so; ai < so + nargs; ai++)
+            if (is_string(cbase[ai]))
+                cbase[ai].as.obj->flags |= OBJ_FLAG_SHARED;
         bool failed = false;
-        const JitCodeFn code = jit_function(this, fn, cbase, nargs, &failed);
+        const JitCodeFn code = jit_function(this, fn, cbase, so + nargs, &failed);
         if (failed)
             return JIT_CALL_NOT;
         CallFrame *caller = &fb->frames[fb->frame_count - 1];
@@ -787,7 +816,7 @@ namespace zen
         nf->ret_reg = a;
         nf->ret_count = nresults;
         fb->stack_top = cbase + fn->num_regs;
-        clear_new_regs(cbase, nargs, fn->num_regs);
+        clear_new_regs(cbase, so + nargs, fn->num_regs);
         if (!code)
             return JIT_CALL_PUSHED;
         const int32_t r = jit_run_function(fn, code, cbase);

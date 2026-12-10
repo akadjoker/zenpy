@@ -580,4 +580,135 @@ try:
 except ValueError as e:
     check(str(e), "invalid literal for int() with base 10: 'nope'")
 
+
+# Script methods called from compiled code (J40 step 5c): a method from the parent class, two classes with the same
+# method in one loop, a field holding a function, a string argument changed inside (the caller's copy stays), a
+# recursive method, an error inside one, a receiver that stops being an instance.
+class m_Shape:
+    def __init__(self, k):
+        self.k = k
+    def area(self):
+        return self.k * 2
+    def scaled(self, f):
+        return self.area() * f
+class m_Sq(m_Shape):
+    def area(self):
+        return self.k * self.k
+class m_Circ(m_Shape):
+    def area(self):
+        return self.k * self.k * 3.0
+class m_Plain(m_Shape):
+    pass
+
+def m_total(shapes, n):
+    t = 0
+    for i in range(n):
+        t = t + shapes[i % len(shapes)].area()
+    return t
+check(m_total([m_Sq(3), m_Sq(4)], 300), 3750)
+check(m_total([m_Sq(3), m_Circ(2), m_Plain(5)], 300), 3100.0)
+def m_total2(shapes, n):
+    t = 0
+    for i in range(n):
+        t = t + shapes[i % len(shapes)].scaled(2)
+    return t
+check(m_total2([m_Sq(3), m_Circ(2.5), m_Plain(5)], 300), 7550.0)
+
+class m_Holder:
+    def __init__(self, f):
+        self.cb = f
+        self.n = 1
+    def bump(self, x):
+        self.n = self.n + x
+        return self.n
+def m_twice(x):
+    return x * 2
+def m_callf(hs, n):
+    t = 0
+    for i in range(n):
+        t = t + hs[i % 2].cb(i)
+    return t
+check(m_callf([m_Holder(m_twice), m_Holder(abs)], 300), 67200)
+
+class m_Txt:
+    def __init__(self):
+        self.k = 0
+    def grow(self, s):
+        s += "!"
+        s += "?"
+        return len(s)
+def m_strs(n):
+    t = m_Txt()
+    base = "abc"
+    k = 0
+    for i in range(n):
+        k = k + t.grow(base)
+    return [k, base]
+check(m_strs(300), [1500, 'abc'])
+
+class m_Node:
+    def __init__(self, v, nxt):
+        self.v = v
+        self.nxt = nxt
+    def depth(self):
+        if self.nxt == None:
+            return 1
+        return 1 + self.nxt.depth()
+def m_chain(n):
+    head = None
+    for i in range(20):
+        head = m_Node(i, head)
+    t = 0
+    for i in range(n):
+        t = t + head.depth()
+    return t
+check(m_chain(200), 4000)
+
+class m_Conv:
+    def __init__(self):
+        self.k = 1
+    def get(self, s):
+        return int(s) + self.k
+def m_conv(xs):
+    c = m_Conv()
+    t = 0
+    for i in range(len(xs)):
+        try:
+            t = t + c.get(xs[i])
+        except ValueError:
+            t = t - 100
+    return t
+def m_conv2(xs):
+    c = m_Conv()
+    t = 0
+    for i in range(len(xs)):
+        t = t + c.get(xs[i])
+    return t
+check(m_conv(["1", "x", "3"] * 100), -9400)
+try:
+    check(m_conv2(["1"] * 200 + ["y"]), "not reached")
+except ValueError as e:
+    check("caught " + str(e), "caught invalid literal for int() with base 10: 'y'")
+
+def m_bumps(n):
+    h = m_Holder(None)
+    t = 0
+    for i in range(n):
+        t = t + h.bump(i % 3)
+    return t
+check(m_bumps(300), 45250)
+
+def m_nomethod(n):
+    t = 0
+    s = m_Sq(2)
+    for i in range(n):
+        if i == 250:
+            s = 5
+        try:
+            t = t + s.area()
+        except AttributeError:
+            t = t + 1000
+    return t
+check(m_nomethod(300), 51000)
+
 print("ok")

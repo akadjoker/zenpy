@@ -377,6 +377,18 @@ namespace zen
         copy_native_results(&gc_, dst, dst + 1, nret, 1);
     }
 
+    bool VM::jit_mod_results(Value *dst, int nret, ObjString *key)
+    {
+        if (nret < 0)
+        {
+            if (!had_error_)
+                runtime_error("native function '%s' returned error", key->chars);
+            return true;
+        }
+        copy_native_results(&gc_, dst, dst + 1, nret, 1);
+        return false;
+    }
+
     /* OP_CALL with a native in R[A] and plain arguments (the branch after the closure one in op_call_shared) */
     int VM::jit_call_reg(Value *R, const Instruction *at)
     {

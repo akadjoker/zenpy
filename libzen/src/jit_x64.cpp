@@ -565,6 +565,7 @@ namespace zen
         return vm->had_error() ? kNativeRaised : ret;
     }
     static void native_results_thunk(VM *vm, Value *dst, int nret) { vm->jit_native_results(dst, nret); }
+    static int mod_results_thunk(VM *vm, Value *dst, int nret, ObjString *key) { return vm->jit_mod_results(dst, nret, key); }
     static int op_thunk(VM *vm, Value *R, const Instruction *at) { return vm->jit_op(R, at); }
     /* a new instance for compiled code's `C(args)`; may collect (everything lives in the registers on the stack) */
     static Obj *new_instance_thunk(VM *vm, ObjClass *klass) { return (Obj *)new_instance(&vm->get_gc(), klass); }
@@ -3694,7 +3695,8 @@ namespace zen
         }
         bool pure_a = false; /* the instruction wrote R[A] only and ran nothing (minmax_call) */
 
-        int32_t sqrt_node(int c, int32_t pc) const
+        /* the node of R[c] (a module, as sampled) that holds the native CALLMOD at pc names, -1 if not one */
+        int32_t mod_node(int c, int32_t pc) const
         {
             const Value m = samp[c];
             if (!is_map(m) || !as_map(m)->is_module || as_map(m)->slots)
@@ -3706,8 +3708,31 @@ namespace zen
             if (node < 0)
                 return -1;
             const Value f = as_map(m)->nodes[node].value;
-            return is_native(f) && as_native(f)->generic_arity == 0 && as_native(f)->fn == math_sqrt_native() ? node
-                                                                                                              : -1;
+            return is_native(f) && as_native(f)->generic_arity == 0 ? node : -1;
+        }
+        int32_t sqrt_node(int c, int32_t pc) const
+        {
+            const int32_t node = mod_node(c, pc);
+            return node >= 0 && as_native(as_map(samp[c])->nodes[node].value)->fn == math_sqrt_native() ? node : -1;
+        }
+        /* checks that R[c] is still the module mp and its node still holds f (outs: the jumps when not) */
+        void mod_guard(int c, int32_t node, ObjMap *mp, Value f, size_t *outs, int *nout)
+        {
+            enum { rAX = 0, rCX = 1, rDX = 2, rDI = 7 };
+            cmp_byte_imm(rDI, slot(c), VAL_OBJ);
+            outs[(*nout)++] = e.jcc(0x85);
+            mov_imm(rCX, (uint64_t)(uintptr_t)mp);
+            rm(0x3B, true, rCX, rDI, val(c));                                  /* cmp rcx, [rdi + val(c)] */
+            outs[(*nout)++] = e.jcc(0x85);
+            cmp_dword_imm(rCX, (int32_t)offsetof(ObjMap, capacity), node);
+            outs[(*nout)++] = e.jcc(0x8E);                                     /* jle: capacity <= node */
+            ld(rAX, rCX, (int32_t)offsetof(ObjMap, nodes));
+            const int32_t at = node * (int32_t)sizeof(MapNode);
+            cmp_dword_imm(rAX, at + (int32_t)offsetof(MapNode, hash), -1);     /* not a deleted node */
+            outs[(*nout)++] = e.jcc(0x84);
+            mov_imm(rDX, (uint64_t)(uintptr_t)f.as.obj);
+            rm(0x3B, true, rDX, rAX, at + (int32_t)offsetof(MapNode, value) + 8); /* cmp rdx, [rax + value] */
+            outs[(*nout)++] = e.jcc(0x85);
         }
 
         /* R[A] = math.sqrt(R[A+1]) as sqrtsd (the native is ::sqrt of the number as a double: the same bits),
@@ -3723,22 +3748,9 @@ namespace zen
             const Value f = mp->nodes[node].value;
             if (!pin((Obj *)mp) || !pin(f.as.obj))
                 return 0;
-            size_t outs[6];
+            size_t outs[8];
             int nout = 0;
-            cmp_byte_imm(rDI, slot(c), VAL_OBJ);
-            outs[nout++] = e.jcc(0x85);
-            mov_imm(rCX, (uint64_t)(uintptr_t)mp);
-            rm(0x3B, true, rCX, rDI, val(c));                                  /* cmp rcx, [rdi + val(c)] */
-            outs[nout++] = e.jcc(0x85);
-            cmp_dword_imm(rCX, (int32_t)offsetof(ObjMap, capacity), node);
-            outs[nout++] = e.jcc(0x8E);                                        /* jle: capacity <= node */
-            ld(rAX, rCX, (int32_t)offsetof(ObjMap, nodes));
-            const int32_t at = node * (int32_t)sizeof(MapNode);
-            cmp_dword_imm(rAX, at + (int32_t)offsetof(MapNode, hash), -1);     /* not a deleted node */
-            outs[nout++] = e.jcc(0x84);
-            mov_imm(rDX, (uint64_t)(uintptr_t)f.as.obj);
-            rm(0x3B, true, rDX, rAX, at + (int32_t)offsetof(MapNode, value) + 8); /* cmp rdx, [rax + value] */
-            outs[nout++] = e.jcc(0x85);
+            mod_guard(c, node, mp, f, outs, &nout);
             /* a float, or an int as a double (the profiled one; else out at pc) */
             const int r = a + 1;
             if (!kint(r) && (kflt(r) || samp[r].type != VAL_INT)) /* (no sample: a float, sqrt's usual) */
@@ -3879,13 +3891,11 @@ namespace zen
             lea(rAX, rAX, 16 * isel);
         }
 
-        /* R[A] = nat(R[A+1..A+B]) for CALLGLOBAL (2 words) while G[Bx] is still that native (pinned): called here as
-        ** VM::jit_call_global calls it (the callee in R[A], string arguments marked shared, the frame's ip on, then
-        ** native_direct); one result copied here, any other count by the VM; raised: out with kJitErrorExit at pc + 2;
-        ** a collection due: out at pc + 2. Another value in G[Bx]: the general helper (native_call). */
+        /* R[A] = nat(R[A+1..A+B]) for CALLGLOBAL (2 words) while G[Bx] is still that native (pinned), else the
+        ** general helper (native_call) */
         void direct_native(int a, int nargs, int32_t pc, ObjNative *nat)
         {
-            enum { rAX = 0, rCX = 1, rDX = 2, rSI = 6, rDI = 7, r8 = 8 };
+            enum { rAX = 0, rCX = 1 };
             calls_out = true;
             fuse_reads(pc);
             const int32_t gs = 16 * (int32_t)ZEN_BX(fn->code[pc + 1]);
@@ -3897,10 +3907,24 @@ namespace zen
             rm(0x39, true, rCX, rAX, gs + 8);                                   /* cmp [rax+gs+8], rcx */
             const size_t other2 = e.jcc(0x85);
             e.store_imm32(slot(a), VAL_OBJ);                                    /* R[A] = the native */
-            st(rDI, val(a), rCX);
+            st(7, val(a), rCX);
+            native_body(a, nargs, pc, 2, nat, nullptr);
+            const size_t done = e.jmp();
+            patch_here(other1);
+            patch_here(other2);
+            native_call((const void *)&call_global_thunk, pc, 2, pc + 2, nullptr);
+            patch_here(done);
+        }
+        /* The call itself, as VM::jit_call_global / jit_call_mod make it once they found the native: string
+        ** arguments marked shared, the top frame's ip at pc + 2 (an error names this line), nat->fn through
+        ** native_direct; one result copied here, any other count by the VM (jit_native_results, or jit_mod_results
+        ** for a module's native: key); raised: out with kJitErrorExit at pc + 2; a collection due: out at the next
+        ** instruction, pc + words */
+        void native_body(int a, int nargs, int32_t pc, int words, ObjNative *nat, ObjString *key)
+        {
+            enum { rAX = 0, rCX = 1, rDX = 2, rSI = 6, rDI = 7, r8 = 8 };
             for (int k = 0; k < nargs; k++)
                 share_if_string(a + 1 + k);
-            /* the top frame's ip = the next instruction (an error names this line) */
             mov_imm(r8, (uint64_t)(uintptr_t)vm->current_fiber_address());
             ld(r8, r8, 0);
             rm(0x8B, false, rAX, r8, (int32_t)offsetof(ObjFiber, frame_count)); /* mov eax, frame_count */
@@ -3929,17 +3953,43 @@ namespace zen
             e.byte(0x89), e.byte(0xC2);                                        /* mov edx, eax */
             lea(rSI, rDI, slot(a));
             mov_imm(rDI, (uint64_t)(uintptr_t)vm);
-            mov_imm(rAX, (uint64_t)(uintptr_t)&native_results_thunk);
+            if (key)
+                mov_imm(rCX, (uint64_t)(uintptr_t)key);
+            mov_imm(rAX, (uint64_t)(uintptr_t)(key ? (const void *)&mod_results_thunk : (const void *)&native_results_thunk));
             e.byte(0xFF), e.byte(0xD0);                                        /* call rax */
             e.byte(0x5F);                                                      /* pop rdi */
+            if (key)
+            {
+                e.byte(0x85), e.byte(0xC0);                                    /* test eax, eax */
+                add_fix(e.jcc(0x85), (pc + 2) | kJitErrorExit, true);
+            }
             patch_here(over);
             all_dirty(); /* (R[] may have changed, the xmm registers are lost) */
-            gc_due_exit(pc + 2);
+            gc_due_exit(pc + words);
+        }
+        /* R[A] = R[C].<K name>(R[A+1..A+B]) for CALLMOD (3 words) while R[C] is the module seen and its node still
+        ** holds that native (both pinned): native_body. Returns the jump to the end, 0 when not done (the native
+        ** call follows, also where a check fails). */
+        size_t direct_mod(int a, int nargs, int c, int32_t pc)
+        {
+            const int32_t node = mod_node(c, pc);
+            if (node < 0 || inl)
+                return 0;
+            ObjMap *mp = as_map(samp[c]);
+            const Value f = mp->nodes[node].value;
+            const int cap = as_native(f)->flags >> 8;
+            if ((cap != 0 && nargs >= cap) || !pin((Obj *)mp) || !pin(f.as.obj))
+                return 0;
+            calls_out = true;
+            fuse_reads(pc);
+            size_t outs[6];
+            int nout = 0;
+            mod_guard(c, node, mp, f, outs, &nout);
+            native_body(a, nargs, pc, 3, as_native(f), as_string(*constant((int)(fn->code[pc + 2] & 0xFFFF))));
             const size_t done = e.jmp();
-            patch_here(other1);
-            patch_here(other2);
-            native_call((const void *)&call_global_thunk, pc, 2, pc + 2, nullptr);
-            patch_here(done);
+            for (int k = 0; k < nout; k++)
+                patch_here(outs[k]);
+            return done;
         }
 
         /* A native call through a helper: helper(vm, R, &code[pc] [, K]). Its answer (JitCall): done, on to the
@@ -4946,8 +4996,10 @@ namespace zen
                 /* (the module's register is usually reused by the result, so the profile cannot tell) */
                 if (pc + 2 >= end || ZEN_OP(fn->code[pc + 1]) != OP_INVOKE || (b & 0xC0))
                     return 0;
-                const size_t fast = b == 1 ? sqrt_call(a, c, pc) : 0;
+                size_t fast = b == 1 ? sqrt_call(a, c, pc) : 0;
                 v_clobber = a; /* R[a] and the argument registers above it */
+                if (!fast)
+                    fast = direct_mod(a, b, c, pc);
                 native_call((const void *)&call_mod_thunk, pc, 3, pc + 2, fn->constants);
                 if (fast)
                     patch_here(fast);

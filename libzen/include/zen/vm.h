@@ -821,6 +821,9 @@ namespace zen
         /* the results of a native compiled code called itself, when it gave other than one: one wanted, in dst[0]
         ** (dst[1..] what it returned) */
         void jit_native_results(Value *dst, int nret);
+        /* the same for a module's native (OP_CALLMOD): a negative count with no error set raises as
+        ** jit_call_mod does; true when it raised */
+        bool jit_mod_results(Value *dst, int nret, ObjString *key);
         int jit_op(Value *R, const Instruction *at); /* NEWARRAY, UNPACK */
         int jit_call_mod(Value *R, const Instruction *at, const Value *K);
         int jit_call_reg(Value *R, const Instruction *at);

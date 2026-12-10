@@ -319,6 +319,40 @@ namespace zen
             R[ZEN_A(i)] = result;
             break;
         }
+        case OP_CLOSURE: /* as vm_execute.inl: the frame is the top one (compiled code never inlines this) */
+        {
+            ObjFiber *fb = current_fiber_;
+            const CallFrame *top = &fb->frames[fb->frame_count - 1];
+            if (top->base != R)
+                return JIT_CALL_NOT;
+            ObjFunc *fn = as_func(top->constants[ZEN_BX(i)]);
+            const int nuv = fn->upvalue_count;
+            ObjClosure *cl = (ObjClosure *)gc_new_obj(&gc_, sizeof(ObjClosure), OBJ_CLOSURE);
+            cl->func = fn;
+            cl->upvalues = nullptr;
+            cl->upvalue_count = 0;
+            R[ZEN_A(i)] = val_obj((Obj *)cl);
+            if (nuv > 0)
+            {
+                cl->upvalues = (ObjUpvalue **)zen_alloc_now(&gc_, nuv * sizeof(ObjUpvalue *));
+                for (int j = 0; j < nuv; j++)
+                    cl->upvalues[j] = nullptr;
+                cl->upvalue_count = nuv;
+                for (int j = 0; j < nuv; j++)
+                {
+                    const UpvalDesc &desc = fn->upval_descs[j];
+                    cl->upvalues[j] = desc.is_local ? capture_upvalue(fb, &R[desc.index]) : top->upvalues[desc.index];
+                }
+            }
+            break;
+        }
+        case OP_CLOSE:
+            close_upvalues(current_fiber_, &R[ZEN_A(i)]);
+            break;
+        case OP_RETURN: /* (a compiled whole function returning: only its frame's open upvalues closed) */
+        case OP_RETURNNIL:
+            close_upvalues(current_fiber_, R);
+            return JIT_CALL_DONE;
         case OP_UNPACK:
         {
             ObjFiber *fb = current_fiber_;

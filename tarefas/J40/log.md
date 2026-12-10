@@ -667,3 +667,22 @@ GC stress 37 de 37.
 - O mesmo nas chamadas em linha: os registos da moldura de um método em linha passam a `None` com um `movups` de
   zeros cada (`Emitter::store_zero16`, que conta a escrita como o `store_imm32`), em vez de duas escritas imediatas de
   8 bytes. vec3: ciclos ~401 M → ~379 M (com o resto do 8i); poly igual. Verificações iguais (ASAN 37 de 37).
+
+## Passo 9e: funções que criam closures compiladas inteiras
+
+- `OP_CLOSURE` e `OP_CLOSE` vão pelo `VM::jit_op`, como o `NEWARRAY`: a closure é feita como no intérprete (captura
+  `&R[i]` da moldura do topo, que é a deste código; o corpo em linha recusa-os). No fluxo, o `OP_CLOSURE` lê os
+  registos que captura e o `OP_CLOSE` todos a partir de A. Os objetos virtuais passam a reais nos dois (caso por
+  omissão), e a análise de vivos já se desligava em funções com closures.
+- Retorno: o compilador põe um `OP_CLOSE` antes de um `return` explícito, mas não no fim implícito (`RETURNNIL`). Uma
+  função inteira com `OP_CLOSURE` fecha os upvalues da sua moldura antes de sair (`close_frame_upvalues`: só chama C
+  se o upvalue aberto mais recente aponta para R[]), porque quem tira a moldura (`jit_call_closure`, `script_call`)
+  não os fecha.
+- As chamadas já não guardavam factos nem registos de máquina numa função com `OP_CLOSURE` (`no_capture`, 8i).
+
+Kernel com uma closure feita a cada chamada: ciclos 572 M → 500 M, instruções 1425 M → 1152 M (o intérprete 2334 M).
+Teste 228 (closures devolvidas pelo `return` e pelo fim implícito, int e float quentes do chamador mudados pela
+closure, closure dentro de closure, instância e string capturadas, exceção depois de capturar, contadores); igual ao
+CPython nos modos JIT desligado, limiar 1, 50, normal e NOVIRT. Com o fecho no retorno desligado o caso `nones` falha.
+Quick ALL OK, diferencial igual (só bench_full/bench_math), ASAN + GC stress 47 de 47. Os 13 "opcode 44" da cobertura
+saíram; `strings`/`string_stored` param agora mais à frente, no `GETSLICE`.

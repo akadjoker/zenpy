@@ -810,6 +810,20 @@ namespace zen
             case OP_SETGLOBAL: case OP_SETUPVAL: case OP_SETGLOBAL_AUG:
                 bset(rd, a);
                 break;
+            case OP_CLOSURE: /* (takes the addresses of the registers it captures; read later, through upvalues) */
+            {
+                const Value *k = constant(ZEN_BX(i));
+                if (!k || !is_func(*k))
+                    return false;
+                const ObjFunc *cf = as_func(*k);
+                for (int j = 0; j < cf->upvalue_count; j++)
+                    if (cf->upval_descs[j].is_local)
+                        bset(rd, cf->upval_descs[j].index);
+                break;
+            }
+            case OP_CLOSE: /* (copies every register from A on into the upvalues that close) */
+                range(a);
+                break;
             case OP_IDIVK:
                 bset(rd, b);
                 break;
@@ -1579,7 +1593,7 @@ namespace zen
             case OP_GETGLOBAL: case OP_GETFIELD: case OP_MOD: case OP_IDIV: case OP_IDIVI: case OP_LEN: case OP_SHL:
             case OP_SHR: case OP_LOADBOOL: case OP_NOT: case OP_IS: case OP_GETFIELD_IDXC: case OP_NEG: case OP_DIVK:
             case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_RSUBK: case OP_NEWARRAY: case OP_GETUPVAL:
-            case OP_GETGLOBAL_AUG:
+            case OP_GETGLOBAL_AUG: case OP_CLOSURE:
                 out[0] = a;
                 return 1;
             case OP_GETFIELD_MUL: case OP_GETFIELD_SUB:
@@ -1600,6 +1614,7 @@ namespace zen
             case OP_SETFIELD: case OP_SETFIELD_IDX: case OP_SETFIELD_IDXC: case OP_APPEND:
             case OP_SETUPVAL: /* (another frame's register, or a closed upvalue: never this frame's) */
             case OP_SETGLOBAL: case OP_SETGLOBAL_AUG:
+            case OP_CLOSE: /* (the upvalues get copies; the registers stay) */
                 return 0;
             default:
                 return -1;
@@ -2497,6 +2512,30 @@ namespace zen
             ld(rCX, rCX, (int32_t)offsetof(CallFrame, upvalues) - (int32_t)sizeof(CallFrame));
             ld(rCX, rCX, 8 * b);
             ld(rAX, rCX, (int32_t)offsetof(ObjUpvalue, location));
+        }
+        /* A whole function with OP_CLOSURE returning: the upvalues still open on its registers are closed, as the
+        ** interpreter's RETURN closes them (the frame is popped by the caller: jit_call_closure or script_call).
+        ** Only when the newest open upvalue points into R[] (a C call then). Clobbers rax, rcx, r8, rsi, rdx */
+        void close_frame_upvalues(int32_t pc)
+        {
+            enum { rAX = 0, r8 = 8 };
+            mov_imm(r8, (uint64_t)(uintptr_t)vm->current_fiber_address());
+            ld(r8, r8, 0);
+            ld(rAX, r8, (int32_t)offsetof(ObjFiber, open_upvalues));
+            e.byte(0x48), e.byte(0x85), e.byte(0xC0);                          /* test rax, rax */
+            const size_t none = e.jcc(0x84);
+            ld(rAX, rAX, (int32_t)offsetof(ObjUpvalue, location));
+            e.byte(0x48), e.byte(0x39), e.byte(0xF8);                          /* cmp rax, rdi */
+            const size_t below = e.jcc(0x82);                                  /* jb: not this frame's */
+            e.byte(0x57);                                                      /* push rdi (16-aligned call) */
+            e.byte(0x48), e.byte(0x89), e.byte(0xFE);                          /* mov rsi, rdi */
+            e.byte(0x48), e.byte(0xBF), e.u64((uint64_t)(uintptr_t)vm);        /* mov rdi, vm */
+            e.byte(0x48), e.byte(0xBA), e.u64((uint64_t)(uintptr_t)&fn->code[pc]); /* mov rdx, at (a return) */
+            e.mov_imm64(RAX, (int64_t)(uintptr_t)&op_thunk);
+            e.byte(0xFF), e.byte(0xD0);                                        /* call rax */
+            e.byte(0x5F);                                                      /* pop rdi */
+            patch_here(none);
+            patch_here(below);
         }
         /* a string in R[r] gets OBJ_FLAG_SHARED, as the interpreter marks a string stored in a field (clobbers rax) */
         void share_if_string(int r)
@@ -5064,6 +5103,16 @@ namespace zen
                 e.byte(0x48), e.byte(0xD3), e.byte(0xF8);               /* sar rax, cl */
                 store_int(a);
                 return 1;
+            /* a new closure (captures registers of this frame: the function has OP_CLOSURE, so no_capture is off
+            ** and its calls keep no facts); close the upvalues of the registers from A on. Both need the frame
+            ** (the top one's upvalues, open upvalues into R[]): never inline */
+            case OP_CLOSURE:
+            case OP_CLOSE:
+                if (inl)
+                    return 0;
+                native_call((const void *)&op_thunk, pc, 1, pc, nullptr);
+                calls_out = false; /* (no script code runs: R[A] alone changes) */
+                return 1;
             /* a new list; `a, b = seq` (a tuple, a list...: may raise) */
             case OP_NEWARRAY:
             case OP_UNPACK:
@@ -5182,6 +5231,8 @@ namespace zen
                     add_fix(e.jmp(), pc, true); /* the interpreter returns them (not a failed check) */
                     return 1;
                 }
+                if (!inl && !no_capture)
+                    close_frame_upvalues(pc);
                 ret_merge(samp[a]);
                 /* the class returned (a guess for the caller; a return of nothing known adds nothing) */
                 if (shp[a].k && !ret_shape_seen)
@@ -5235,6 +5286,8 @@ namespace zen
                     add_fix(e.jmp(), pc, true); /* a return inside a loop: the interpreter's, once */
                     return 1;
                 }
+                if (!inl && !no_capture)
+                    close_frame_upvalues(pc);
                 e.store_imm32(slot(0), VAL_NIL);
                 e.store_imm32(val(0), 0);
                 ret_merge(val_nil_bare());
@@ -5374,6 +5427,7 @@ namespace zen
                 else if (!func_mode)
                     v = back[a];
                 break;
+            case OP_CLOSURE: break; /* a new closure: no sample */
             default: return; /* jumps, stores, returns: no register written */
             }
             samp[a] = v;

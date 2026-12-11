@@ -6,7 +6,7 @@
 # or TIMEOUT, and the time. The gamehost games (pong, shooter, reload.sh) are compared with their reference digests,
 # with one VM and with one VM per scene.
 #
-#   --small     the small level of each app (CHESS_LEVEL=small, SQLDB_LEVEL=small, CPU_LEVEL=small, P3D_LEVEL=small,
+#   --small     the small level of each app (CHESS_LEVEL=small, SQLDB_LEVEL=small, CPU_LEVEL=small, P3D_LEVEL=small, ECO_LEVEL=small,
 #               40 softbody frames, 1500 gamehost frames): for the GC stress build and valgrind
 #   --valgrind  zen and the gamehost run under valgrind (memcheck): any error or a "definitely lost" leak is MEMERR
 #
@@ -211,7 +211,8 @@ else run_app cpu "$M/cpu" cpu.py; fi
 run_app textserver "$M/textserver" server.py
 run_app natural-strategy "$M/natural" strategy.py
 run_app natural-level-editor "$M/natural" level_editor.py
-run_app natural-ecosystem "$M/natural" ecosystem.py
+if [[ "$SMALL" == "1" ]]; then run_app natural-ecosystem "$M/natural" ecosystem.py ECO_LEVEL=small
+else run_app natural-ecosystem "$M/natural" ecosystem.py; fi
 
 G="$M/gamehost"
 if [[ "$SMALL" == "1" ]]; then

@@ -17,6 +17,10 @@ import random
 WIDTH = 36
 HEIGHT = 24
 TICKS = 220
+if os.getenv("ECO_LEVEL") == "small":  # the GC stress build and valgrind: a smaller world, fewer ticks
+    TICKS = 110
+    WIDTH = 22
+    HEIGHT = 14
 SEED = 9001
 
 # states

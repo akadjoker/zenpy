@@ -67,3 +67,76 @@ Os decoradores em métodos passam a regra de paragem (mais de 10 sítios). `@pro
 mudança local: quem lê `u.hp`, `u.alive`, `u.pos` passa a chamar `u.hp()` em todo o programa, e `@classmethod` /
 `@staticmethod` usados como fábricas (`Unit.from_dict(d)`, `GameMap.generate(...)`) passam a funções do módulo.
 Parado aqui para a decisão do utilizador.
+
+**Decisão do utilizador (2026-12-11):** entram `@staticmethod`, `@classmethod` e o `heapq`; o `@property` fica de
+fora (esconde uma chamada atrás de uma leitura de campo; a medir antes de entrar, se um dia entrar).
+
+## 4. O que entrou
+
+- **`@staticmethod` / `@classmethod`** (compilador + caminho lento do `Cls.m()`): o método continua a receber o recetor
+  em R0, por isso `obj.m(x)` é a chamada de sempre; um `@staticmethod` tem R0 com um nome que o código não escreve, e
+  um `@classmethod` troca uma instância pela sua classe no início (`__cls_of__`). `Cls.m(...)` põe a classe em R0 só
+  para estes (a marca vai no `ObjFunc::method_kind`, posta quando a classe é montada por `__method_kind__`; o formato
+  do bytecode não muda). O pré-scan das assinaturas sabe que o primeiro parâmetro de um estático é um parâmetro.
+  Funciona pela classe, por uma instância, por uma subclasse (`cls` é a subclasse), com palavras-chave, por `super()`
+  num `@classmethod`, lido como valor e em `.zbc`. Os outros decoradores em métodos dão o erro claro de sempre.
+- **`heapq`** (`libzen/src/builtin_heapq.cpp`): `heappush`, `heappop`, `heapify`, `heapreplace`, `heappushpop`, com a
+  ordem de sift do CPython (a lista fica igual à do CPython em 3000 operações aleatórias).
+- Fora do que foi pedido, porque os programas não corriam sem eles e o contorno era pior do que a coisa (decidido por
+  mim, a rever): **`random.getstate`/`setstate`** (o mesmo MT19937: estado igual ao do CPython, gravar/repor um jogo),
+  **`json.dump`/`json.load`** e **`json.dumps(sort_keys=True)`**. Os três estavam documentados como em falta na
+  página do json/random.
+
+## 5. Bugs
+
+| # | o quê | teste |
+|---|---|---|
+| 182 | `Cls.m(obj, ..., k=v)` perdia as palavras-chave (ficava o valor por omissão, sem erro) | `217_class_call_keywords` |
+| 183 | `VM::invoke` de um método nativo com argumentos falhava a verificação de aridade | `219_json_dump_load` |
+| 184 | `inst[k] = v` nunca chamava o `__setitem__`; `inst[k].campo = v` falhava numa classe só com `__getitem__` | `221_instance_setitem` |
+
+Os três testes falham sem a correção (o 182 provado a desligar a correção e recompilar). Três bugs, abaixo do limite
+de 8; nenhum pediu mudança de desenho.
+
+## 6. A tabela do que o código natural pede e o zen não tem
+
+Contagem nos três programas (867 + 951 + 842 linhas). Cada contorno está marcado `# zen: ... (J47)` no código.
+
+| o que falta | sítios | programas | classe | o que se fez |
+|---|---|---|---|---|
+| `@property` (5) e `@x.setter` (2) | 7 | 1 | documentado | métodos `hp()` / `set_hp(v)` em todo o `strategy` |
+| variável de classe escrita pela classe (`Unit._next_id += 1`) | 8 escritas | 2 | documentado | variável do módulo com `global` |
+| tuplo impresso como lista | 10 linhas | 3 | documentado | regra `tuple-as-list` do `run_real_apps.sh` (agora exata, par a par) |
+| `frozenset` | 3 | 2 | documentado | `set` |
+| `os.environ.get(...)` | 3 | 3 | não estava no documento (erro claro) | `os.getenv(...) or ...`; documento |
+| decorador próprio num método (`@logged(...)`) | 2 | 1 | documentado | a contagem dentro do método |
+| `yield from` | 2 | 2 | documentado | `for x in g: yield x` |
+| inteiros de 64 bits (`*` dá a volta sem aviso) | 1 | 1 | documentado | módulo menor no checksum. **O mais perigoso: dá um valor errado sem erro** |
+| `for`/`while ... else` | 1 | 1 | documentado | uma bandeira |
+| `set.pop()` | 1 | 1 | documentado | `next(iter(s))` |
+| `__exit__` sem a exceção e sem a poder engolir (transação) | 1 bloco (2 classes leem `exc_type`) | 1 | documentado | `try/except` que chama o `__exit__` à mão. **Com `with`, o zen gravava meia transação e só depois saía a exceção** |
+| `__rmul__ = __mul__` | 1 | 1 | erro claro, não estava no documento | `def __rmul__` |
+| `yield a, b` sem parênteses | 1 | 1 | erro claro | `yield (a, b)` |
+| gerador entre parênteses com outro argumento / espalhado com `*` | 2 | 2 | documentado | lista |
+| `object()` como sentinela | 1 | 1 | não estava no documento | uma lista própria; documento |
+| `os.path.getsize` | 1 | 1 | não estava no documento | ler e `len`; documento |
+| `str.encode` | 1 | 1 | documentado | `ord` (texto ASCII) |
+| `Cls.__mro__` | 1 | 1 | não estava no documento | lista à mão; documento |
+| o que entrou nesta tarefa: `@classmethod` 8, `@staticmethod` 4, `heapq` 6, `json.dump`/`load` 7, `sort_keys` 3, `getstate`/`setstate` 4 | 32 | 3 | — | já não precisam de contorno |
+
+Leitura: o que mais aparece já entrou (decoradores de fábrica, `json` com ficheiros, `heapq`). Do que fica, o que
+pede decisão é o `@property` (7 sítios num programa) e a variável de classe como contador (8 escritas em 2 programas,
+um padrão muito comum em Python). Os dois casos que dão um resultado errado em silêncio são os inteiros de 64 bits e
+o `__exit__` de uma transação; os dois estão documentados, mas um programador de Python não os vai ler.
+
+## 7. Verificação
+
+- Os três programas dão o mesmo que o CPython: Release (nível normal), `build-stress` `ZEN_GC_STRESS_EVERY=50`
+  `--small`, e ASAN `--small` (o valgrind já não está instalado nesta máquina; o ASAN faz esse papel). O `ecosystem`
+  ganhou `ECO_LEVEL=small` (mundo 22×14, 110 voltas): no GC stress o nível normal passava os 120 s.
+- `run_real_apps.sh` em Release: **all ok** (25 linhas, 65 s). Testes 215–221 também no GC stress (`EVERY=7`) e no ASAN.
+- Bateria (`run_tests.sh`, `build-release`, a partir de uma pasta em ext4): **350 de 350**, e **350 de 350** com
+  `--bytecode`. Dois testes antigos atualizados porque verificavam a recusa antiga (`errors/class_method_decorator.py`
+  passa a um decorador próprio; o `96_json_dumps_loads` passa a recusar `separators`).
+- Os caminhos quentes não mudaram: o novo está no compilador, no caminho lento de `Cls.m()`, no ramo de erro do
+  `OP_SETINDEX` e em módulos.

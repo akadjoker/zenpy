@@ -2567,3 +2567,13 @@ nativo que faz o VM B correr `import m`: B encontrava o frame de A, não corria 
 módulo tinha os builtins de B). Com mais globais em A do que em B, os índices passam do fim dos de B. Achado na
 auditoria da 44d. Reprodutor: `two_vms_nested.cpp` (caso 2, correr de `probes/scripts`). Correção: cada frame guarda o
 VM que o abriu e só esse o encontra. Teste no `test_multi_vm` (falha sem a correção).
+
+### 181. `map_get`/`map_set` com uma chave instância, chamados pelo host fora de um `execute()`, usam o último VM que correu (limite conhecido, sem correção)
+Da família do 179. O código dos dicionários não tem VM: para o `__hash__`/`__eq__` de uma chave que é instância usa o
+`active_vm` da thread. Dentro de um `execute()` (um nativo, um callback) é o VM certo desde o 179. Fora dele, entre
+corridas, fica o último VM que correu: um host com dois VMs (editor e jogo) que chame `map_get`/`map_set` sobre um
+dicionário de A com uma chave instância depois de B ter corrido chama o `__hash__`/`__eq__` de A em B (o mesmo erro
+do 179); depois do `~VM` do último é nulo e a procura falha. Hoje ninguém fora da libzen chama esses dois com chaves
+instância (procurado no zenpy: só o `test_embedding`, com uma chave string, dentro de um nativo; no prisma3d: nenhum).
+Se aparecer um chamador, a correção é uma variante que recebe o VM (o dono do dicionário) e o põe como `active_vm`
+durante a procura. Comentário ao lado do `active_vm` em `vm_dispatch.cpp`.

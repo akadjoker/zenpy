@@ -1803,7 +1803,9 @@ namespace zen
 
     static_assert(VM::SLOT_EQ == kSlotEq && VM::SLOT_HASH == kSlotHash, "operator slot indices used by memory.cpp");
 
-    /* The VM that is running on this thread: the dict and set code has no VM to call __hash__ and __eq__ with. */
+    /* The VM that is running on this thread: the dict and set code has no VM to call __hash__ and __eq__ with.
+    ** Outside any execute() it is the last VM that ran: a host's map_get/map_set with an instance key between runs
+    ** of two VMs uses that one, not the dict's owner (bug 181, a known limit; the fix is a variant taking the VM). */
     static thread_local VM *active_vm = nullptr;
 
     bool instance_hash_value(ObjInstance *inst, int64_t *out)

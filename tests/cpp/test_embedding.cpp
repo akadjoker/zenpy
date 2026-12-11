@@ -270,6 +270,175 @@ static int native_apply_twice(VM *vm, Value *args, int nargs)
     return 1;
 }
 
+/* A host that swallows a script error inside a native, as a signal emit does with a failing listener: it calls
+** back, the callee fails, the host clears the error and returns normally (bug 171). */
+static std::string g_swallowed;
+static void swallow_err(const char *s, int len, void *) { g_swallowed.append(s, (size_t)len); }
+static int native_swallow_call(VM *vm, Value *args, int)
+{
+    vm->call_fn(args[0], nullptr, 0);
+    vm->clear_error();
+    args[0] = val_int(1);
+    return 1;
+}
+static int native_swallow_new(VM *vm, Value *args, int)
+{
+    if (is_class(args[0]))
+    {
+        Value a[1] = {val_int(7)};
+        vm->make_instance(as_class(args[0]), a, 1);
+    }
+    vm->clear_error();
+    args[0] = val_int(2);
+    return 1;
+}
+
+static void test_host_swallows_callback_error()
+{
+    printf("\n[Test 3b] A native swallows the error of the script it called back\n");
+
+    VM vm;
+    ZenCallbacks cb = zen_default_callbacks();
+    cb.print_err = swallow_err;
+    vm.set_callbacks(cb);
+    vm.open_lib_globals(&zen_lib_base);
+    vm.def_native("swallow_call", native_swallow_call, 1);
+    vm.def_native("swallow_new", native_swallow_new, 1);
+
+    TEST("after a swallowed call_fn error the caller's calls return right");
+    run_source(vm, R"(
+def bad():
+    return 1 // 0
+def five():
+    return 5
+n = [0]
+def tick():
+    n[0] += 1
+    return n[0]
+def run():
+    keep = [1, 2, 3]
+    a = swallow_call(bad)
+    b = five()
+    c = [tick(), swallow_call(bad), tick()]
+    return [keep, a, b, c, n[0]]
+out = str(run())
+)");
+    Value out = vm.get_global("out");
+    CHECK(!vm.had_error() && is_string(out) && strcmp(as_string(out)->chars, "[[1, 2, 3], 1, 5, [1, 1, 2], 2]") == 0,
+          is_string(out) ? as_string(out)->chars : "the script stopped");
+
+    TEST("after a swallowed __init__ error the caller goes on");
+    run_source(vm, R"(
+class Boom:
+    def __init__(self, x):
+        self.x = x // 0
+def mk():
+    r = swallow_new(Boom)
+    return [r, five(), five() + five()]
+made = str(mk())
+)");
+    Value made = vm.get_global("made");
+    CHECK(!vm.had_error() && is_string(made) && strcmp(as_string(made)->chars, "[2, 5, 10]") == 0,
+          is_string(made) ? as_string(made)->chars : "the script stopped");
+
+    TEST("a closure made by the failed callee keeps its value");
+    run_source(vm, R"(
+held = []
+def leak():
+    v = 41
+    held.append(lambda: v + 1)
+    return 1 // 0
+def use():
+    swallow_call(leak)
+    junk = [100, 200, 300, 400]
+    return held[0]()
+got = use()
+)");
+    Value got = vm.get_global("got");
+    CHECK(!vm.had_error() && got.type == VAL_INT && got.as.integer == 42, "expected 42");
+}
+
+/* A native method that reports an error with runtime_error() and returns normally (void, or a count) has failed:
+** the script must stop there, or go to its except, not run on with the error set (bug 173). */
+struct Gadget
+{
+    int n = 0;
+};
+static void gadget_fails(VM *vm, Gadget *) { vm->runtime_error("ValueError: gadget_fails"); }
+static int gadget_level(VM *vm, Gadget *) { vm->runtime_error("ValueError: gadget_level"); return 3; }
+static int raw_method_fails(VM *vm, Value *args, int)
+{
+    vm->runtime_error("ValueError: raw_method_fails");
+    args[0] = val_int(9);
+    return 1;
+}
+
+static void test_native_raises_and_returns()
+{
+    printf("\n[Test 3c] A native method raises and still returns a count\n");
+
+    VM vm;
+    ZenCallbacks cb = zen_default_callbacks();
+    cb.print_err = swallow_err;
+    vm.set_callbacks(cb);
+    vm.open_lib_globals(&zen_lib_base);
+    zen::bind::def_class<Gadget>(vm, "Gadget")
+        .ctor<>()
+        .dtor()
+        .method<&gadget_fails>("fails")
+        .getter<&gadget_level>("level")
+        .end();
+    vm.def_class("RawThing").method("fails", raw_method_fails, 0).end();
+
+    TEST("zen_bind method: the except runs, the rest of the try does not");
+    run_source(vm, R"(
+log = []
+g = Gadget()
+try:
+    log.append("before")
+    log.append(g.fails())
+    log.append("after")
+except ValueError as e:
+    log.append("caught " + str(e))
+a = str(log)
+)");
+    Value a = vm.get_global("a");
+    CHECK(!vm.had_error() && is_string(a) && strcmp(as_string(a)->chars, "['before', 'caught gadget_fails']") == 0,
+          is_string(a) ? as_string(a)->chars : "the script stopped");
+
+    TEST("ClassBuilder method and property getter go to the except too");
+    run_source(vm, R"(
+seen = []
+r = RawThing()
+try:
+    seen.append(r.fails())
+except ValueError as e:
+    seen.append(str(e))
+try:
+    seen.append(Gadget().level)
+except ValueError as e:
+    seen.append(str(e))
+class Sub(Gadget):
+    def fails(self):
+        return super().fails()
+try:
+    seen.append(Sub().fails())
+except ValueError as e:
+    seen.append("super " + str(e))
+b = str(seen)
+)");
+    Value b = vm.get_global("b");
+    CHECK(!vm.had_error() && is_string(b) &&
+              strcmp(as_string(b)->chars, "['raw_method_fails', 'gadget_level', 'super gadget_fails']") == 0,
+          is_string(b) ? as_string(b)->chars : "the script stopped");
+
+    TEST("uncaught: the script stops at the failing method");
+    vm.set_global("after_fail", val_nil());
+    run_source(vm, "g = Gadget()\ng.fails()\nafter_fail = 1\n");
+    CHECK(vm.had_error() && is_nil(vm.get_global("after_fail")), "the line after the failing call ran");
+    vm.clear_error();
+}
+
 static void test_bidirectional_callback()
 {
     printf("\n[Test 3] Bidirectional: native calls back into script\n");
@@ -3638,6 +3807,8 @@ int main()
     test_cpp_native_boundary();
     test_call_script_from_cpp();
     test_bidirectional_callback();
+    test_host_swallows_callback_error();
+    test_native_raises_and_returns();
     test_shared_globals();
     test_invoke_method();
     test_incremental_execution();

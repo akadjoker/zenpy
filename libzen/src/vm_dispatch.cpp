@@ -254,7 +254,7 @@ namespace zen
     {
         Value sc[2] = {self, val_nil()};
         int nret = call_native(vm, prop->getter, &sc[1], 0);
-        if (nret < 0)
+        if (nret < 0 || vm->had_error()) /* raised and returned a count: failed all the same (bug 173) */
         {
             if (!vm->had_error())
                 vm->runtime_error("native property '%s' getter failed", prop->name->chars);
@@ -268,7 +268,7 @@ namespace zen
     {
         Value sc[2] = {self, val};
         int nret = call_native(vm, prop->setter, &sc[1], 1);
-        if (nret < 0)
+        if (nret < 0 || vm->had_error()) /* raised and returned a count: failed all the same (bug 173) */
         {
             if (!vm->had_error())
                 vm->runtime_error("native property '%s' setter failed", prop->name->chars);

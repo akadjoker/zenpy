@@ -4177,7 +4177,7 @@
                         ip += 2;
                         SAVE_IP();
                         const int nret = call_native(this, as_native(cm_callee), cm_base + 1, cm_args);
-                        if (__builtin_expect(nret < 0, 0))
+                        if (__builtin_expect(nret < 0 || had_error_, 0))
                         {
                             if (!had_error_)
                                 RT_ERROR("native function '%s' returned error", cm_key->chars);
@@ -4559,6 +4559,9 @@
                     SAVE_IP();
                     int nret = __builtin_expect(kwmap != nullptr, 0) ? call_native_kw(this, nat, &R[base + 1], arg_count, kwmap, fiber->stack_end)
                                      : call_native(this, nat, &R[base + 1], arg_count);
+                    /* a native that raised and still returned a count failed all the same (bug 173) */
+                    if (__builtin_expect(had_error_, 0))
+                        ERROR_EXIT();
                     if (nret >= 0)
                     {
                         COPY_NATIVE_RESULTS(&R[base], &R[base + 1], nret, nresults);
@@ -4870,7 +4873,7 @@
                     ip += 2;
                     SAVE_IP();
                     int nret = call_native(this, nat, &R[base + 1], arg_count);
-                    if (__builtin_expect(nret < 0, 0))
+                    if (__builtin_expect(nret < 0 || had_error_, 0))
                     {
                         if (had_error_)
                             ERROR_EXIT();
@@ -5126,6 +5129,8 @@
                 /* ClassBuilder convention: args[-1]=self, args[0..n-1]=arguments */
                 SAVE_IP();
                 int nret = call_native(this, nat, &R[base + 1], arg_count);
+                if (__builtin_expect(had_error_, 0))
+                    ERROR_EXIT();
                 if (nret > 0)
                     R[base] = R[base + 1];
                 else if (nret == 0)

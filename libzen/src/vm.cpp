@@ -702,6 +702,7 @@ namespace zen
             /* call_closure owns the common script-call contract: arity,
             ** defaults, *args packing and clearing unused registers. */
             fiber->stack_top = base + so + nargs;
+            const int depth = fiber->frame_count;
             if (!call_closure(fiber, cl, nargs, 1, so))
             {
                 fiber->stack_top = base;
@@ -711,6 +712,7 @@ namespace zen
             external_call_stop_depth_ = fiber->frame_count - 1;
             execute(fiber);
             external_call_stop_depth_ = prev;
+            drop_failed_frames(fiber, depth, base);
             Value result = base[0];
             fiber->stack_top = base;
             fiber->state = FIBER_RUNNING;
@@ -2473,6 +2475,7 @@ namespace zen
                     base[i] = call_args[i];
                 fiber->stack_top = base + cl->func->num_regs;
 
+                const int depth = fiber->frame_count;
                 CallFrame *frame = &fiber->frames[fiber->frame_count++];
                 frame->closure = cl;
                 frame->constants = cl->func->constants;
@@ -2486,6 +2489,7 @@ namespace zen
                 external_call_stop_depth_ = fiber->frame_count - 1;
                 execute(fiber);
                 external_call_stop_depth_ = prev_stop_depth;
+                drop_failed_frames(fiber, depth, base);
                 fiber->stack_top = base; /* restore stack */
                 fiber->state = FIBER_RUNNING; /* reset after FIBER_DONE */
             }
@@ -2655,7 +2659,7 @@ namespace zen
 
                     external_call_stop_depth_ = prev_stop_depth;
                     Value result = base[0];
-                    fiber->frame_count = saved_frame_count; /* restore: fixes RT_ERROR frame leak */
+                    drop_failed_frames(fiber, saved_frame_count, base); /* a failed callee leaves its frames (bug 171) */
                     fiber->stack_top = base;
                     fiber->state = FIBER_RUNNING;
                     return result;
@@ -2741,7 +2745,7 @@ namespace zen
             external_call_stop_depth_ = prev_stop_depth;
 
             Value result = base[0];
-            fiber->frame_count = saved_frame_count; /* restore: fixes RT_ERROR frame leak */
+            drop_failed_frames(fiber, saved_frame_count, base); /* a failed callee leaves its frames (bug 171) */
             fiber->stack_top = base; /* restore stack */
             fiber->state = FIBER_RUNNING; /* reset after FIBER_DONE */
             return result;
@@ -2808,6 +2812,7 @@ namespace zen
             for (int i = 1 + nargs; i < cl->func->num_regs; i++)
                 base[i] = val_nil();
 
+            const int depth = fiber->frame_count;
             CallFrame *frame = &fiber->frames[fiber->frame_count++];
             frame->closure = cl;
             frame->constants = cl->func->constants;
@@ -2821,6 +2826,7 @@ namespace zen
             external_call_stop_depth_ = fiber->frame_count - 1;
             execute(fiber);
             external_call_stop_depth_ = prev_stop_depth;
+            drop_failed_frames(fiber, depth, base);
 
             Value result = base[0];
             fiber->stack_top = base;

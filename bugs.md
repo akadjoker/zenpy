@@ -2419,3 +2419,39 @@ list, tuple or set", mas são chamadas. Numa função do script (`f(0, *xs)`) fu
 pelo compilador (`compiler_expressions.cpp`). `docs/zenpy_python_compat.md` diz que o `*` funciona nos argumentos de
 uma chamada. Mínimo: `xs = [1, 2, 3]` e `print(*xs)` (o CPython escreve `1 2 3`; o zen não compila: "'*' unpacking
 works in a call ... not inside a list, tuple or set").
+
+## Round 22 — J44, apps de jogo (2026-12-11)
+
+### 171. Um erro num script chamado por um nativo deixava os frames do callee na fibra (GRAVE: valores errados, `print` repetido, script parado; CORRIGIDO na J44)
+Um nativo chamado do script volta a chamar o script (`call_fn`, `call_method`, o `__init__` do `make_instance`, um
+operador): se o callee falha, o `execute()` aninhado pára onde está e os frames do callee ficam na fibra. O
+`call_fn_bound`, o `make_instance(klass, args, n)` e o `invoke_operator` repunham o `stack_top` mas não o
+`frame_count` (os dois `invoke` já o faziam). Um host que limpa o erro e continua (é o que um `emit` de sinais faz com
+um listener que falha) voltava ao script com um frame a mais: o `return` seguinte tirava o frame errado. Mínimo, com
+um nativo `call_it(f)` que faz `vm->call_fn(f)` e `vm->clear_error()`:
+`def bad(): return 1 // 0`, `x = call_it(bad)`, `print([1])` escreve `[1]` duas vezes; `y = f()` (que devolve 5) dá
+`<object>`; `print(tick(), call_it(bad), tick())` pára o script sem mensagem. Agora `VM::drop_failed_frames` (em
+`vm.h`) fecha os upvalues abertos acima da base da chamada e repõe a profundidade nos cinco pontos de entrada. Achado
+pelo `tests/manual/gamehost` (`probes/nested_errors.scene`). Teste `test_host_swallows_callback_error` no
+`test_embedding` (os casos do `call_fn` e da closure falham sem a correção; o do `__init__` passava já).
+
+### 172. O erro de um callback chamado por um nativo perde-se quando há um `try` mais acima (média: erro invisível; POR CORRIGIR)
+O `handler_in_reach()` procura um `try` em todos os frames da fibra, também abaixo da fronteira do nativo
+(`external_call_stop_depth_`). Com um `try` à volta da chamada ao nativo, o erro do callback fica pendente (não é
+escrito no `print_err`), à espera de que o nativo devolva -1 e o `try` o apanhe. Um host que limpa o erro e volta
+normalmente (um `emit` com um listener que falha) perde-o sem rasto: nem mensagem nem exceção. Mínimo (o mesmo
+`call_it`): `try: call_it(bad)` / `except Exception: ...` não escreve nada e não entra no `except`. Sem `try` a
+mensagem aparece. Não corrigido: o `handler_in_reach` não pode parar na fronteira (a `key` do `sorted` que falha tem de
+chegar ao `try` do script), e o host não tem como escrever uma exceção pendente: precisa de uma API pública (por
+exemplo `VM::report_pending_error()`) ou de outra regra. Decisão do Luis. Visto no `gamehost`
+(`probes/nested_errors.scene`: o erro do listener aparece como "signal failed with no error text").
+
+### 173. Um método nativo que levanta um erro e devolve uma contagem deixava o script continuar (GRAVE: código corre depois de um erro; CORRIGIDO na J44)
+Um nativo que chama `vm->runtime_error()` e volta com 0 ou 1 (um `void` do `zen_bind`, ou um nativo cru que não
+devolve -1, como o `add_child` do `test_node_engine` e do `gamehost`) falhou. As chamadas a funções globais verificam o
+`had_error_` depois do nativo; as chamadas a métodos (`OP_INVOKE`, o caminho da vtable, `super().m()`), as funções de
+módulo e os getters/setters de propriedades só viam `nret < 0`. O erro era escrito como não apanhado e o script
+continuava: `t.fails()` seguido de `print("depois")` escrevia "depois"; `print("A", t.fails())` num `try` escrevia "A"
+antes do `except`. Agora esses sítios saem pelo caminho do erro quando o `had_error_` está posto. Achado pelo
+`gamehost` (`probes/stale_refs.scene`: o rótulo do `add_child` saía duas vezes). Teste
+`test_native_raises_and_returns` no `test_embedding` (os três casos falham sem a correção).

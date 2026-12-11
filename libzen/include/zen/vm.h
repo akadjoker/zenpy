@@ -556,6 +556,17 @@ namespace zen
         /* --- Helpers internos --- */
         ObjUpvalue *capture_upvalue(ObjFiber *fiber, Value *local);
         void close_upvalues(ObjFiber *fiber, Value *last);
+        /* A callee that fails stops the loop where it is, its frames still on the fiber. A host call that ran it
+        ** from inside a native (call_fn, make_instance's __init__, an operator) takes them off again, or a host that
+        ** clears the error and goes on would return into the callee's frame instead of its own (bug 171). */
+        void drop_failed_frames(ObjFiber *fiber, int depth, Value *base)
+        {
+            if (fiber->frame_count > depth)
+            {
+                close_upvalues(fiber, base);
+                fiber->frame_count = depth;
+            }
+        }
         void release_fiber_stack(ObjFiber *fiber);
         bool call_value(ObjFiber *fiber, Value callee, int nargs, int nresults);
         /* self_slots = 1: the receiver already sits on the stack just below

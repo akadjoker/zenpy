@@ -179,6 +179,9 @@
         ERROR_EXIT();               \
     } while (0)
 
+/* An int or a float: the fused field + arithmetic forms compute only these (bug 178). */
+#define ZEN_INT_OR_FLOAT(v) ((uint8_t)((v).type - VAL_INT) <= (uint8_t)(VAL_FLOAT - VAL_INT))
+
 /* A field read by index that was never assigned (or was deleted): the class's value if it has one, else the
 ** AttributeError a read by name gives (bug 134). Only a None takes the test past its first compare. */
 #define ZEN_FIELD_PRESENT(inst, idx, v)                                                                       \
@@ -6063,19 +6066,20 @@
         {
             /* word1: GETFIELD_IDX  R[A] = R[B].fields[C]
                word2: MUL           R[A] = R[B] * R[C]
-               Primitive values take the fused path.  For every other
+               Ints and floats take the fused path (not None, which counted as
+               0, nor a field never assigned: bugs 178 and 134; a bool goes to
+               the plain word, which keeps True * 3 an int).  For every other
                value, leave ip on the original MUL word and dispatch it so
                string repetition and overloaded __mul__ retain their normal
                semantics. */
             uint32_t i1 = *ip;
             ObjInstance *inst = as_instance(R[ZEN_B(i1)]);
             Value fv = inst->fields[ZEN_C(i1)];
-            ZEN_FIELD_PRESENT(inst, ZEN_C(i1), fv);
             R[ZEN_A(i1)] = fv;
             ++ip;
             uint32_t i2 = *ip;
             Value vb = R[ZEN_B(i2)], vc = R[ZEN_C(i2)];
-            if (__builtin_expect(is_numeric_type(vb) && is_numeric_type(vc), 1))
+            if (__builtin_expect(ZEN_INT_OR_FLOAT(vb) && ZEN_INT_OR_FLOAT(vc), 1))
             {
                 if (vb.type == VAL_INT && vc.type == VAL_INT)
                     R[ZEN_A(i2)] = val_int((int64_t)((uint64_t)vb.as.integer * (uint64_t)vc.as.integer));
@@ -6084,6 +6088,9 @@
             }
             else
             {
+                /* slow path: a field never assigned (not a number) is tested here only (bug 134) */
+                ZEN_FIELD_PRESENT(inst, ZEN_C(i1), fv);
+                R[ZEN_A(i1)] = fv;
                 DISPATCH();
             }
             NEXT();
@@ -6096,17 +6103,21 @@
             uint32_t i1 = *ip;
             ObjInstance *inst = as_instance(R[ZEN_B(i1)]);
             Value fv = inst->fields[ZEN_C(i1)];
-            ZEN_FIELD_PRESENT(inst, ZEN_C(i1), fv);
             R[ZEN_A(i1)] = fv;
             ++ip;
             uint32_t i2 = *ip;
             Value vb = R[ZEN_B(i2)], vc = R[ZEN_C(i2)];
             if (vb.type == VAL_INT && vc.type == VAL_INT)
                 R[ZEN_A(i2)] = val_int((int64_t)((uint64_t)vb.as.integer - (uint64_t)vc.as.integer));
-            else if (__builtin_expect(is_numeric_type(vb) && is_numeric_type(vc), 1))
+            else if (__builtin_expect(ZEN_INT_OR_FLOAT(vb) && ZEN_INT_OR_FLOAT(vc), 1))
                 R[ZEN_A(i2)] = val_float(to_number(vb) - to_number(vc));
             else
-                DISPATCH(); /* vectors, strings, overloaded __sub__: the plain SUB word */
+            {
+                /* vectors, strings, overloaded __sub__: the plain SUB word; a field never assigned is tested here */
+                ZEN_FIELD_PRESENT(inst, ZEN_C(i1), fv);
+                R[ZEN_A(i1)] = fv;
+                DISPATCH();
+            }
             NEXT();
         }
 
@@ -6124,10 +6135,8 @@
             ObjInstance *inst = as_instance(R[ZEN_B(load_x)]);
             Value x = inst->fields[ZEN_C(load_x)];
             Value v = inst->fields[ZEN_C(load_v)];
-            ZEN_FIELD_PRESENT(inst, ZEN_C(load_x), x);
-            ZEN_FIELD_PRESENT(inst, ZEN_C(load_v), v);
             Value dt = R[ZEN_C(mul)];
-            if (__builtin_expect(is_numeric_type(x) && is_numeric_type(v) && is_numeric_type(dt), 1))
+            if (__builtin_expect(ZEN_INT_OR_FLOAT(x) && ZEN_INT_OR_FLOAT(v) && ZEN_INT_OR_FLOAT(dt), 1))
             {
                 Value product;
                 if (v.type == VAL_INT && dt.type == VAL_INT)
@@ -6144,8 +6153,11 @@
                 NEXT();
             }
 
-            /* Deopt: first instruction behaved as GETFIELD_IDX; the next
-            ** four words are still the original dynamic bytecode. */
+            /* Deopt: first instruction behaved as GETFIELD_IDX (a field never
+            ** assigned is tested here; v is tested by the GETFIELD_MUL word
+            ** that follows); the next four words are still the original
+            ** dynamic bytecode. */
+            ZEN_FIELD_PRESENT(inst, ZEN_C(load_x), x);
             R[ZEN_A(load_x)] = x;
             ++ip;
             DISPATCH();
@@ -6436,6 +6448,7 @@
 #undef ERROR_EXIT
 #undef RT_ERROR
 #undef ZEN_FIELD_PRESENT
+#undef ZEN_INT_OR_FLOAT
 #undef UNDEFINED_GLOBAL_ERROR_HERE
 #undef UNDEFINED_GLOBAL_ERROR
 #undef FILL_VARARG_DEFAULTS

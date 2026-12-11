@@ -690,8 +690,9 @@ namespace zen
             if (!is_missing_field(inst->fields[fi]))
                 return inst->fields[fi];
             /* undefined on this instance (added to another, or deleted): the class's own value if it has one */
+            /* None is a value the class may have given: only "no value" (unset or missing) is undefined */
             const Value d = fi < k->num_field_defaults ? k->field_defaults[fi] : val_missing_field();
-            return is_nil(d) ? val_missing_field() : d;
+            return is_unset_default(d) || is_missing_field(d) ? val_missing_field() : d;
         }
         return fi < k->num_field_defaults ? k->field_defaults[fi] : val_nil_bare();
     }

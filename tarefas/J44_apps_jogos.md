@@ -209,3 +209,53 @@ claro e pequeno, senão pára e diz-me.
 
 Ferramentas: recarregar um script com a cena viva (instâncias da classe antiga), dois VMs vivos ao mesmo tempo (um
 "editor" e um "jogo") com referências do host a objetos de cada um, e um VM destruído enquanto o outro continua.
+
+## Revisão do 134 e decisão do 177 (Opus, 2026-12-11)
+
+### 134: aprovado, com duas coisas a fazer
+1. **Regressão num caso de canto.** `class A: k = None`, `a = A()`, `a.k = 3`, `del a.k`, `print(a.k)`: o Python dá
+   `None` (o valor da classe), o zen dá agora `AttributeError`. Causa: o `instance_field` (`object.h`, por volta da
+   linha 694) faz `is_nil(d) ? val_missing_field() : d` e confunde "a classe pôs None" com "a classe não tem valor".
+   Usa o mesmo teste do `memory.cpp` (`is_unset_default(d) || is_missing_field(d)`). Revê os outros sítios que decidem
+   "a classe tem valor?" com `is_nil` (o `vm_dispatch.cpp` à volta das linhas 1546–1648). Junta o caso ao teste 211 e
+   compara com o `python3`.
+2. **Recuperar parte do custo.** No `GETFIELD_MUL`, no `GETFIELD_SUB` e no `FIELD_MULADD` o valor lido passa logo por um
+   teste de tipo numérico, e o sentinela (um `VAL_NIL`) falha esse teste. Tira o `ZEN_FIELD_PRESENT` do caminho rápido
+   desses três e põe-no só no caminho lento (antes do erro de tipo ou da chamada ao operador genérico). Só o
+   `GETFIELD_IDX` simples fica com o compare. Mede outra vez o `objects` e o `game_frame` com o mesmo `perf stat` e
+   escreve os números no `bugs.md` (134) ao lado dos anteriores. Não faças a análise do `__init__` no compilador.
+
+### 177: aprovado como propões, com estes pormenores
+- Marca do tipo C++: um id por tipo, de processo (por exemplo `ClassOf<C>::id`, um `int` atribuído por um contador na
+  primeira utilização), guardado na `ObjClass` (`cpp_type_id`, 0 = nenhum).
+- `instance_is` compara o id ao longo da cadeia de pais (uma classe do script que estende uma classe ligada tem de
+  continuar a passar). O `Arg<C*>::check` deixa de precisar do VM.
+- `wrap<C>(vm, ptr)` e o `ctor` procuram a classe **do próprio VM** num vetor indexado pelo id (`VM`, acesso O(1), sem
+  hash: o `wrap` corre a cada `get_node`). Se o tipo não foi ligado nesse VM, erro claro, não a classe de outro VM.
+- O `ClassOf<C>::klass` global desaparece. Tira a nota de limitação do cabeçalho do `zen_bind.hpp` e escreve a regra
+  nova (um bind por VM; os tipos são reconhecidos por todos).
+- Testes no `test_multi_vm`:
+  1. dois VMs ligam o mesmo tipo; o jogo é destruído; o editor continua a criar, passar e devolver objetos desse tipo
+     (o reprodutor `probes/two_vms_bind.cpp`, sem crash, e limpo no valgrind);
+  2. sem destruir nada: o VM A liga o tipo, o B liga depois, e o A faz `wrap`. A instância tem de ter a classe do A
+     (hoje fica com a do B: um objeto do heap de A com a classe no heap de B, que o GC de B pode libertar);
+  3. um VM que não ligou o tipo e recebe um `wrap` dá erro, não crash.
+- Mede o `test_node_engine --bench` antes e depois (o `wrap` e o `instance_is` estão no caminho quente do modelo
+  Godot). Se piorar mais de 2 %, pára e diz-me.
+
+Depois do 177, faz a outra parte da 44c (recarregar um script com a cena viva) como estava pedida e **pára no fim da
+44c**.
+
+### 44c, recarregar um script com a cena viva
+Semântica do host, como o Godot: `reload_script(path)` (uma tecla no input gravado, ou `--reload-at FRAME:path`) lê e
+compila o ficheiro outra vez no mesmo VM. Para cada nó com esse script, o host cria uma instância da classe nova, copia
+os campos com o mesmo nome da instância velha, prende a nova ao nó (ObjectDB) e **não** corre o `_ready`. A instância
+velha fica órfã, sem `native_data`. Uma app pequena (o pong serve) em que a versão 2 de um script muda um método,
+acrescenta um campo e tira outro. A meio do jogo:
+- um sinal ainda ligado a um método da instância velha é emitido;
+- um gerador da classe velha, suspenso, é retomado depois do reload;
+- uma closure ou um método ligado (`f = self.on_hit`) guardado noutro nó é chamado;
+- o script novo tem um erro de sintaxe: o reload falha com mensagem e o jogo continua com a versão velha;
+- recarrega o mesmo script 100 vezes seguidas (memória estável, o GC liberta as classes velhas).
+Nenhum destes casos pode dar crash. Diz no log o que cada um faz (erro de referência velha, corre o código velho, ...).
+O digest do jogo com reloads é determinista e passa nas quatro verificações.

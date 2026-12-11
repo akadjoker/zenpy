@@ -1630,7 +1630,7 @@ namespace zen
                                                      sizeof(Value) * old_n, sizeof(Value) * count);
         gc_resume(gc);
         for (int32_t fi = old_n; fi < count; fi++)
-            klass->field_defaults[fi] = val_nil();
+            klass->field_defaults[fi] = val_unset_default(); /* no class value, not a None the class gave */
         klass->num_field_defaults = count;
     }
 
@@ -1647,10 +1647,9 @@ namespace zen
                 continue;
             if (fi >= inst->num_fields || is_missing_field(inst->fields[fi]))
                 break;
-            /* The class's own value shows through, as a class attribute does in Python; with none, the
-            ** field reads as undefined by name (an unchecked index read still gives None). */
-            const Value dflt = fi < klass->num_field_defaults ? klass->field_defaults[fi] : val_nil();
-            inst->fields[fi] = is_nil(dflt) ? val_missing_field() : dflt;
+            /* Undefined on the instance: a read shows the class's own value (None included), as a class
+            ** attribute does in Python (instance_field), and a second del is an AttributeError. */
+            inst->fields[fi] = val_missing_field();
             return 1;
         }
         return 0;

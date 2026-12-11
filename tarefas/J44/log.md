@@ -249,3 +249,24 @@ A tarefa só tinha um parágrafo; o primeiro passo foi o caso de dois VMs vivos 
 leitura de memória libertada pelo `~VM` do outro). Causa: o `ClassOf<C>::klass` do `zen_bind` é um por tipo C++, não
 por VM. Bug 177 no `bugs.md`, com a correção proposta. Não corrigido: mexe no desenho do `zen_bind`; parei para
 decisão. O recarregar de scripts (o outro ponto da 44c) não depende disto e ainda não foi feito.
+
+## 44c — 1. revisão do 134 e bug 178 (2026-12-11)
+
+- `instance_field` (`object.h`) e o `del` (`vm_dispatch.cpp`): só `unset`/`missing` contam como "a classe não tem
+  valor"; um `None` da classe é um valor. O `del` marca o campo `missing` e a leitura mostra o valor da classe; um
+  segundo `del` dá `AttributeError` (como o Python). Os outros sítios que decidem isto já usavam o `instance_field` ou
+  o teste `unset`/`missing`.
+- Daí saiu outro defeito do mesmo trabalho: o `grow_field_defaults` (um campo dinâmico acrescentado a uma instância)
+  enchia os lugares novos com `None` em vez de `unset`, e o `del` de um campo normal noutra instância passava a
+  mostrar `None` (visto no teste 140). Corrigido; caso no 211.
+- O `ZEN_FIELD_PRESENT` do `GETFIELD_MUL`/`SUB` e do `FIELD_MULADD` passou para o caminho lento. A revisão supunha que
+  o sentinela falhava o teste numérico, mas o `is_numeric_type` é `type <= VAL_FLOAT`, que inclui `None` e `bool`:
+  com o teste fora, o sentinela passava como 0. Isto mostrou o **bug 178** (já existia): `self.s * k` com `s = None`
+  dava `0.0`, o `FIELD_MULADD` somava 0 calado, `True * 3` dava `3.0`. Correção: o caminho rápido das três formas aceita
+  só int e float (`ZEN_INT_OR_FLOAT`, uma comparação de intervalo); o resto vai à palavra normal. Teste 212.
+- Números (`perf stat -r 5`): `objects` instruções 4,199 → 4,480 (1.ª versão) → 4,260 G (+1,4%), ciclos 1,016 → 1,066 →
+  1,045–1,056 G (+3–4%); `game_frame` instruções 7,464 → 7,785 → 7,485 G (+0,3%), ciclos 2,096 → 2,141 → 2,170–2,190 G
+  (+3,5–4,5%). As instruções voltaram; os ciclos não, e no `game_frame` sobem com menos instruções: disposição do
+  interpretador (como a J30 viu). Não fiz a análise do `__init__` no compilador (fora do pedido).
+- Verificação: testes C++ todos, os 113 de `errors/`, 56 numerados (exit 0), 140 / 211 / 212 e outros 7 iguais ao
+  `python3`, pong e shooter com os mesmos digests, sonda `silent_errors` certa.

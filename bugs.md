@@ -2158,6 +2158,23 @@ leituras por índice (`GETFIELD_IDX`, `GETFIELD_IDXC`, `GETFIELD_MUL`/`SUB`, `FI
 classe se o houver, senão `AttributeError`. Custo medido (`perf stat`, 5 corridas): `bench/py/objects.py` +6,7%
 instruções / +5,0% ciclos; `game_frame.py` +4,3% / +2,2%. Teste `tests/211_unset_field_attribute_error.py` (igual ao
 `python3`).
+Revisão (J44c): o `instance_field` e o `del` confundiam "a classe deu `None`" com "a classe não tem valor"
+(`class A: k = None`, `a.k = 3`, `del a.k`, `a.k` dava `AttributeError`; o Python dá `None`). Agora só `unset`/`missing`
+contam como sem valor; o `del` marca o campo `missing` e a leitura mostra o valor da classe (um segundo `del` dá
+`AttributeError`, como no Python). Daí apareceu o `grow_field_defaults` (campo dinâmico acrescentado a uma instância)
+a encher os lugares novos com `None` em vez de `unset`: corrigido. O teste nos três opcodes fundidos passou para o
+caminho lento (o sentinela não passa o teste de número; ver 178). Medido outra vez (`perf stat -r 5`, Release,
+instruções / ciclos, três medições de ciclos):
+
+| | antes do 134 | 134, 1.ª versão | 134 revisto |
+|---|---|---|---|
+| `objects` instruções | 4,199 G | 4,480 G (+6,7%) | 4,260 G (+1,4%) |
+| `objects` ciclos | 1,016 G | 1,066 G (+5,0%) | 1,045–1,056 G (+3–4%) |
+| `game_frame` instruções | 7,464 G | 7,785 G (+4,3%) | 7,485 G (+0,3%) |
+| `game_frame` ciclos | 2,096 G | 2,141 G (+2,2%) | 2,170–2,190 G (+3,5–4,5%) |
+
+As instruções voltaram quase à base; os ciclos não acompanham (no `game_frame` sobem com menos instruções): é o
+efeito de disposição do interpretador que a J30 já tinha visto. Testes 211 (com o `del` e o campo dinâmico) e 212.
 
 ### 135. Em `obj.nome_errado(f())`, `f()` corre antes do erro (menor; ABERTO)
 O CPython procura o atributo primeiro e falha sem avaliar os argumentos. Só muda o que um programa que vai falhar imprime antes.
@@ -2514,3 +2531,12 @@ um motor com editor e jogo, e o terceiro ponto da 44c. Reprodutor: `tests/manual
 Correção proposta (não pequena): uma marca por tipo C++ na `ObjClass` (posta pelo `def_class`), o `instance_is` a
 comparar a marca ao longo da cadeia de classes (sem depender do VM), e o `wrap` / `ClassOf` a procurar a classe do
 próprio VM (uma tabela marca → classe no VM). Mexe no `zen_bind.hpp`, na `ObjClass` e no `VM`.
+
+### 178. As formas fundidas de campo e aritmética contavam um `None` como 0 (média: valor errado sem erro; CORRIGIDO na J44)
+`self.s * k`, `self.s - k` e `self.p = self.p + self.v * dt` compilam para `GETFIELD_MUL`, `GETFIELD_SUB` e
+`FIELD_MULADD`, cujo caminho rápido usava o `is_numeric_type` (`type <= VAL_FLOAT`, que inclui `None` e `bool`) e o
+`to_number`: com `s = None`, `self.s * 2` dava `0.0` e o `FIELD_MULADD` somava 0 calado; os operadores normais (o
+`NUM_BINOP`) dão o `TypeError`. Também `True * 3` dava `3.0`. Agora o caminho rápido aceita só int e float
+(`ZEN_INT_OR_FLOAT`); o resto vai à palavra normal, que dá o erro ou o int. Achado ao rever o 134 (o sentinela
+`missing` é um `VAL_NIL` e passava o teste "numérico"). Teste `tests/212_none_in_fused_field_arithmetic.py` (igual ao
+`python3`).

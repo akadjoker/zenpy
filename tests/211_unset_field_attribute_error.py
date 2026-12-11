@@ -48,3 +48,41 @@ del s.x
 print("after del:", attr_error(lambda: s.x))
 s.x = 3.0
 print("assigned again:", s.x)
+
+
+# del of a field whose class gives None: the class value shows through, as in Python; a second del raises
+class A:
+    k = None
+    n = 4
+
+
+a = A()
+a.k = 3
+a.n = 9
+del a.k
+del a.n
+print("del, class None:", a.k)
+print("del, class 4:", a.n)
+try:
+    del a.k
+    print("second del: no error")
+except AttributeError:
+    print("second del: AttributeError")
+a.k = 7
+print("assigned after del:", a.k, A.k)
+
+
+# a field added to one instance at run time must not turn "no class value" into a None for the others
+class P:
+    kind = "p"
+
+    def __init__(self):
+        self.x = 1
+        self.y = 2
+
+
+q = P()
+q.extra = 3
+b = P()
+del b.y
+print("del after a dynamic field:", hasattr(b, "y"), attr_error(lambda: b.y))

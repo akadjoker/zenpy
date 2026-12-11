@@ -179,6 +179,23 @@
         ERROR_EXIT();               \
     } while (0)
 
+/* A field read by index that was never assigned (or was deleted): the class's value if it has one, else the
+** AttributeError a read by name gives (bug 134). Only a None takes the test past its first compare. */
+#define ZEN_FIELD_PRESENT(inst, idx, v)                                                                       \
+    do                                                                                                        \
+    {                                                                                                         \
+        if (__builtin_expect(is_missing_field(v), 0))                                                         \
+        {                                                                                                     \
+            (v) = instance_field((inst), (idx));                                                              \
+            if (is_missing_field(v))                                                                          \
+            {                                                                                                 \
+                const ObjClass *fk_ = (inst)->klass;                                                          \
+                RT_ERROR("AttributeError: '%s' object has no attribute '%s'", fk_->name->chars,               \
+                         (idx) < fk_->num_fields && fk_->field_names[idx] ? fk_->field_names[idx]->chars : "?"); \
+            }                                                                                                 \
+        }                                                                                                     \
+    } while (0)
+
 /* A call with the wrong number of arguments is the caller's error: the frame already pushed for the callee goes first,
 ** or the trace would name the callee at line 0. */
 #define ARG_COUNT_ERROR(...)        \
@@ -3763,7 +3780,9 @@
                 {
                     RT_ERROR("GETFIELD_IDX out of bounds: receiver=R%d class=%s field_index=%d field_count=%d", ZEN_B(i), inst->klass->name->chars, field_idx, inst->num_fields);
                 }
-                R[ZEN_A(i)] = inst->fields[field_idx];
+                Value fv = inst->fields[field_idx];
+                ZEN_FIELD_PRESENT(inst, field_idx, fv);
+                R[ZEN_A(i)] = fv;
             }
             else if (is_struct(obj))
             {
@@ -3791,7 +3810,9 @@
                 ObjClass *k = inst->klass;
                 const int idx = ZEN_C(i);
                 ObjString *name = as_string(K[ZEN_C(ip[1])]);
-                if (__builtin_expect(idx < inst->num_fields && idx < k->num_fields && k->field_names[idx] == name, 1))
+                /* a field never assigned takes the by-name word, which raises or finds the class's value (bug 134) */
+                if (__builtin_expect(idx < inst->num_fields && idx < k->num_fields && k->field_names[idx] == name &&
+                                         !is_missing_field(inst->fields[idx]), 1))
                 {
                     R[ZEN_A(i)] = inst->fields[idx];
                     ip += 2;
@@ -6048,7 +6069,9 @@
                semantics. */
             uint32_t i1 = *ip;
             ObjInstance *inst = as_instance(R[ZEN_B(i1)]);
-            R[ZEN_A(i1)] = inst->fields[ZEN_C(i1)];
+            Value fv = inst->fields[ZEN_C(i1)];
+            ZEN_FIELD_PRESENT(inst, ZEN_C(i1), fv);
+            R[ZEN_A(i1)] = fv;
             ++ip;
             uint32_t i2 = *ip;
             Value vb = R[ZEN_B(i2)], vc = R[ZEN_C(i2)];
@@ -6072,7 +6095,9 @@
                word2: SUB           R[A] = R[B] - R[C]    */
             uint32_t i1 = *ip;
             ObjInstance *inst = as_instance(R[ZEN_B(i1)]);
-            R[ZEN_A(i1)] = inst->fields[ZEN_C(i1)];
+            Value fv = inst->fields[ZEN_C(i1)];
+            ZEN_FIELD_PRESENT(inst, ZEN_C(i1), fv);
+            R[ZEN_A(i1)] = fv;
             ++ip;
             uint32_t i2 = *ip;
             Value vb = R[ZEN_B(i2)], vc = R[ZEN_C(i2)];
@@ -6099,6 +6124,8 @@
             ObjInstance *inst = as_instance(R[ZEN_B(load_x)]);
             Value x = inst->fields[ZEN_C(load_x)];
             Value v = inst->fields[ZEN_C(load_v)];
+            ZEN_FIELD_PRESENT(inst, ZEN_C(load_x), x);
+            ZEN_FIELD_PRESENT(inst, ZEN_C(load_v), v);
             Value dt = R[ZEN_C(mul)];
             if (__builtin_expect(is_numeric_type(x) && is_numeric_type(v) && is_numeric_type(dt), 1))
             {
@@ -6408,6 +6435,7 @@
 
 #undef ERROR_EXIT
 #undef RT_ERROR
+#undef ZEN_FIELD_PRESENT
 #undef UNDEFINED_GLOBAL_ERROR_HERE
 #undef UNDEFINED_GLOBAL_ERROR
 #undef FILL_VARARG_DEFAULTS

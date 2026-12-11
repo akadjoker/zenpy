@@ -216,3 +216,27 @@ pong dá `00f532be206ecd5e` nos dois modos. Sem bateria.
 - O valgrind correu em 1500 frames, não nos 10 000.
 - O tempo por frame é por troço de 10 000 frames ao lado dos nós vivos no fim do troço, não por frame com os nós desse
   frame.
+
+## 44b2 — os erros calados (176): modo estrito no host e o 134 fechado (2026-12-11)
+
+Decisão do Luis depois da 44b: as duas coisas.
+- **Modo estrito no `gamehost` por omissão** (`vm->set_strict(true)` antes de compilar; `--lenient` desliga). O pong
+  (`00f532be206ecd5e`), o shooter (`1306f9c1ecab38a4`) e as sondas dão o mesmo digest: os jogos não dependiam de
+  nada tolerante.
+- **Bug 134 fechado em todos os modos.** Um campo sem valor no corpo da classe começa no sentinela `missing`
+  (`new_instance`; `None` no corpo da classe continua a ser um valor). As leituras por índice (`GETFIELD_IDX`,
+  `GETFIELD_IDXC`, `GETFIELD_MUL`, `GETFIELD_SUB`, `FIELD_MULADD`) testam o sentinela com a macro `ZEN_FIELD_PRESENT`:
+  o valor da classe se o houver (o caso do `del`), senão o mesmo `AttributeError` da leitura por nome; o `IDXC` cai na
+  palavra por nome. Os leitores diretos fora do interpretador são classes nativas que testam o tipo ou preenchem os
+  campos ao criar.
+- Custo (`perf stat -r 5`, Release): `bench/py/objects.py` 4,20 → 4,48 G instruções (+6,7%), 1,016 → 1,066 G ciclos
+  (+5,0%); `game_frame.py` 7,46 → 7,79 G (+4,3%), 2,096 → 2,141 G ciclos (+2,2%). A J30 tinha medido 13% só no `IDXC`
+  (efeito de disposição do interpretador); hoje fica abaixo. Se for preciso recuperar: o compilador emitir a leitura
+  verificada só para campos que o `__init__` não atribui sempre.
+- Testes: `tests/211_unset_field_attribute_error.py` (igual ao `python3`: antes, campo atribuído mais tarde, nome
+  errado, as três formas fundidas, de fora, `None` do corpo, depois do `del`); sonda
+  `probes/silent_errors.scene` (`KeyError`, `AttributeError`, `AttributeError`, `5`).
+- Verificação: `test_embedding` 352/352, `test_multi_vm`, `test_node_engine`, `test_bind`, `test_gc_native`,
+  `test_script_info`, os 113 de `tests/errors/`, 55 numerados de classes, campos, exceções e geradores (exit 0; 14
+  comparados com o `python3`, as diferenças são testes próprios do zen em que o Python falha), shooter no build-stress
+  (50 e `--collect` nos dois modos, 1) com o mesmo digest, valgrind 1500 frames sem erros.

@@ -1851,13 +1851,17 @@ namespace zen
         if (nf > 0)
         {
             inst->fields = (Value *)(inst + 1);
-            /* A field the class body gave a value starts on that value, the
-            ** rest on None. This is what makes "class A:" with "speed = 5.0"
+            /* A field the class body gave a value starts on that value (None
+            ** included). This is what makes "class A:" with "speed = 5.0"
             ** work without a constructor, and it runs before __init__ so a
-            ** constructor can still overwrite whatever it wants. */
+            ** constructor can still overwrite whatever it wants. The rest are
+            ** undefined until assigned: reading one is an AttributeError (bug 134). */
             const int nd = klass->field_defaults ? klass->num_field_defaults : 0;
             for (int i = 0; i < nf; i++)
-                inst->fields[i] = i < nd ? klass->field_defaults[i] : val_nil();
+            {
+                const Value d = i < nd ? klass->field_defaults[i] : val_unset_default();
+                inst->fields[i] = is_unset_default(d) || is_missing_field(d) ? val_missing_field() : d;
+            }
         }
         else
         {

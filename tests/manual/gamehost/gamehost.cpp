@@ -1076,6 +1076,7 @@ struct Game
     std::unique_ptr<VM> vm;
     std::unique_ptr<Host> host;
     bool vm_per_scene = false;
+    bool lenient = false; /* strict mode is on unless --lenient: a game wants the errors Python gives */
 
     void new_vm()
     {
@@ -1085,6 +1086,7 @@ struct Game
         cb.print = capture_print;
         vm->set_callbacks(cb);
         vm->open_lib_globals(&zen_lib_base);
+        vm->set_strict(!lenient);
         vm->register_lib(&g_math_lib);
         host.reset(new Host(*vm));
         g_host = host.get();
@@ -1245,6 +1247,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--input") && i + 1 < argc) input = argv[++i];
         else if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed = atol(argv[++i]);
         else if (!strcmp(argv[i], "--vm-per-scene")) game.vm_per_scene = true;
+        else if (!strcmp(argv[i], "--lenient")) game.lenient = true; /* the default mode of the VM, not strict */
         else if (!strcmp(argv[i], "--mem")) mem = true;
         else if (!strcmp(argv[i], "--collect")) collect = true; /* a full collection between the phases of a frame */
         else if (!strcmp(argv[i], "--digest-keys") && i + 1 < argc)
@@ -1262,7 +1265,7 @@ int main(int argc, char **argv)
     }
     if (pos.size() != 2)
     {
-        fprintf(stderr, "usage: gamehost [--frames N] [--digest-every N] [--input FILE] [--vm-per-scene] [--seed S] [--mem] [--collect] [--digest-keys a,b,c] GAME_DIR SCENE\n");
+        fprintf(stderr, "usage: gamehost [--frames N] [--digest-every N] [--input FILE] [--vm-per-scene] [--seed S] [--mem] [--collect] [--digest-keys a,b,c] [--lenient] GAME_DIR SCENE\n");
         return 2;
     }
     World world;

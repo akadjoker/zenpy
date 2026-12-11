@@ -7,7 +7,7 @@ muda). O alvo `gamehost` está em `tests/cpp/CMakeLists.txt`.
 
 ```
 gamehost [--frames N] [--digest-every N] [--input FICHEIRO] [--vm-per-scene] [--seed S] [--mem] [--collect]
-         [--digest-keys a,b,c] PASTA CENA
+         [--digest-keys a,b,c] [--lenient] PASTA CENA
 ```
 
 - `--vm-per-scene`: o VM é destruído no `change_scene` e criado outro; sem a opção há um VM para o jogo todo. As duas
@@ -17,6 +17,8 @@ gamehost [--frames N] [--digest-every N] [--input FICHEIRO] [--vm-per-scene] [--
 - `--digest-keys a,b,c`: a linha do digest passa a ter os contadores de nós do host (vivos, pico, criados, libertados,
   o máximo criado e libertado num frame dentro da cena) e as metas `a`, `b`, `c`, em vez da linha do pong.
 - `--collect`: uma recolha completa entre as fases de cada frame (física, corpos, `_process`, fim do frame).
+- Modo estrito do VM ligado por omissão (`d[k]` em falta dá `KeyError`, `1 + 'a'` dá `TypeError`); `--lenient`
+  deixa o modo por omissão do VM.
 - `GAMEHOST_RAW_ERRORS=1`: escreve o texto de cada erro tal como o VM o deu.
 
 ## O que o host faz
@@ -65,4 +67,4 @@ Input: `repeat P` (frames contados módulo P) e linhas `DE ATÉ TECLA` (tecla ca
 - `shooter/`: uma nave pelo input, ondas de inimigos com geradores, balas dos dois lados, explosões, sinais em cadeia;
   `game` → `gameover` → `game`. Correr de dentro da pasta: `./run.sh GAMEHOST --frames 10000 --digest-every 500`.
 - `probes/`: cenas pequenas que mostram um bug cada (`nested_errors.scene`: bugs 171 e 172; `stale_refs.scene`: usos
-  de nós libertados e o bug 173). `gamehost --frames 5 --digest-every 0 probes nested_errors.scene`.
+  de nós libertados e o bug 173; `silent_errors.scene`: o bug 176). `gamehost --frames 5 --digest-every 0 probes nested_errors.scene`.

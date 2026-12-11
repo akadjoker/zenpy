@@ -1,0 +1,2 @@
+# bug 176: errors a game script must see (strict mode in the host; bug 134 for self.field)
+Probe               Node            scripts/silent_errors.py:Probe

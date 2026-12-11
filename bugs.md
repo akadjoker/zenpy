@@ -2149,10 +2149,15 @@ O CPython avalia primeiro o lado direito e só depois o contentor e o índice. O
 registos quando vê o `=`; mudar a ordem exigiria reordenar código com saltos. Só se nota quando a chamada do índice muda o que o
 lado direito lê. Achado pela bateria (seed 2394).
 
-### 134. Um campo declarado e nunca atribuído lê `None` por índice (menor; ABERTO, já descrito em 107)
+### 134. Um campo declarado e nunca atribuído lê `None` por índice (menor; CORRIGIDO na J44, ver 176)
 `self.zz` num método, ou `obj.zz` de uma classe conhecida, não levanta `AttributeError` se `zz` aparece noutro sítio da classe
 (medido na J30: o teste no `OP_GETFIELD_IDXC` custou 13% de ciclos em `objects`). Também afecta `self.nome_errado(...)`
 (`TypeError: ... is not callable` em vez de `AttributeError`). O mutador não troca nomes de campos lidos.
+Corrigido na J44 (176): um campo sem valor no corpo da classe começa no sentinela `missing` (o `new_instance`), e as
+leituras por índice (`GETFIELD_IDX`, `GETFIELD_IDXC`, `GETFIELD_MUL`/`SUB`, `FIELD_MULADD`) testam-no: o valor da
+classe se o houver, senão `AttributeError`. Custo medido (`perf stat`, 5 corridas): `bench/py/objects.py` +6,7%
+instruções / +5,0% ciclos; `game_frame.py` +4,3% / +2,2%. Teste `tests/211_unset_field_attribute_error.py` (igual ao
+`python3`).
 
 ### 135. Em `obj.nome_errado(f())`, `f()` corre antes do erro (menor; ABERTO)
 O CPython procura o atributo primeiro e falha sem avaliar os argumentos. Só muda o que um programa que vai falhar imprime antes.
@@ -2483,7 +2488,7 @@ e o ramo nativo vai pelo `call_native_from_cpp`, como o `invoke`. Também quer d
 `test_host_swallows_callback_error` (171) não corria o `__init__`; agora corre. Teste: o caso "make_instance(klass,
 args) runs __init__" do `test_host_call_clears_registers`.
 
-### 176. Erros que ficam calados num script de jogo (para decidir: modo estrito por omissão nos motores?)
+### 176. Erros que ficam calados num script de jogo (CORRIGIDO na J44: modo estrito no gamehost, 134 fechado)
 Não são bugs novos; são dois comportamentos documentados que um jogo encontra logo à primeira e que escondem erros de
 escrita (o erro de propósito do shooter ficou calado nos dois casos):
 - `d[k]` de uma chave que não existe dá `None` fora do modo estrito (`docs/zenpy_python_compat.md`); o Python dá
@@ -2493,3 +2498,7 @@ escrita (o erro de propósito do shooter ficou calado nos dois casos):
   uma classe conhecida).
 Hipóteses: os motores ligam o modo estrito por omissão; o 134 fecha só nos acessos a `self` com um campo que nenhuma
 atribuição do `__init__` garante.
+Decidido (Luis, J44): as duas coisas. O `gamehost` liga o `set_strict(true)` por omissão (`--lenient` desliga), como
+um motor deve fazer; o pong, o shooter e as sondas dão o mesmo digest nos dois modos. O 134 está fechado em todos os
+modos (custo no 134). Sonda `tests/manual/gamehost/probes/silent_errors.scene`: `KeyError`, `AttributeError`,
+`AttributeError`, `5`.

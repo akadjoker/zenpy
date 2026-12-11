@@ -412,17 +412,19 @@ namespace zen
             return -1;
         }
 
+        if (!is_int(args[2])) { vm->runtime_error("struct.pack_into: offset must be int"); return -1; }
         ObjBuffer *buf = as_buffer(args[1]);
-        int base_offset = args[2].as.integer;
-        int total = fmt_total_size(entries, count);
+        /* 64-bit offset: an int near 2^31 wrapped in `int` and passed the check (bug 59) */
+        const int64_t base_offset = args[2].as.integer;
+        const int64_t total = fmt_total_size(entries, count);
 
-        if (base_offset < 0 || base_offset + total > buf->count)
+        if (base_offset < 0 || base_offset > (int64_t)buf->count - total)
         {
             vm->runtime_error("struct.pack_into: write exceeds buffer bounds");
             return -1;
         }
 
-        int offset = base_offset;
+        int offset = (int)base_offset;
         int vi = 3;
         for (int i = 0; i < count; i++)
         {
@@ -444,7 +446,7 @@ namespace zen
             return -1;
         }
 
-        int base_offset = 0;
+        int64_t base_offset = 0; /* 64 bits: see pack_into (bug 59) */
         if (nargs >= 3)
         {
             if (!is_int(args[2])) { vm->runtime_error("struct.unpack_from: offset must be int"); return -1; }
@@ -460,10 +462,10 @@ namespace zen
             return -1;
         }
 
-        int total = fmt_total_size(entries, count);
+        const int64_t total = fmt_total_size(entries, count);
         ObjBuffer *buf = as_buffer(args[1]);
 
-        if (base_offset < 0 || base_offset + total > buf->count)
+        if (base_offset < 0 || base_offset > (int64_t)buf->count - total)
         {
             vm->runtime_error("struct.unpack_from: read exceeds buffer bounds");
             return -1;
@@ -472,7 +474,7 @@ namespace zen
         GC *gc = &vm->get_gc();
         ObjArray *result = new_array(gc);
 
-        int offset = base_offset;
+        int offset = (int)base_offset;
         for (int i = 0; i < count; i++)
         {
             if (entries[i].code != 'x')

@@ -313,3 +313,70 @@ verificação do receptor (`instance_is_type`) que o `find_child`, fica igual. P
 
 Decisão (Luis): aprovado. O `find_child` +4,9% foi aceite pela linha de controlo "host só" (C++ puro, não toca no que
 mudou, +6,9%) e pelo `get_child_count` (a mesma verificação do receptor, igual): é disposição do código.
+
+Commit `3b6dfe8`.
+
+## 44c — 3. recarregar um script com a cena viva (2026-12-11)
+
+### O que entrou no host
+- `reload_script(ficheiro, fonte)` no fim do frame (depois do `flush`, antes da mudança de cena): lê `fonte`, compila
+  com o nome `ficheiro` e corre o módulo no VM vivo. Para cada nó com um script desse ficheiro (a árvore e os órfãos),
+  na ordem da árvore: uma instância da classe nova (`make_instance_borrowed`), os campos copiados por nome (só os que
+  a classe nova declara e cujo valor não é o da classe velha: assim uma mudança de valor no corpo da classe, como o
+  `ai_speed` da v2, chega à instância), presa ao nó no ObjectDB, sem `_ready`. A instância velha fica sem
+  `native_data`.
+- Uma fonte que não compila: erro com o texto do compilador (`Compiler::error_line/error_message`: o compilador
+  escreve na saída de erro do processo, não no `print_err` do VM; não é bug, há esta API) e a versão velha fica.
+- O host guarda a fonte atual de cada ficheiro (`script_source`): um VM criado depois (`--vm-per-scene`) compila a
+  mesma versão. Sem isto os dois modos divergiam.
+- `--reload-at F:ficheiro=fonte`, `--reload-every N:ficheiro=fonte1,fonte2,...`; `reloads` e `reload_fail` na linha
+  do `--digest-keys` quando há reloads.
+- Os contadores de nós do `--digest-keys` contam só os nós que o motor regista: o `Node3D()` órfão do menu do pong é
+  libertado pelo GC em alturas que dependem do modo de VM e fazia os dois modos divergir (só nos contadores). O
+  shooter e o pong dão os mesmos digests de antes.
+
+### A app (o pong)
+- `paddle.py` (v1) ganhou um gerador `pulse()` retomado a cada `_process` (toca em `self.position` a cada 120 passos),
+  `read_touches()` e `_flash = 0.0` no corpo da classe; o `Game` guarda `right.read_touches` (método ligado) e
+  `lambda: right._touches` (closure) da raquete da direita e chama-os a cada frame dentro de um `try`. Sem reload o
+  pong dá o mesmo digest (`00f532be206ecd5e`).
+- `paddle_v2.py`: a IA com outra zona morta e `ai_speed = 5.5`, campos novos `_boosts` e `_glow` (com valor no corpo da
+  classe) e `_combo` (sem: o `on_hit` apanha o `AttributeError`), sem o `_flash`, outro `pulse()`.
+- `paddle_bad.py`: um erro de sintaxe.
+- `./reload.sh GAMEHOST`: v2, erro de sintaxe, v1, à vez, a cada 97 frames.
+
+### O que cada caso faz (um reload v1 → v2 no frame 400, para ver um de cada vez)
+- **Sinal ligado a um método da instância velha** (`body_entered` → `on_body` da raquete): no `emit` seguinte o
+  host desliga-o como listener morto (`dead` sobe). A instância nova não está ligada (o `_ready` não corre): os toques
+  deixam de contar até a cena acabar.
+- **Gerador da classe velha suspenso** (o campo `_pulse`, copiado): o `next()` do `_process` novo continua o código
+  velho na instância velha; ao tocar num nativo dá erro de referência velha ("position: receiver is not a native
+  object", uma vez por raquete), o `next()` seguinte dá `StopIteration` e o `_process` começa um gerador da versão
+  nova (`pulse_restart`).
+- **Método ligado guardado noutro nó** (`self._touches_of = right.read_touches`): corre o código velho na instância
+  velha; toca em `position` e dá a referência velha a cada frame (`cb_stale` 94 até a cena acabar); sem crash.
+- **Closure** (`lambda: right._touches`): lê o campo da instância velha, congelado (5).
+- **Erro de sintaxe**: "reload (scripts/paddle_bad.py) does not compile: scripts/paddle.py:3: Expected ':' before
+  block." e o jogo continua com a versão que tinha.
+- **Campo que a versão velha não tinha e só o `_ready` atribui**: não existe na instância recarregada
+  (`AttributeError`). Visto primeiro com o `_flash` ao voltar da v2 para a v1 (886 erros em 3000 frames); por isso a
+  v1 dá-lhe um valor no corpo da classe. O `_combo` da v2 mostra o caso apanhado.
+- Cenas novas depois do reload usam a versão atual nos dois modos de VM.
+
+### Números
+- 100 reloads seguidos (um por frame, o mesmo script, cena `game`): RSS 5272 → 6148 KB, heap do GC 961 → 1584 KB (2
+  recolhas). 1000: RSS 6532 KB, heap 1163 KB (15 recolhas). 10 000: RSS 6604 KB, heap 1241 KB (138 recolhas). Estável:
+  as classes velhas são recolhidas.
+- Corrida longa com reloads (`reload.sh`, 100 000 frames, 687 reloads, 343 falhados de propósito):
+  um VM RSS 5164 / 6716 / 6840 KB, heap 776 / 886 / 1375 KB (início / meio / fim); um VM por cena RSS 5044 / 6540 /
+  6684 KB. 0,0054 ms/frame (um VM), 0,0074 (um por cena).
+
+### Verificações (`reload.sh`, 10 000 frames)
+| | um VM | um VM por cena |
+|---|---|---|
+| Release, duas corridas | `e9e6614fccb3769d` nas duas | igual |
+| `build-stress` 50 / 50 e `--collect` / 1 | igual | igual |
+| valgrind 1500 frames (stress 50, `--collect`) | 0 erros, digest do Release (`9b6744e86adbaf67`) | 0 erros |
+| corrida longa 100 000 frames | `0e5e2355283b37e3` | igual |
+
+O pong sem reload (`00f532be206ecd5e`) e o shooter (`1306f9c1ecab38a4`) não mudaram. Bugs novos do VM: nenhum.

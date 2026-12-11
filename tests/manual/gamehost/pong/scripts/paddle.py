@@ -6,6 +6,8 @@ class Paddle(Body3D):
     ai_speed = 4.5
     limit = 3.7
     ai = 0
+    # a class value: a reload from a version without _flash leaves it unassigned otherwise (_ready does not run)
+    _flash = 0.0
 
     def _ready(self):
         base = self.get_node("Mesh").color
@@ -13,6 +15,21 @@ class Paddle(Body3D):
         self._flash = 0.0
         self._touches = 0
         self.connect("body_entered", self.on_body)
+        self._pulse = self.pulse()
+
+    # a generator resumed every frame: after a reload the new instance holds the old one (the field is copied), which
+    # runs the old code on the old instance
+    def pulse(self):
+        n = 0
+        while True:
+            n += 1
+            if n % 120 == 0:
+                z = self.position.z  # native: a stale reference on the old instance
+                self.get_tree().count("pulse_native", 1)
+            yield n
+
+    def read_touches(self):
+        return [self._touches, self.position.z]
 
     def on_body(self, other):
         self._touches += 1
@@ -44,6 +61,12 @@ class Paddle(Body3D):
         self.position = Vec3(p.x, p.y, z)
 
     def _process(self, delta):
+        try:
+            next(self._pulse)
+        except StopIteration:
+            # a generator that failed (a stale reference after a reload) is over: start one of this version
+            self._pulse = self.pulse()
+            self.get_tree().count("pulse_restart", 1)
         if self._flash > 0.0:
             self._flash = math.max(self._flash - delta * 5.0, 0.0)
             f = self._flash

@@ -85,6 +85,7 @@ struct ScriptInstance
 {
     Value inst = val_nil(); /* kept alive by Host::objectdb */
     bool has_ready = false, has_process = false, has_physics = false, has_body_entered = false;
+    std::string file, cls; /* where the class came from: what reload_script() looks for */
 };
 
 struct SignalConn
@@ -102,6 +103,9 @@ struct Colorf
 
 static uint64_t g_next_id = 1;
 static long g_nodes_alive = 0, g_nodes_made = 0, g_nodes_freed = 0;
+/* the nodes the engine registers (by_id): the digest counts these. A node a script makes with Node3D() and never
+** adds to the tree is freed by the collector, at a time that depends on the VM mode and the GC, so it is left out. */
+static long g_tree_made = 0, g_tree_freed = 0;
 
 struct Node
 {
@@ -243,6 +247,9 @@ struct World
     std::set<Node *> orphans; /* instantiated, not (yet) in the tree */
     std::unordered_map<uint64_t, Node *> by_id;
     std::map<std::string, MetaVal> meta;
+    /* reload_script: the source each script file is read from now, so a VM made later compiles the same version */
+    std::map<std::string, std::string> script_source;
+    long reloads = 0, reload_failures = 0;
     std::set<std::pair<uint64_t, uint64_t>> touching;
     long frame = 0;
     long sounds = 0, particles = 0, scenes_loaded = 0, dead_listeners = 0, vms_made = 0;
@@ -370,6 +377,18 @@ struct Host
         return check("invoke");
     }
 
+    static bool read_source(const std::string &rel, std::string &src)
+    {
+        std::string path = g_world->game_dir + "/" + rel;
+        FILE *f = fopen(path.c_str(), "rb");
+        if (!f) return false;
+        char buf[4096];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) src.append(buf, n);
+        fclose(f);
+        return true;
+    }
+
     /* scripts: "scripts/ball.py:Ball" -> the class, the file run once per VM */
     ObjClass *script_class(const std::string &spec)
     {
@@ -378,14 +397,13 @@ struct Host
         if (!loaded_scripts.count(file))
         {
             loaded_scripts[file] = true;
-            std::string path = g_world->game_dir + "/" + file;
-            FILE *f = fopen(path.c_str(), "rb");
-            if (!f) { fprintf(stderr, "gamehost: cannot open %s\n", path.c_str()); exit(2); }
+            auto ov = g_world->script_source.find(file);
             std::string src;
-            char buf[4096];
-            size_t n;
-            while ((n = fread(buf, 1, sizeof buf, f)) > 0) src.append(buf, n);
-            fclose(f);
+            if (!read_source(ov == g_world->script_source.end() ? file : ov->second, src))
+            {
+                fprintf(stderr, "gamehost: cannot open %s\n", file.c_str());
+                exit(2);
+            }
             Compiler compiler;
             g_errbuf.clear();
             ObjFunc *fn = compiler.compile(&vm.get_gc(), &vm, src.c_str(), file.c_str());
@@ -426,7 +444,7 @@ Node::~Node()
     if (g_host) g_host->forget(this);
     if (g_world)
     {
-        g_world->by_id.erase(id);
+        if (g_world->by_id.erase(id)) g_tree_freed++;
         g_world->orphans.erase(this);
     }
     delete script;
@@ -640,6 +658,101 @@ static void flush()
     }
 }
 
+/* ---- reload_script: read and compile a script file again in the live VM, as the Godot editor does ----
+** Every node with a script from that file gets an instance of the new class: the fields with the same name (and a
+** value of the instance's own, not the old class's) are copied, the instance is attached to the node (ObjectDB),
+** and _ready does not run. The old instance is left without native_data: whatever still holds it (a listener, a
+** generator, a bound method) gets a stale reference. A source that does not compile or run is an error and the old
+** version stays. */
+static bool same_bits(Value a, Value b) { return a.type == b.type && a.as.integer == b.as.integer; }
+static void nodes_of_file(Node *n, const std::string &file, std::vector<Node *> &out)
+{
+    if (n->script && n->script->file == file) out.push_back(n);
+    for (Node *c : n->children) nodes_of_file(c, file, out);
+}
+static bool reload_script(const std::string &file, const std::string &source)
+{
+    Host &h = *g_host;
+    VM &vm = h.vm;
+    std::string src;
+    if (!Host::read_source(source, src))
+    {
+        g_world->error("reload " + file + ": cannot open " + source);
+        g_world->reload_failures++;
+        return false;
+    }
+    Compiler compiler;
+    g_errbuf.clear();
+    ObjFunc *fn = compiler.compile(&vm.get_gc(), &vm, src.c_str(), file.c_str());
+    if (!fn)
+    {
+        /* the compiler writes to the process's error output, not the VM's print_err: its own record has the text */
+        std::string what = compiler.error_info_count() > 0
+                               ? file + ":" + std::to_string(compiler.error_line(0)) + ": " + compiler.error_message(0)
+                               : file + ": ?";
+        g_world->error("reload (" + source + ") does not compile: " + what);
+        g_errbuf.clear();
+        vm.clear_error();
+        g_world->reload_failures++;
+        return false;
+    }
+    vm.run(fn);
+    vm.release_function(fn);
+    if (vm.had_error())
+    {
+        vm.clear_error();
+        g_world->error("reload " + file + " (" + source + ") failed: " + error_place(g_errbuf));
+        g_errbuf.clear();
+        g_world->reload_failures++;
+        return false;
+    }
+    g_world->script_source[file] = source;
+    h.loaded_scripts[file] = true;
+    std::vector<Node *> nodes;
+    nodes_of_file(g_world->root, file, nodes);
+    for (Node *o : g_world->orphans) nodes_of_file(o, file, nodes);
+    for (Node *n : nodes)
+    {
+        ScriptInstance *old_si = n->script;
+        const std::string cls = old_si->cls;
+        Value kv = vm.get_global(cls.c_str());
+        if (!is_class(kv))
+        {
+            g_world->error("reload " + file + ": no class " + cls + " any more; the node keeps the old one");
+            continue;
+        }
+        ObjClass *nk = as_class(kv);
+        Value oldv = old_si->inst;
+        int hold_old = vm.ref(oldv);
+        Value nv = vm.make_instance_borrowed(nk, n);
+        int hold_new = vm.ref(nv);
+        ObjInstance *oi = as_instance(oldv);
+        const ObjClass *ok = oi->klass;
+        for (int32_t fi = 0; fi < ok->num_fields && fi < oi->num_fields; fi++)
+        {
+            ObjString *name = ok->field_names[fi];
+            if (!name) continue;
+            Value v = oi->fields[fi];
+            if (is_missing_field(v)) continue;
+            if (fi < ok->num_field_defaults && same_bits(v, ok->field_defaults[fi])) continue; /* the old class's value */
+            bool declared = false;
+            for (int32_t nf = 0; nf < nk->num_fields && !declared; nf++) declared = nk->field_names[nf] == name;
+            if (declared) vm.instance_set_attr(vm.deref(hold_new), name, v);
+        }
+        oi->native_data = nullptr; /* the old instance is an orphan: stale for whoever still holds it */
+        auto it = h.objectdb.find(n);
+        if (it != h.objectdb.end()) h.objectdb.erase(it);
+        h.objectdb.emplace(n, zen::Ref(vm, vm.deref(hold_new)));
+        ScriptInstance *si = h.finish_script(n, vm.deref(hold_new), nk);
+        si->file = file;
+        si->cls = cls;
+        vm.unref(hold_new);
+        vm.unref(hold_old);
+    }
+    g_world->reloads++;
+    return true;
+}
+
 /* =========================================================
 ** Scenes
 ** ========================================================= */
@@ -653,7 +766,11 @@ static Node *make_typed(const std::string &type)
     else if (type == "MeshInstance3D") n = new MeshInstance3D();
     else if (type == "Sound") n = new Sound();
     else if (type == "Particles") n = new Particles();
-    if (n) g_world->by_id[n->id] = n;
+    if (n)
+    {
+        g_world->by_id[n->id] = n;
+        g_tree_made++;
+    }
     return n;
 }
 
@@ -741,6 +858,9 @@ static Node *load_scene_file(const std::string &rel)
         {
             ObjClass *k = g_host->script_class(w[2]);
             if (!g_host->attach(n, k)) { fprintf(stderr, "gamehost: %s:%d: %s does not extend %s\n", rel.c_str(), lineno, w[2].c_str(), w[1].c_str()); exit(2); }
+            size_t colon = w[2].rfind(':');
+            n->script->file = w[2].substr(0, colon);
+            n->script->cls = w[2].substr(colon + 1);
             if (!script_fields.empty()) fields.push_back({n, script_fields});
         }
     }
@@ -792,7 +912,11 @@ static void n_add_child(VM *vm, Node *s, Value child)
         vm->runtime_error("add_child: node '%s' already has a parent", c->name.c_str());
         return;
     }
-    if (!g_world->by_id.count(c->id)) g_world->by_id[c->id] = c; /* made by the script */
+    if (!g_world->by_id.count(c->id)) /* made by the script */
+    {
+        g_world->by_id[c->id] = c;
+        g_tree_made++;
+    }
     g_host->adopt(c, child);
     s->addChild(c);
 }
@@ -919,6 +1043,7 @@ static Value t_get_meta(VM *vm, TreeHandle *, const char *key, Value dflt)
         Value t = vm->make_instance_borrowed(tmp->engineClass(), tmp);
         as_instance(t)->native_data = nullptr;
         g_world->by_id.erase(tmp->id);
+        g_tree_made--; /* a stand-in only one VM mode makes: not a node of the game */
         delete tmp;
         return t;
     }
@@ -1158,14 +1283,46 @@ static float node_z(const char *path)
 
 /* --digest-keys a,b,c: the node counters of the host and those metas, instead of the pong's line */
 static std::vector<std::string> g_digest_keys;
+
+/* --reload-at F:file=source and --reload-every N:file=source1,source2,... (the sources in turn) */
+struct ReloadPlan
+{
+    long at = -1, every = 0;
+    std::string file;
+    std::vector<std::string> sources;
+    size_t next = 0;
+};
+static std::vector<ReloadPlan> g_reloads;
+static bool parse_reload(const char *arg, bool every)
+{
+    std::string a = arg;
+    size_t colon = a.find(':'), eq = a.find('=');
+    if (colon == std::string::npos || eq == std::string::npos || eq < colon) return false;
+    ReloadPlan r;
+    (every ? r.every : r.at) = atol(a.substr(0, colon).c_str());
+    r.file = a.substr(colon + 1, eq - colon - 1);
+    std::string list = a.substr(eq + 1);
+    for (size_t i = 0; i <= list.size();)
+    {
+        size_t c = list.find(',', i);
+        if (c == std::string::npos) c = list.size();
+        if (c > i) r.sources.push_back(list.substr(i, c - i));
+        i = c + 1;
+    }
+    if (r.sources.empty() || (every && r.every <= 0)) return false;
+    g_reloads.push_back(r);
+    return true;
+}
 static std::string digest_keys_line()
 {
     const std::string &sp = g_world->scene_path;
     char buf[256];
     snprintf(buf, sizeof buf, "f=%ld %s nodes=%ld peak=%ld made=%ld freed=%ld born_max=%ld died_max=%ld err=%zu dead=%ld",
-             g_world->frame, sp.substr(sp.rfind('/') + 1).c_str(), g_nodes_alive, g_world->peak_alive, g_nodes_made,
-             g_nodes_freed, g_world->peak_born, g_world->peak_died, g_world->errors.size(), g_world->dead_listeners);
+             g_world->frame, sp.substr(sp.rfind('/') + 1).c_str(), (long)g_world->by_id.size(), g_world->peak_alive, g_tree_made,
+             g_tree_freed, g_world->peak_born, g_world->peak_died, g_world->errors.size(), g_world->dead_listeners);
     std::string line = buf;
+    if (!g_reloads.empty())
+        line += " reloads=" + std::to_string(g_world->reloads) + " reload_fail=" + std::to_string(g_world->reload_failures);
     for (const std::string &k : g_digest_keys)
     {
         auto it = g_world->meta.find(k);
@@ -1248,6 +1405,15 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed = atol(argv[++i]);
         else if (!strcmp(argv[i], "--vm-per-scene")) game.vm_per_scene = true;
         else if (!strcmp(argv[i], "--lenient")) game.lenient = true; /* the default mode of the VM, not strict */
+        else if ((!strcmp(argv[i], "--reload-at") || !strcmp(argv[i], "--reload-every")) && i + 1 < argc)
+        {
+            const bool every = !strcmp(argv[i], "--reload-every");
+            if (!parse_reload(argv[++i], every))
+            {
+                fprintf(stderr, "gamehost: %s takes N:file=source[,source...]\n", argv[i - 1]);
+                return 2;
+            }
+        }
         else if (!strcmp(argv[i], "--mem")) mem = true;
         else if (!strcmp(argv[i], "--collect")) collect = true; /* a full collection between the phases of a frame */
         else if (!strcmp(argv[i], "--digest-keys") && i + 1 < argc)
@@ -1265,7 +1431,7 @@ int main(int argc, char **argv)
     }
     if (pos.size() != 2)
     {
-        fprintf(stderr, "usage: gamehost [--frames N] [--digest-every N] [--input FILE] [--vm-per-scene] [--seed S] [--mem] [--collect] [--digest-keys a,b,c] [--lenient] GAME_DIR SCENE\n");
+        fprintf(stderr, "usage: gamehost [--frames N] [--digest-every N] [--input FILE] [--vm-per-scene] [--seed S] [--mem] [--collect] [--digest-keys a,b,c] [--lenient] [--reload-at F:file=src] [--reload-every N:file=src,...] GAME_DIR SCENE\n");
         return 2;
     }
     World world;
@@ -1280,6 +1446,7 @@ int main(int argc, char **argv)
     world.root->in_tree = true;
     world.root->ready_done = true;
     world.by_id[world.root->id] = world.root;
+    g_tree_made++;
 
     game.load_scene(pos[1]);
     const float dt = 1.0f / 60.0f;
@@ -1300,7 +1467,7 @@ int main(int argc, char **argv)
         t_mark = now;
         f_mark = world.frame;
     };
-    long made_mark = g_nodes_made, freed_mark = g_nodes_freed;
+    long made_mark = g_tree_made, freed_mark = g_tree_freed;
     mem_line("start");
     for (world.frame = 0; world.frame < frames && !world.quit; world.frame++)
     {
@@ -1316,15 +1483,25 @@ int main(int argc, char **argv)
         if (collect) g_host->vm.collect();
         walk(world.root, dt, false);
         if (collect) g_host->vm.collect();
-        world.peak_alive = std::max(world.peak_alive, g_nodes_alive);
+        world.peak_alive = std::max(world.peak_alive, (long)world.by_id.size());
         flush();
         /* inside the scene: the scene change itself does not count */
-        world.peak_born = std::max(world.peak_born, g_nodes_made - made_mark);
-        world.peak_died = std::max(world.peak_died, g_nodes_freed - freed_mark);
+        world.peak_born = std::max(world.peak_born, g_tree_made - made_mark);
+        world.peak_died = std::max(world.peak_died, g_tree_freed - freed_mark);
+        /* script reloads at the end of the frame, before a scene change */
+        for (ReloadPlan &r : g_reloads)
+        {
+            const long f1 = world.frame + 1;
+            if ((r.at >= 0 && f1 == r.at) || (r.every > 0 && f1 % r.every == 0))
+            {
+                reload_script(r.file, r.sources[r.next % r.sources.size()]);
+                r.next++;
+            }
+        }
         if (!world.pending_scene.empty()) game.change_scene();
         if (collect) g_host->vm.collect();
-        made_mark = g_nodes_made;
-        freed_mark = g_nodes_freed;
+        made_mark = g_tree_made;
+        freed_mark = g_tree_freed;
 
         if (every > 0 && (world.frame + 1) % every == 0)
         {

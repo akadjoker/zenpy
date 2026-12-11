@@ -19,6 +19,11 @@ class Game(Node3D):
         self.tree.set_meta("right", 0)
         self.connect("round_reset", self.on_round_reset)
         self.spawn_ball(1.0)
+        # for the script reload (44c): a bound method and a closure over the right paddle's script instance; after
+        # a reload of paddle.py they still hold the old instance
+        right = self.get_node("PaddleRight")
+        self._touches_of = right.read_touches
+        self._peek = lambda: right._touches
 
     def spawn_ball(self, direction):
         ball = self.tree.instantiate("scenes/ball.scene")
@@ -62,6 +67,12 @@ class Game(Node3D):
         self._reset_pending = True
 
     def _process(self, delta):
+        try:
+            t = self._touches_of()
+            self.tree.count("cb_ok", 1)
+        except Exception:
+            self.tree.count("cb_stale", 1)
+        self.tree.set_meta("peek", self._peek())
         if self._reset_pending:
             self._reset_pending = False
             self.emit("round_reset")

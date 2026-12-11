@@ -6,8 +6,8 @@
 # or TIMEOUT, and the time. The gamehost games (pong, shooter, reload.sh) are compared with their reference digests,
 # with one VM and with one VM per scene.
 #
-#   --small     the small level of each app (CHESS_LEVEL=small, SQLDB_LEVEL=small, CPU_LEVEL=small, 40 softbody
-#               frames, 1500 gamehost frames): for the GC stress build and valgrind
+#   --small     the small level of each app (CHESS_LEVEL=small, SQLDB_LEVEL=small, CPU_LEVEL=small, P3D_LEVEL=small,
+#               40 softbody frames, 1500 gamehost frames): for the GC stress build and valgrind
 #   --valgrind  zen and the gamehost run under valgrind (memcheck): any error or a "definitely lost" leak is MEMERR
 #
 # Every run is under a 4 GB memory ceiling (systemd-run --user --scope, MemoryMax=4G, no swap) and a timeout
@@ -176,6 +176,8 @@ else run_app softbody "$M/softbody" softbody.py; fi
 run_app physics2d "$M/physics2d" physics.py
 run_app physics2d-engine "$M/physics2d" engine.py
 run_app physics2d-spatial "$M/physics2d" spatial.py
+if [[ "$SMALL" == "1" ]]; then run_app physics3d "$M/physics3d" main.py P3D_LEVEL=small
+else run_app physics3d "$M/physics3d" main.py; fi
 run_app game "$M/game" headless.py
 if [[ "$SMALL" == "1" ]]; then run_app cpu "$M/cpu" cpu.py CPU_LEVEL=small
 else run_app cpu "$M/cpu" cpu.py; fi

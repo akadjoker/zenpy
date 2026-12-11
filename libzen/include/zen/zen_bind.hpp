@@ -46,9 +46,13 @@
 ** classes with and without .dtor(), and for engine classes whose objects the
 ** engine frees itself.
 **
-** The class registry (ClassOf<C>) is one slot per C++ type, not per VM: with
-** several VMs alive, the most recently bound one wins. Bind a type once per VM
-** before running code that passes or returns it.
+** Several VMs: bind each type once in every VM that uses it (def_class<C> in
+** each). Each VM keeps its own class for the type (vm.bound_class(), looked up
+** by ClassOf<C>::id(), a process-wide number); wrap<C>(vm, p) uses the class of
+** that VM, and a VM that did not bind C gets an error, never another VM's class.
+** A `C *` argument is recognised by the type id along the class chain, so an
+** instance of C's class from any VM, or of a script subclass of it, passes.
+** class_of<C>(vm) gives a host the class of C in that VM.
 ** ========================================================= */
 #ifndef ZEN_BIND_HPP
 #define ZEN_BIND_HPP
@@ -57,6 +61,7 @@
 #include "module.h"
 #include "object.h"
 #include "memory.h"
+#include <atomic>
 #include <cstring>
 
 namespace zen
@@ -164,6 +169,24 @@ namespace bind
             return false;
         }
 
+        /* Instance of a class bound for the C++ type `id`, or of a script subclass of one, in any VM. */
+        inline bool instance_is_type(const Value &v, int id)
+        {
+            if (id <= 0 || !is_instance(v))
+                return false;
+            for (const ObjClass *c = as_instance(v)->klass; c; c = c->parent)
+                if (c->cpp_type_id == id)
+                    return true;
+            return false;
+        }
+
+        /* A process-wide number per bound C++ type, from 1. */
+        inline int next_type_id()
+        {
+            static std::atomic<int> counter{0};
+            return ++counter;
+        }
+
         /* out = prefix + name, truncated to cap-1 */
         inline void concat(char *out, size_t cap, const char *a, const char *b)
         {
@@ -174,12 +197,31 @@ namespace bind
         }
     }
 
-    /* ---- class registry: the ObjClass of each bound C++ type, filled by
+    /* ---- class registry: a process-wide id per bound C++ type; each VM keeps
+    ** the class it bound for that id (VM::bound_class), filled by
     ** ClassDef<T>::end(). ---- */
     template <typename T> struct ClassOf
     {
-        static inline ObjClass *klass = nullptr;
+        /* the script name it was bound with (the same in every VM), copied: for error messages */
+        static inline char name[64] = {0};
+        static int id()
+        {
+            static const int value = detail::next_type_id();
+            return value;
+        }
     };
+
+    /* The class C was bound to in `vm` (def_class<C>), or nullptr. */
+    template <typename C> ObjClass *class_of(VM &vm)
+    {
+        return vm.bound_class(ClassOf<typename detail::remove_cvref<C>::type>::id());
+    }
+
+    /* Is `v` a script object of C's bound class (any VM) or of a script subclass of it? */
+    template <typename C> bool is_a(Value v)
+    {
+        return detail::instance_is_type(v, ClassOf<typename detail::remove_cvref<C>::type>::id());
+    }
 
     /* ---- argument conversion: Arg<T>::check(Value) / get(VM*, Value) / what() ---- */
     template <typename T, typename Enable = void> struct Arg
@@ -253,14 +295,10 @@ namespace bind
         using U = typename detail::remove_cvref<C>::type;
         static bool check(Value v)
         {
-            return detail::instance_is(v, ClassOf<U>::klass) && as_instance(v)->native_data != nullptr;
+            return detail::instance_is_type(v, ClassOf<U>::id()) && as_instance(v)->native_data != nullptr;
         }
         static C *get(VM *, Value v) { return zen_instance_data<C>(v); }
-        static const char *what()
-        {
-            ObjClass *k = ClassOf<U>::klass;
-            return (k && k->name) ? k->name->chars : "a bound native object";
-        }
+        static const char *what() { return ClassOf<U>::name[0] ? ClassOf<U>::name : "a bound native object"; }
     };
     /* C & : the same through the pointer; scalars as const T & are by value */
     template <typename C> struct Arg<C &, typename detail::enable_if<!detail::is_scalar<typename detail::remove_cvref<C>::type>::value>::type>
@@ -282,10 +320,10 @@ namespace bind
         using U = typename detail::remove_cvref<T>::type;
         if (!ptr)
             return val_nil();
-        ObjClass *k = ClassOf<U>::klass;
+        ObjClass *k = vm.bound_class(ClassOf<U>::id());
         if (!k)
         {
-            vm.runtime_error("wrap: C++ type is not bound to a script class");
+            vm.runtime_error("TypeError: wrap: this C++ type is not bound in this VM (def_class it here first)");
             return val_nil();
         }
         return vm.make_instance_borrowed(k, (void *)const_cast<U *>(ptr));
@@ -612,7 +650,7 @@ namespace bind
     template <typename T> class ClassDef
     {
     public:
-        ClassDef(VM &vm, const char *name) : builder_(vm.def_class(name)), name_(name) {}
+        ClassDef(VM &vm, const char *name) : builder_(vm.def_class(name)), name_(name), vm_(vm) {}
 
         /* script subclass of an already registered class */
         ClassDef &parent(const char *parent_name) { builder_.parent(parent_name); return *this; }
@@ -720,12 +758,14 @@ namespace bind
         ClassDef &persistent(bool p = true) { builder_.persistent(p); return *this; }
         ClassDef &constructable(bool c = true) { builder_.constructable(c); return *this; }
 
-        /* Seals the class and records it in ClassOf<T>, which the class check
-        ** on C * / C & parameters and wrap() read. */
+        /* Seals the class and records it as this VM's class for T (vm.bound_class), which wrap() reads; the
+        ** class carries T's id, which the check on C * / C & parameters reads in any VM. */
         ObjClass *end()
         {
             ObjClass *k = builder_.end();
-            ClassOf<T>::klass = k;
+            vm_.set_bound_class(ClassOf<T>::id(), k);
+            if (k && name_ && !ClassOf<T>::name[0])
+                detail::concat(ClassOf<T>::name, sizeof ClassOf<T>::name, "", name_);
             return k;
         }
 
@@ -765,6 +805,7 @@ namespace bind
 
         VM::ClassBuilder builder_;
         const char *name_;
+        VM &vm_;
     };
 
     template <typename T> ClassDef<T> def_class(VM &vm, const char *name) { return ClassDef<T>(vm, name); }

@@ -145,6 +145,9 @@ namespace zen
     {
         delete host_refs_;
         host_refs_ = nullptr;
+        free(bound_types_);
+        bound_types_ = nullptr;
+        bound_types_n_ = 0;
 
         /* Close loaded plugins */
 #if defined(__linux__) || defined(__APPLE__)
@@ -1731,6 +1734,29 @@ namespace zen
         return host_refs_->live;
     }
 
+    void VM::set_bound_class(int type_id, ObjClass *klass)
+    {
+        if (type_id <= 0)
+            return;
+        if (type_id >= bound_types_n_)
+        {
+            const int32_t n = type_id + 8;
+            ObjClass **grown = (ObjClass **)realloc(bound_types_, sizeof(ObjClass *) * (size_t)n);
+            if (!grown)
+            {
+                runtime_error("MemoryError: cannot record a bound class");
+                return;
+            }
+            for (int32_t i = bound_types_n_; i < n; i++)
+                grown[i] = nullptr;
+            bound_types_ = grown;
+            bound_types_n_ = n;
+        }
+        bound_types_[type_id] = klass;
+        if (klass)
+            klass->cpp_type_id = type_id;
+    }
+
     void VM::gc_mark_roots()
     {
         GC *gc = &gc_;
@@ -1741,6 +1767,10 @@ namespace zen
             gc_mark_value(gc, host_refs_->slots[i]);
         for (size_t i = 0; i < host_refs_->kept_funcs.size(); i++)
             gc_mark_obj(gc, (Obj *)host_refs_->kept_funcs[i]);
+        /* the classes zen_bind bound in this VM: wrap() hands them out even if the script drops the name */
+        for (int32_t i = 0; i < bound_types_n_; i++)
+            if (bound_types_[i])
+                gc_mark_obj(gc, (Obj *)bound_types_[i]);
 
         if (kw_extras_)
             gc_mark_obj(gc, (Obj *)kw_extras_);

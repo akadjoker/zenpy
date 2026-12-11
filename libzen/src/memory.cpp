@@ -1748,6 +1748,7 @@ namespace zen
         cls->field_names = nullptr;
         cls->field_defaults = nullptr;
         cls->num_field_defaults = 0;
+        cls->cpp_type_id = 0;
         cls->vtable = nullptr;
         cls->vtable_size = 0;
         cls->vtable_used = nullptr;

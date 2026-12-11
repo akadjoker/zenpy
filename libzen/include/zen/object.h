@@ -629,6 +629,10 @@ namespace zen
         ObjClass *parent;                         /* NULL ou classe pai (1 nível) */
         ObjMap *methods;                          /* nome → ObjFunc/ObjNative */
         int32_t num_fields;                       /* quantos fields declarados */
+        /* zen_bind: the process-wide id of the C++ type this class was bound for (ClassOf<T>::id()), 0 = none;
+        ** a type is recognised by it in any VM (bug 177). In the padding after num_fields: no offset moves, and
+        ** it shares the cache line of `parent`, which the class check walks. */
+        int32_t cpp_type_id;
         ObjString **field_names;                  /* nomes dos fields (para init) */
         /* Valor inicial por field, vindo de uma atribuição no corpo da classe.
         ** Tem contagem própria porque num_fields cresce noutros sítios

@@ -519,7 +519,7 @@ int main()
         vm.collect();
         vm.collect();
         bool borrowed = is_instance(vm.get_global("kept")) && as_instance(vm.get_global("kept"))->borrowed &&
-                        as_instance(vm.get_global("kept"))->klass == ClassOf<Body>::klass;
+                        as_instance(vm.get_global("kept"))->klass == zen::bind::class_of<Body>(vm);
         CHECK(ok && borrowed && g_body_dtors == dtors && host.mass == 8.0f, "wrapper destructor ran on host memory");
         TEST("no hidden $ref class is registered any more");
         CHECK(vm.find_global("Body$ref") < 0, "Body$ref still defined");

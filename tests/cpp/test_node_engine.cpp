@@ -424,10 +424,10 @@ Node::~Node()
     if (g_on_node_free) g_on_node_free(this);
     delete script;
 }
-ObjClass *Node::engineClass() const { return ClassOf<Node>::klass; }
-ObjClass *Node3D::engineClass() const { return ClassOf<Node3D>::klass; }
-ObjClass *Camera3D::engineClass() const { return ClassOf<Camera3D>::klass; }
-ObjClass *MeshInstance3D::engineClass() const { return ClassOf<MeshInstance3D>::klass; }
+ObjClass *Node::engineClass() const { return zen::bind::class_of<Node>(g_host->vm); }
+ObjClass *Node3D::engineClass() const { return zen::bind::class_of<Node3D>(g_host->vm); }
+ObjClass *Camera3D::engineClass() const { return zen::bind::class_of<Camera3D>(g_host->vm); }
+ObjClass *MeshInstance3D::engineClass() const { return zen::bind::class_of<MeshInstance3D>(g_host->vm); }
 
 static void enter_tree(Node *n)
 {
@@ -520,7 +520,7 @@ static Value n_get_node(VM *, Node *s, const char *p) { return g_host->instance_
 static void n_add_child(VM *vm, Node *s, Value child)
 {
     if (!is_instance(child) || !as_instance(child)->native_data ||
-        !zen::bind::detail::instance_is(child, ClassOf<Node>::klass))
+        !zen::bind::is_a<Node>(child))
     {
         vm->runtime_error("add_child: argument must be a live Node");
         return;
@@ -1015,7 +1015,7 @@ static void test_scene()
     CHECK(ok && is_int(tag) && tag.as.integer == 7, "gun.tag lost");
     TEST("find_child() on a plain C++ node: stable lazily created wrapper, right class");
     Value a = e.host->instance_for(cam), b = e.host->instance_for(cam);
-    CHECK(a.as.obj == b.as.obj && as_instance(a)->klass == ClassOf<Camera3D>::klass, "wrapper not stable / wrong class");
+    CHECK(a.as.obj == b.as.obj && as_instance(a)->klass == zen::bind::class_of<Camera3D>(e.host->vm), "wrapper not stable / wrong class");
     (void)gun;
 
     TEST("get_node relative path returns the same wrapper");

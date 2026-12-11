@@ -20,6 +20,7 @@
 #include "compiler.h"
 #include "memory.h"
 #include "module.h"
+#include "zen_bind.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -77,6 +78,33 @@ static void check_registers(GC *, void *)
         if (v->type == VAL_INT && v->as.integer == kSentinel)
             g_stale++;
 }
+
+/* ---- bug 177: the same C++ type bound in two live VMs (an editor and a game) ---- */
+struct Thing
+{
+    int hp = 10;
+};
+static Thing g_host_thing, g_twin;
+static int thing_hp(VM *, Thing *t) { return t->hp; }
+static int thing_sum(VM *, Thing *a, Thing *b) { return a->hp + b->hp; }
+static Thing *thing_twin(VM *, Thing *) { return &g_twin; }
+static void bind_thing(VM &vm)
+{
+    zen::bind::def_class<Thing>(vm, "Thing")
+        .ctor<>()
+        .dtor()
+        .method<&thing_hp>("hp")
+        .method<&thing_sum>("sum")
+        .method<&thing_twin>("twin")
+        .end();
+}
+static const char *kUseThings =
+    "made = [Thing() for i in range(50)]\n"
+    "hosted.hp()\n"
+    "out = made[0].sum(hosted) + hosted.sum(made[1]) + made[2].twin().hp()\n"
+    "class Sub(Thing):\n"
+    "    pass\n"
+    "out = out + Sub().sum(hosted)\n";
 
 int main()
 {
@@ -137,6 +165,62 @@ int main()
         char msg[96];
         snprintf(msg, sizeof msg, "%d stale registers seen in %d collections (ran: %d)", g_stale, g_collections, ran);
         CHECK(ran && g_collections > 0 && g_stale == 0, msg);
+    }
+
+
+    TEST("177: the game VM goes; the editor keeps making, passing, returning");
+    {
+        g_twin.hp = 5;
+        VM editor;
+        editor.open_lib_globals(&zen_lib_base);
+        bind_thing(editor);
+        bool fine = true;
+        {
+            VM game;
+            game.open_lib_globals(&zen_lib_base);
+            bind_thing(game);
+            game.def_global("hosted", zen::bind::wrap(game, &g_host_thing));
+            editor.def_global("hosted", zen::bind::wrap(editor, &g_host_thing));
+            fine = run_source(game, kUseThings) && run_source(editor, kUseThings);
+            game.collect();
+        }
+        for (int round = 0; round < 3 && fine; round++)
+        {
+            editor.def_global("hosted", zen::bind::wrap(editor, &g_host_thing));
+            fine = run_source(editor, kUseThings) && editor.get_global("out").type == VAL_INT &&
+                   editor.get_global("out").as.integer == 20 + 20 + 5 + 20;
+            editor.collect();
+        }
+        CHECK(fine, "the editor failed after the game VM went");
+    }
+
+    TEST("177: A binds, B binds after, A wraps: the instance has A's class");
+    {
+        VM a, b;
+        a.open_lib_globals(&zen_lib_base);
+        b.open_lib_globals(&zen_lib_base);
+        bind_thing(a);
+        bind_thing(b);
+        Value w = zen::bind::wrap(a, &g_host_thing);
+        ObjClass *ka = zen::bind::class_of<Thing>(a), *kb = zen::bind::class_of<Thing>(b);
+        const bool right = is_instance(w) && as_instance(w)->klass == ka && ka != kb && ka && kb &&
+                           zen::bind::is_a<Thing>(w);
+        a.def_global("hosted", w);
+        CHECK(right && run_source(a, kUseThings), "the wrapped instance has the other VM's class");
+    }
+
+    TEST("177: a VM that did not bind the type: wrap is an error, not a crash");
+    {
+        VM bound, plain;
+        bound.open_lib_globals(&zen_lib_base);
+        plain.open_lib_globals(&zen_lib_base);
+        bind_thing(bound);
+        ZenCallbacks cb = zen_default_callbacks();
+        cb.print_err = [](const char *, int, void *) {};
+        plain.set_callbacks(cb);
+        Value w = zen::bind::wrap(plain, &g_host_thing);
+        CHECK(is_nil(w) && plain.had_error(), "wrap in an unbound VM did not fail");
+        plain.clear_error();
     }
 
     printf("\nResults: %d passed, %d failed\n", g_tests_passed, g_tests_failed);

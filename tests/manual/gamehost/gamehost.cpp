@@ -431,13 +431,13 @@ Node::~Node()
     }
     delete script;
 }
-ObjClass *Node::engineClass() const { return ClassOf<Node>::klass; }
-ObjClass *Node3D::engineClass() const { return ClassOf<Node3D>::klass; }
-ObjClass *Body3D::engineClass() const { return ClassOf<Body3D>::klass; }
-ObjClass *Camera3D::engineClass() const { return ClassOf<Camera3D>::klass; }
-ObjClass *MeshInstance3D::engineClass() const { return ClassOf<MeshInstance3D>::klass; }
-ObjClass *Sound::engineClass() const { return ClassOf<Sound>::klass; }
-ObjClass *Particles::engineClass() const { return ClassOf<Particles>::klass; }
+ObjClass *Node::engineClass() const { return zen::bind::class_of<Node>(g_host->vm); }
+ObjClass *Node3D::engineClass() const { return zen::bind::class_of<Node3D>(g_host->vm); }
+ObjClass *Body3D::engineClass() const { return zen::bind::class_of<Body3D>(g_host->vm); }
+ObjClass *Camera3D::engineClass() const { return zen::bind::class_of<Camera3D>(g_host->vm); }
+ObjClass *MeshInstance3D::engineClass() const { return zen::bind::class_of<MeshInstance3D>(g_host->vm); }
+ObjClass *Sound::engineClass() const { return zen::bind::class_of<Sound>(g_host->vm); }
+ObjClass *Particles::engineClass() const { return zen::bind::class_of<Particles>(g_host->vm); }
 void Sound::play() { plays++; g_world->sounds++; }
 void Particles::emitBurst(int n) { emitted += n; g_world->particles += n; }
 
@@ -484,7 +484,7 @@ static bool dead_listener(Value cb)
 {
     if (!is_bound_method(cb)) return false;
     Value r = as_bound_method(cb)->receiver;
-    return zen::bind::detail::instance_is(r, ClassOf<Node>::klass) && as_instance(r)->native_data == nullptr;
+    return zen::bind::is_a<Node>(r) && as_instance(r)->native_data == nullptr;
 }
 void Node::emit(const char *signal, const Value *args, int nargs)
 {
@@ -781,7 +781,7 @@ static const char *n_get_name(VM *, Node *s) { return s->name.c_str(); }
 static void n_set_name(VM *, Node *s, const char *n) { s->name = n; }
 static void n_add_child(VM *vm, Node *s, Value child)
 {
-    if (!is_instance(child) || !as_instance(child)->native_data || !zen::bind::detail::instance_is(child, ClassOf<Node>::klass))
+    if (!is_instance(child) || !as_instance(child)->native_data || !zen::bind::is_a<Node>(child))
     {
         vm->runtime_error("add_child: argument must be a live Node");
         return;
@@ -882,7 +882,7 @@ static void t_set_meta(VM *vm, TreeHandle *, const char *key, Value v)
     else if (is_int(v)) { m.kind = MetaVal::INT; m.i = v.as.integer; }
     else if (is_float(v)) { m.kind = MetaVal::FLOAT; m.f = v.as.number; }
     else if (is_string(v)) { m.kind = MetaVal::STR; m.s = as_string(v)->chars; }
-    else if (zen::bind::detail::instance_is(v, ClassOf<Node>::klass) && as_instance(v)->native_data)
+    else if (zen::bind::is_a<Node>(v) && as_instance(v)->native_data)
     {
         Node *n = zen_instance_data<Node>(v);
         m.kind = MetaVal::NODE;

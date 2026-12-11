@@ -270,3 +270,46 @@ decisão. O recarregar de scripts (o outro ponto da 44c) não depende disto e ai
   interpretador (como a J30 viu). Não fiz a análise do `__init__` no compilador (fora do pedido).
 - Verificação: testes C++ todos, os 113 de `errors/`, 56 numerados (exit 0), 140 / 211 / 212 e outros 7 iguais ao
   `python3`, pong e shooter com os mesmos digests, sonda `silent_errors` certa.
+
+## 44c — 2. bug 177 (2026-12-11): feito, parado no bench (sem commit)
+
+### A correção (no working tree, sem commit)
+- `ObjClass::cpp_type_id` (0 = nenhum), no enchimento a seguir ao `num_fields` (offset 36: nenhum offset muda e fica na
+  linha do `parent`, que a verificação percorre). Na 1.ª versão estava no fim da estrutura (offset 488).
+- `ClassOf<T>` deixa de ter `klass`: `id()` (um número de processo, contador atómico na primeira utilização) e o nome
+  copiado para as mensagens. `detail::instance_is_type(v, id)` pela cadeia de pais; o `Arg<C*>::check` usa-o e não
+  precisa do VM. `bind::class_of<C>(vm)` e `bind::is_a<C>(v)` para os hosts.
+- `VM::bound_class(id)` (inline, vetor indexado pelo id) e `set_bound_class`, que o `ClassDef<T>::end()` chama; o vetor
+  é raiz do GC e libertado no `~VM`. O `wrap` usa a classe do próprio VM; sem bind nesse VM: `TypeError`, nil. O `ctor`
+  não usa o registo (a instância é da classe chamada, que já é a desse VM).
+- Cabeçalho do `zen_bind.hpp`: a nota de limitação saiu; regra nova (um bind por VM; os tipos são reconhecidos em
+  todos).
+- Utilizadores do `ClassOf<...>::klass`: `gamehost.cpp`, `test_node_engine.cpp`, `test_bind.cpp` passaram a
+  `class_of` / `is_a`.
+- Testes no `test_multi_vm` (6/6, limpo no valgrind): o jogo é destruído e o editor continua a criar, passar e
+  devolver objetos (3 voltas, com subclasse do script); A liga, B liga depois, A faz `wrap` e a instância tem a classe
+  de A; um VM sem bind dá erro no `wrap`. O reprodutor `probes/two_vms_bind.cpp` corre até ao fim (antes: `exit 139`) e
+  está limpo no valgrind. Os testes C++ todos passam; pong, shooter e sondas com os mesmos digests.
+
+### O bench (`test_node_engine --bench`, ns): parado aqui
+Medições sequenciais deram +2 a +6% em várias linhas, mas com muito ruído (load 1,8). Por isso compilei o
+`test_node_engine` do `db5dbf5` numa worktree e alternei A (antes) / B (depois), 6 corridas de cada, medianas:
+
+| | antes | depois | |
+|---|---|---|---|
+| (b) `set_position(position()+Vec3)` | 55,1 | 55,8 | +1,3% |
+| (d) `_process` vazio | 13,1 | 12,9 | −1,1% |
+| (e) `self.position = self.position + Vec3` | 56,5 | 57,0 | +0,8% |
+| (f) `self.position.x += dt` | 43,5 | 43,5 | 0,0% |
+| `find_child` + identidade | 17,4 | 18,2 | **+4,9%** (intervalos 16,8–17,6 / 17,8–18,5) |
+| `get_parent` + identidade | 13,3 | 13,4 | +1,1% |
+| `get_child_count` (verificação do receptor + chamada nativa) | 9,7 | 9,7 | 0,0% |
+| host só (`findChild` + `instance_for`, C++ puro) | 5,8 | 6,2 | **+6,9%** |
+| `emit` para 10 000 listeners | 25,0 | 24,5 | −2,0% |
+
+O `find_child` passa dos 2%. Mas a linha "host só" não passa por nada do que mudou (é uma procura no `objectdb` em
+C++) e piora mais: é a disposição do código do binário, como na J30 e no 134. O `get_child_count`, que faz a mesma
+verificação do receptor (`instance_is_type`) que o `find_child`, fica igual. Parei para decisão, sem commit.
+
+Decisão (Luis): aprovado. O `find_child` +4,9% foi aceite pela linha de controlo "host só" (C++ puro, não toca no que
+mudou, +6,9%) e pelo `get_child_count` (a mesma verificação do receptor, igual): é disposição do código.

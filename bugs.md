@@ -2520,7 +2520,7 @@ um motor deve fazer; o pong, o shooter e as sondas dão o mesmo digest nos dois 
 modos (custo no 134). Sonda `tests/manual/gamehost/probes/silent_errors.scene`: `KeyError`, `AttributeError`,
 `AttributeError`, `5`.
 
-### 177. Dois VMs vivos com o mesmo tipo do `zen_bind`: destruir um rebenta o outro (GRAVE: memória libertada; POR CORRIGIR)
+### 177. Dois VMs vivos com o mesmo tipo do `zen_bind`: destruir um rebenta o outro (GRAVE: memória libertada; CORRIGIDO na J44)
 O registo de classes do `zen_bind` é um estático por tipo C++ (`ClassOf<C>::klass`), não por VM: com dois VMs vivos (um
 editor e um jogo), o último que faz `def_class<C>` ganha. O `wrap(vm_editor, ptr)` faz então uma instância no heap do
 editor cuja classe é a do VM do jogo, e o `instance_is` compara com a classe do jogo. Enquanto os dois vivem, corre
@@ -2531,6 +2531,12 @@ um motor com editor e jogo, e o terceiro ponto da 44c. Reprodutor: `tests/manual
 Correção proposta (não pequena): uma marca por tipo C++ na `ObjClass` (posta pelo `def_class`), o `instance_is` a
 comparar a marca ao longo da cadeia de classes (sem depender do VM), e o `wrap` / `ClassOf` a procurar a classe do
 próprio VM (uma tabela marca → classe no VM). Mexe no `zen_bind.hpp`, na `ObjClass` e no `VM`.
+Corrigido: `ObjClass::cpp_type_id` (no enchimento a seguir ao `num_fields`), `ClassOf<T>::id()` de processo, o
+`instance_is_type` pela cadeia de pais (o `Arg<C*>::check` sem VM), `VM::bound_class(id)` (vetor por VM, raiz do GC)
+para o `wrap`; o `ClassOf<C>::klass` global desapareceu (`bind::class_of<C>(vm)`, `bind::is_a<C>(v)`). Três testes no
+`test_multi_vm`; o reprodutor corre até ao fim e está limpo no valgrind. Bench `test_node_engine --bench` A/B
+intercalado: dentro de ±2% exceto `find_child` +4,9%, aceite porque a linha de controlo "host só" (C++ puro) piora
++6,9% (disposição do código).
 
 ### 178. As formas fundidas de campo e aritmética contavam um `None` como 0 (média: valor errado sem erro; CORRIGIDO na J44)
 `self.s * k`, `self.s - k` e `self.p = self.p + self.v * dt` compilam para `GETFIELD_MUL`, `GETFIELD_SUB` e

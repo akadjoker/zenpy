@@ -594,6 +594,8 @@ namespace zen
         ** header does not pull in the ct containers; defined in vm.cpp. */
         struct HostRefs;
         HostRefs *host_refs_;
+        ObjClass **bound_types_ = nullptr; /* indexed by ClassOf<T>::id(); marked as roots */
+        int32_t bound_types_n_ = 0;
 
         /* Globals — dynamic. Grows on demand via def_global up to
         ** kMaxGlobalsHard (65536, dictated by OP_GETGLOBAL Bx encoding).
@@ -849,6 +851,14 @@ namespace zen
         ** request, when request_stop() was called and the native must return -1 at once. */
         bool poll_stop();
         void clear_stop_request() { stop_requested_.store(false, std::memory_order_release); }
+        /* zen_bind: the class this VM bound for a C++ type id (ClassOf<T>::id()), or nullptr when the type was not
+        ** bound in this VM. One slot per type per VM: two VMs that bind the same type each keep their own (bug 177). */
+        ObjClass *bound_class(int type_id) const
+        {
+            return type_id > 0 && type_id < bound_types_n_ ? bound_types_[type_id] : nullptr;
+        }
+        void set_bound_class(int type_id, ObjClass *klass);
+
         /* A host that goes on after a failed load or call puts the flag back here. An error is only silent
         ** when it reaches an except: one held for a try above the native (not yet written) is written here
         ** as uncaught, with the text it would have had without the try, before it is dropped. */

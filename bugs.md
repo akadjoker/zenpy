@@ -145,61 +145,64 @@ See `/memories/repo/string-safety.md` for full list.
 
 ## What Has NOT Been Audited Yet (next areas to check)
 
-### 1. Compiler (HIGH PRIORITY)
+(Lista histórica de auditoria, de antes das rondas numeradas; não são bugs. Os cabeçalhos passaram a `####` para que
+`grep '^### [0-9]'` só apanhe bugs.)
+
+#### 1. Compiler (HIGH PRIORITY)
 - `libzen/src/compiler.cpp` — NOT audited at all
 - Could emit invalid bytecode (wrong register indices, bad upvalue descriptors)
 - Could have buffer overflows in constant tables, local variable tables
 - Could have off-by-one in scope management
 
-### 2. GC safety during allocation sequences
+#### 2. GC safety during allocation sequences
 - Pattern to grep for: any code that does `as_string(X)` or `as_instance(X)` to get a raw pointer, then calls a function that may allocate (new_string, new_array, zen_alloc, etc.), then uses that raw pointer
 - Especially dangerous in: OP_ADD (string coercion path), OP_FSTRING, OP_STRADD, native functions
 - The `invoke_operator` path is somewhat risky: it writes to `fiber->stack_top` (which IS a GC root) before allocating, so it should be safe, but worth double-checking
 - Search: `grep -n "as_string\|as_instance\|as_array\|as_map" vm_dispatch.cpp | head -80`
 
-### 3. Native function safety
+#### 3. Native function safety
 - Native functions receive `(VM *vm, Value *args, int nargs)` but many don't validate nargs or types
 - Location: `modules/` directory — each module registers native functions
 - Pattern: look for `args[N]` without checking `nargs > N` or type checks
 - Also check: do native functions that store Values into containers mark them as shared?
 
-### 4. Map/Set operations
+#### 4. Map/Set operations
 - `libzen/src/memory.cpp` — map_set, map_get, set_add, set_has
 - Hash collision handling: linear probing, could have subtle bugs
 - Map growth: `realloc()` not checked for NULL return
 - Map key deletion: tombstone handling — could leave stale entries
 - Iterator invalidation: modifying map while iterating over it
 
-### 5. Array operations
+#### 5. Array operations
 - `array_push`, `array_pop`, `array_insert`, `array_remove`
 - Capacity growth: `grow_capacity()` could overflow int32
 - Negative index handling in OP_GETINDEX, OP_SETINDEX
 - Slice operations: mostly audited, looks OK after clamping
 
-### 6. Error handling / error recovery
+#### 6. Error handling / error recovery
 - When `runtime_error()` is called, does it clean up properly?
 - Are open upvalues closed? Are fibers marked as error?
 - Can a script catch errors and continue with corrupted state?
 - Pattern: look for `had_error_` checks — are they always checked after calls that can error?
 
-### 7. Import system
+#### 7. Import system
 - `vm.cpp` — import_script_module, import_native_module
 - Module fiber created with stack_capacity=256 — same issue as generators (now fixed)
 - Module globals: are they properly shared-marked? (OP_SETGLOBAL marks them, but direct C API `def_global` might not)
 - Circular import detection: is it robust?
 
-### 8. Eval (OP_EVAL)
+#### 8. Eval (OP_EVAL)
 - Compiles and runs arbitrary code in a new frame
 - The compiled function shares the same fiber/stack — could interact badly with caller state
 - Closure captures from eval'd code: do upvalue descriptors point to valid locations?
 
-### 9. Class system edge cases
+#### 9. Class system edge cases
 - Multiple inheritance: NOT supported (single parent only), but what if user tries?
 - Operator overloading: slots array bounds — `klass->operator_slots[slot]` with slot from 0..SLOT_OPERATOR_COUNT
 - `__init__` with wrong return type: what if __init__ returns a value?
 - Field access on nil/non-instance: type checks in OP_GETFIELD, OP_SETFIELD
 
-### 10. Upvalue edge cases
+#### 10. Upvalue edge cases
 - `close_upvalues()` — assumes `upval->location` is valid (could dangle if stack corrupted)
 - Upvalue chains: `fiber->open_upvalues` is a sorted linked list, if sorting invariant breaks → infinite loop
 - Cross-fiber upvalues: a closure captured in one fiber used in another — are upvalue locations still valid?
@@ -1544,7 +1547,7 @@ do `run_tests.sh`). Passam no release, no `bin/zen` (ASAN+UBSan), no `build-stre
 ASAN e a arena trocada por `malloc` (para o ASAN ver os objectos pequenos, ver o achado 55). Nenhum uso depois de
 libertado nem fuga apareceu. Os achados 76 e 78 saíram desta secção.
 
-### 59. `struct.unpack_from` e `pack_into` com um offset perto de 2^31 dão SIGSEGV (GRAVE) — FORA para jogos e ferramentas (só offsets 2^31-4..2^31-1); barato de corrigir com `int64_t`
+### 59. `struct.unpack_from` e `pack_into` com um offset perto de 2^31 dão SIGSEGV (GRAVE) — CORRIGIDO na J46
 ```python
 import struct
 buf = struct.pack("ii", 1, 2)
@@ -1552,6 +1555,10 @@ struct.unpack_from("i", buf, 2147483645)   # zen: SIGSEGV   CPython: struct.erro
 struct.pack_into("i", buf, 2147483645, 7)  # zen: SIGSEGV (escreve fora)
 ```
 `builtin_struct.cpp` ~377 e ~426: `int base_offset = args[2].as.integer` e `base_offset + total > buf->count` dá a volta.
+Ainda dava SIGSEGV no main de 2026-12-11 (v2.0.0). Correção (J46): o offset é `int64_t` e a verificação é
+`base_offset > count - total`, sem soma que dê a volta. Isto apanha também os offsets ≥ 2^32, que o 60 tinha deixado por
+corrigir. O `pack_into` passa a verificar que o offset é um int, como já fazia o `unpack_from`. Erro como no CPython.
+Teste `tests/214_struct_offset_bounds.py` (o zen da v2.0.0 dá SIGSEGV com ele).
 
 ### 60. `struct` corta ou dá a volta a valores fora do intervalo, sem erro (GRAVE) — CORRIGIDO na J34 (`Q` de 64 bits e erros de intervalo no `pack`; `calcsize("0i")` e offsets ≥ 2^32 por corrigir; teste 164)
 ```python
@@ -1578,9 +1585,11 @@ s.count()                      # SIGSEGV
 Também `s._listeners = "abc"`, `s.connect(f)`, `s.emit()`. `signal_get_listeners` (`builtin_base.cpp` ~2442) faz
 `as_array(inst->fields[0])` sem ver o tipo.
 
-### 62. `json.loads` de um texto muito aninhado dá SIGSEGV (GRAVE) — FORA para jogos e ferramentas (100 mil níveis ou mais); falta um limite de profundidade em `jp_parse_*`
+### 62. `json.loads` de um texto muito aninhado dá SIGSEGV (GRAVE) — CORRIGIDO na J37 (`c798967`)
 `json.loads("[" * 200000 + "]" * 200000)` (e o mesmo com objectos). CPython: `RecursionError`. `jp_parse_value` /
 `jp_parse_array` / o dos objectos (`builtin_json.cpp` ~732-860) não têm limite de profundidade (o `dumps` tem 64).
+Corrigido na J37 (`c798967`, `tests/crazy`): `jp_parse_array` e o dos objetos param em `kMaxJsonDepth` com "nesting
+too deep". Confirmado em 2026-12-11: 200 000 níveis dão o erro, sem crash.
 
 ### 63. `json.loads` corta números com mais de 63 caracteres (GRAVE) — FORA: números com mais de 63 caracteres
 ```python
@@ -2359,13 +2368,22 @@ Correção (J39): `read_to_end` (`text_internal.h`) lê aos blocos até ao EOF; 
 em `File.read`/`readlines`/`readbytes` e `io.read`/`readlines`/`readbytes`. De caminho: `read(-1)` dava `""` (agora lê tudo) e
 `readbytes(n)` além do fim dava `n` bytes com zeros no fim. Teste `tests/205_read_to_end.py`.
 
-### 161. Com um programa grande carregado, cada recolha custa ~2 ms e um frame pesado faz dezenas (desempenho; PARA DEPOIS)
+### 161. Com um programa grande carregado, cada recolha custa ~2 ms e um frame pesado faz dezenas (desempenho; MELHORADO na J37/J41, o resto a medir num jogo real)
 Com o motor falso (~150 classes): 8845 objetos, 3.5 MB, 2.2 ms por `collect()` (programa vazio: 0.01 ms). Perfil de uma
 recolha: 36% a varrer as vtables (indexadas pelo número global do seletor, a maior parte `None`), 15% o sweep, ~8% a
 tabela de strings. O limiar é `max(2 x vivo, 4 MB)` e um tuplo de dois custa ~190 bytes (é uma lista; CPython 56), por
 isso um frame que faz muitos tuplos recolhe muitas vezes: a cidade chega a 75 recolhas num frame (109 ms; CPython, em
 2000 frames: p99 5 ms, pior 17), o roguelike a 15. Possível: marcar só os slots usados de cada vtable. Não se pode simplesmente
 deixar de a marcar: o loader de `.zbc` cria objetos para a vtable que não são os do mapa de métodos.
+Estado em 2026-12-11 (v2.0.0): o texto acima é de antes da J37 e da J41. A J37 passou a marcar só as entradas usadas
+das vtables (`vtable_used`) e deixou de reconstruir a tabela de strings. A J41 trouxe o coletor por páginas, com
+cabeçalho de 8 bytes, e os tuplos pequenos com os itens dentro do objeto: um par ocupa 64 B. Medido com
+`tools/fakeengine/run.py --session times --own`, 3000 frames:
+- city: pior frame 5,25 ms, GC 2,26 ms por frame com recolha (mediana), no máximo 2 recolhas num frame, heap 6,7 MB;
+- strategy: pior frame 2,9 ms, GC 1,8 ms;
+- roguelike: pior frame 1,1 ms, GC 0,5 ms.
+Nenhum frame passa dos 16,7 ms. O que resta é o custo de uma recolha completa, ~0,35 ms por MB de heap vivo: só um jogo
+real com dezenas de MB de heap de scripts diz se isso pesa.
 
 ## Round 19 — J37 (2026-12-07)
 

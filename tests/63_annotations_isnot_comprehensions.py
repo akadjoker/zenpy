@@ -57,7 +57,14 @@ root.right = Node(3)
 root.left.left = Node(4)
 assert root.check() == 10
 assert root.leftmost() == 4
-assert root.tag == None and Node(5).left == None
+# an annotated field never assigned is an AttributeError, as in Python (bug 134)
+tag_raised = False
+try:
+    root.tag
+except AttributeError:
+    tag_raised = True
+assert tag_raised
+assert Node(5).left == None
 class Other:
     def __init__(self):
         self.item = 100

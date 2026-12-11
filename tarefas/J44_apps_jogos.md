@@ -368,3 +368,8 @@ Depois de 1 e 2 com commit:
   `j44-apps-jogos`, sem push.
 - Log `## 44e` em `tarefas/J44/log.md` com o resultado da bateria (quantos testes, tempo) e os digests.
 - **Pára no fim** e dá um resumo (`git log --oneline 16e5afe..main`).
+
+### Revisão da 44e até à bateria (Opus)
+Sockets aprovados (o `net.close` também passa pelo dono; o `close` é o `closesocket` no Windows). O 181 está bem
+registado. A falha do teste 63 é o 134 a fazer o que deve, não uma regressão: muda a linha 60 para esperar o
+`AttributeError`, como o Python, e mantém a outra metade (`Node(5).left == None`). Continua o ponto 3.

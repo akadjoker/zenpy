@@ -583,7 +583,8 @@ namespace zen
 
     /* =========================================================
     ** Array Operations — end-pointer layout for minimal push cost.
-    ** Growth: power-of-2, initial cap 8, doubles each time.
+    ** Growth: power-of-2, initial cap 8, doubles each time (a start of 4 made
+    ** lists of 5 to 8 appends 14% slower for 64 bytes saved: J48).
     ** ========================================================= */
 
     static inline int32_t grow_capacity(int32_t capacity, int32_t min_cap)
@@ -1120,14 +1121,28 @@ namespace zen
         }
     }
 
+    /* The node and bucket arrays of dicts and sets come from the arena: a small
+    ** table grows by a pop from a free list and a copy, never through malloc.
+    ** Never collects (map_set holds a key and a value no root reaches yet). */
+    static inline void *table_realloc(GC *gc, void *p, size_t old_bytes, size_t new_bytes)
+    {
+        gc->bytes_allocated += new_bytes - old_bytes;
+        return arena_realloc(&gc->arena, p, old_bytes, new_bytes);
+    }
+
+    static inline void table_free(GC *gc, void *p, size_t bytes)
+    {
+        gc->bytes_allocated -= bytes;
+        arena_free(&gc->arena, p, bytes);
+    }
+
     static void map_grow_buckets(GC *gc, ObjMap *map)
     {
         int32_t old_bc = map->bucket_count;
-        int32_t new_bc = old_bc == 0 ? 16 : old_bc * 2;
+        int32_t new_bc = old_bc == 0 ? 8 : old_bc * 2;
         size_t old_bytes = sizeof(int32_t) * old_bc;
         size_t new_bytes = sizeof(int32_t) * new_bc;
-        map->buckets = (int32_t *)checked(realloc(map->buckets, new_bytes), new_bytes);
-        gc->bytes_allocated += new_bytes - old_bytes;
+        map->buckets = (int32_t *)table_realloc(gc, map->buckets, old_bytes, new_bytes);
         map->bucket_count = new_bc;
         map_rebuild_buckets(map);
     }
@@ -1135,11 +1150,10 @@ namespace zen
     static void map_grow_nodes(GC *gc, ObjMap *map)
     {
         int32_t old_cap = map->capacity;
-        int32_t new_cap = old_cap == 0 ? 16 : old_cap * 2;
+        int32_t new_cap = old_cap == 0 ? 4 : old_cap * 2;
         size_t old_bytes = sizeof(MapNode) * old_cap;
         size_t new_bytes = sizeof(MapNode) * new_cap;
-        map->nodes = (MapNode *)checked(realloc(map->nodes, new_bytes), new_bytes);
-        gc->bytes_allocated += new_bytes - old_bytes;
+        map->nodes = (MapNode *)table_realloc(gc, map->nodes, old_bytes, new_bytes);
         for (int32_t i = old_cap; i < new_cap; i++)
         {
             map->nodes[i].hash = 0xFFFFFFFFu;
@@ -1184,6 +1198,38 @@ namespace zen
                 map_grow_nodes(gc, map);
         }
         return map->free_head++;
+    }
+
+    /* Room for n keys in an empty map (json.loads knows them all before it
+    ** builds the dict): one allocation for the nodes and one for the buckets. */
+    void map_reserve(GC *gc, ObjMap *map, int32_t n)
+    {
+        if (n <= map->capacity || map->count != 0)
+            return;
+        int32_t cap = 4;
+        while (cap < n)
+            cap *= 2;
+        int32_t bc = cap < 8 ? 8 : cap;
+        if ((n - 1) * 8 >= bc * 7) /* the load map_set keeps */
+            bc *= 2;
+        size_t node_bytes = sizeof(MapNode) * cap;
+        map->nodes = (MapNode *)table_realloc(gc, map->nodes, sizeof(MapNode) * map->capacity, node_bytes);
+        for (int32_t i = 0; i < cap; i++)
+        {
+            map->nodes[i].key = val_nil();
+            map->nodes[i].value = val_nil();
+            map->nodes[i].hash = 0xFFFFFFFFu;
+            map->nodes[i].next = -1;
+        }
+        map->capacity = cap;
+        map->free_head = 0;
+        if (bc > map->bucket_count)
+        {
+            size_t bucket_bytes = sizeof(int32_t) * bc;
+            map->buckets = (int32_t *)table_realloc(gc, map->buckets, sizeof(int32_t) * map->bucket_count, bucket_bytes);
+            map->bucket_count = bc;
+        }
+        memset(map->buckets, 0xFF, sizeof(int32_t) * map->bucket_count);
     }
 
     static inline void map_free_node(ObjMap *map, int32_t idx)
@@ -1486,11 +1532,10 @@ namespace zen
     static void set_grow_buckets(GC *gc, ObjSet *set)
     {
         int32_t old_bc = set->bucket_count;
-        int32_t new_bc = old_bc == 0 ? 16 : old_bc * 2;
+        int32_t new_bc = old_bc == 0 ? 8 : old_bc * 2;
         size_t old_bytes = sizeof(int32_t) * old_bc;
         size_t new_bytes = sizeof(int32_t) * new_bc;
-        set->buckets = (int32_t *)checked(realloc(set->buckets, new_bytes), new_bytes);
-        gc->bytes_allocated += new_bytes - old_bytes;
+        set->buckets = (int32_t *)table_realloc(gc, set->buckets, old_bytes, new_bytes);
         set->bucket_count = new_bc;
         set_rebuild_buckets(set);
     }
@@ -1498,11 +1543,10 @@ namespace zen
     static void set_grow_nodes(GC *gc, ObjSet *set)
     {
         int32_t old_cap = set->capacity;
-        int32_t new_cap = old_cap == 0 ? 16 : old_cap * 2;
+        int32_t new_cap = old_cap == 0 ? 4 : old_cap * 2;
         size_t old_bytes = sizeof(SetNode) * old_cap;
         size_t new_bytes = sizeof(SetNode) * new_cap;
-        set->nodes = (SetNode *)checked(realloc(set->nodes, new_bytes), new_bytes);
-        gc->bytes_allocated += new_bytes - old_bytes;
+        set->nodes = (SetNode *)table_realloc(gc, set->nodes, old_bytes, new_bytes);
 
         for (int32_t i = old_cap; i < new_cap; i++)
         {
@@ -1992,7 +2036,9 @@ namespace zen
         case OBJ_MAP:
         {
             ObjMap *map = (ObjMap *)obj;
-            for (int i = 0; i < map->capacity; i++)
+            /* nodes from free_head on were never used since the last
+            ** compaction or clear: their keys and values are nil */
+            for (int i = 0; i < map->free_head; i++)
             {
                 if (map->nodes[i].hash != 0xFFFFFFFFu)
                 {
@@ -2234,30 +2280,18 @@ namespace zen
         {
             ObjMap *map = (ObjMap *)obj;
             if (map->buckets)
-            {
-                gc->bytes_allocated -= sizeof(int32_t) * map->bucket_count;
-                free(map->buckets);
-            }
+                table_free(gc, map->buckets, sizeof(int32_t) * map->bucket_count);
             if (map->nodes)
-            {
-                gc->bytes_allocated -= sizeof(MapNode) * map->capacity;
-                free(map->nodes);
-            }
+                table_free(gc, map->nodes, sizeof(MapNode) * map->capacity);
             break;
         }
         case OBJ_SET:
         {
             ObjSet *set = (ObjSet *)obj;
             if (set->buckets)
-            {
-                gc->bytes_allocated -= sizeof(int32_t) * set->bucket_count;
-                free(set->buckets);
-            }
+                table_free(gc, set->buckets, sizeof(int32_t) * set->bucket_count);
             if (set->nodes)
-            {
-                gc->bytes_allocated -= sizeof(SetNode) * set->capacity;
-                free(set->nodes);
-            }
+                table_free(gc, set->nodes, sizeof(SetNode) * set->capacity);
             break;
         }
         case OBJ_BUFFER:

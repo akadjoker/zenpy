@@ -145,6 +145,8 @@ namespace zen
 
     /* Map operations */
     bool map_set(GC *gc, ObjMap *map, Value key, Value val);
+    /* Room for n keys in an empty map, so filling it does not grow it. Never collects. */
+    void map_reserve(GC *gc, ObjMap *map, int32_t n);
     Value map_get(ObjMap *map, Value key, bool *found);
     /* map_get for a string key whose hash is already computed (a selector's own string): no hash_value, no values_equal call */
     Value map_get_string(ObjMap *map, ObjString *key, bool *found);

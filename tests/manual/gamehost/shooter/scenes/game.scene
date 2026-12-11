@@ -1,0 +1,16 @@
+# the shooter: the ship at the bottom (z = 11), enemies come in from the top (z = -13)
+# layers: ship 1, enemy 2, ship bullet 4, enemy bullet 8 (a pair meets when one's mask has the other's layer)
+Game                Node3D          scripts/game.py:Game
+Game/Camera         Camera3D        -                         position=0,30,0
+Game/Ship           Body3D          scripts/ship.py:Ship      position=0,0,11 size=0.6,0.5,0.6 mode=kinematic layer=1 mask=8 group=ship
+Game/Ship/Mesh      MeshInstance3D  -                         color=0.4,0.8,1,1
+Game/Score          Node            scripts/signals.py:Score
+Game/Hud            Node            scripts/signals.py:Hud
+Game/Tracker        Node            scripts/signals.py:Tracker
+Game/Spawner        Node3D          scripts/enemy.py:Spawner
+Game/Bullets        Node3D          -
+Game/EBullets       Node3D          -
+Game/Enemies        Node3D          -
+Game/Fx             Node3D          -
+Game/ShotSound      Sound           -
+Game/BoomSound      Sound           -

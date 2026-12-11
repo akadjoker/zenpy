@@ -1,0 +1,2 @@
+EBullet             Body3D          scripts/bullet.py:EBullet size=0.15,0.3,0.15 mode=rigid layer=8 mask=5 group=ebullet
+EBullet/Mesh        MeshInstance3D  -                          color=1,0.3,0.3,1

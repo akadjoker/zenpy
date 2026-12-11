@@ -1,0 +1,2 @@
+Bullet              Body3D          scripts/bullet.py:Bullet  size=0.1,0.3,0.25 mode=rigid layer=4 mask=10 group=pbullet
+Bullet/Mesh         MeshInstance3D  -                         color=1,1,0.4,1

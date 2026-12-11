@@ -9,13 +9,15 @@
 ** groups, get_tree() with change_scene / instantiate / meta, recorded input, fixed delta, errors reported and the
 ** game going on, and a digest.
 **
-**   gamehost [--frames N] [--digest-every N] [--input FILE] [--vm-per-scene] [--seed S] [--mem] [--collect] GAME_DIR SCENE
-** --mem prints the RSS and the GC heap ten times; --collect runs a full collection between the phases of every frame.
+**   gamehost [--frames N] [--digest-every N] [--input FILE] [--vm-per-scene] [--seed S] [--mem] [--collect]
+**            [--digest-keys a,b,c] GAME_DIR SCENE
+** --mem prints the RSS and the GC heap ten times; --collect runs a full collection between the phases of every frame;
+** --digest-keys puts the host's node counters and those metas in the digest line instead of the pong's.
 **
 ** Scene file: one node per line, `#` comments.
 **   <path> <Type> <script.py:Class | -> [key=value ...]
 ** The first line is the scene root; a path is the parent's path plus "/name". Keys: position, rotation, scale,
-** size (Body3D half extents), velocity (x,y,z); mode (rigid | kinematic | static); bounce (0/1); color (r,g,b,a);
+** size (Body3D half extents), velocity (x,y,z); mode (rigid | kinematic | static); bounce (0/1); layer, mask; color (r,g,b,a);
 ** fov; group (repeatable); @field=value sets a script field (int, float or string) after the script is attached.
 **
 ** Input file: `repeat P` (frames counted modulo P) and lines `FROM TO KEY` (KEY held on frames FROM..TO-1).
@@ -89,7 +91,9 @@ struct SignalConn
 {
     std::string name;
     zen::Ref cb;
+    uint64_t serial = 0; /* an emit skips a listener disconnected while it runs, as Godot 4 does */
 };
+static uint64_t g_next_conn = 1;
 
 struct Colorf
 {
@@ -97,7 +101,7 @@ struct Colorf
 };
 
 static uint64_t g_next_id = 1;
-static long g_nodes_alive = 0;
+static long g_nodes_alive = 0, g_nodes_made = 0, g_nodes_freed = 0;
 
 struct Node
 {
@@ -114,7 +118,7 @@ struct Node
     ScriptInstance *script = nullptr;
     std::vector<SignalConn> conns;
 
-    Node() : id(g_next_id++) { g_nodes_alive++; }
+    Node() : id(g_next_id++) { g_nodes_alive++; g_nodes_made++; }
     virtual ~Node();
     virtual ObjClass *engineClass() const;
     virtual const char *typeName() const { return "Node"; }
@@ -177,6 +181,7 @@ struct Body3D : Node3D
 {
     Vec3f velocity{0, 0, 0}, size{0.5f, 0.5f, 0.5f};
     int mode = BODY_RIGID;
+    int layer = 1, mask = 1; /* two bodies meet when one's mask has the other's layer */
     bool bounce = false;
     ObjClass *engineClass() const override;
     const char *typeName() const override { return "Body3D"; }
@@ -234,13 +239,14 @@ struct World
     std::string scene_path;
     std::string pending_scene;
     std::string game_dir;
-    std::vector<Node *> queued_free;
+    std::vector<uint64_t> queued_free; /* ids: a queued node may be gone with its parent, or by free() */
     std::set<Node *> orphans; /* instantiated, not (yet) in the tree */
     std::unordered_map<uint64_t, Node *> by_id;
     std::map<std::string, MetaVal> meta;
     std::set<std::pair<uint64_t, uint64_t>> touching;
     long frame = 0;
     long sounds = 0, particles = 0, scenes_loaded = 0, dead_listeners = 0, vms_made = 0;
+    long peak_alive = 0, peak_born = 0, peak_died = 0; /* nodes: the most alive, made in a frame, freed in a frame */
     std::vector<std::string> errors;
     bool quit = false;
 
@@ -415,6 +421,7 @@ static void propagate_ready(Node *n)
 Node::~Node()
 {
     g_nodes_alive--;
+    g_nodes_freed++;
     for (Node *c : children) delete c;
     if (g_host) g_host->forget(this);
     if (g_world)
@@ -467,9 +474,10 @@ void Node::queueFree()
     if (!queued)
     {
         queued = true;
-        g_world->queued_free.push_back(this);
+        g_world->queued_free.push_back(id);
     }
 }
+static bool alive(uint64_t id) { return g_world->by_id.count(id) != 0; }
 
 /* A listener whose receiver is a freed node is dropped, as Godot disconnects it. */
 static bool dead_listener(Value cb)
@@ -481,7 +489,8 @@ static bool dead_listener(Value cb)
 void Node::emit(const char *signal, const Value *args, int nargs)
 {
     VM &vm = g_host->vm;
-    std::vector<int> hold; /* rooted for the whole emit: a listener may disconnect another */
+    /* rooted for the whole emit; one connected during the emit does not run in it */
+    std::vector<std::pair<uint64_t, int>> hold;
     for (size_t i = 0; i < conns.size();)
     {
         if (conns[i].name == signal && dead_listener(conns[i].cb.get()))
@@ -490,25 +499,34 @@ void Node::emit(const char *signal, const Value *args, int nargs)
             conns.erase(conns.begin() + (long)i);
             continue;
         }
-        if (conns[i].name == signal) hold.push_back(vm.ref(conns[i].cb.get()));
+        if (conns[i].name == signal) hold.push_back({conns[i].serial, vm.ref(conns[i].cb.get())});
         i++;
     }
     uint64_t self_id = id;
-    for (int h : hold)
+    for (auto &h : hold)
     {
+        /* the emitter was freed by a listener: the rest do not run */
+        if (!alive(self_id)) break;
+        /* disconnected by an earlier listener of this emit */
+        bool still = false;
+        for (const SignalConn &c : conns)
+            if (c.serial == h.first) { still = true; break; }
+        if (!still) continue;
         Value a[4];
         for (int k = 0; k < nargs && k < 4; k++) a[k] = args[k];
         g_errbuf.clear();
-        vm.call_fn(vm.deref(h), a, nargs);
+        vm.call_fn(vm.deref(h.second), a, nargs);
         g_host->check("signal");
-        if (!g_world->by_id.count(self_id)) break; /* the emitter was freed by a listener */
     }
-    for (int h : hold) vm.unref(h);
+    for (auto &h : hold) vm.unref(h.second);
 }
 
 /* ---- the frame ---- */
+/* A callback may free() any node at once, this one or its parent included: n is not touched after a call that
+** freed it. A child that frees an earlier sibling makes the walk skip one node this frame. */
 static void walk(Node *n, float dt, bool physics)
 {
+    const uint64_t id = n->id;
     if (n->processing && !n->queued && n->script)
     {
         ScriptInstance *si = n->script;
@@ -516,9 +534,14 @@ static void walk(Node *n, float dt, bool physics)
         {
             Value a[1] = {val_float(dt)};
             g_host->call(si, physics ? g_host->sel_physics : g_host->sel_process, a, 1);
+            if (!alive(id)) return;
         }
     }
-    for (size_t i = 0; i < n->children.size(); i++) walk(n->children[i], dt, physics);
+    for (size_t i = 0; i < n->children.size(); i++)
+    {
+        walk(n->children[i], dt, physics);
+        if (!alive(id)) return;
+    }
 }
 
 static void collect_bodies(Node *n, std::vector<Body3D *> &out)
@@ -528,9 +551,11 @@ static void collect_bodies(Node *n, std::vector<Body3D *> &out)
     for (Node *c : n->children) collect_bodies(c, out);
 }
 
-static void body_entered(Body3D *self, Body3D *other)
+/* by id: the callback of one side may free either body */
+static void body_entered(uint64_t self_id, uint64_t other_id)
 {
-    if (!g_world->by_id.count(self->id) || !g_world->by_id.count(other->id)) return;
+    if (!alive(self_id) || !alive(other_id)) return;
+    Node *self = g_world->by_id[self_id], *other = g_world->by_id[other_id];
     Value o = g_host->instance_for(other);
     int h = g_host->vm.ref(o);
     if (self->script && self->script->has_body_entered)
@@ -538,10 +563,10 @@ static void body_entered(Body3D *self, Body3D *other)
         Value a[1] = {o};
         g_host->call(self->script, g_host->sel_body_entered, a, 1);
     }
-    if (g_world->by_id.count(self->id))
+    if (alive(self_id))
     {
         Value a[1] = {g_host->vm.deref(h)};
-        self->emit("body_entered", a, 1);
+        g_world->by_id[self_id]->emit("body_entered", a, 1);
     }
     g_host->vm.unref(h);
 }
@@ -564,6 +589,7 @@ static void physics_step(float dt)
         {
             Body3D *a = bodies[i], *b = bodies[j];
             if (a->mode != BODY_RIGID && b->mode != BODY_RIGID) continue;
+            if (!(a->mask & b->layer) && !(b->mask & a->layer)) continue;
             Vec3f pa = a->globalPosition(), pb = b->globalPosition();
             float ox = a->size.x + b->size.x - std::fabs(pa.x - pb.x);
             float oy = a->size.y + b->size.y - std::fabs(pa.y - pb.y);
@@ -594,21 +620,20 @@ static void physics_step(float dt)
     g_world->touching.swap(now);
     for (auto &k : entered)
     {
-        auto ia = g_world->by_id.find(k.first), ib = g_world->by_id.find(k.second);
-        if (ia == g_world->by_id.end() || ib == g_world->by_id.end()) continue;
-        Body3D *a = (Body3D *)ia->second, *b = (Body3D *)ib->second;
-        body_entered(a, b);
-        body_entered(b, a);
+        body_entered(k.first, k.second);
+        body_entered(k.second, k.first);
     }
 }
 
 static void flush()
 {
-    std::vector<Node *> q;
+    std::vector<uint64_t> q;
     q.swap(g_world->queued_free);
-    for (Node *n : q)
+    for (uint64_t id : q)
     {
-        if (!g_world->by_id.count(n->id)) continue; /* already gone with its parent */
+        auto it = g_world->by_id.find(id);
+        if (it == g_world->by_id.end()) continue; /* already gone with its parent, or by free() */
+        Node *n = it->second;
         if (n->parent) n->parent->removeChild(n);
         g_world->orphans.erase(n);
         delete n;
@@ -690,6 +715,8 @@ static Node *load_scene_file(const std::string &rel)
             else if (k == "velocity" && b && (ok = parse_vec(v, x, 3))) b->velocity = {x[0], x[1], x[2]};
             else if (k == "mode" && b) b->mode = v == "static" ? BODY_STATIC : v == "kinematic" ? BODY_KINEMATIC : BODY_RIGID;
             else if (k == "bounce" && b) b->bounce = v == "1";
+            else if (k == "layer" && b) b->layer = atoi(v.c_str());
+            else if (k == "mask" && b) b->mask = atoi(v.c_str());
             else if (k == "color" && dynamic_cast<MeshInstance3D *>(n) && (ok = parse_vec(v, x, 4)))
                 ((MeshInstance3D *)n)->color = {x[0], x[1], x[2], x[3]};
             else if (k == "fov" && dynamic_cast<Camera3D *>(n)) ((Camera3D *)n)->fov = strtof(v.c_str(), nullptr);
@@ -771,13 +798,25 @@ static void n_add_child(VM *vm, Node *s, Value child)
 }
 static void n_remove_child(VM *, Node *s, Node *c) { s->removeChild(c); }
 static void n_queue_free(VM *, Node *s) { s->queueFree(); }
+/* Object.free(): gone at once, with its children; every reference to it is a tombstone from here */
+static void n_free(VM *vm, Node *s)
+{
+    if (s == g_world->root || s == g_world->scene)
+    {
+        vm->runtime_error("free: the scene root goes with change_scene");
+        return;
+    }
+    if (s->gc_owned) return; /* a script-made orphan: its wrapper frees it */
+    if (s->parent) s->parent->removeChild(s);
+    delete s;
+}
 static void n_add_to_group(VM *, Node *s, const char *g) { s->groups.insert(g); }
 static bool n_is_in_group(VM *, Node *s, const char *g) { return s->groups.count(g) != 0; }
 static bool n_is_inside_tree(VM *, Node *s) { return s->in_tree; }
 static void n_set_process(VM *, Node *s, bool b) { s->processing = b; }
 static void n_emit(VM *, Node *s, const char *sig) { s->emit(sig, nullptr, 0); }
 static void n_emit_with(VM *, Node *s, const char *sig, Value v) { s->emit(sig, &v, 1); }
-static void n_connect(VM *vm, Node *s, const char *sig, Value cb) { s->conns.push_back({sig, zen::Ref(*vm, cb)}); }
+static void n_connect(VM *vm, Node *s, const char *sig, Value cb) { s->conns.push_back({sig, zen::Ref(*vm, cb), g_next_conn++}); }
 static bool same_callable(Value a, Value b)
 {
     if (is_bound_method(a) && is_bound_method(b))
@@ -887,6 +926,14 @@ static Value t_get_meta(VM *vm, TreeHandle *, const char *key, Value dflt)
     return val_nil();
 }
 
+/* get_tree().count(k, n): an int meta += n, for the counters of a digest */
+static void t_count(VM *, TreeHandle *, const char *key, int n)
+{
+    MetaVal &m = g_world->meta[key];
+    if (m.kind != MetaVal::INT) { m = MetaVal(); m.kind = MetaVal::INT; }
+    m.i += n;
+}
+
 static bool key_check(int k) { return g_world->held.count(k) != 0; }
 static bool key_check_pressed(int k) { return g_world->held.count(k) && !g_world->held_prev.count(k); }
 static bool is_valid(Value v) { return is_instance(v) && as_instance(v)->native_data != nullptr; }
@@ -943,6 +990,7 @@ static void bind_engine(VM &vm)
         .method<&n_find_child>("find_child")
         .method<&n_get_tree>("get_tree")
         .method<&n_queue_free>("queue_free")
+        .method<&n_free>("free")
         .method<&n_add_to_group>("add_to_group")
         .method<&n_is_in_group>("is_in_group")
         .method<&n_is_inside_tree>("is_inside_tree")
@@ -993,6 +1041,7 @@ static void bind_engine(VM &vm)
         .method<&t_instantiate>("instantiate")
         .method<&t_set_meta>("set_meta")
         .method<&t_get_meta>("get_meta")
+        .method<&t_count>("count")
         .method<&t_frame>("frame")
         .method<&t_current_scene>("current_scene")
         .method<&t_quit>("quit")
@@ -1005,7 +1054,7 @@ static void bind_engine(VM &vm)
     def_fn<&is_valid>(vm, "is_valid");
     static const struct { const char *n; int k; } keys[] = {
         {"KEY_W", 87}, {"KEY_S", 83}, {"KEY_UP", 265}, {"KEY_DOWN", 264}, {"KEY_ENTER", 257},
-        {"KEY_SPACE", 32}, {"KEY_ESCAPE", 256}, {"KEY_1", 49}, {"KEY_2", 50}};
+        {"KEY_SPACE", 32}, {"KEY_ESCAPE", 256}, {"KEY_1", 49}, {"KEY_2", 50}, {"KEY_LEFT", 263}, {"KEY_RIGHT", 262}};
     for (auto &k : keys) vm.def_global(k.n, val_int(k.k));
     g_host->tree_obj = zen::Ref(vm, zen::bind::wrap(vm, &g_tree_handle));
 }
@@ -1013,7 +1062,8 @@ static void bind_engine(VM &vm)
 static int key_code(const std::string &name)
 {
     static const std::map<std::string, int> m = {{"W", 87}, {"S", 83}, {"UP", 265}, {"DOWN", 264}, {"ENTER", 257},
-                                                 {"SPACE", 32}, {"ESCAPE", 256}, {"1", 49}, {"2", 50}};
+                                                 {"SPACE", 32}, {"ESCAPE", 256}, {"1", 49}, {"2", 50},
+                                                 {"LEFT", 263}, {"RIGHT", 262}};
     auto it = m.find(name);
     return it == m.end() ? -1 : it->second;
 }
@@ -1104,8 +1154,34 @@ static float node_z(const char *path)
     return n3 ? n3->position.z : 0.0f;
 }
 
+/* --digest-keys a,b,c: the node counters of the host and those metas, instead of the pong's line */
+static std::vector<std::string> g_digest_keys;
+static std::string digest_keys_line()
+{
+    const std::string &sp = g_world->scene_path;
+    char buf[256];
+    snprintf(buf, sizeof buf, "f=%ld %s nodes=%ld peak=%ld made=%ld freed=%ld born_max=%ld died_max=%ld err=%zu dead=%ld",
+             g_world->frame, sp.substr(sp.rfind('/') + 1).c_str(), g_nodes_alive, g_world->peak_alive, g_nodes_made,
+             g_nodes_freed, g_world->peak_born, g_world->peak_died, g_world->errors.size(), g_world->dead_listeners);
+    std::string line = buf;
+    for (const std::string &k : g_digest_keys)
+    {
+        auto it = g_world->meta.find(k);
+        line += " " + k + "=";
+        if (it == g_world->meta.end()) { line += "-"; continue; }
+        const MetaVal &m = it->second;
+        if (m.kind == MetaVal::INT) line += std::to_string(m.i);
+        else if (m.kind == MetaVal::FLOAT) { snprintf(buf, sizeof buf, "%.2f", m.f); line += buf; }
+        else if (m.kind == MetaVal::STR) line += m.s;
+        else if (m.kind == MetaVal::BOOL) line += m.b ? "1" : "0";
+        else line += "?";
+    }
+    return line;
+}
+
 static std::string digest_line()
 {
+    if (!g_digest_keys.empty()) return digest_keys_line();
     char buf[512];
     Node *ball = g_world->scene ? g_world->scene->getNode("Ball") : nullptr;
     Node3D *b3 = dynamic_cast<Node3D *>(ball);
@@ -1171,11 +1247,22 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--vm-per-scene")) game.vm_per_scene = true;
         else if (!strcmp(argv[i], "--mem")) mem = true;
         else if (!strcmp(argv[i], "--collect")) collect = true; /* a full collection between the phases of a frame */
+        else if (!strcmp(argv[i], "--digest-keys") && i + 1 < argc)
+        {
+            std::string ks = argv[++i];
+            for (size_t a = 0; a <= ks.size();)
+            {
+                size_t c = ks.find(',', a);
+                if (c == std::string::npos) c = ks.size();
+                if (c > a) g_digest_keys.push_back(ks.substr(a, c - a));
+                a = c + 1;
+            }
+        }
         else pos.push_back(argv[i]);
     }
     if (pos.size() != 2)
     {
-        fprintf(stderr, "usage: gamehost [--frames N] [--digest-every N] [--input FILE] [--vm-per-scene] [--seed S] [--mem] [--collect] GAME_DIR SCENE\n");
+        fprintf(stderr, "usage: gamehost [--frames N] [--digest-every N] [--input FILE] [--vm-per-scene] [--seed S] [--mem] [--collect] [--digest-keys a,b,c] GAME_DIR SCENE\n");
         return 2;
     }
     World world;
@@ -1195,12 +1282,22 @@ int main(int argc, char **argv)
     const float dt = 1.0f / 60.0f;
     uint64_t h = 0xcbf29ce484222325ULL;
     auto t0 = std::chrono::steady_clock::now();
+    auto t_mark = t0;
+    long f_mark = 0;
     auto mem_line = [&](const char *when) {
-        if (mem)
-            printf("mem %s f=%ld rss=%ld KB gc=%zu B collections=%zu nodes=%ld orphans=%zu vms=%ld\n", when, world.frame,
-                   rss_kb(), g_host ? g_host->vm.get_gc().bytes_allocated : (size_t)0,
-                   g_host ? g_host->vm.get_gc().collections : (size_t)0, g_nodes_alive, world.orphans.size(), world.vms_made);
+        if (!mem) return;
+        auto now = std::chrono::steady_clock::now();
+        double seg = std::chrono::duration<double, std::milli>(now - t_mark).count();
+        long nf = world.frame - f_mark;
+        /* the time is on stderr: the digest output stays the same from run to run */
+        printf("mem %s f=%ld rss=%ld KB gc=%zu B collections=%zu nodes=%ld orphans=%zu vms=%ld\n", when, world.frame,
+               rss_kb(), g_host ? g_host->vm.get_gc().bytes_allocated : (size_t)0,
+               g_host ? g_host->vm.get_gc().collections : (size_t)0, g_nodes_alive, world.orphans.size(), world.vms_made);
+        if (nf > 0) fprintf(stderr, "time f=%ld %.4f ms/frame over the last %ld frames, nodes=%ld\n", world.frame, seg / (double)nf, nf, g_nodes_alive);
+        t_mark = now;
+        f_mark = world.frame;
     };
+    long made_mark = g_nodes_made, freed_mark = g_nodes_freed;
     mem_line("start");
     for (world.frame = 0; world.frame < frames && !world.quit; world.frame++)
     {
@@ -1216,9 +1313,15 @@ int main(int argc, char **argv)
         if (collect) g_host->vm.collect();
         walk(world.root, dt, false);
         if (collect) g_host->vm.collect();
+        world.peak_alive = std::max(world.peak_alive, g_nodes_alive);
         flush();
+        /* inside the scene: the scene change itself does not count */
+        world.peak_born = std::max(world.peak_born, g_nodes_made - made_mark);
+        world.peak_died = std::max(world.peak_died, g_nodes_freed - freed_mark);
         if (!world.pending_scene.empty()) game.change_scene();
         if (collect) g_host->vm.collect();
+        made_mark = g_nodes_made;
+        freed_mark = g_nodes_freed;
 
         if (every > 0 && (world.frame + 1) % every == 0)
         {

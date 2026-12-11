@@ -121,3 +121,98 @@ physics2d com a mesma saída de antes. Sem bateria.
 `test_embedding` 348/348, `test_multi_vm` 3/3, `test_node_engine` 76/76, os 113 de `tests/errors/`. Pong, 10 000
 frames, `--digest-every 500`: `00f532be206ecd5e` com um VM e com um VM por cena (o pong não tem `try` acima de um
 `emit` que falhe: não mudou).
+
+## 44b — shooter (2026-12-11)
+
+### O jogo (`tests/manual/gamehost/shooter/`)
+Nave pelo input gravado (`input.txt`, LEFT / RIGHT, SPACE dispara 5 balas a cada 4 frames; repete a cada 720 frames),
+ondas de inimigos que entram em grupos pelo topo, balas dos dois lados, faíscas, e o ciclo `game` → `gameover` (60
+frames) → `game` quando a nave perde as 4 vidas. Uma onda nova a cada 1000 pontos; a densidade pára na onda 8.
+`./run.sh GAMEHOST [opções]` corre-o com as chaves do digest.
+- **Corrotinas.** O cérebro de cada inimigo é um gerador (`brain` → `move` → `wait`, `strafe` → `move`) retomado com
+  `next()` no `_process`, e uma vez mais a cada `pulse` do `Spawner` (dentro do callback de um sinal, por baixo do
+  `emit`). Por onda: geradores que acabam (`StopIteration`, o inimigo sai: `gdone`); um que levanta um erro de
+  propósito (`ZeroDivisionError`, reportado pelo host) e cujo `next()` seguinte acaba limpo (`gerr` = número desses
+  erros); inimigos mortos com o gerador suspenso num sub-gerador, guardado numa lista do `Spawner` e retomado uma vez
+  depois de o nó morrer (`held_ran` quando só faz `yield`, `held_err` quando toca no nó libertado: erro de referência
+  velha dentro do `try`, nunca crash); os outros ficam abandonados com o `try`/`finally` aberto (`aband`). O `Hud`
+  retoma o seu gerador `blinker` dentro do callback do `score_changed`.
+- **Sinais em cadeia.** `Enemy.died` → `Score.add_kill` → `score_changed` → `Hud.on_score` → (a cada 1000 pontos)
+  `wave_up` → `Spawner.on_wave_up` e `Tracker.on_wave`, que volta a ligar os listeners do `score_changed` que está a
+  ser emitido. No `score_changed`: `once` desliga-se a si próprio; `cutter` desliga o seguinte (`victim` = 0: não
+  corre); `adder` liga `late`, que só corre a partir do `emit` seguinte; `failing` levanta um `IndexError` a cada 9
+  chamadas, com o `emit` dentro de um `try` (o 172 corrigido mostra a mensagem: `signals.py:91`). No `died`: o 2.º
+  listener faz `queue_free` do emissor ou, um em cada três, `free()` já; o 3.º (`tail`) só corre quando o emissor não
+  foi libertado (`tail` = `kills` − `freed_in_emit`, confere). O `try` à volta do `emit` no `Enemy.hit` e no `pulse`
+  nunca corre (`die_caught` = `pulse_caught` = 0).
+- **Libertações no mesmo frame.** O inimigo e o filho `Shield` com `queue_free` no mesmo frame, nas duas ordens;
+  inimigos libertados (`free()`) ou postos na fila (`queue_free`) enquanto esperam na fila do `instantiate` do
+  `Spawner` (`cancel`); a bala inimiga que acerta na nave faz `free()` no passo da física, e a nave usa-a no
+  `_process` (`stale`); faíscas que fazem `free()` a si próprias a meio da travessia do `_process`.
+- Balas dos dois lados que se encontram: os dois `_body_entered` correm e as duas morrem no mesmo passo (`clash`).
+
+### O que entrou no host
+- `free()` (o `Object.free()` do Godot): o nó e os filhos saem já; recusado na raiz da cena.
+- Correções do próprio host que a 44b pisava: a fila do `queue_free` guardava ponteiros e o `flush` lia o `id` de um
+  nó já apagado com o pai (pai e filho no mesmo frame: uso de memória libertada no host); o `walk` e o `body_entered`
+  voltavam a usar o nó depois de chamar o script. Agora a fila guarda ids, e a travessia e as colisões verificam por id.
+- `emit`: um listener desligado por outro durante o `emit` já não corre (como o Godot 4); um ligado durante o `emit`
+  só corre no seguinte (já era assim).
+- `layer` / `mask` nos `Body3D` (por omissão 1 / 1: o pong não muda); `KEY_LEFT` / `KEY_RIGHT`;
+  `get_tree().count(k, n)`; contadores de nós (criados, libertados, pico de vivos, máximo criado e libertado num frame
+  dentro da cena); `--digest-keys` (linha do digest genérica); tempo por frame de cada troço nas linhas do `--mem`.
+- O pong dá o mesmo digest (`00f532be206ecd5e`) com o host novo.
+
+### Bugs
+- **174 (GRAVE, corrigido).** O `invoke` por slot (o do `_process`), o `invoke` por nome e o `__init__` do
+  `make_instance` não limpavam os registos do callee; o GC lia o que lá estava (valores velhos de chamadas anteriores,
+  que podem apontar para objetos recolhidos, ou memória nunca escrita). Visto pelo valgrind (stress 50 e `--collect`).
+  Teste `test_host_call_clears_registers` (os três casos falham sem a correção).
+- **175 (GRAVE, corrigido).** O `VM::make_instance(klass, args, n)` procurava o construtor por `"init"` e nunca corria
+  o `__init__` de uma classe do script; o ramo nativo, que nunca tinha corrido, passava o `self` no sítio errado e
+  rebentava no `exc_init` quando passou a correr. Achado ao escrever o teste do 174. O caso do `__init__` do teste do
+  171 não corria nada; agora corre.
+- **176 (para decidir).** Dois erros de propósito do shooter ficaram calados: `self.not_there` dá `None` (bug 134) e
+  `{"a": 1}["x"]` dá `None` fora do modo estrito (documentado). Escrito no `bugs.md` para decidires; o shooter usa um
+  `IndexError`.
+- Limitação documentada: sem `yield from` (`docs/zenpy_python_compat.md`); os sub-comportamentos usam
+  `for _s in sub(): yield _s`, que deixa o gerador suspenso num sub-gerador da mesma forma. Também: `yield` sozinho
+  pede `yield None`, e o `math.min` dá float (usei o `min`).
+
+### Números (Release, `uptime` load ~1)
+- Carga: pico de **926 nós vivos**; até **56 nós criados** e **41 libertados** num só frame dentro da cena; em 10 000
+  frames 50 419 nós criados, 1290 inimigos mortos, 141 ondas, 8 jogos, 216 erros de propósito reportados (94 dos
+  geradores, 122 do listener `failing`), 2713 listeners mortos desligados.
+- Tempo por frame: 0,24 ms em média (0,23–0,25 ms por troço de 10 000 frames, com 67 a 843 nós vivos no fim de cada
+  troço; a média por troço não separa o custo por nó). O `build-stress` com stress 50 faz 0,29 ms.
+- Corrida longa, 100 000 frames, digest `4baeca9e23641bbc` nos dois modos, 23,7 s:
+
+| | início | meio (50 000) | fim |
+|---|---|---|---|
+| um VM: RSS / heap do GC / nós vivos | 5252 KB / 864 KB / 15 | 21552 KB / 8054 KB / 685 | 21612 KB / 2719 KB / 209 |
+| um VM por cena: RSS / heap do GC / nós vivos | 5204 KB / 864 KB / 15 | 15908 KB / 8081 KB / 685 | 15964 KB / 2470 KB / 209 |
+
+  Com um VM o RSS pára nos ~21,5 MB a partir do frame 10 000 e o heap do GC oscila entre 2,7 e 12,8 MB (419 recolhas);
+  com um VM por cena (139 VMs) fica entre 14,8 e 16,8 MB. Não cresce.
+
+### Verificações (shooter, 10 000 frames, `--digest-every 500`)
+| | um VM | um VM por cena |
+|---|---|---|
+| Release, duas corridas | `1306f9c1ecab38a4` nas duas | `1306f9c1ecab38a4` nas duas |
+| `build-stress`, `ZEN_GC_STRESS_EVERY=50` | igual | igual |
+| `build-stress`, `ZEN_GC_STRESS_EVERY=50` e `--collect` | igual | igual |
+| `build-stress`, `ZEN_GC_STRESS_EVERY=1` (1,35 milhões de recolhas com um VM) | igual | igual |
+| valgrind (memcheck, fugas definitivas), 1500 frames, stress 50 e `--collect` | 0 erros depois do 174 (1 antes), digest igual ao Release | 0 erros |
+
+Nota: o valgrind tem de ter `--trace-children=yes` com o `run.sh` (faz `exec`); sem isso não vê o `gamehost`.
+
+Depois das correções: `test_embedding` 352/352, `test_multi_vm` 3/3, `test_node_engine` 76/76, `test_bind` 34/34,
+`test_gc_native` 11/11, `test_script_info` 10/10, os 113 de `tests/errors/`, 26 numerados de classes, exceções,
+geradores e GC (exit 0), e 5 de exceções iguais ao `python3` (o 105 difere por ser específico do zen, como antes). O
+pong dá `00f532be206ecd5e` nos dois modos. Sem bateria.
+
+### Abaixo do pedido
+- `yield from` não existe no zen; usei o contorno documentado (acima).
+- O valgrind correu em 1500 frames, não nos 10 000.
+- O tempo por frame é por troço de 10 000 frames ao lado dos nós vivos no fim do troço, não por frame com os nós desse
+  frame.

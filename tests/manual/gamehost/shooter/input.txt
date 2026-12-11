@@ -1,0 +1,9 @@
+# the ship: LEFT / RIGHT, SPACE fires; frames counted modulo 720
+repeat 720
+0 700 SPACE
+0 60 LEFT
+90 200 RIGHT
+230 330 LEFT
+360 420 RIGHT
+470 560 LEFT
+600 690 RIGHT

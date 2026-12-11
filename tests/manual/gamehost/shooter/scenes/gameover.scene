@@ -1,0 +1,2 @@
+# a second scene, then back to the game
+GameOver            Node            scripts/game.py:GameOver

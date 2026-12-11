@@ -1,0 +1,3 @@
+Enemy               Body3D          scripts/enemy.py:Enemy    size=0.6,0.5,0.5 mode=rigid layer=2 mask=4 group=enemy
+Enemy/Mesh          MeshInstance3D  -                         color=0.8,0.3,1,1
+Enemy/Shield        Node3D          scripts/bullet.py:Shield

@@ -2410,8 +2410,8 @@ correr. Um gerador corre na sua fibra: o primeiro `return` de uma função que e
 cannot consume itself" / "cannot iterate running fiber", ou valores em falta. Agora quem corre outra fibra (os 5 sítios
 que retomam um gerador no `for`/`next`, `generator_next`, o `resume` de fibras e o `run_nested`) põe a profundidade a -1
 enquanto ela corre e repõe-a depois; nada muda no caminho quente (e os `return` dentro de geradores passam a usar o
-caminho rápido). Achado pela demo `tests/manual/scriptapps/ecosim.py` (`Animal.choose(self, world)` com
-`list(world.neighbours(...))`). Teste `tests/210_generator_under_native_call.py`.
+caminho rápido). Achado numa demo (`Animal.choose(self, world)` com `list(world.neighbours(...))`). Reprodutor:
+`tests/210_generator_under_native_call.py`.
 
 ### 170. `print(*xs)` é um erro de compilação (menor: divergência do Python; POR CORRIGIR)
 `print(*xs)` e `print(0, *xs)` dão "'*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a

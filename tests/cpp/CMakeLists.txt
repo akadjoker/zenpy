@@ -12,7 +12,7 @@ foreach(cfg DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
 endforeach()
 target_link_libraries(test_embedding zen_static)
 
-# --- Several VMs in one process, one after the other (J40 10g) ---
+# --- Several VMs in one process, one after the other ---
 add_executable(test_multi_vm test_multi_vm.cpp)
 set_target_properties(test_multi_vm PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${ZEN_BIN_DIR})
 foreach(cfg DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)

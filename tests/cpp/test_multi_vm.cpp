@@ -1,12 +1,12 @@
 /*
-** test_multi_vm.cpp — several VMs in one process, one after the other (J40 10g).
+** test_multi_vm.cpp — several VMs in one process, one after the other.
 **
 ** VM::run starts the script in the main fiber with stack_top = stack + num_regs, and the GC marks every
 ** register below stack_top. The registers the script has not written yet held whatever was there: the
 ** arena's uninitialised memory in a new VM (often a freed block of the VM before it: dangling pointers
 ** into its objects), or the previous run's values in the same VM (objects swept since). A collection
 ** before those registers were written marked them: a crash in gc_collect, the first time in
-** test_embedding's test_signal_damaged once the allocation pattern changed enough (found on the JIT branch).
+** test_embedding's test_signal_damaged once the allocation pattern changed enough.
 **
 **   1. Two VMs in a row, the first with a hot loop keeping lists in many registers, the second collecting
 **      before its high registers are written; repeated so a freed block gets reused (small: the ASAN build

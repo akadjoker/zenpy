@@ -285,7 +285,7 @@ if have_gcnative; then
     fi
 fi
 
-# --- Several VMs in one process (J40 10g) ---
+# --- Several VMs in one process ---
 MULTIVM="${MULTIVM:-$ROOT/bin/test_multi_vm}"
 if [[ -n "$ZEN_RUNNER" ]]; then have_multivm() { [[ -f "$MULTIVM" ]]; }
 else have_multivm() { [[ -x "$MULTIVM" ]]; }; fi

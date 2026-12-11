@@ -1,0 +1,14 @@
+# the arena: goals past x = +-9.5, walls at z = +-4.75; the ball is a prefab the game makes
+Game                   Node3D          scripts/game.py:Game
+Game/Camera            Camera3D        -                         position=0,13,11
+Game/WallTop           Body3D          -                         position=0,0.5,-4.75 size=10,0.5,0.25 mode=static group=wall
+Game/WallBottom        Body3D          -                         position=0,0.5,4.75 size=10,0.5,0.25 mode=static group=wall
+Game/PaddleLeft        Body3D          scripts/paddle.py:Paddle  position=-8.5,0.5,0 size=0.25,0.5,1 mode=kinematic group=paddle @ai=0
+Game/PaddleLeft/Mesh   MeshInstance3D  -                         color=0.4,0.7,1,1
+Game/PaddleRight       Body3D          scripts/paddle.py:Paddle  position=8.5,0.5,0 size=0.25,0.5,1 mode=kinematic group=paddle @ai=1
+Game/PaddleRight/Mesh  MeshInstance3D  -                         color=1,0.5,0.5,1
+Game/HitSound          Sound           -
+Game/WallSound         Sound           -
+Game/GoalSound         Sound           -
+Game/WinSound          Sound           -
+Game/Confetti          Particles       -

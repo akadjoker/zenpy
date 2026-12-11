@@ -1,0 +1,4 @@
+# prefab: a new one after every goal
+Ball          Body3D          scripts/ball.py:Ball   position=0,0.5,0 size=0.3,0.3,0.3 mode=rigid bounce=1 group=ball
+Ball/Mesh     MeshInstance3D  -                      color=1,1,1,1
+Ball/Sparks   Particles       -

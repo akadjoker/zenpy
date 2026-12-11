@@ -1,0 +1,2 @@
+# a script error inside a host call made from a script: the _ready of a node added with add_child, a signal listener
+Probe        Node3D   scripts/nested_errors.py:Probe

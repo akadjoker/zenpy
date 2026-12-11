@@ -52,6 +52,14 @@ foreach(cfg DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
 endforeach()
 target_link_libraries(test_node_engine zen_static)
 
+# --- Windowless game engine for the game apps (tests/manual/gamehost) ---
+add_executable(gamehost ../manual/gamehost/gamehost.cpp)
+set_target_properties(gamehost PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${ZEN_BIN_DIR})
+foreach(cfg DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+    set_target_properties(gamehost PROPERTIES RUNTIME_OUTPUT_DIRECTORY_${cfg} ${ZEN_BIN_DIR})
+endforeach()
+target_link_libraries(gamehost zen_static)
+
 if(EMSCRIPTEN)
     foreach(t test_embedding test_script_info test_gc_native test_bind test_node_engine)
         set_target_properties(${t} PROPERTIES SUFFIX ".js")

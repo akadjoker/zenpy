@@ -1,0 +1,12 @@
+# the left paddle (W / S) and the menu (ENTER); frames counted modulo 600
+repeat 600
+0 2 ENTER
+20 45 W
+70 110 S
+150 170 W
+200 260 S
+300 330 W
+360 420 S
+450 470 W
+500 540 S
+560 580 W

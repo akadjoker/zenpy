@@ -1,0 +1,3 @@
+# prefab: a flash where the ball hits a paddle; frees itself
+Spark         Node3D      scripts/spark.py:Spark
+Spark/Burst   Particles   -

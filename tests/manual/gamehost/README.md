@@ -1,0 +1,61 @@
+# gamehost: um motor sem janela para apps de jogo
+
+`gamehost.cpp` faz de motor no modelo do prisma3d / Godot, para correr jogos em zenpy de forma determinística e
+encontrar os bugs que um jogo encontra: mudanças de cena, nós criados e libertados a cada frame, sinais, erros dentro
+de callbacks, um VM por cena ou um VM para o jogo todo. Parte do mock do `tests/cpp/test_node_engine.cpp` (que não
+muda). O alvo `gamehost` está em `tests/cpp/CMakeLists.txt`.
+
+```
+gamehost [--frames N] [--digest-every N] [--input FICHEIRO] [--vm-per-scene] [--seed S] [--mem] [--collect] PASTA CENA
+```
+
+- `--vm-per-scene`: o VM é destruído no `change_scene` e criado outro; sem a opção há um VM para o jogo todo. As duas
+  formas dão o mesmo digest.
+- `--mem`: RSS, bytes do GC, recolhas e nós vivos no início, a cada décimo da corrida e no fim.
+- `--collect`: uma recolha completa entre as fases de cada frame (física, corpos, `_process`, fim do frame).
+- `GAMEHOST_RAW_ERRORS=1`: escreve o texto de cada erro tal como o VM o deu.
+
+## O que o host faz
+
+- Tipos nativos: `Node`, `Node3D` (`position`, `rotation`, `scale`), `Body3D` (velocidade, `size` em meias medidas,
+  `mode` rigid / kinematic / static, `bounce`), `Camera3D`, `MeshInstance3D` (`color`), `Sound` (`play()` só conta,
+  `pitch_scale`, `pan`), `Particles` (`emit_burst(n)` só conta). `Color(r, g, b, a)` é uma native struct.
+- Frame com delta fixo (1/60): `_physics_process` em todos os nós, passo da física (corpos rígidos andam, colisões
+  caixa a caixa, `_body_entered(other)` e o sinal `body_entered` nos dois corpos de um par novo, ressalto de um corpo
+  com `bounce` contra um não rígido), `_process`, `queue_free` no fim do frame, e por fim a mudança de cena pedida.
+- Cenas e prefabs em ficheiros de texto (formato abaixo); scripts lidos do disco, uma vez por VM; cada script define
+  uma classe que estende um tipo nativo. `get_tree()` dá `change_scene(caminho)`, `instantiate(caminho)`,
+  `set_meta(k, v)` / `get_meta(k, por_omissão)` (valores que passam entre cenas e entre VMs: None, bool, int, float,
+  str ou um nó), `frame()`, `current_scene()`, `quit()`.
+- `get_node("../Ball")` com caminhos relativos, `find_child`, grupos (`add_to_group` / `is_in_group` / `group=` na
+  cena), `get_parent()`, `add_child`, `remove_child`, `queue_free`, `connect` / `disconnect` / `emit(sinal)` /
+  `emit_with(sinal, valor)`.
+- ObjectDB: o mesmo objeto de script para o mesmo nó; um nó libertado deixa as referências do script como tombstones
+  (`native_data` a nulo): cada uso dá erro, `is_valid(n)` dá False. Um listener cujo nó foi libertado é desligado no
+  `emit` seguinte, como no Godot (conta como `dead` no digest).
+- Um nó criado pelo script (`Node3D()`) pertence ao seu wrapper até ao `add_child`; um que nunca entra na árvore é
+  libertado pelo GC.
+- `math` do zen com o `random` trocado por um gerador com semente do host, o mesmo em todos os VMs (o `math.random` do
+  zen usa o relógio e não tem semente).
+- Input gravado: `keyboard_check(k)` e `keyboard_check_pressed(k)`, com `KEY_W`, `KEY_S`, `KEY_UP`, `KEY_DOWN`,
+  `KEY_ENTER`, `KEY_SPACE`, `KEY_ESCAPE`, `KEY_1`, `KEY_2`.
+- Um erro num callback é registado (ficheiro e linha do frame mais interior) e o jogo continua; no fim o host escreve
+  os erros agrupados.
+- Digest: uma linha a cada N frames (frame, cena, bola, raquetes, marcador, voltas, sons, partículas, cenas
+  carregadas, erros, listeners mortos, referências velhas apanhadas) e o hash FNV-1a de todas.
+
+## Formato das cenas
+
+Uma linha por nó, `#` para comentários: `caminho Tipo script.py:Classe|- [chave=valor ...]`. A primeira linha é a
+raiz; o caminho de um nó é o do pai mais `/nome`. Chaves: `position`, `rotation`, `scale`, `size`, `velocity`
+(`x,y,z`), `mode`, `bounce`, `color` (`r,g,b,a`), `fov`, `group` (pode repetir-se) e `@campo=valor` (um campo do
+script, int, float ou str, posto depois de o script ser ligado).
+
+Input: `repeat P` (frames contados módulo P) e linhas `DE ATÉ TECLA` (tecla carregada nos frames DE..ATÉ-1).
+
+## Apps
+
+- `pong/`: menu → jogo (raquete esquerda pelo input, direita pela IA, vitória aos 7) → créditos → menu, em ciclo.
+  Correr de dentro da pasta: `gamehost --frames 10000 --digest-every 500 --input input.txt . scenes/menu.scene`.
+- `probes/`: cenas pequenas que mostram um bug cada (`nested_errors.scene`: bugs 171 e 172; `stale_refs.scene`: usos
+  de nós libertados e o bug 173). `gamehost --frames 5 --digest-every 0 probes nested_errors.scene`.

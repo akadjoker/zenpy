@@ -1,0 +1,4 @@
+# script references to nodes freed with queue_free: every use raises, none crashes
+Root        Node3D          scripts/stale_refs.py:Root
+Root/Kid    Body3D          -
+Root/Mesh   MeshInstance3D  -

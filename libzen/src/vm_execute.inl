@@ -2555,7 +2555,11 @@
 
             ++fiber_depth_;
             SAVE_IP();
+            /* the native call's stop depth belongs to its own fiber, not to this one */
+            const int saved_stop_depth = external_call_stop_depth_;
+            external_call_stop_depth_ = -1;
             execute(target);
+            external_call_stop_depth_ = saved_stop_depth;
             --fiber_depth_;
 
             fiber->state = FIBER_RUNNING;
@@ -2894,7 +2898,11 @@
                 RT_ERROR("fiber resume depth exceeded");
             }
             ++fiber_depth_;
+            /* the native call's stop depth belongs to its own fiber, not to this one */
+            const int saved_stop_depth = external_call_stop_depth_;
+            external_call_stop_depth_ = -1;
             execute(target);
+            external_call_stop_depth_ = saved_stop_depth;
             --fiber_depth_;
 
             /* Voltámos — target fez yield ou terminou */
@@ -2980,7 +2988,11 @@
                     RT_ERROR("await: fiber depth exceeded");
                 }
                 ++fiber_depth_;
+                /* the native call's stop depth belongs to its own fiber, not to this one */
+                const int saved_stop_depth = external_call_stop_depth_;
+                external_call_stop_depth_ = -1;
                 execute(target);
+                external_call_stop_depth_ = saved_stop_depth;
                 --fiber_depth_;
 
                 fiber->state = FIBER_RUNNING;
@@ -3045,7 +3057,11 @@
 
                 ++fiber_depth_;
                 SAVE_IP();
+                /* the native call's stop depth belongs to its own fiber, not to this one */
+                const int saved_stop_depth = external_call_stop_depth_;
+                external_call_stop_depth_ = -1;
                 execute(target);
+                external_call_stop_depth_ = saved_stop_depth;
                 --fiber_depth_;
 
                 fiber->state = FIBER_RUNNING;
@@ -3179,7 +3195,11 @@
 
                 ++fiber_depth_;
                 SAVE_IP();
+                /* the native call's stop depth belongs to its own fiber, not to this one */
+                const int saved_stop_depth = external_call_stop_depth_;
+                external_call_stop_depth_ = -1;
                 execute(target);
+                external_call_stop_depth_ = saved_stop_depth;
                 --fiber_depth_;
 
                 fiber->state = FIBER_RUNNING;

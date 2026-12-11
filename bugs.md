@@ -2546,3 +2546,24 @@ intercalado: dentro de ±2% exceto `find_child` +4,9%, aceite porque a linha de 
 (`ZEN_INT_OR_FLOAT`); o resto vai à palavra normal, que dá o erro ou o int. Achado ao rever o 134 (o sentinela
 `missing` é um `VAL_NIL` e passava o teste "numérico"). Teste `tests/212_none_in_fused_field_arithmetic.py` (igual ao
 `python3`).
+
+### 179. Um VM corrido de dentro de um nativo de outro ficava como o VM "ativo" da thread: o dicionário de quem chamou usava o `__hash__`/`__eq__` no VM errado (GRAVE: valores errados, código de um VM a correr no outro; CORRIGIDO na J44)
+O código dos dicionários e conjuntos não tem VM e chama o `__hash__` / `__eq__` de uma chave que é instância pelo
+`active_vm`, um `thread_local` que o `VM::execute` põe e nunca repunha. Um nativo do VM A que faz o VM B correr código
+(um editor que manda recarregar um script no jogo) deixava o `active_vm` em B: ao voltar, `d[K(2)]` de um dicionário
+de A corria o `__eq__` de A na fibra e nos globais de B (o `isinstance(o, K)` lia o global de B no índice do `K` de A:
+"TypeError: isinstance() arg 2 must be a class" escrito por B) e dava `None` em A; `K(1) in d` dava `False`. Com B
+destruído e código do host a comparar chaves fora de um `execute`, o ponteiro ficava pendurado. Achado na auditoria
+do estado global da 44d. Reprodutor: `tests/manual/gamehost/probes/two_vms_nested.cpp` (caso 1). Correção: o `execute`
+guarda o VM do `execute` de fora (uma profundidade `thread_local`) e repõe-no ao sair; fora de qualquer `execute` fica
+o último, como antes; o `~VM` limpa o `active_vm` se for ele (`forget_active_vm`). Teste no `test_multi_vm` (falha sem
+a correção).
+
+### 180. Um VM que importa um módulo que outro VM está a importar recebia um "módulo" montado com os globais do outro (GRAVE: módulo errado, leitura de globais por índices de outro VM; CORRIGIDO na J44)
+Os módulos cujo topo está a correr (`import_frames`, para responder a um import circular com o que o módulo já
+definiu, como o CPython) eram um `thread_local` procurado só pelo nome. O VM A importa `m`; o topo de `m` chama um
+nativo que faz o VM B correr `import m`: B encontrava o frame de A, não corria `m` e montava o módulo com o
+`saved_globals`, o `post_compile_globals` e o snapshot de A lidos nos globais de B (`m.WHO` dava AttributeError; o
+módulo tinha os builtins de B). Com mais globais em A do que em B, os índices passam do fim dos de B. Achado na
+auditoria da 44d. Reprodutor: `two_vms_nested.cpp` (caso 2, correr de `probes/scripts`). Correção: cada frame guarda o
+VM que o abriu e só esse o encontra. Teste no `test_multi_vm` (falha sem a correção).

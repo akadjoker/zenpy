@@ -259,3 +259,64 @@ acrescenta um campo e tira outro. A meio do jogo:
 - recarrega o mesmo script 100 vezes seguidas (memória estável, o GC liberta as classes velhas).
 Nenhum destes casos pode dar crash. Diz no log o que cada um faz (erro de referência velha, corre o código velho, ...).
 O digest do jogo com reloads é determinista e passa nas quatro verificações.
+
+## Revisão da 44c (Opus, 2026-12-11)
+
+Aprovada. O reload no fim do frame está coberto (stress 1 e 50, valgrind, 10 000 reloads sem crescer). Diferença para
+o Godot, que é do host e não do zen: no Godot o reload troca o script **do mesmo objeto** e as ligações de sinais
+(objeto + nome do método) sobrevivem; no `gamehost` a ligação é a um método da instância e morre no reload. Fica como
+está, mas a 44d acrescenta o outro modo (ver abaixo).
+
+## 44d: reload nos sítios difíceis
+
+O reload no fim do frame é o caminho calmo. Os bugs de hoje (172, 174–178) vieram de juntar coisas: um nativo que
+chama o script, o GC, dois VMs, as formas fundidas. Esta tarefa junta o reload a cada uma delas. Para todos os casos:
+nada de crash; diz no log o que acontece (código velho continua, referência velha, erro); `ZEN_GC_STRESS_EVERY=1` e
+valgrind numa corrida curta de cada sonda. As sondas ficam em `tests/manual/gamehost/probes/` (uma cena cada) e o
+host ganha um nativo `reload_script(file, source)` que os scripts podem chamar (`get_tree().reload_script(...)`).
+
+### 1. Reload a meio de um callback, com frames da classe velha na pilha
+- `Paddle._process` → `self.helper()` → `get_tree().reload_script("paddle.py", "v2")` → volta ao `helper` e ao
+  `_process` velhos, que continuam: leem e escrevem campos de `self` (a instância velha, já sem `native_data`), chamam
+  outros métodos de `self` (da classe velha), tocam em nativos (`self.position`: referência velha).
+- O mesmo, com o reload chamado de dentro de um método de **outra** classe que está no meio de uma chamada a um método
+  da classe recarregada (`A._process` → `paddle.on_hit()` → `B.notify()` → reload).
+- Um reload cujo código de topo **falha a meio** (a classe já foi definida, um global a seguir rebenta) com frames
+  velhos na pilha: o host tem de manter a versão velha; diz o que fica nos globais.
+- Com `ZEN_GC_STRESS_EVERY=1`: a classe velha só está viva pelos frames e pela instância velha. Se o GC a recolher com
+  frames ainda a usá-la, é um bug do VM.
+
+### 2. Reload a meio de um `emit` e dentro de um gerador
+- Um sinal com 5 listeners, de três instâncias da classe recarregada e duas de outra; o 2.º listener faz o reload. Os
+  listeners 3–5 já são instâncias velhas (para os da classe recarregada): o host tem de os tratar como mortos ou correr
+  o código velho, sem crash. Diz o que faz.
+- Um listener que faz o reload do script **do emissor**.
+- Um gerador da classe recarregada que chama o reload no seu próprio corpo e depois faz `yield`; é retomado nos frames
+  seguintes (pelo `_process` e de dentro de um `emit`, a família do 167).
+- Um gerador suspenso dentro de `try`/`finally` cuja instância é recarregada: o `finally` corre quando? (quando o
+  gerador é recolhido, nunca? Diz o que acontece; o Python corre-o no `close()`/recolha.)
+
+### 3. Reload com dois VMs vivos (editor e jogo)
+- Dois VMs no mesmo processo, os dois com os tipos do motor ligados (o 177 já o permite). O "editor" tem um nativo que
+  manda recarregar um script no VM do "jogo". Casos:
+  - o editor chama esse nativo **a meio de um callback do editor** (o VM do editor está dentro de um nativo enquanto o
+    VM do jogo corre o código de topo do script novo): um VM a correr dentro de um nativo do outro;
+  - o mesmo ficheiro de script carregado nos dois VMs; o reload só num deles; o outro não pode mudar;
+  - o editor guarda referências do host (`zen::Ref`) a instâncias do jogo; reload no jogo; depois o VM do jogo é
+    destruído e o editor continua (as referências do editor têm de ficar mortas sem crash).
+- **Auditoria barata, antes de escrever as sondas:** procura estado mutável global ou `thread_local` na libzen e nos
+  módulos (`static` fora de funções `const`, `static` locais que guardam ponteiros para objetos ou VMs, caches de
+  strings internadas, o `current VM` de qualquer helper). Cada um é um candidato a bug quando um VM corre dentro de um
+  nativo do outro. Lista-os no log com o veredicto (seguro / bug).
+
+### 4. Sinais ligados como no Godot (objeto + nome do método)
+Acrescenta ao host um segundo modo de ligação, `connect_by_name(signal, target_node, "method")`, que no `emit` procura o
+método na instância **atual** do nó. Com este modo, depois do reload o sinal chama o método novo. Uma sonda com os dois
+modos lado a lado e um reload a meio; o mesmo com o método removido na v2 (erro claro, o jogo continua).
+
+### Pronto quando
+- As sondas dos quatro pontos correm sem crash em Release, no `build-stress` com `EVERY=1` e no valgrind.
+- O log (`## 44d`) diz, caso a caso, o que acontece, e a auditoria do estado global.
+- Bugs: reprodutor mínimo, entrada no `bugs.md` a seguir ao 178, causa; corrige com teste se for claro e pequeno,
+  senão pára e diz-me.
+- **Pára no fim da 44d.**

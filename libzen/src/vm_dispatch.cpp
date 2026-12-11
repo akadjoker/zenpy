@@ -1869,13 +1869,30 @@ namespace zen
         vm->key_error_ = true;
     }
 
+    /* how many execute() calls are on this thread's C stack: the VM of the outer one gets the thread back */
+    static thread_local int active_depth = 0;
+
+    void forget_active_vm(VM *vm)
+    {
+        if (active_vm == vm)
+            active_vm = nullptr;
+    }
+
     void VM::execute(ObjFiber *fiber)
     {
+        /* A VM run from inside a native of another (an editor that has the game VM run code): when it returns, the
+        ** caller's VM is the running one again, or its dict code would call __hash__ / __eq__ on this VM (bug 179).
+        ** Outside any execute() the last VM that ran stays, for host code that compares keys between runs. */
+        VM *const outer = active_depth > 0 ? active_vm : nullptr;
         active_vm = this;
+        active_depth++;
         if (__builtin_expect(metered_, 0))
             execute_metered(fiber);
         else
             execute_plain(fiber);
+        active_depth--;
+        if (outer)
+            active_vm = outer;
         if (__builtin_expect(fiber->state == FIBER_DONE, 0) && (fiber->obj.flags & OBJ_FLAG_RELEASE_DONE))
             release_fiber_stack(fiber);
     }

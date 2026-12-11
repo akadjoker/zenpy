@@ -14,6 +14,9 @@
 **      Without the fix this crashed in a Release build (not deterministic: it needs the stale bits).
 **   2. Deterministic: the main fiber's stack filled with a sentinel before run(); a GC hook checks that no
 **      register below stack_top still holds it while the script runs.
+**   3. Bug 177: two VMs alive with the same zen_bind type.
+**   4. Bugs 179 and 180: a VM run from inside a native of another (an editor that has the game VM run code): the
+**      thread's running VM for the dict code, and the modules being imported, are put back / kept per VM.
 */
 
 #include "vm.h"
@@ -105,6 +108,18 @@ static const char *kUseThings =
     "class Sub(Thing):\n"
     "    pass\n"
     "out = out + Sub().sum(hosted)\n";
+
+/* a native of one VM that has another VM run a script (an editor driving the game VM) */
+static VM *g_other = nullptr;
+static const char *g_other_src = "";
+static bool g_other_ok = false;
+static void run_other(VM *)
+{
+    if (!g_other) return;
+    g_other_ok = run_source(*g_other, g_other_src);
+    g_other->clear_error();
+}
+static void no_op(VM *) {}
 
 int main()
 {
@@ -221,6 +236,55 @@ int main()
         Value w = zen::bind::wrap(plain, &g_host_thing);
         CHECK(is_nil(w) && plain.had_error(), "wrap in an unbound VM did not fail");
         plain.clear_error();
+    }
+
+    /* 179 and 180: a VM run from inside a native of another, as an editor that has the game VM run code */
+    TEST("179: A's dict calls A's __eq__ after a native ran B");
+    {
+        VM a, b;
+        a.open_lib_globals(&zen_lib_base);
+        b.open_lib_globals(&zen_lib_base);
+        ZenCallbacks quiet = zen_default_callbacks();
+        quiet.print_err = [](const char *, int, void *) {};
+        b.set_callbacks(quiet);
+        g_other = &b;
+        g_other_src = "z = [i for i in range(3)]\n";
+        zen::bind::def_fn<&run_other>(a, "run_other");
+        const bool ok = run_source(a, "class K:\n"
+                                      "    def __init__(self, v):\n"
+                                      "        self.v = v\n"
+                                      "    def __hash__(self):\n"
+                                      "        return hash(self.v)\n"
+                                      "    def __eq__(self, o):\n"
+                                      "        return isinstance(o, K) and self.v == o.v\n"
+                                      "d = {K(1): 'one', K(2): 'two'}\n"
+                                      "run_other()\n"
+                                      "assert d[K(2)] == 'two'\n"
+                                      "assert K(1) in d\n");
+        g_other = nullptr;
+        /* without the fix A's __eq__ ran on B: an error in B, d[K(2)] gave None in A */
+        CHECK(ok && !b.had_error(), "A's dict lookups went to the VM that ran last");
+    }
+
+    TEST("180: B imports a module A is importing: B runs its own copy");
+    {
+        VM a, b;
+        a.open_lib_globals(&zen_lib_base);
+        b.open_lib_globals(&zen_lib_base);
+        ZenCallbacks quiet = zen_default_callbacks();
+        quiet.print_err = [](const char *, int, void *) {};
+        b.set_callbacks(quiet);
+        const char *mod = "first = 1\nsecond = 2\nWHO = 'mine'\nrun_other()\n";
+        a.add_module_source("mvm_bug180_mod", mod);
+        b.add_module_source("mvm_bug180_mod", mod);
+        g_other = &b;
+        g_other_src = "import mvm_bug180_mod\nassert mvm_bug180_mod.WHO == 'mine'\n";
+        zen::bind::def_fn<&run_other>(a, "run_other");
+        zen::bind::def_fn<&no_op>(b, "run_other");
+        const bool ok = run_source(a, "import mvm_bug180_mod\nassert mvm_bug180_mod.WHO == 'mine'\n");
+        g_other = nullptr;
+        /* without the fix B got a module built from A's import frame: no WHO */
+        CHECK(ok && g_other_ok, "B's import was answered from A's import frame");
     }
 
     printf("\nResults: %d passed, %d failed\n", g_tests_passed, g_tests_failed);

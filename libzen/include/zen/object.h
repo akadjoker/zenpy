@@ -792,6 +792,7 @@ namespace zen
     /* Containers nested too deep to compare: RecursionError on the running VM. */
     void deep_compare_too_deep();
     void table_changed_in_compare(); /* a user __eq__ changed the dict or set being searched: RuntimeError */
+    void forget_active_vm(VM *vm);   /* ~VM: the thread's running VM is not this one any more */
 
     /* Full truthiness: 0, 0.0, nil, false, "", [], {}, set() and an empty range are falsy */
     inline bool is_truthy_full(Value v)

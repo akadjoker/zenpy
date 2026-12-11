@@ -143,6 +143,7 @@ namespace zen
 
     VM::~VM()
     {
+        forget_active_vm(this); /* host code between runs would reach a freed VM through it */
         delete host_refs_;
         host_refs_ = nullptr;
         free(bound_types_);
@@ -3364,8 +3365,12 @@ namespace zen
     {
         /* Modules whose code is running now, to answer a module that imports itself (or one that is
         ** importing it) with what it has defined so far, as CPython does. */
+        /* Per thread, so each frame names its VM: a VM run from inside a native of another (an editor that has the
+        ** game VM run code) can import a module the other is in the middle of importing; that VM runs its own copy
+        ** (bug 180). */
         struct ImportFrame
         {
+            const VM *vm;
             char name[256];
             int saved_globals;
             int post_compile_globals;
@@ -3422,7 +3427,7 @@ namespace zen
     ObjMap *VM::import_script_module(const char *mod_name)
     {
         for (int i = import_depth - 1; i >= 0; i--)
-            if (strcmp(import_frames[i].name, mod_name) == 0)
+            if (import_frames[i].vm == this && strcmp(import_frames[i].name, mod_name) == 0)
                 return build_module_map(import_frames[i].saved_globals, import_frames[i].post_compile_globals,
                                         import_frames[i].snapshot, import_frames[i].file, import_frames[i].name);
         if (import_depth >= kMaxImportDepth)
@@ -3559,6 +3564,7 @@ namespace zen
         {
             ImportFrame &fr = import_frames[import_depth++];
             import_pop.pushed = true;
+            fr.vm = this;
             snprintf(fr.name, sizeof(fr.name), "%s", mod_name);
             fr.saved_globals = saved_globals;
             fr.post_compile_globals = post_compile_globals;

@@ -533,3 +533,52 @@ que os cabeçalhos esperam. Testes C++ (Release, recompilados): `test_embedding`
 - O `zen::Ref` não protege contra viver mais do que o VM (documentado); o `gamehost` esvazia as referências do editor
   no `drop_vm`. Uma referência fraca da API (que sabe que o VM morreu) seria desenho novo.
 - Bugs novos do VM: 179 e 180 (corrigidos). Defeito do host corrigido: os globais de um topo que falha a meio.
+
+## 44e — as duas pontas da auditoria e o fecho (2026-12-11)
+
+### 1. Sockets por VM (`builtin_net.cpp`)
+- Cada entrada da `sock_table` guarda o VM que a abriu (`owner`). O `get_sock_fd(vm, handle)` dá -1 para um handle de
+  outro VM, como para um fechado: o `send`, `recv`, `set_blocking`, `poll`, `close`, … desse VM falham como com um
+  handle fechado.
+- `net_close_vm_sockets(vm)` fecha os que são dele; o `~VM` chama-a, a seguir ao `forget_active_vm`, dentro de
+  `#ifndef ZEN_NO_MODULE_NET` (o `net` é um módulo opcional: com ele desligado o VM não pode referir a função).
+- Teste no `test_multi_vm` (só Linux: conta `/proc/self/fd`): A cria dois sockets UDP sem `bind` (sem rede); B não
+  consegue usar (`set_blocking`) nem fechar (`close`) os handles de A; destruir B não fecha nada; A continua a usá-los;
+  destruir A fecha os dois. **Falha sem a correção** (voltei o `builtin_net.cpp` e o `vm.cpp` ao HEAD, compilei: 8/9;
+  repus: 9/9). Limpo no valgrind.
+- Commit `4453b98`.
+
+### 2. O limite do `active_vm` fora do `execute()`
+- `bugs.md` 181 (limite conhecido, sem correção) e um comentário ao lado do `active_vm` em `vm_dispatch.cpp`.
+  Procurei os chamadores: no zenpy, fora da libzen, só o `test_embedding` (chave string, dentro de um nativo); no
+  prisma3d, nenhum. Commit `7691132`.
+
+### 3. Bateria completa e merge
+#### Primeira corrida: falhou um teste; parado antes do merge
+- `./run_tests.sh` com os binários do `build-release` (recompilado inteiro antes; `ZEN`, `EMBED`, `MULTIVM`, … a
+  apontar para `build-release/bin`: o `bin/` da raiz é de setembro/dezembro 9). **338 passaram, 1 falhou, 339 no
+  total, 16,5 s.** Os 7 testes C++ passaram.
+- Falhou o `tests/63_annotations_isnot_comprehensions.py`, linha 60: `assert root.tag == None` com `tag: str` (anotação
+  sem valor no corpo da classe) dá agora `AttributeError: 'Node' object has no attribute 'tag'`.
+- Causa: o fecho do bug 134 na 44b2 (`19a4e2f`): um campo sem valor começa no sentinela `missing` e lê-se como
+  `AttributeError`. O teste 63 é mais antigo e afirmava o comportamento de antes (`None`). O CPython dá o mesmo que o
+  zen agora (`AttributeError`, confirmado com o `python3`). Não é da 44e; não estava nas verificações da 44b2/44c, que
+  não correram a bateria.
+- Não corrigi (a regra: não pôr a bateria verde às cegas). A correção provável é mudar a linha 60 do teste 63 para
+  esperar o `AttributeError`, como o Python. Fica para decisão. Sem merge, sem digests desta ronda.
+
+#### O teste 63 (decisão do Luis) e a segunda corrida
+- `tests/63_annotations_isnot_comprehensions.py`: a linha 60 espera agora o `AttributeError` de `root.tag` (um
+  `try`/`except AttributeError` com um `assert` de que levantou), como o Python; a outra metade
+  (`assert Node(5).left == None`) fica. Commit `7aa02ca`.
+- Bateria completa, uma vez, com o `build-release` (as variáveis do script a apontar para `build-release/bin`):
+  **339 passaram, 0 falharam, 339 no total, 14,3 s**; os 7 testes C++ passaram.
+- Nota (só a nota, o script não mudou): o `bin/` da raiz tem binários velhos (`zen` de 9 de dezembro;
+  `test_embedding`, `test_gc_native` e `test_script_info` de setembro) e o `run_tests.sh` usa-os por omissão
+  (`ZEN="${ZEN:-$ROOT/bin/zen}"`, `EMBED`, `INFO`, `GCNATIVE`, …). Sem as variáveis, a bateria testa esses e não o
+  código atual; os testes C++ que lá não estão (`test_multi_vm`, `test_bind`, `test_node_engine`, `test_debug_hook`)
+  saltam calados.
+- Digests (Release, 10 000 frames), iguais com um VM e com um VM por cena: pong `00f532be206ecd5e`, `reload.sh`
+  `e9e6614fccb3769d`, shooter `1306f9c1ecab38a4`.
+- O `CHANGELOG.md` tem entradas por funcionalidade, não por ramo/ronda: não lhe toquei.
+- Merge local: `git checkout main && git merge --ff-only j44-apps-jogos`, sem push.

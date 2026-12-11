@@ -153,6 +153,14 @@ shows the file, the line, the function, the line of source and a caret under the
   (`-2**63 // -1`), `divmod`, `abs(-2**63)`, `int("9" * 40)` and `1 << 64` raise `OverflowError`. An integer literal past
   64 bits is a compile error ("Integer literal too large"); `-9223372036854775808` is fine.
 - `sum()` of floats is plain addition (`sum([0.1] * 10)` is `0.9999999999999999`).
+- `math.dist` and `math.hypot` can differ from CPython in the last digit: CPython rounds the norm correctly, zen sums
+  scaled squares (`dist`) or uses the C library's `hypot`.
+- In `obj.missing_name(f())` the argument `f()` runs before the `AttributeError` (CPython looks the method up first):
+  only what a failing program prints before the error changes.
+- `len`, `range`, `super`, `iter` and `next` with the wrong number of arguments (`len()`, `len(x, 0)`) are compile
+  errors, not a `TypeError` when the line runs.
+- `zip(a, b)` takes the items when it starts: a loop body that changes `b` does not change the pairs (CPython reads
+  the lists as it goes).
 - `**` past 64 bits becomes a float, and a float result past the double range (`10.0 ** 400`, `10 ** 400`,
   `math.exp(1000)`, `math.pow`, `sinh`, `cosh`, `exp2`, `expm1`) is an `OverflowError`, as in CPython.
 - Not there, each with a clear error: `yield from` (yield each item in a loop), `filter(None, xs)` (use

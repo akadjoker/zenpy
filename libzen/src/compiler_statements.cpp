@@ -3777,6 +3777,8 @@ namespace zen
         int saved_next = state_->next_reg;
         static const int kMaxPrintArgs = 64;
         int vals[kMaxPrintArgs];
+        bool starred[kMaxPrintArgs];
+        bool any_star = false;
         int nvals = 0;
         int sep_reg = -1, end_reg = -1;
         do
@@ -3800,11 +3802,58 @@ namespace zen
                 error("Too many arguments to print().");
                 return;
             }
+            starred[nvals] = match(TOK_STAR); /* print(*xs): each item of xs is one value (bug 170) */
+            any_star = any_star || starred[nvals];
             vals[nvals++] = expression(-1);
         } while (match(TOK_COMMA) && !check(TOK_RPAREN));
         consume(TOK_RPAREN, "Expected ')' after print arguments.");
 
-        if (sep_reg < 0 && end_reg < 0)
+        if (any_star)
+        {
+            /* How many values there are is known only when it runs: each one is printed alone (C=2), with the
+            ** separator before it once a value has been printed (a flag register). A starred argument is a loop
+            ** over its iterable, compiled as a `for` is (iterable, index, item; FOR_NEXT at the bottom). */
+            const int line = previous_.line;
+            if (sep_reg < 0)
+            {
+                sep_reg = alloc_reg();
+                state_->emitter.emit_abx(OP_LOADK, sep_reg, state_->emitter.add_string_constant(" ", 1), line);
+            }
+            const int printed = alloc_reg();
+            state_->emitter.emit_abc(OP_LOADBOOL, printed, 0, 0, line);
+            auto print_one = [&](int reg) {
+                const int skip = state_->emitter.emit_jump(OP_JMPIFNOT, printed, line);
+                state_->emitter.emit_abc(OP_PRINT, sep_reg, 0, 2, line);
+                state_->emitter.patch_jump(skip);
+                state_->emitter.emit_abc(OP_LOADBOOL, printed, 1, 0, line);
+                state_->emitter.emit_abc(OP_PRINT, reg, 0, 2, line);
+            };
+            for (int i = 0; i < nvals; i++)
+            {
+                if (!starred[i])
+                {
+                    print_one(vals[i]);
+                    continue;
+                }
+                const int top = state_->next_reg;
+                const int iter_reg = alloc_reg();
+                emit_move(iter_reg, vals[i]);
+                const int idx_reg = alloc_reg(); /* iter_reg + 1, FOR_NEXT's position */
+                state_->emitter.emit_asbx(OP_LOADI, idx_reg, 0, line);
+                const int item = alloc_reg();
+                const int entry = state_->emitter.emit_jump(OP_JMP, 0, line);
+                const int body = state_->emitter.current_offset();
+                print_one(item);
+                state_->emitter.patch_jump(entry);
+                state_->emitter.emit_for_next(item, iter_reg, body, line);
+                state_->next_reg = top;
+            }
+            if (end_reg >= 0)
+                state_->emitter.emit_abc(OP_PRINT, end_reg, 0, 2, line);
+            else
+                state_->emitter.emit_abc(OP_PRINT, 0, 1, 1, line); /* just the newline */
+        }
+        else if (sep_reg < 0 && end_reg < 0)
         {
             for (int i = 0; i < nvals; i++)
                 state_->emitter.emit_abc(OP_PRINT, vals[i], i == nvals - 1 ? 1 : 0, 0, previous_.line);

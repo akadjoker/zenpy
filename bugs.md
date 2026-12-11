@@ -2176,7 +2176,7 @@ instruções / ciclos, três medições de ciclos):
 As instruções voltaram quase à base; os ciclos não acompanham (no `game_frame` sobem com menos instruções): é o
 efeito de disposição do interpretador que a J30 já tinha visto. Testes 211 (com o `del` e o campo dinâmico) e 212.
 
-### 135. Em `obj.nome_errado(f())`, `f()` corre antes do erro (menor; ABERTO)
+### 135. Em `obj.nome_errado(f())`, `f()` corre antes do erro (menor; ACEITE/DOCUMENTADO na J45)
 O CPython procura o atributo primeiro e falha sem avaliar os argumentos. Só muda o que um programa que vai falhar imprime antes.
 Medido na J36: fechar pede uma procura do método antes dos argumentos em todas as chamadas que dão certo e têm uma chamada nos
 argumentos (`self.balas.append(Bala())`, `no.set_position(Vec3(...))`, cerca de 2600 linhas dos jogos). Uma procura por nome a
@@ -2187,11 +2187,11 @@ mais custa ~75 instruções: +16% num ciclo de `o.m(f())` + `xs.append(f())`. Fi
 Também com argumentos a menos nas funções de módulo que não verificam: leem o registo que lá estava e devolvem um número
 (`math.radians()`, `math.ping_pong()`); o ASAN não vê acesso inválido (as que esperam um objeto dão `TypeError`).
 
-### 137. `len`, `range`, `super`, `iter`, `next` verificam os argumentos ao compilar (menor; ABERTO, aceite)
+### 137. `len`, `range`, `super`, `iter`, `next` verificam os argumentos ao compilar (menor; ACEITE/DOCUMENTADO na J45)
 `len(x, 0)` e `len()` são erro de compilação e o programa não corre; o CPython levanta `TypeError` em execução, depois de
 imprimir o que vem antes. O erro acontece mais cedo e é claro; o mutador evita estes nomes.
 
-### 138. Iterar uma lista que o ciclo muda (`zip(a, b)` com `b` alterada no corpo; ABERTO, ver 145)
+### 138. Iterar uma lista que o ciclo muda (`zip(a, b)` com `b` alterada no corpo; ACEITE/DOCUMENTADO na J45, ver 145)
 `zip` constrói os pares no início; o CPython lê as listas ao vivo. O gerador copia as listas que usa (`list(v)`).
 
 ### 139. `val_nil()` deixava o payload sem inicializar: um `None` podia passar por nome por definir (GRAVE; CORRIGIDO na J35)
@@ -2337,11 +2337,11 @@ de quem os importou já estavam certos. Teste: `tests/181` (+ `mod181_*`).
 saltos usavam outra função (`is_truthy_full`), que não conhecia `set` nem `range`. Também no main 123751d. Achado pelo jogo
 de plataformas da secção 2 (o herói "morria nos espinhos" no primeiro frame). Teste: `tests/182`.
 
-### 157. `sum()` de floats soma da esquerda para a direita; o CPython 3.12+ compensa o erro (menor; ABERTO, a decidir)
+### 157. `sum()` de floats soma da esquerda para a direita; o CPython 3.12+ compensa o erro (menor; ACEITE/DOCUMENTADO na J45)
 `sum([0.1] * 10)`: `0.9999999999999999`, CPython 3.12 `1.0`; `sum([1e16, 1.0, -1e16])`: `0.0`, CPython `1.0`. Até ao 3.11 o
 CPython dava o mesmo que o zen. Achado pelo jogo de estratégia da secção 2 (o centro de um esquadrão).
 
-### 158. `math.dist` e `math.hypot` diferem do CPython no último dígito (menor; ABERTO)
+### 158. `math.dist` e `math.hypot` diferem do CPython no último dígito (menor; ACEITE/DOCUMENTADO na J45)
 O CPython arredonda a norma corretamente; o zen soma os quadrados escalados (`dist`) ou usa o `hypot` da libm: `dist` difere
 em 717 de 2000 pares aleatórios, `hypot` em 16. Achado pelo corredor da secção 2 (curvatura da pista).
 
@@ -2359,7 +2359,7 @@ Correção (J39): `read_to_end` (`text_internal.h`) lê aos blocos até ao EOF; 
 em `File.read`/`readlines`/`readbytes` e `io.read`/`readlines`/`readbytes`. De caminho: `read(-1)` dava `""` (agora lê tudo) e
 `readbytes(n)` além do fim dava `n` bytes com zeros no fim. Teste `tests/205_read_to_end.py`.
 
-### 161. Com um programa grande carregado, cada recolha custa ~2 ms e um frame pesado faz dezenas (desempenho; ABERTO)
+### 161. Com um programa grande carregado, cada recolha custa ~2 ms e um frame pesado faz dezenas (desempenho; PARA DEPOIS)
 Com o motor falso (~150 classes): 8845 objetos, 3.5 MB, 2.2 ms por `collect()` (programa vazio: 0.01 ms). Perfil de uma
 recolha: 36% a varrer as vtables (indexadas pelo número global do seletor, a maior parte `None`), 15% o sweep, ~8% a
 tabela de strings. O limiar é `max(2 x vivo, 4 MB)` e um tuplo de dois custa ~190 bytes (é uma lista; CPython 56), por
@@ -2435,12 +2435,18 @@ enquanto ela corre e repõe-a depois; nada muda no caminho quente (e os `return`
 caminho rápido). Achado numa demo (`Animal.choose(self, world)` com `list(world.neighbours(...))`). Reprodutor:
 `tests/210_generator_under_native_call.py`.
 
-### 170. `print(*xs)` é um erro de compilação (menor: divergência do Python; POR CORRIGIR)
+### 170. `print(*xs)` é um erro de compilação (menor: divergência do Python; CORRIGIDO na J45)
 `print(*xs)` e `print(0, *xs)` dão "'*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a
 list, tuple or set", mas são chamadas. Numa função do script (`f(0, *xs)`) funciona; o `print` deve ser tratado à parte
 pelo compilador (`compiler_expressions.cpp`). `docs/zenpy_python_compat.md` diz que o `*` funciona nos argumentos de
 uma chamada. Mínimo: `xs = [1, 2, 3]` e `print(*xs)` (o CPython escreve `1 2 3`; o zen não compila: "'*' unpacking
 works in a call ... not inside a list, tuple or set").
+Correção: o `print` é uma instrução (`OP_PRINT` por valor), não uma chamada, e o `*` só era aceite nas chamadas. O
+`print_statement` aceita agora `*expr` em qualquer posição: com um argumento assim, cada valor sai sozinho (`C=2`) com
+o separador antes dele quando já saiu um (um registo-bandeira, porque o número de valores só se sabe ao correr), e o
+`*expr` é um ciclo sobre o iterável compilado como um `for` (iterável, índice, item; `FOR_NEXT` no fim). Só opcodes que
+já existiam: o formato do bytecode não muda. Teste `tests/213_print_star.py` (igual ao `python3`: listas, string,
+gerador, dict, vazio com `sep`, `end`, dois `*`, dentro de uma função e de um ciclo).
 
 ## Round 22 — J44, apps de jogo (2026-12-11)
 
@@ -2568,7 +2574,7 @@ módulo tinha os builtins de B). Com mais globais em A do que em B, os índices 
 auditoria da 44d. Reprodutor: `two_vms_nested.cpp` (caso 2, correr de `probes/scripts`). Correção: cada frame guarda o
 VM que o abriu e só esse o encontra. Teste no `test_multi_vm` (falha sem a correção).
 
-### 181. `map_get`/`map_set` com uma chave instância, chamados pelo host fora de um `execute()`, usam o último VM que correu (limite conhecido, sem correção)
+### 181. `map_get`/`map_set` com uma chave instância, chamados pelo host fora de um `execute()`, usam o último VM que correu (limite conhecido, sem correção; ACEITE/DOCUMENTADO aqui e no código)
 Da família do 179. O código dos dicionários não tem VM: para o `__hash__`/`__eq__` de uma chave que é instância usa o
 `active_vm` da thread. Dentro de um `execute()` (um nativo, um callback) é o VM certo desde o 179. Fora dele, entre
 corridas, fica o último VM que correu: um host com dois VMs (editor e jogo) que chame `map_get`/`map_set` sobre um

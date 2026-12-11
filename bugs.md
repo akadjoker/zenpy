@@ -2626,3 +2626,15 @@ referência). Achado no `tests/manual/natural/level_editor.py`. Correção, no c
 não muda): uma instância com `__setitem__` chama-o; sem ele, a escrita de volta logo a seguir ao `SETFIELD` do mesmo
 registo não faz nada para um objeto; o resto é o `TypeError: 'X' object does not support item assignment` do
 CPython (também para strings e outros tipos). Teste `tests/221_instance_setitem.py` (falha sem a correção).
+
+## Round 24 — J48, contentores pequenos (2026-12-11)
+
+### 185. O gamehost lia para lá do fim da tabela de funções do `math` (ERRO DE MEMÓRIA no host de teste; CORRIGIDO na J48)
+O `make_math_lib` do `tests/manual/gamehost/gamehost.cpp` copia as funções do `math` para trocar o `random` e
+percorria a tabela até um `name` nulo. A tabela do `builtin_math.cpp` não tem essa entrada vazia no fim: o tamanho
+está no `num_functions` (o comentário do `NativeLib` em `module.h` dizia "null-terminated", e foi isso que enganou).
+O valgrind não vê leituras fora de um global, por isso a J45 passou; o ASAN vê, e os seis jogos do gamehost davam
+`CRASH` no `run_real_apps.sh build-asan --small` (global-buffer-overflow em `gamehost.cpp:1160`). Correção: o ciclo
+vai até `num_functions`, a cópia guarda o seu próprio `num_functions`, e o comentário do `module.h` diz que as
+tabelas não terminam em nulo. O resto da `libzen` já usava sempre o `num_functions`. Confirmado: gamehost ok no ASAN,
+digests iguais no Release.

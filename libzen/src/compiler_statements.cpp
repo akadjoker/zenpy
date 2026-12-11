@@ -968,8 +968,13 @@ namespace zen
             if (match(TOK_DEF))
             {
                 /* Method definition */
+                const int method_kind = pending_method_kind_;
+                pending_method_kind_ = 0;
                 consume(TOK_IDENTIFIER, "Expected method name.");
                 Token method_name = previous_;
+                if (method_kind != 0 && method_name.length > 4 && memcmp(method_name.start, "__", 2) == 0 &&
+                    memcmp(method_name.start + method_name.length - 2, "__", 2) == 0)
+                    error_at(method_name, "A special method (__name__) cannot be a @staticmethod or @classmethod.");
                 if (!class_layout_open_ && lookup_class_field(token_string(method_name)) >= 0 &&
                     !native_property_of(current_class_.start, current_class_.length, token_string(method_name)))
                     error_field_hides_method(method_name);
@@ -1045,6 +1050,7 @@ namespace zen
                 fn_state.upvalue_count = 0;
                 fn_state.loop_depth = 0;
                 fn_state.is_method = true;
+                fn_state.receiver_not_self = method_kind != 0;
                 fn_state.is_generator = false;
                 fn_state.global_count = 0;
 
@@ -1077,8 +1083,16 @@ namespace zen
                 for (int gi = 0; gi < generic_count; gi++)
                     add_local(generic_params[gi]);
                 int arity = 0;
+                if (method_kind == 1)
+                {
+                    /* @staticmethod: R0 still takes the receiver (obj.m(x) is the plain method call), under a name
+                    ** no code can write; every written parameter is a parameter. */
+                    state_->locals[0].name.start = "$static";
+                    state_->locals[0].name.length = 7;
+                    state_->locals[0].name.type = TOK_IDENTIFIER;
+                }
                 /* Skip 'self' if user wrote it explicitly as first param */
-                if (check(TOK_SELF))
+                else if (check(TOK_SELF))
                 {
                     advance();
                     match(TOK_COMMA); /* consume trailing comma if present */
@@ -1137,6 +1151,20 @@ namespace zen
                 if (params.has_kwargs)
                     state_->emitter.emit_abc(OP_KWTAKE, params.kw_reg, 0, 0, previous_.line);
                 emit_default_prologue(params.dyn, params.dyn_count, previous_.line);
+                if (method_kind == 2)
+                {
+                    /* @classmethod called on an instance (obj.m(), self.m()): R0 becomes its class. Cls.m() and
+                    ** super().m() already pass a class, which __cls_of__ hands back. */
+                    const int helper = find_or_add_global("__cls_of__", 10);
+                    const int fn_r = alloc_reg();
+                    const int arg_r = alloc_reg();
+                    state_->emitter.emit_abx(OP_GETGLOBAL, fn_r, helper, method_name.line);
+                    emit_move(arg_r, 0);
+                    state_->emitter.emit_abc(OP_CALL, fn_r, 1, 1, method_name.line);
+                    emit_move(0, fn_r);
+                    free_reg(arg_r);
+                    free_reg(fn_r);
+                }
 
                 /* Body */
                 colon_block();
@@ -1188,6 +1216,21 @@ namespace zen
                 const int method_operand = name_operand(mname_ki, method_name.line);
                 state_->emitter.emit_abc(OP_SETFIELD, class_reg, method_operand, method_reg,
                                          method_name.line);
+                if (method_kind != 0)
+                {
+                    /* __method_kind__(method, kind): marks the function, so Cls.m(...) passes the class in R0. */
+                    const int helper = find_or_add_global("__method_kind__", 15);
+                    const int fn_r = alloc_reg();
+                    const int m_r = alloc_reg();
+                    const int k_r = alloc_reg();
+                    state_->emitter.emit_abx(OP_GETGLOBAL, fn_r, helper, method_name.line);
+                    emit_move(m_r, method_reg);
+                    state_->emitter.emit_asbx(OP_LOADI, k_r, method_kind, method_name.line);
+                    state_->emitter.emit_abc(OP_CALL, fn_r, 2, 1, method_name.line);
+                    free_reg(k_r);
+                    free_reg(m_r);
+                    free_reg(fn_r);
+                }
                 free_reg(method_reg);
 
                 end_statement();
@@ -1342,11 +1385,34 @@ namespace zen
             }
             else if (check(TOK_AT))
             {
-                error_at_current("Decorators on methods (@staticmethod, @classmethod, @property, ...) are not "
-                                 "supported inside a class; use a module-level function or a plain method.");
-                while (!check(TOK_NEWLINE) && !check(TOK_DEDENT) && !check(TOK_EOF))
+                /* @staticmethod and @classmethod, each on its own line right before a def. Others are refused. */
+                advance();
+                int kind = 0;
+                if (check(TOK_IDENTIFIER) && current_.length == 12 && memcmp(current_.start, "staticmethod", 12) == 0)
+                    kind = 1;
+                else if (check(TOK_IDENTIFIER) && current_.length == 11 &&
+                         memcmp(current_.start, "classmethod", 11) == 0)
+                    kind = 2;
+                if (kind == 0 || pending_method_kind_ != 0)
+                {
+                    error_at_current(pending_method_kind_ != 0
+                                         ? "A method takes one of @staticmethod or @classmethod, not both."
+                                         : "Decorators on methods other than @staticmethod and @classmethod (@property, "
+                                           "...) are not supported inside a class; use a plain method.");
+                    while (!check(TOK_NEWLINE) && !check(TOK_DEDENT) && !check(TOK_EOF))
+                        advance();
+                    match(TOK_NEWLINE);
+                    pending_method_kind_ = 0;
+                }
+                else
+                {
                     advance();
-                match(TOK_NEWLINE);
+                    consume(TOK_NEWLINE, "Expected a new line after the decorator.");
+                    while (match(TOK_NEWLINE)) {}
+                    if (!check(TOK_DEF))
+                        error_at_current("Expected 'def' after @staticmethod / @classmethod.");
+                    pending_method_kind_ = kind;
+                }
             }
             else
             {

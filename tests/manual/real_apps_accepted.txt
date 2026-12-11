@@ -5,3 +5,6 @@ physics2d | tuple-as-list | zen has no tuple type: a tuple prints as a list (doc
 physics2d-engine | tuple-as-list | zen has no tuple type: a tuple prints as a list (docs/zenpy_python_compat.md, "Tuples are lists"; the app's README)
 physics2d-spatial | tuple-as-list | zen has no tuple type: a tuple prints as a list (docs/zenpy_python_compat.md, "Tuples are lists"; the app's README)
 textserver | tuple-as-list | zen has no tuple type: a tuple prints as a list (docs/zenpy_python_compat.md, "Tuples are lists"; the app's README)
+natural-strategy | tuple-as-list | zen has no tuple type: a tuple prints as a list (docs/zenpy_python_compat.md, "Tuples are lists"; tarefas/J47/log.md)
+natural-level-editor | tuple-as-list | zen has no tuple type: a tuple prints as a list (docs/zenpy_python_compat.md, "Tuples are lists"; tarefas/J47/log.md)
+natural-ecosystem | tuple-as-list | zen has no tuple type: a tuple prints as a list (docs/zenpy_python_compat.md, "Tuples are lists"; tarefas/J47/log.md)

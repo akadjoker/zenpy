@@ -40,6 +40,30 @@
                 Value fn;
                 if (!find_method_in_chain(as_class(receiver), method, &fn))
                     RT_ERROR("class '%s' has no method '%s'", as_class(receiver)->name->chars, mname);
+                if (is_closure(fn) && as_closure(fn)->func->method_kind != 0)
+                {
+                    /* @staticmethod / @classmethod: the class goes in R0, every argument is an argument */
+                    SAVE_IP();
+                    int n = arg_count;
+                    if (kwmap) /* a script function names its keyword arguments here, as OP_CALL does */
+                    {
+                        if (!bind_keyword_args(as_closure(fn)->func, args, &n, kwmap, fiber->stack_end))
+                            ERROR_EXIT();
+                        kwmap = nullptr;
+                    }
+                    Value bound = val_obj((Obj *)new_bound_method(&gc_, receiver, fn));
+                    R[base] = bound;
+                    Value result = call_fn(bound, args, n);
+                    kwargs_ = nullptr;
+                    if (had_error_)
+                        ERROR_EXIT();
+                    LOAD_STATE();
+                    R[base] = result;
+                    for (int ri = 1; ri < nresults; ri++)
+                        R[base + ri] = val_nil_bare();
+                }
+                else
+                {
                 if (arg_count < 1)
                     RT_ERROR("%s.%s() needs the instance as its first argument",
                              as_class(receiver)->name->chars, mname);
@@ -48,10 +72,17 @@
                     RT_ERROR("TypeError: %s.%s() needs an instance of %s as self, got %s", as_class(receiver)->name->chars,
                              mname, as_class(receiver)->name->chars, as_instance(args[0])->klass->name->chars);
                 SAVE_IP();
+                int n = arg_count - 1;
+                if (kwmap && is_closure(fn)) /* bug 182: the keywords were left for natives only, a script method lost them */
+                {
+                    if (!bind_keyword_args(as_closure(fn)->func, args + 1, &n, kwmap, fiber->stack_end))
+                        ERROR_EXIT();
+                    kwmap = nullptr;
+                }
                 Value bound = val_obj((Obj *)new_bound_method(&gc_, args[0], fn));
                 R[base] = bound;
                 kwargs_ = kwmap;
-                Value result = call_fn(bound, args + 1, arg_count - 1);
+                Value result = call_fn(bound, args + 1, n);
                 kwargs_ = nullptr;
                 if (had_error_)
                     ERROR_EXIT();
@@ -59,6 +90,7 @@
                 R[base] = result;
                 for (int ri = 1; ri < nresults; ri++)
                     R[base + ri] = val_nil_bare();
+                }
             }
             else
             {

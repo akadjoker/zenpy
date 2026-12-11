@@ -4160,9 +4160,33 @@
                 }
                 buffer_set(buf, (int32_t)idx, v);
             }
+            else if (is_instance(container))
+            {
+                /* Bug 184: `inst[k] = v` calls __setitem__ (it was never called). Without one, the write-back the
+                ** compiler puts after `inst[k].field = v` (right after that SETFIELD of the same register) stores the
+                ** very reference back: nothing to do for an object. */
+                Value fn;
+                if (find_instance_method(container, "__setitem__", &fn))
+                {
+                    SAVE_IP();
+                    Value fargs[2] = {key, val};
+                    call_method(container, fn, fargs, 2);
+                    LOAD_STATE();
+                    if (had_error_)
+                        ERROR_EXIT();
+                }
+                else
+                {
+                    const uint32_t prev = ip[-1];
+                    const bool writeback = (ZEN_OP(prev) == OP_SETFIELD || ZEN_OP(prev) == OP_SETFIELD_IDX) &&
+                                           ZEN_A(prev) == ZEN_C(i);
+                    if (!writeback || !is_obj(val))
+                        RT_ERROR("TypeError: '%s' object does not support item assignment", zen_type_name_of(container));
+                }
+            }
             else
             {
-                RT_ERROR("cannot index value (container type: %s)", val_type_str(container));
+                RT_ERROR("TypeError: '%s' object does not support item assignment", zen_type_name_of(container));
             }
             NEXT();
         }
@@ -5253,7 +5277,10 @@
                 Value method = map_get(klass->methods, val_obj((Obj *)name), &found);
                 if (found)
                 {
-                    R[ZEN_A(i)] = method;
+                    /* a @staticmethod / @classmethod takes the class in R0 */
+                    R[ZEN_A(i)] = is_closure(method) && as_closure(method)->func->method_kind != 0
+                                      ? val_obj((Obj *)new_bound_method(&gc_, receiver, method))
+                                      : method;
                     NEXT();
                 }
             }

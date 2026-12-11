@@ -266,6 +266,7 @@ namespace zen
         bool had_eval_return;       /* expression_statement emitted a return in eval mode */
         bool is_generator;          /* function contains yield → mark as generator */
         bool calls_super_init = false; /* the body has super().__init__(...) */
+        bool receiver_not_self = false; /* @staticmethod/@classmethod: R0 is not an instance of the class */
         /* For the error that names the function: its name ("Class.method", "<lambda>",
         ** null at the top level of a file) and the line where its def starts. */
         const char *fn_name = nullptr;
@@ -597,7 +598,7 @@ namespace zen
         /* --- Keyword arguments (compile-time, see FuncSig) --- */
         void prescan_signatures(const char *source, const char *filename);
         Token scan_signature(Lexer &scan, const char *owner, int owner_len,
-                             const Token &name);
+                             const Token &name, bool static_method = false);
         bool sig_reserve(int extra_sigs, int extra_params);
         void free_signatures();
         const FuncSig *find_signature(const char *owner, int owner_len,
@@ -821,6 +822,7 @@ namespace zen
         static const int kMaxDecorators = 8;
         int pending_decorator_regs_[kMaxDecorators];
         int pending_decorator_count_;
+        int pending_method_kind_ = 0; /* @staticmethod (1) / @classmethod (2) before the next method */
 
         /* Class field index table — built as we see self.field = ... in methods.
         ** Enables OP_GETFIELD_IDX / OP_SETFIELD_IDX (O(1) field access).

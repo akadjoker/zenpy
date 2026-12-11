@@ -17,6 +17,7 @@
 #
 # GC stress: run it with BUILD_DIR=build-stress and ZEN_GC_STRESS_EVERY=50 in the environment.
 set -uo pipefail
+export LC_NUMERIC=C # the times are printed with printf %.1f: a decimal comma locale refuses "1.5"
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -75,9 +76,35 @@ for line in open(accepted, encoding="utf-8"):
     parts = [p.strip() for p in line.split("|")]
     if len(parts) >= 3 and parts[0] in (app, "*"):
         rules.add(parts[1])
+def tuple_as_list(x, y):
+    # x (CPython) and y (zen) are the same text where each tuple of x is a list in y: '(' <-> '[', ')' <-> ']' and
+    # the ',)' of a one-item tuple <-> ']', in matching pairs; every other character equal (a repr's own parentheses too)
+    i = j = 0
+    stack = []  # True: a '(' of x that is a '[' in y
+    while i < len(x) and j < len(y):
+        cx, cy = x[i], y[j]
+        if cx == "(" and cy == "[":
+            stack.append(True)
+        elif cx == ")" and cy == "]" and stack and stack[-1]:
+            stack.pop()
+        elif cx == "," and x[i + 1:i + 2] == ")" and cy == "]" and stack and stack[-1]:
+            stack.pop()
+            i += 1
+        elif cx == cy:
+            if cx == "(":
+                stack.append(False)
+            elif cx == ")":
+                if not stack or stack[-1]:
+                    return False
+                stack.pop()
+        else:
+            return False
+        i += 1
+        j += 1
+    return i == len(x) and j == len(y) and not stack
 def accepted_pair(x, y):
     # tuple-as-list: zen has no tuple type; a tuple prints as a list ((1, 2) -> [1, 2], (1,) -> [1])
-    if "tuple-as-list" in rules and x.replace("(", "[").replace(")", "]").replace(",]", "]") == y:
+    if "tuple-as-list" in rules and tuple_as_list(x, y):
         return True
     return False
 if a == b:
@@ -182,6 +209,9 @@ run_app game "$M/game" headless.py
 if [[ "$SMALL" == "1" ]]; then run_app cpu "$M/cpu" cpu.py CPU_LEVEL=small
 else run_app cpu "$M/cpu" cpu.py; fi
 run_app textserver "$M/textserver" server.py
+run_app natural-strategy "$M/natural" strategy.py
+run_app natural-level-editor "$M/natural" level_editor.py
+run_app natural-ecosystem "$M/natural" ecosystem.py
 
 G="$M/gamehost"
 if [[ "$SMALL" == "1" ]]; then

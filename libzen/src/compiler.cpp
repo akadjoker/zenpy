@@ -1301,7 +1301,7 @@ namespace zen
         ** of this class (or a subclass, whose layout extends it) by
         ** construction. An annotated local or parameter of this class is
         ** a promise, not a fact — it takes the checked form instead. */
-        if (!state_->is_method || !in_class_) return false;
+        if (!state_->is_method || !in_class_ || state_->receiver_not_self) return false;
         return reg == 0;
     }
 
@@ -2311,7 +2311,7 @@ namespace zen
     /* Walk the token stream of one `def` header and record its parameters.
     ** Returns the first token after the closing ')'. */
     Token Compiler::scan_signature(Lexer &scan, const char *owner, int owner_len,
-                                   const Token &name)
+                                   const Token &name, bool static_method)
     {
         SigParam tmp[kMaxSigParams];
         int n = 0;
@@ -2349,7 +2349,7 @@ namespace zen
             return t; /* malformed — the real parser will report it */
 
         t = scan.next_token();
-        bool first = true;
+        bool first = !static_method; /* a static method has no receiver: its first parameter is a parameter */
         while (t.type != TOK_RPAREN && t.type != TOK_EOF && t.type != TOK_ERROR)
         {
             if (t.type == TOK_STAR)
@@ -2536,10 +2536,22 @@ namespace zen
         bool body_last_self = false;
         bool body_any_return = false;
         TokenType prev_type = TOK_NEWLINE;
+        int decorated = 0; /* 1 = the next def has @staticmethod, 2 = @classmethod or another decorator */
 
         Token t = scan.next_token();
         while (t.type != TOK_EOF && t.type != TOK_ERROR)
         {
+            if (t.type == TOK_AT)
+            {
+                Token n = scan.next_token();
+                const bool at_stmt = prev_type == TOK_NEWLINE || prev_type == TOK_INDENT || prev_type == TOK_DEDENT;
+                if (!decorated && at_stmt) /* not `a @ b` */
+                    decorated = (n.type == TOK_IDENTIFIER && n.length == 12 && memcmp(n.start, "staticmethod", 12) == 0)
+                                    ? 1 : 2;
+                prev_type = TOK_AT;
+                t = n;
+                continue;
+            }
             if (t.type == TOK_INDENT)
             {
                 depth++;
@@ -2673,15 +2685,17 @@ namespace zen
                 }
                 bool is_method = nest > 0 && depth == stack[nest - 1].body_depth;
                 bool is_free = depth == 0;
+                const int dec = decorated;
+                decorated = 0;
                 if (is_method)
                 {
                     int before = sig_count_;
-                    t = scan_signature(scan, stack[nest - 1].name, stack[nest - 1].len, fname);
+                    t = scan_signature(scan, stack[nest - 1].name, stack[nest - 1].len, fname, dec == 1);
                     /* A duplicate def (nothing appended) or a coroutine is
                     ** left unknown. */
                     body_sig = (sig_count_ > before && !is_async) ? sig_count_ - 1 : -1;
                     body_depth = depth + 1;
-                    body_all_self = true;
+                    body_all_self = dec == 0; /* a static or class method does not hand back an instance */
                     body_last_self = false;
                     body_any_return = false;
                 }
@@ -2703,7 +2717,7 @@ namespace zen
     {
         if (exact)
             *exact = false;
-        if (state_->is_method && in_class_ && reg == 0)
+        if (state_->is_method && in_class_ && reg == 0 && !state_->receiver_not_self)
         {
             name = current_class_.start;
             len = current_class_.length;

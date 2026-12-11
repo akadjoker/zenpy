@@ -79,7 +79,8 @@ def ring(center, radius):
 
 def spiral(center, max_radius):
     for r in range(max_radius + 1):
-        yield from ring(center, r)
+        for cell in ring(center, r):  # zen: no yield from (J47)
+            yield cell
 
 
 def chunked(seq, size):
@@ -94,7 +95,7 @@ def pairwise(items):
     except StopIteration:
         return
     for cur in it:
-        yield prev, cur
+        yield (prev, cur)  # zen: a yielded tuple takes parentheses (J47)
         prev = cur
 
 
@@ -164,6 +165,10 @@ CALLS = {}
 # Animals
 # ---------------------------------------------------------------------------
 
+# zen: a class variable cannot be written through its class (J47): the id counter is a module variable
+_animal_ids = 0
+
+
 class Animal:
     species = "animal"
     glyph = "?"
@@ -174,14 +179,13 @@ class Animal:
     litter = (1, 2)
     mate_energy = 60
 
-    _ids = 0
-
     def __init__(self, pos, energy=None, *, aid=None, age=0, generation=0, **traits):
+        global _animal_ids
         if aid is None:
-            Animal._ids += 1
-            aid = Animal._ids
+            _animal_ids += 1
+            aid = _animal_ids
         else:
-            Animal._ids = max(Animal._ids, aid)
+            _animal_ids = max(_animal_ids, aid)
         self.aid = aid
         self.pos = pos
         self.energy = energy if energy is not None else self.max_energy // 2
@@ -319,8 +323,8 @@ class Rabbit(Animal):
         elif self.energy < self.max_energy * 0.8:
             self.set_state(FORAGE, t)
 
-    @logged("rabbit_forage", CALLS)
     def on_forage(self, world, t):
+        CALLS["rabbit_forage"] = CALLS.get("rabbit_forage", 0) + 1  # zen: no decorators on methods (J47): the count inline
         if world.grass_at(self.pos) >= 1:
             eaten = world.eat_grass(self.pos, 3)
             self.energy = min(self.max_energy, self.energy + eaten * 3)
@@ -376,8 +380,8 @@ class Fox(Animal):
         elif self.energy < self.max_energy * 0.7:
             self.set_state(HUNT, t)
 
-    @logged("fox_hunt", CALLS)
     def on_hunt(self, world, t):
+        CALLS["fox_hunt"] = CALLS.get("fox_hunt", 0) + 1  # zen: no decorators on methods (J47): the count inline
         prey = world.nearest(self.pos, Rabbit, self.sight)
         if prey is None:
             self.target = None
@@ -529,7 +533,7 @@ class World:
         self.t += 1
         self.grow()
         self.build_index()
-        order = sorted((a for a in self.animals if a), key=lambda a: a.aid)
+        order = sorted([a for a in self.animals if a], key=lambda a: a.aid)  # zen: a generator in parentheses is a list (J47)
         for a in order:
             if a:
                 a.tick(self, self.t)
@@ -689,9 +693,10 @@ def peaks(values):
 # ---------------------------------------------------------------------------
 
 def main():
-    tmp = os.environ.get("TMPDIR", "/tmp")
+    global _animal_ids
+    tmp = os.getenv("TMPDIR") or "/tmp"  # zen: no os.environ (J47)
     random.seed(SEED)
-    Animal._ids = 0
+    _animal_ids = 0
 
     # quick sanity checks on helpers
     assert len(list(ring((5, 5), 0))) == 1
@@ -717,7 +722,7 @@ def main():
     print("lt:", r3 < r1, "sorted:", [a.aid for a in sorted([r1, r3])])
     print("repr:", repr(r3))
     print("str:", str(r3))
-    Animal._ids = 0
+    _animal_ids = 0
 
     world = World(SEED)
     world.populate(rabbits=70, foxes=9)
@@ -750,12 +755,12 @@ def main():
           restored.fingerprint() == world.fingerprint())
 
     # continue both; they must stay in lock step
-    saved_ids = Animal._ids
+    saved_ids = _animal_ids
     world.run(TICKS - half, on_tick=watch)
-    end_ids = Animal._ids
-    Animal._ids = saved_ids
+    end_ids = _animal_ids
+    _animal_ids = saved_ids
     restored.run(TICKS - half)
-    same = restored.fingerprint() == world.fingerprint() and Animal._ids == end_ids
+    same = restored.fingerprint() == world.fingerprint() and _animal_ids == end_ids
     print("continued runs identical:", same)
     assert same
 

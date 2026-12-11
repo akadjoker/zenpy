@@ -84,7 +84,8 @@ class Vec2:
     def __mul__(self, k):
         return Vec2(self.x * k, self.y * k)
 
-    __rmul__ = __mul__
+    def __rmul__(self, k):  # zen: a class variable cannot hold a method (J47)
+        return self.__mul__(k)
 
     def __neg__(self):
         return Vec2(-self.x, -self.y)
@@ -133,7 +134,8 @@ class Node:
         """Depth-first walk over this node and all descendants."""
         yield self
         for child in self.children:
-            yield from child
+            for n in child:  # zen: no yield from (J47)
+                yield n
 
     def __len__(self):
         return 1 + sum(len(c) for c in self.children)
@@ -404,24 +406,27 @@ class MoveNodes(Command):
         return False
 
 
+# zen: no object() (J47): a list is a sentinel with its own identity
+_MISSING = ["<missing>"]
+
+
 class SetProperty(Command):
-    _missing = object()
 
     def __init__(self, name, key, value):
         self.name = name
         self.key = key
         self.value = value
-        self.old = self._missing
+        self.old = _MISSING
         self.label = f"set {name}.{key}"
 
     def do(self, editor):
         node = editor.root[self.name]
-        self.old = node.props.get(self.key, self._missing)
+        self.old = node.props.get(self.key, _MISSING)
         node.props[self.key] = self.value
 
     def undo(self, editor):
         node = editor.root[self.name]
-        if self.old is self._missing:
+        if self.old is _MISSING:
             del node.props[self.key]
         else:
             node.props[self.key] = self.old
@@ -496,7 +501,7 @@ class Selection:
         return iter(sorted(self.names))
 
     def set(self, names):
-        self.history.append(frozenset(self.names))
+        self.history.append(set(self.names))  # zen: no frozenset (J47)
         self.names = set(names)
 
     def add(self, names):
@@ -649,7 +654,7 @@ class Transaction:
 
 class TempFile:
     def __init__(self, name):
-        base = os.environ.get("TMPDIR", "/tmp")
+        base = os.getenv("TMPDIR") or "/tmp"  # zen: no os.environ (J47)
         self.path = os.path.join(base, name)
 
     def __enter__(self):
@@ -677,7 +682,8 @@ def outline(root):
 
 
 def table(rows, headers):
-    widths = [max(len(str(h)), *(len(str(r[i])) for r in rows)) for i, h in enumerate(headers)]
+    # zen: a generator expression is not spread with * (J47): a list
+    widths = [max(len(str(h)), *[len(str(r[i])) for r in rows]) for i, h in enumerate(headers)]
     sep = "-+-".join("-" * w for w in widths)
     out = [" | ".join(f"{h:^{w}}" for h, w in zip(headers, widths)), sep]
     for r in rows:
@@ -693,8 +699,8 @@ def table(rows, headers):
 
 def checksum_text(text):
     h = 2166136261
-    for ch in text.encode("utf-8"):
-        h ^= ch
+    for ch in text:  # zen: no str.encode (J47); the text is ASCII, so ord() is the byte
+        h ^= ord(ch)
         h = (h * 16777619) & 0xFFFFFFFF
     return h
 
@@ -795,10 +801,15 @@ def session(ed, rng, log):
 
     # transaction that fails half way: nothing should change
     snap = ed.snapshot()
-    with ed.transaction("broken") as tx:
+    # zen: __exit__ gets no exception and cannot swallow it (J47): the rollback path is called by hand
+    tx = ed.transaction("broken")
+    try:
         tx.run(AddNode(Sprite("temp_a"), "props"))
         tx.run(MoveNodes(["crate_1"], Vec2(100, 0)))
         tx.run(AddNode(Sprite("temp_a"), "props"))  # duplicate -> abort
+        tx.__exit__(None, None, None)
+    except EditorError as e:
+        tx.__exit__(type(e), e, None)
     log.append(f"broken transaction rolled back: {ed.snapshot() == snap}")
 
     # reparent keeps world pos
@@ -914,7 +925,8 @@ def main():
     # save / load round trip
     with TempFile("level_editor_test.json") as path:
         ed.save(path)
-        size = os.path.getsize(path)
+        with open(path) as f:  # zen: no os.path.getsize (J47)
+            size = len(f.read())
         loaded = Editor.load(path)
         same = loaded.snapshot() == ed.snapshot()
         print(f"saved {size > 0}, round trip identical: {same}, loaded nodes {len(loaded.root)}")

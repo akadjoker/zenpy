@@ -37,7 +37,7 @@ raises("json.loads(1)", "json.loads", "string")
 raises("json.loads('{')", "json.loads")
 raises("json.dumps({}, indent='x')", "indent")
 raises("json.dumps({}, indent=-1)", "indent")
-raises("json.dumps({}, sort_keys=True)", "sort_keys", "indent")
+raises("json.dumps({}, separators=[',', ':'])", "separators", "indent and sort_keys")
 raises("json.dumps(len)", "json.dumps")
 
 # the old names are still there

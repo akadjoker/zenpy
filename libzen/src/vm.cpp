@@ -2708,7 +2708,7 @@ namespace zen
                 if (is_native(method))
                 {
                     ObjNative *nat = as_native(method);
-                    return call_native_from_cpp(nat, instance, args, nargs, true);
+                    return call_native_from_cpp(nat, instance, args, nargs, true, false); /* bug 183, as the slot path */
                 }
             }
         }
@@ -2741,8 +2741,10 @@ namespace zen
         /* Set up call args: [self, arg0, arg1, ...] */
         if (is_native(method))
         {
+            /* Bug 183: no arity check, as call_fn_bound and OP_INVOKE (a ClassBuilder method's registered arity does
+            ** not count self consistently): `invoke(file, "write", &s, 1)` was "expected 0 args but got 1". */
             ObjNative *nat = as_native(method);
-            return call_native_from_cpp(nat, instance, args, nargs, true);
+            return call_native_from_cpp(nat, instance, args, nargs, true, false);
         }
         else if (is_closure(method))
         {

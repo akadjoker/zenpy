@@ -975,6 +975,80 @@ namespace zen
             return 1;
         }
 
+        /* getstate(): CPython's layout, (3, mt[0..623] + (index,), gauss_next or None), with lists for the tuples.
+        ** The generator is the same MT19937, so a state saved by one runs the same numbers in the other. */
+        int rnd_getstate(VM *vm, Value *args, int nargs)
+        {
+            RandomState *st = state_of(vm, args);
+            if (!st)
+                return -1;
+            if (nargs != 0)
+            {
+                vm->runtime_error("TypeError: getstate() takes no arguments (%d given)", nargs);
+                return -1;
+            }
+            GC *gc = &vm->get_gc();
+            ObjArray *internal = new_array(gc);
+            for (int i = 0; i < MT_N; i++)
+                array_push(gc, internal, val_int((int64_t)st->mt[i]));
+            array_push(gc, internal, val_int(st->index));
+            ObjArray *state = new_array(gc);
+            array_push(gc, state, val_int(3));
+            array_push(gc, state, val_obj((Obj *)internal));
+            array_push(gc, state, st->has_gauss ? val_float(st->gauss_next) : val_nil());
+            args[0] = val_obj((Obj *)state);
+            return 1;
+        }
+
+        /* setstate(state): what getstate() gave (here or in CPython, after a JSON round trip of lists). */
+        int rnd_setstate(VM *vm, Value *args, int nargs)
+        {
+            RandomState *st = state_of(vm, args);
+            if (!st)
+                return -1;
+            if (nargs != 1 || !is_array(args[0]) || arr_count(as_array(args[0])) != 3)
+            {
+                vm->runtime_error("TypeError: setstate() takes a state from getstate()");
+                return -1;
+            }
+            ObjArray *state = as_array(args[0]);
+            if (!is_int(state->data[0]) || to_integer(state->data[0]) != 3)
+            {
+                vm->runtime_error("ValueError: state with version %s passed to Random.setstate() of version 3",
+                                  is_int(state->data[0]) ? "other" : "?");
+                return -1;
+            }
+            const Value internal = state->data[1];
+            const Value gauss = state->data[2];
+            if (!is_array(internal) || !(is_nil(gauss) || is_float(gauss) || is_int(gauss)))
+            {
+                vm->runtime_error("TypeError: state vector must be a tuple");
+                return -1;
+            }
+            if (arr_count(as_array(internal)) != MT_N + 1)
+            {
+                vm->runtime_error("ValueError: state vector is the wrong size");
+                return -1;
+            }
+            ObjArray *words = as_array(internal);
+            for (int i = 0; i <= MT_N; i++)
+            {
+                const Value w = words->data[i];
+                const int64_t v = is_int(w) ? to_integer(w) : -1;
+                if (v < 0 || v > (i < MT_N ? 0xFFFFFFFFLL : (int64_t)MT_N))
+                {
+                    vm->runtime_error("ValueError: invalid state");
+                    return -1;
+                }
+            }
+            for (int i = 0; i < MT_N; i++)
+                st->mt[i] = (uint32_t)to_integer(words->data[i]);
+            st->index = (int)to_integer(words->data[MT_N]);
+            st->has_gauss = !is_nil(gauss);
+            st->gauss_next = st->has_gauss ? to_number(gauss) : 0.0;
+            return 0;
+        }
+
         struct RandomMethod
         {
             const char *name;
@@ -996,6 +1070,8 @@ namespace zen
             {"normalvariate", rnd_normalvariate},
             {"triangular", rnd_triangular},
             {"expovariate", rnd_expovariate},
+            {"getstate", rnd_getstate},
+            {"setstate", rnd_setstate},
         };
 
         void random_lib_init(VM *vm)

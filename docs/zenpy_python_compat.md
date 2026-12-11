@@ -129,7 +129,7 @@ sign, `#`, `0`, width, `,` and `_`, precision, types `b c d e E f F g G n o s x 
 - `os.path` exists (`exists`, `isfile`, `isdir`, `join`, `basename`, `dirname`, `splitext`, and `ext`, `stem`, `isabs`,
   `norm` of the `path` module); `import os.path`, `import os.path as p` and `from os.path import join` work. `splitext`
   returns a list `[root, ext]` (a tuple in Python).
-- `random`, and the rest of Python's `math` (see their pages).
+- `random`, `heapq`, and the rest of Python's `math` (see their pages).
 - A name a module does not have is `AttributeError`-style: `module 'math' has no attribute 'nope'`, for a read and for a
   call. `import nothere` says `ModuleNotFoundError: No module named 'nothere'` on the line of the import.
 - `__name__` is `"__main__"` in the script that runs and the module's name in an imported one.
@@ -164,8 +164,8 @@ shows the file, the line, the function, the line of source and a caret under the
   `for` they are live, as in Python.
 - `**` past 64 bits becomes a float, and a float result past the double range (`10.0 ** 400`, `10 ** 400`,
   `math.exp(1000)`, `math.pow`, `sinh`, `cosh`, `exp2`, `expm1`) is an `OverflowError`, as in CPython.
-- Not there, each with a clear error: decorators on methods (`@property`, `@staticmethod`, `@classmethod`; use a
-  plain method, or a module-level function; decorators on module-level functions work), `yield from` (yield each item in a loop), `filter(None, xs)` (use
+- Not there, each with a clear error: decorators on methods other than `@staticmethod` and `@classmethod` (`@property`,
+  your own: use a plain method; decorators on module-level functions work), `yield from` (yield each item in a loop), `filter(None, xs)` (use
   `[x for x in xs if x]`), `str.lower` and other methods taken from `str`/`list`/`dict`/`int`/`float` as functions
   (`key=lambda s: s.lower()`), `startswith`/`endswith` with a tuple (test each one), `xs.extend(range(...))` (extend
   takes a list or a string: `xs.extend(list(r))`), `os.getenv(name, default)` (`os.getenv(name)` returns `None`
@@ -176,6 +176,8 @@ shows the file, the line, the function, the line of source and a caret under the
   `frozenset`, `dict.fromkeys`, `str.format_map`/`casefold`/`removeprefix`/`translate`/`maketrans`;
   `issubset`/`issuperset`/`isdisjoint` take a set, not a list. There is no `sys` module: read settings with `os.getenv`.
   Nor `collections`: for `defaultdict`/`Counter` write `d[k] = d.get(k, 0) + 1` or `d.setdefault(k, []).append(v)`.
+  Nor `os.environ` (`os.getenv(name) or default`), `os.path.getsize` (read the file and take `len`), `object()` (a
+  sentinel can be a list of its own, `_MISSING = ["<missing>"]`, tested with `is`) or `Cls.__mro__`.
 - `sum()` adds numbers and lists only: a list of objects with `__add__`/`__radd__` is a `TypeError` (add them with `+`
   in a loop).
 - Assigning to a slice (`xs[1:3] = ys`, `xs[:n] += ys`) and `del xs[i:j]` are compile errors: build a new list
@@ -259,6 +261,11 @@ shows the file, the line, the function, the line of source and a caret under the
   no `<`, `>`, `=` or `!`); see `zenpy_struct.md`.
 - Each read of `obj.method` makes a new bound method and `==` is identity: `c.get == c.get` is `False`, and
   `c.get in callbacks` does not find a `c.get` stored before. Keep the value you stored and compare with it.
+- `@staticmethod` and `@classmethod` work as in Python: on the class (`Unit.from_dict(d)`), on an instance, through a
+  subclass (`cls` is the subclass), with keywords, from `super()` in a class method, and read as a value
+  (`f = Unit.make`). They take a line of their own right above the `def`, one per method; a special method
+  (`__init__`, `__add__`, ...) cannot be one.
+- `inst[k] = v` calls `__setitem__`; without one it is Python's `TypeError: 'X' object does not support item assignment`.
 - **A class variable cannot be written through its class.** It is the value each new instance's field starts with,
   so `Enemy.speed = 2` would not reach the instances that already exist, nor a subclass's. `Enemy.speed = v` and
   `Enemy.speed += v` are a compile error; `cls.speed = v`, `type(self).speed *= 2` and `setattr(Enemy, "speed", v)`

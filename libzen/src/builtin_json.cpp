@@ -16,6 +16,8 @@
 ** ========================================================= */
 
 #include "module.h"
+#include <ct/vector.hpp>
+#include <ct/sort.hpp>
 #include "vm.h"
 #include "memory.h"
 #include "text_internal.h"
@@ -62,6 +64,7 @@ namespace zen
         bool pretty;
         int indent_width;
         bool python_style; /* dumps(): ", " and ": " between items, 1.0 stays 1.0, floats read back exactly */
+        bool sort_keys = false; /* dumps(sort_keys=True): each dict's keys in order (all strings, or all numbers) */
         /* Cycle detection: simple stack of pointers */
         const void *stack[kMaxJsonDepth];
         int stack_depth;
@@ -196,13 +199,44 @@ namespace zen
             if (ctx->pretty)
                 sb_putc(sb, '\n');
 
-            bool first = true;
+            /* the nodes in insertion order, or sorted by key */
+            ct::Vector<int32_t> order;
             for (int32_t i = 0; i < map->capacity; i++)
+                if (map->nodes[i].hash != 0xFFFFFFFFu)
+                    order.push_back(i);
+            if (ctx->sort_keys && order.size() > 1)
             {
-                if (map->nodes[i].hash == 0xFFFFFFFFu)
-                    continue;
+                bool all_str = true, all_num = true;
+                for (size_t k = 0; k < order.size(); k++)
+                {
+                    const Value key = map->nodes[order[k]].key;
+                    all_str = all_str && is_string(key);
+                    all_num = all_num && (is_int(key) || is_float(key));
+                }
+                if (!all_str && !all_num)
+                {
+                    snprintf(ctx->error, sizeof(ctx->error), "sort_keys: '<' not supported between the keys of one dict");
+                    ctx_pop(ctx);
+                    return false;
+                }
+                const MapNode *nodes = map->nodes;
+                ct::stable_sort(order.begin(), order.end(), [nodes, all_str](int32_t a, int32_t b) {
+                    const Value ka = nodes[a].key, kb = nodes[b].key;
+                    if (all_str)
+                    {
+                        const ObjString *sa = as_string(ka), *sb2 = as_string(kb);
+                        const int32_t n = sa->length < sb2->length ? sa->length : sb2->length;
+                        const int c = memcmp(sa->chars, sb2->chars, (size_t)n);
+                        return c != 0 ? c < 0 : sa->length < sb2->length;
+                    }
+                    return to_number(ka) < to_number(kb);
+                });
+            }
 
-                MapNode *n = &map->nodes[i];
+            bool first = true;
+            for (size_t oi = 0; oi < order.size(); oi++)
+            {
+                MapNode *n = &map->nodes[order[oi]];
 
                 if (!first)
                 {
@@ -1023,6 +1057,7 @@ namespace zen
             return -1;
         }
         Value indent = nargs == 2 ? args[1] : val_nil();
+        bool sort_keys = false;
         ObjMap *kw = vm->kwargs();
         if (kw && map_count(kw) > 0)
         {
@@ -1033,9 +1068,15 @@ namespace zen
             for (int k = 0; k < arr_count(keys); k++)
             {
                 const char *key = is_string(keys->data[k]) ? as_string(keys->data[k])->chars : "?";
+                if (strcmp(key, "sort_keys") == 0)
+                {
+                    bool found = false;
+                    sort_keys = is_truthy(map_get(kw, keys->data[k], &found));
+                    continue;
+                }
                 if (strcmp(key, "indent") != 0)
                 {
-                    vm->runtime_error("TypeError: json.dumps() got an unexpected keyword argument '%s'; it takes indent", key);
+                    vm->runtime_error("TypeError: json.dumps() got an unexpected keyword argument '%s'; it takes indent and sort_keys", key);
                     return -1;
                 }
                 if (nargs == 2)
@@ -1054,6 +1095,7 @@ namespace zen
         ctx.pretty = false;
         ctx.indent_width = 0;
         ctx.python_style = true;
+        ctx.sort_keys = sort_keys;
         ctx.stack_depth = 0;
         ctx.error[0] = '\0';
         if (is_int(indent))
@@ -1077,12 +1119,55 @@ namespace zen
         if (!json_stringify_value(&ctx, &sb, args[0], 0))
         {
             sb_free(&sb);
-            vm->runtime_error("%s: json.dumps: %s", strstr(ctx.error, "serializable") ? "TypeError" : strstr(ctx.error, "too deep") ? "RecursionError" : "ValueError", ctx.error);
+            vm->runtime_error("%s: json.dumps: %s", strstr(ctx.error, "serializable") || strstr(ctx.error, "not supported") ? "TypeError" : strstr(ctx.error, "too deep") ? "RecursionError" : "ValueError", ctx.error);
             return -1;
         }
         args[0] = val_obj((Obj *)vm->make_string(sb.data(), (int)sb.size()));
         sb_free(&sb);
         return 1;
+    }
+
+    /* json.dump(value, fp, indent=None): dumps, then fp.write(text). Any object with a write method. */
+    static int nat_json_dump(VM *vm, Value *args, int nargs)
+    {
+        if (nargs != 2)
+        {
+            vm->runtime_error("TypeError: json.dump() takes a value and a file (%d given)", nargs);
+            return -1;
+        }
+        const Value fp = args[1];
+        if (!is_instance(fp))
+        {
+            vm->runtime_error("AttributeError: '%s' object has no attribute 'write'", zen_type_name(fp));
+            return -1;
+        }
+        if (nat_json_dumps(vm, args, 1) < 0) /* the indent keyword is still in vm->kwargs() for it */
+            return -1;
+        Value text = args[0];
+        vm->invoke(fp, "write", &text, 1);
+        if (vm->had_error())
+            return -1;
+        return 0;
+    }
+
+    /* json.load(fp): loads(fp.read()). */
+    static int nat_json_load(VM *vm, Value *args, int nargs)
+    {
+        if (nargs != 1)
+        {
+            vm->runtime_error("TypeError: json.load() takes a file (%d given)", nargs);
+            return -1;
+        }
+        if (!is_instance(args[0]))
+        {
+            vm->runtime_error("AttributeError: '%s' object has no attribute 'read'", zen_type_name(args[0]));
+            return -1;
+        }
+        const Value text = vm->invoke(args[0], "read", nullptr, 0);
+        if (vm->had_error())
+            return -1;
+        args[0] = text;
+        return json_parse_text(vm, args, 1, "load");
     }
 
     /* =========================================================
@@ -1094,13 +1179,15 @@ namespace zen
         {"stringify", nat_json_stringify, -1},
         {"loads", nat_json_loads, 1},
         {"dumps", nat_json_dumps, -1},
+        {"dump", nat_json_dump, -1},
+        {"load", nat_json_load, 1},
         {nullptr, nullptr, 0}
     };
 
     extern const NativeLib zen_lib_json = {
         "json",
         json_functions,
-        4,
+        6,
         nullptr, 0, nullptr
     };
 

@@ -2601,3 +2601,28 @@ do 179); depois do `~VM` do último é nulo e a procura falha. Hoje ninguém for
 instância (procurado no zenpy: só o `test_embedding`, com uma chave string, dentro de um nativo; no prisma3d: nenhum).
 Se aparecer um chamador, a correção é uma variante que recebe o VM (o dono do dicionário) e o põe como `active_vm`
 durante a procura. Comentário ao lado do `active_vm` em `vm_dispatch.cpp`.
+
+## Round 23 — J47, código escrito como Python normal (2026-12-11)
+
+### 182. Um método chamado pela classe perdia os argumentos com nome (`A.g(x, 1, 2, c=5)` dava `c` com o valor por omissão; CORRIGIDO na J47)
+O `Cls.metodo(obj, ...)` passa pelo `invoke_chain.inl`, que deixava o mapa das palavras-chave em `vm->kwargs_`, onde
+só os nativos o leem: uma função do script recebia os argumentos posicionais e ficava com os valores por omissão,
+sem erro. Achado ao chamar um `@staticmethod` herdado com `roll=5` pela classe filha
+(`tests/manual/natural/strategy.py`). Correção: uma função do script tem os nomes ligados ali, com o
+`bind_keyword_args`, como no `OP_CALL`. Teste `tests/217_class_call_keywords.py` (falha sem a correção).
+
+### 183. `VM::invoke` de um método nativo com argumentos dava "expected 0 args but got 1" (CORRIGIDO na J47)
+O `VM::invoke(obj, "write", &s, 1)` verificava a aridade registada de um método do `ClassBuilder`, que não conta o
+`self` sempre da mesma maneira (o `File.write` está registado com 1). O `call_fn_bound` e o `OP_INVOKE` não a
+verificam, por isso o `f.write(s)` do script funcionava e o mesmo pedido do host não. Achado no `json.dump` novo (que
+escreve no ficheiro pelo `VM::invoke`). Correção: os dois caminhos do `VM::invoke` (por slot e por nome) chamam o
+nativo sem essa verificação, como o `call_fn_bound`. Teste `tests/219_json_dump_load.py` (falha sem a correção).
+
+### 184. `inst[k] = v` nunca chamava o `__setitem__`, e `inst[k].campo = v` falhava numa classe só com `__getitem__` (CORRIGIDO na J47)
+O `OP_SETINDEX` não tinha caminho para instâncias: `inst[k] = v` dava "RuntimeError: cannot index value (container
+type: instance)", com ou sem `__setitem__` definido. O mesmo erro saía de `editor.root[nome].pos = p`, porque depois
+de `x[k].campo = v` o compilador escreve `x[k]` de volta (para um `Vec2` guardado por valor; para um objeto é a mesma
+referência). Achado no `tests/manual/natural/level_editor.py`. Correção, no caminho lento do `OP_SETINDEX` (o rápido
+não muda): uma instância com `__setitem__` chama-o; sem ele, a escrita de volta logo a seguir ao `SETFIELD` do mesmo
+registo não faz nada para um objeto; o resto é o `TypeError: 'X' object does not support item assignment` do
+CPython (também para strings e outros tipos). Teste `tests/221_instance_setitem.py` (falha sem a correção).

@@ -94,7 +94,7 @@ class GameMap:
     def render(self, units=()):
         grid = [row[:] for row in self.tiles]
         for u in units:
-            if u.alive:
+            if u.alive():
                 grid[u.y][u.x] = u.symbol
         return "\n".join("".join(row) for row in grid)
 
@@ -123,19 +123,23 @@ def manhattan(a, b):
     return abs(a[0] - b[0]) + abs(a[1] - b[1])
 
 
-def astar(game_map, start, goal, blocked=frozenset()):
+def astar(game_map, start, goal, blocked=None):  # zen: no frozenset (J47)
     """Return list of positions from start (exclusive) to goal (inclusive),
     or None if there is no path. `blocked` cells cannot be entered, except the
     goal itself (so we can path to an enemy's square)."""
+    if blocked is None:
+        blocked = set()
     if start == goal:
         return []
     open_heap = [(manhattan(start, goal), 0, start)]
     came_from = {start: None}
     g_score = {start: 0}
     counter = 0
+    found = False  # zen: no while/else (J47): a flag set at the break
     while open_heap:
         _, _, current = heapq.heappop(open_heap)
         if current == goal:
+            found = True
             break
         for nb in game_map.neighbors(current):
             if nb in blocked and nb != goal:
@@ -146,7 +150,7 @@ def astar(game_map, start, goal, blocked=frozenset()):
                 came_from[nb] = current
                 counter += 1
                 heapq.heappush(open_heap, (new_g + manhattan(nb, goal), counter, nb))
-    else:
+    if not found:
         return None
     if goal not in came_from:
         return None
@@ -191,6 +195,10 @@ class EventBus:
 # Units
 # ---------------------------------------------------------------------------
 
+# zen: a class variable cannot be written through its class (J47): the id counter is a module variable
+_next_unit_id = 1
+
+
 class Unit:
     kind = "unit"
     symbol = "?"
@@ -199,14 +207,14 @@ class Unit:
     base_defense = 1
     move_points = 4
     attack_range = 1
-    _next_id = 1
 
     def __init__(self, team, x, y, uid=None):
+        global _next_unit_id
         if uid is None:
-            uid = Unit._next_id
-            Unit._next_id += 1
+            uid = _next_unit_id
+            _next_unit_id += 1
         else:
-            Unit._next_id = max(Unit._next_id, uid + 1)
+            _next_unit_id = max(_next_unit_id, uid + 1)
         self.uid = uid
         self.team = team
         self.x = x
@@ -217,42 +225,36 @@ class Unit:
         self.moved_total = 0
 
     def __repr__(self):
-        return f"{self.__class__.__name__}(#{self.uid} t{self.team} @{self.x},{self.y} hp={self.hp})"
+        return f"{self.__class__.__name__}(#{self.uid} t{self.team} @{self.x},{self.y} hp={self.hp()})"
 
-    @property
+    # zen: no @property in a class (J47): plain getter/setter methods, every `u.hp` is `u.hp()`
     def hp(self):
         return self._hp
 
-    @hp.setter
-    def hp(self, value):
+    def set_hp(self, value):
         self._hp = max(0, min(self.max_hp, value))
 
-    @property
     def alive(self):
         return self._hp > 0
 
-    @property
     def pos(self):
         return (self.x, self.y)
 
-    @pos.setter
-    def pos(self, value):
+    def set_pos(self, value):
         self.x, self.y = value
 
-    @property
     def level(self):
         return 1 + self.xp // 10
 
-    @property
     def attack(self):
-        return self.base_attack + (self.level - 1)
+        return self.base_attack + (self.level() - 1)
 
     def defense_on(self, game_map):
         return self.base_defense + TERRAIN_DEFENSE[game_map.terrain(self.x, self.y)]
 
     def can_attack(self, other):
-        return other.alive and other.team != self.team and \
-            manhattan(self.pos, other.pos) <= self.attack_range
+        return other.alive() and other.team != self.team and \
+            manhattan(self.pos(), other.pos()) <= self.attack_range
 
     @staticmethod
     def damage_formula(attack, defense, roll):
@@ -264,14 +266,14 @@ class Unit:
 
     def to_dict(self):
         return {"kind": self.kind, "uid": self.uid, "team": self.team,
-                "x": self.x, "y": self.y, "hp": self.hp, "kills": self.kills,
+                "x": self.x, "y": self.y, "hp": self.hp(), "kills": self.kills,
                 "xp": self.xp, "moved": self.moved_total}
 
     @classmethod
     def from_dict(cls, d):
         unit_cls = UNIT_TYPES[d["kind"]]
         u = unit_cls(d["team"], d["x"], d["y"], uid=d["uid"])
-        u.hp = d["hp"]
+        u.set_hp(d["hp"])
         u.kills = d["kills"]
         u.xp = d["xp"]
         u.moved_total = d["moved"]
@@ -385,8 +387,8 @@ class Game:
             attacker.xp += 1
 
         def on_level_check(unit, old_level):
-            if unit.level > old_level:
-                self.log.append(f"T{self.turn}: #{unit.uid} reached level {unit.level}")
+            if unit.level() > old_level:
+                self.log.append(f"T{self.turn}: #{unit.uid} reached level {unit.level()}")
 
         self.events.on("kill", on_kill)
         self.events.on("damage", on_damage)
@@ -395,16 +397,16 @@ class Game:
     # -- queries ------------------------------------------------------------
 
     def living(self, team=None):
-        return [u for u in self.units if u.alive and (team is None or u.team == team)]
+        return [u for u in self.units if u.alive() and (team is None or u.team == team)]
 
     def unit_at(self, pos):
         for u in self.units:
-            if u.alive and u.pos == pos:
+            if u.alive() and u.pos() == pos:
                 return u
         return None
 
     def occupied(self, exclude=None):
-        return frozenset(u.pos for u in self.units if u.alive and u is not exclude)
+        return set(u.pos() for u in self.units if u.alive() and u is not exclude)  # zen: no frozenset (J47)
 
     def unit_by_id(self, uid):
         for u in self.units:
@@ -428,27 +430,27 @@ class Game:
         return taken
 
     def do_move(self, unit, dest):
-        unit.moved_total += manhattan(unit.pos, dest)
-        unit.pos = dest
+        unit.moved_total += manhattan(unit.pos(), dest)
+        unit.set_pos(dest)
         self.events.emit("move", unit=unit, dest=dest)
 
     def do_attack(self, attacker, defender, roll):
-        old_level = attacker.level
+        old_level = attacker.level()
         defense = defender.defense_on(self.map)
-        atk = attacker.attack + attacker.bonus_against(defender)
+        atk = attacker.attack() + attacker.bonus_against(defender)
         dmg = Unit.damage_formula(atk, defense, roll)
         if isinstance(attacker, Archer):
             attacker.arrows -= 1
-        defender.hp -= dmg
+        defender.set_hp(defender.hp() - (dmg))
         self.events.emit("damage", attacker=attacker, victim=defender, amount=dmg)
-        if not defender.alive:
+        if not defender.alive():
             self.events.emit("kill", attacker=attacker, victim=defender)
-        elif manhattan(attacker.pos, defender.pos) == 1 and defender.can_attack(attacker):
+        elif manhattan(attacker.pos(), defender.pos()) == 1 and defender.can_attack(attacker):
             # melee counterattack at half strength
-            counter = Unit.damage_formula(defender.attack // 2, attacker.defense_on(self.map), 0)
-            attacker.hp -= counter
+            counter = Unit.damage_formula(defender.attack() // 2, attacker.defense_on(self.map), 0)
+            attacker.set_hp(attacker.hp() - (counter))
             self.events.emit("damage", attacker=defender, victim=attacker, amount=counter)
-            if not attacker.alive:
+            if not attacker.alive():
                 self.events.emit("kill", attacker=defender, victim=attacker)
         self.events.emit("xp", unit=attacker, old_level=old_level)
         return dmg
@@ -465,7 +467,7 @@ class Game:
         elif kind == "hold":
             if isinstance(unit, Infantry):
                 unit.dug_in = True
-            unit.hp += 1
+            unit.set_hp(unit.hp() + (1))
         else:
             raise ValueError(f"unknown action {kind}")
         self.moves.append(action)
@@ -473,22 +475,22 @@ class Game:
     # -- turn loop ----------------------------------------------------------
 
     def check_winner(self):
-        alive_teams = {u.team for u in self.units if u.alive}
+        alive_teams = {u.team for u in self.units if u.alive()}
         if len(alive_teams) == 1:
-            self.winner = alive_teams.pop()
+            self.winner = next(iter(alive_teams))  # zen: no set.pop() (J47)
         elif not alive_teams:
             self.winner = -1
         return self.winner
 
     def score(self, team):
-        return sum(u.hp + u.kills * 5 for u in self.living(team))
+        return sum(u.hp() + u.kills * 5 for u in self.living(team))
 
     def play_turn(self, ai_by_team):
         self.turn += 1
         for team in self.teams:
             ai = ai_by_team[team]
             for unit in sorted(self.living(team), key=lambda u: u.uid):
-                if not unit.alive:
+                if not unit.alive():
                     continue
                 for action in ai.decide(self, unit):
                     self.apply(action)
@@ -546,7 +548,7 @@ class Game:
     def state_signature(self):
         parts = []
         for u in sorted(self.units, key=lambda u: u.uid):
-            parts.append(f"{u.uid}:{u.kind}:{u.team}:{u.x},{u.y}:{u.hp}:{u.kills}:{u.xp}")
+            parts.append(f"{u.uid}:{u.kind}:{u.team}:{u.x},{u.y}:{u.hp()}:{u.kills}:{u.xp}")
         return "|".join(parts)
 
     def checksum(self):
@@ -592,10 +594,10 @@ class GreedyAI(AI):
         self.paths_computed = 0
 
     def target_value(self, game, unit, enemy):
-        expected = Unit.damage_formula(unit.attack + unit.bonus_against(enemy),
+        expected = Unit.damage_formula(unit.attack() + unit.bonus_against(enemy),
                                        enemy.defense_on(game.map), 2)
-        finisher = 10 if expected >= enemy.hp else 0
-        return expected * 2 + finisher + enemy.kills - enemy.hp * 0.25
+        finisher = 10 if expected >= enemy.hp() else 0
+        return expected * 2 + finisher + enemy.kills - enemy.hp() * 0.25
 
     def attack_options(self, game, unit, heap):
         for enemy in game.living():
@@ -619,13 +621,13 @@ class GreedyAI(AI):
         blocked = game.occupied(exclude=unit)
         candidates = []
         for enemy in enemies:
-            dist = manhattan(unit.pos, enemy.pos)
+            dist = manhattan(unit.pos(), enemy.pos())
             heapq.heappush(candidates, (dist - self.target_value(game, unit, enemy) * 0.1,
                                         enemy.uid, enemy))
         chosen_path = None
         for _ in range(min(3, len(candidates))):
             _, _, enemy = heapq.heappop(candidates)
-            path = astar(game.map, unit.pos, enemy.pos, blocked)
+            path = astar(game.map, unit.pos(), enemy.pos(), blocked)
             self.paths_computed += 1
             if path:
                 chosen_path = path[:-1]  # stop before the enemy square
@@ -637,11 +639,11 @@ class GreedyAI(AI):
             return [{"type": "hold", "uid": unit.uid}]
         actions = [{"type": "move", "uid": unit.uid, "to": list(steps[-1])}]
         # after moving, try a quick attack check from the new square
-        old = unit.pos
-        unit.pos = steps[-1]
+        old = unit.pos()
+        unit.set_pos(steps[-1])
         heap = []
         self.attack_options(game, unit, heap)
-        unit.pos = old
+        unit.set_pos(old)
         if heap:
             _, _, _, enemy = heap[0]
             roll = game.rng.randint(0, 3)
@@ -654,21 +656,21 @@ class CautiousAI(GreedyAI):
     name = "cautious"
 
     def decide(self, game, unit):
-        if unit.hp <= unit.max_hp // 3:
-            threats = [e for e in game.living(1 - self.team) if manhattan(e.pos, unit.pos) <= 4]
+        if unit.hp() <= unit.max_hp // 3:
+            threats = [e for e in game.living(1 - self.team) if manhattan(e.pos(), unit.pos()) <= 4]
             if threats:
                 self.decisions += 1
-                best = unit.pos
+                best = unit.pos()
                 best_score = -math.inf
                 occ = game.occupied(exclude=unit)
-                for nb in game.map.neighbors(unit.pos):
+                for nb in game.map.neighbors(unit.pos()):
                     if nb in occ:
                         continue
-                    score = sum(manhattan(nb, t.pos) for t in threats) + \
+                    score = sum(manhattan(nb, t.pos()) for t in threats) + \
                         TERRAIN_DEFENSE[game.map.terrain(*nb)]
                     if score > best_score:
                         best, best_score = nb, score
-                if best != unit.pos:
+                if best != unit.pos():
                     return [{"type": "move", "uid": unit.uid, "to": list(best)}]
                 return [{"type": "hold", "uid": unit.uid}]
         return super().decide(game, unit)
@@ -694,7 +696,8 @@ def build_army(team, game_map):
 
 
 def new_game(seed, width=24, height=14):
-    Unit._next_id = 1
+    global _next_unit_id
+    _next_unit_id = 1
     m = GameMap.generate(width, height, seed)
     units = build_army(0, m) + build_army(1, m)
     return Game(m, units, seed)
@@ -731,7 +734,7 @@ def team_summary(game, team):
     for u in alive:
         by_kind[u.kind] = by_kind.get(u.kind, 0) + 1
     kinds = ", ".join(f"{k}={v}" for k, v in sorted(by_kind.items()))
-    return (f"team {team}: alive={len(alive)} hp={sum(u.hp for u in alive)} "
+    return (f"team {team}: alive={len(alive)} hp={sum(u.hp() for u in alive)} "
             f"kills={sum(u.kills for u in game.units if u.team == team)} [{kinds}]")
 
 
@@ -795,7 +798,7 @@ def play_match(seed, tmpdir, verbose=False):
 
 
 def main():
-    tmpdir = os.environ.get("TMPDIR", "/tmp")
+    tmpdir = os.getenv("TMPDIR") or "/tmp"  # zen: no os.environ (J47)
     random.seed(42)
 
     m = GameMap.generate(24, 14, 7)
@@ -814,11 +817,11 @@ def main():
     k = Knight(0, 0, 0, uid=999)
     a = Archer(1, 1, 0, uid=998)
     print("knight vs archer bonus:", k.bonus_against(a), "| knight mro:",
-          " > ".join(c.__name__ for c in Knight.__mro__))
-    k.hp = 1000
-    print("hp clamp:", k.hp, "max:", Knight.max_hp)
-    k.hp -= 50
-    print("dead knight alive?", k.alive)
+          " > ".join(c.__name__ for c in [Knight, Cavalry, Unit]) + " > object")  # zen: no __mro__ (J47)
+    k.set_hp(1000)
+    print("hp clamp:", k.hp(), "max:", Knight.max_hp)
+    k.set_hp(k.hp() - (50))
+    print("dead knight alive?", k.alive())
 
     results = []
     for seed in (3, 11, 29, 101):
@@ -833,7 +836,7 @@ def main():
         print(f"    damage: {g.damage_dealt[0]} vs {g.damage_dealt[1]}  "
               f"events: {sorted(g.events.fired.items())}")
         top = sorted(g.units, key=lambda u: (-u.kills, -u.xp, u.uid))[:3]
-        print("    top:", ", ".join(f"#{u.uid}{u.symbol}(k{u.kills},L{u.level})" for u in top))
+        print("    top:", ", ".join(f"#{u.uid}{u.symbol}(k{u.kills},L{u.level()})" for u in top))
         for line in g.log[:3]:
             print("    log:", line)
 
@@ -847,7 +850,7 @@ def main():
     total_moves = sum(r["moves"] for r in results)
     combined = 0
     for r in results:
-        combined = (combined * 1000003 + r["checksum"]) % (2 ** 61 - 1)
+        combined = (combined * 1000003 + r["checksum"]) % 1000000007  # zen: ints are 64 bits (J47): a modulus that keeps the product small
     decisions = sum(ai.decisions for r in results for ai in r["ais"].values())
     paths = sum(getattr(ai, "paths_computed", 0) for r in results for ai in r["ais"].values())
 

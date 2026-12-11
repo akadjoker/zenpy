@@ -164,7 +164,8 @@ shows the file, the line, the function, the line of source and a caret under the
   `for` they are live, as in Python.
 - `**` past 64 bits becomes a float, and a float result past the double range (`10.0 ** 400`, `10 ** 400`,
   `math.exp(1000)`, `math.pow`, `sinh`, `cosh`, `exp2`, `expm1`) is an `OverflowError`, as in CPython.
-- Not there, each with a clear error: `yield from` (yield each item in a loop), `filter(None, xs)` (use
+- Not there, each with a clear error: decorators on methods (`@property`, `@staticmethod`, `@classmethod`; use a
+  plain method, or a module-level function; decorators on module-level functions work), `yield from` (yield each item in a loop), `filter(None, xs)` (use
   `[x for x in xs if x]`), `str.lower` and other methods taken from `str`/`list`/`dict`/`int`/`float` as functions
   (`key=lambda s: s.lower()`), `startswith`/`endswith` with a tuple (test each one), `xs.extend(range(...))` (extend
   takes a list or a string: `xs.extend(list(r))`), `os.getenv(name, default)` (`os.getenv(name)` returns `None`
@@ -236,6 +237,8 @@ shows the file, the line, the function, the line of source and a caret under the
 - The register limit is 250 per function. A function that needs more is `Too many registers needed in function 'f'
   (defined at line N): split the function or the literal`. Literals of any length are fine (a list of 300 tuples
   compiles); the limit is hit by one expression nested very deep next to very many locals.
+- A `set` is walked in insertion order (CPython walks its hash table, so small ints mostly come out sorted). Neither
+  promises an order: sort a set before printing or walking it when the order matters.
 - Tuples are lists: `print((1, 2))` writes `[1, 2]`, `type((1,))` is `list`. As a dict key or set member a list hashes and
   compares by value, as a tuple does (`d[(x, y)]`, `(x, y) in s`); mutating it after is not detected.
 - For the same reason a list on the right of `%` is the list of arguments: `"%s" % [1]` is `1` and `"%s" % [1, 2]` is

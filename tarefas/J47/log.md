@@ -39,3 +39,31 @@ Dois pontos fora do documento:
   falta uma linha no documento.
 - **Decoradores em métodos.** O erro é claro e diz o que fazer, mas o documento só fala de decoradores para dizer que
   ficam numa linha própria. Falta a linha. Se entram no zen decide-se com a contagem da secção 2.
+
+## 2. Escrita às cegas
+
+Escritos por um agente novo que só leu a secção 2 da tarefa (não abriu nada do repositório nem correu o `zen`):
+`tests/manual/natural/strategy.py` (867 linhas), `level_editor.py` (951), `ecosystem.py` (842). Correm no CPython 3.12
+(0,2 s, 0,04 s, 2,5 s), duas corridas iguais byte a byte, e acabam em `ok`.
+
+## 3. Primeira corrida no zen (sem mudar nada)
+
+Os três param ao compilar, cada um no primeiro erro:
+- `strategy.py:55`: `@classmethod`, "Decorators on methods ... are not supported inside a class";
+- `level_editor.py:87`: `__rmul__ = __mul__`, "a class variable cannot hold a method";
+- `ecosystem.py:82`: `yield from`.
+
+Contagem nos três programas (grep) do que o zen não tem:
+
+| o que falta | sítios | erro | no documento |
+|---|---|---|---|
+| decoradores em métodos: `@classmethod` 8, `@property` 5, `@staticmethod` 4, `@x.setter` 2 | **19** | claro, ao compilar | sim (acrescentado na secção 1) |
+| módulo `heapq` (`heappush`/`heappop`) | 6 chamadas, 1 programa | `ModuleNotFoundError`, ao correr | não |
+| `frozenset` | 3 | `NameError`, ao correr | sim |
+| `yield from` | 2 | claro, ao compilar | sim |
+| `__rmul__ = __mul__` (método com outro nome na classe) | 1 | claro, ao compilar | não |
+
+Os decoradores em métodos passam a regra de paragem (mais de 10 sítios). `@property` não se contorna com uma
+mudança local: quem lê `u.hp`, `u.alive`, `u.pos` passa a chamar `u.hp()` em todo o programa, e `@classmethod` /
+`@staticmethod` usados como fábricas (`Unit.from_dict(d)`, `GameMap.generate(...)`) passam a funções do módulo.
+Parado aqui para a decisão do utilizador.

@@ -2502,3 +2502,15 @@ Decidido (Luis, J44): as duas coisas. O `gamehost` liga o `set_strict(true)` por
 um motor deve fazer; o pong, o shooter e as sondas dão o mesmo digest nos dois modos. O 134 está fechado em todos os
 modos (custo no 134). Sonda `tests/manual/gamehost/probes/silent_errors.scene`: `KeyError`, `AttributeError`,
 `AttributeError`, `5`.
+
+### 177. Dois VMs vivos com o mesmo tipo do `zen_bind`: destruir um rebenta o outro (GRAVE: memória libertada; POR CORRIGIR)
+O registo de classes do `zen_bind` é um estático por tipo C++ (`ClassOf<C>::klass`), não por VM: com dois VMs vivos (um
+editor e um jogo), o último que faz `def_class<C>` ganha. O `wrap(vm_editor, ptr)` faz então uma instância no heap do
+editor cuja classe é a do VM do jogo, e o `instance_is` compara com a classe do jogo. Enquanto os dois vivem, corre
+(`thing.hp()` dá 10 nos dois). Quando o VM do jogo é destruído e o editor continua, o editor usa a classe libertada:
+`exit 139`, e o valgrind mostra "Invalid read ... inside a block free'd by gc_sweep_all / VM::~VM". Está escrito como
+limitação no `zen_bind.hpp` ("with several VMs alive, the most recently bound one wins"), mas é exatamente o caso de
+um motor com editor e jogo, e o terceiro ponto da 44c. Reprodutor: `tests/manual/gamehost/probes/two_vms_bind.cpp`.
+Correção proposta (não pequena): uma marca por tipo C++ na `ObjClass` (posta pelo `def_class`), o `instance_is` a
+comparar a marca ao longo da cadeia de classes (sem depender do VM), e o `wrap` / `ClassOf` a procurar a classe do
+próprio VM (uma tabela marca → classe no VM). Mexe no `zen_bind.hpp`, na `ObjClass` e no `VM`.

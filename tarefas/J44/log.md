@@ -240,3 +240,12 @@ Decisão do Luis depois da 44b: as duas coisas.
   `test_script_info`, os 113 de `tests/errors/`, 55 numerados de classes, campos, exceções e geradores (exit 0; 14
   comparados com o `python3`, as diferenças são testes próprios do zen em que o Python falha), shooter no build-stress
   (50 e `--collect` nos dois modos, 1) com o mesmo digest, valgrind 1500 frames sem erros.
+
+## 44c — começo (2026-12-11), parado no bug 177
+
+A tarefa só tinha um parágrafo; o primeiro passo foi o caso de dois VMs vivos com os tipos do motor ligados pelo
+`zen_bind` em ambos, que é o que o `gamehost` (e um motor com editor) faz. Reprodutor mínimo
+(`probes/two_vms_bind.cpp`): com os dois vivos corre; destruído o VM do jogo, o editor rebenta (`exit 139`, valgrind:
+leitura de memória libertada pelo `~VM` do outro). Causa: o `ClassOf<C>::klass` do `zen_bind` é um por tipo C++, não
+por VM. Bug 177 no `bugs.md`, com a correção proposta. Não corrigido: mexe no desenho do `zen_bind`; parei para
+decisão. O recarregar de scripts (o outro ponto da 44c) não depende disto e ainda não foi feito.

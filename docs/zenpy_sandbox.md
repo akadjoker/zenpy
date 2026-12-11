@@ -33,6 +33,9 @@ vm.set_instruction_budget(50'000'000);   // or: vm.enable_stop_requests();
   untrusted scripts does not register them.
 - Both end the run for good: the script cannot catch them, not even with `except:` or `finally:`.
   `vm.clear_error()` before the next run.
+- An error is only silent when it reaches an `except`: if a native the script called calls back into the script,
+  the callee fails with a `try` above the native, and the host clears the error with `vm.clear_error()` instead of
+  returning -1, `clear_error()` writes it as uncaught (header and traceback, through `print_err`) before dropping it.
 - How it costs nothing when unused: the interpreter loop exists twice (`vm_execute.inl` is included
   for `execute_plain` and for `execute_metered`). A VM that never asked uses the plain one, which
   has no counter and no check in it; the metered one does one decrement per instruction and looks at the

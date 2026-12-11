@@ -99,12 +99,113 @@ carregadas, número de erros.
 - O log diz o que o host faz, o formato das cenas, os números (tempo por frame, memória no início e no fim) e os bugs
   encontrados.
 
-## 44b e 44c (depois da revisão da 44a; o detalhe vem nessa altura)
 
-- **44b, shooter.** Muitos nós a nascer e a morrer por frame (balas, inimigos, partículas), sinais em cadeia
-  (`died` → pontuação → HUD), um listener que se desliga ou liberta o emissor durante o `emit`, nós libertados pelo
-  pai e pelo filho no mesmo frame, inimigos com geradores como corrotinas por frame (espera N frames, anda, dispara),
-  retomados a partir do `_process`. O bug 167 era desta família.
-- **44c, ferramentas.** Recarregar um script com a cena viva (instâncias da classe antiga), dois VMs vivos ao mesmo
-  tempo (um "editor" e um "jogo") com referências do host a objetos de cada um, e um VM destruído enquanto o outro
-  continua.
+## Revisão da 44a (Opus, 2026-12-11)
+
+Aprovada. O `drop_failed_frames` e as verificações do `had_error_` depois dos nativos estão certos; o fecho dos
+upvalues acima da base é o que faltava (o caso da closure prova-o). Falta um caso: a correção do 171 no
+`invoke_operator` não tem teste (é o caminho do `str(x)`/`len(x)` chamados por um nativo para um `__str__`/`__len__`
+do script). As 15 voltas em vez de dezenas chegam; não encurtes o pong.
+
+## 44a2: o bug 172 e o teste que falta
+
+### A regra (decisão)
+
+**Um erro só fica calado quando chega a um `except`.** Hoje a saída depende de haver um `try` algures acima do
+nativo: sem `try` o erro é escrito na hora; com `try` fica retido em `pending_exception_` e, se o host o limpa, perde-se.
+Um host não tem de saber se há um `try` no script para ter o mesmo comportamento.
+
+Correção, sem API pública nova:
+- `VM::clear_error()` (`vm.h`): se há uma exceção retida que não foi escrita (`had_error_`, sem `fatal_error_`,
+  `pending_exception_` não nil), escreve-a como não apanhada (cabeçalho e traceback, o mesmo texto que sairia sem o
+  `try`) e só depois limpa. O `clear_error()` é, na prática, a API do host: dentro da libzen só o `take_exception` o
+  chama.
+- O `take_exception` (a exceção foi consumida de propósito: `StopIteration` de um iterador, a `KeyError` de um
+  `__missing__`, etc.) passa a usar uma limpeza calada privada (por exemplo `discard_error()`). Confirma que não há
+  outros sítios na libzen, nos módulos e nos bindings (`git grep clear_error`) que consumam uma exceção de propósito;
+  os que houver usam a limpeza calada.
+- **Cuidado:** o `report_uncaught` marca a fibra atual como `FIBER_ERROR` quando não é a principal. Escrever no
+  `clear_error` não pode mudar o estado da fibra (o host pode estar a limpar um erro dentro de uma corrotina que
+  continua). Separa a escrita do texto da mudança de estado.
+- O `exception_probe_` (iteração de instâncias) também retém exceções; com a regra, uma exceção retida pelo probe que o
+  host limpa passa a ser escrita, e está certo.
+
+Casos no `test_embedding` (no `test_host_swallows_callback_error` ou num teste novo):
+1. `try: swallow_call(bad)` / `except: hit = 1`: a mensagem sai **uma vez** no `print_err`, o `except` não corre, o
+   código a seguir à chamada corre.
+2. Sem `try`: a mensagem sai uma vez (não duas: a que já foi escrita não volta a sair no `clear_error`).
+3. Um nativo que chama o script, vê o erro e devolve -1, com um `try` acima: o `except` corre e **não** sai mensagem.
+4. Guardas que não podem mudar: a `key` de um `sorted` que falha chega ao `except` do script; um `for` sobre uma
+   instância com `__iter__`/`__next__` acaba com `StopIteration` sem mensagem; um `hasattr`/`getattr(x, n, d)` que
+   falha por dentro fica calado.
+5. O 171 no `invoke_operator`: um nativo que faz `str(x)` (ou chama o `invoke_operator` diretamente) para um
+   `__str__` do script que falha, limpa o erro e devolve; o chamador continua certo (o mesmo padrão dos casos do
+   `call_fn`). Diz no log se este caso falha sem a correção do 171.
+
+No `gamehost`: o ramo "failed with no error text" do `check()` deixa de ser preciso. Mantém-no como erro do host (se
+voltar a aparecer é um bug) e confirma que o `probes/nested_errors.scene` mostra a mensagem real do listener. O digest
+do pong não pode mudar (o pong não tem `try` acima de um `emit` que falhe; se mudar, explica).
+
+Documentação: o `docs/zenpy_sandbox.md` fala do `clear_error()`; diz lá a regra numa frase (um erro retido para um
+`try` que o host limpa é escrito como não apanhado). Entrada 172 no `bugs.md` passa a CORRIGIDO.
+
+Verificação: `test_embedding`, `test_multi_vm`, `test_node_engine`, os 113 de `tests/errors/`, o pong nos dois modos
+de VM (o mesmo digest `00f532be206ecd5e`). Commit próprio.
+
+## 44b: shooter (muitos nós a nascer e a morrer, sinais em cadeia, corrotinas)
+
+App `tests/manual/gamehost/shooter/`, no mesmo host. Acrescenta ao host só o que a app precisar e diz no log o quê.
+
+### O jogo
+Uma nave pelo input gravado (anda e dispara), ondas de inimigos, balas dos dois lados, explosões. Uma cena `game` e uma
+`gameover` que volta à `game` (o ciclo de cenas da 44a já está provado; aqui o peso está dentro da cena).
+
+Carga, por frame no pico: **centenas de nós vivos e dezenas a nascer e a morrer** (balas que saem do ecrã, inimigos
+mortos, faíscas). Imprime no log o pico de nós vivos e de nascimentos/mortes por frame que a app atinge; se ficar
+abaixo de ~300 vivos e ~30 por frame, sobe as ondas.
+
+### O que cada onda tem de exercitar
+- **Corrotinas por inimigo.** O comportamento de cada inimigo é um gerador (`def brain(self): ... yield ...`)
+  retomado com `next()` no `_process`: espera N frames (`for _ in range(n): yield`), anda, dispara, `yield from` de
+  sub-comportamentos. Casos que têm de acontecer em cada onda:
+  - o gerador acaba (`StopIteration`) e o inimigo sai de cena;
+  - o gerador levanta um erro de propósito (um inimigo em cada onda): erro reportado pelo host, o jogo continua, e o
+    `next()` seguinte desse gerador não rebenta;
+  - o nó do inimigo é libertado (por uma bala) com o gerador suspenso no meio de um `yield from`; o gerador fica
+    preso a outro objeto (uma lista do `Spawner`) e é retomado depois uma vez: tem de dar erro de referência velha
+    ou acabar limpo, nunca crash;
+  - um gerador retomado **de dentro de um callback de sinal** (por baixo do `emit`, que é nativo: a família do 167);
+  - um gerador com `try`/`finally` suspenso dentro do `try` e abandonado (o nó morre e nunca mais é retomado).
+- **Sinais em cadeia.** `Enemy.died` → `Score.add` → `score_changed` → `HUD` → (a cada 1000 pontos) `Spawner`
+  muda de onda. Dentro de um `emit`:
+  - um listener desliga-se a si próprio, e outro desliga o listener seguinte da lista;
+  - um listener liga um listener novo ao mesmo sinal (não pode correr neste `emit`, ou diz no log o que o host faz);
+  - um listener faz `queue_free` do emissor, e outro liberta-o já (acrescenta um `free()` imediato ao host, como o
+    `Object.free()` do Godot, se ainda não houver);
+  - um listener que falha (o 172 corrigido tem de mostrar a mensagem).
+- **Libertações no mesmo frame.** Pai e filho com `queue_free` no mesmo frame, nas duas ordens; um nó libertado que
+  ainda está na fila de `instantiate` do frame; um nó libertado entre o `_physics_process` e o `_process`.
+- Balas com `body_entered` dos dois lados de uma colisão em que os dois morrem no mesmo passo.
+
+### Digest e verificação
+Digest: marcador, número da onda, pico e total de nós criados/libertados, inimigos mortos, geradores acabados /
+com erro / abandonados, sinais emitidos e listeners mortos, número de erros, posição da nave arredondada.
+
+As quatro verificações das regras, nos dois modos de VM. Para o `build-stress` usa **`ZEN_GC_STRESS_EVERY=1`** além
+do 50 (a 44a mostrou que o 50 recolhe pouco num jogo) e o `--collect`. Corrida longa de 100 000 frames: memória do GC,
+RSS e nós vivos no início, a meio e no fim. Tempo por frame com o número de nós vivos ao lado.
+
+Os bugs, como sempre: reprodutor mínimo, entrada no `bugs.md` (a seguir ao 173), causa; corrige com teste se for
+claro e pequeno, senão pára e diz-me.
+
+### Pronto quando
+- O shooter corre 10 000 frames nos dois modos de VM com o mesmo digest, e as verificações passam ou cada falha tem o
+  seu bug.
+- O log (`## 44b` em `tarefas/J44/log.md`) diz o que entrou no host, os números (pico de nós, tempo por frame,
+  memória) e os bugs.
+- **Pára no fim da 44b** para revisão.
+
+## 44c (detalhe depois da revisão da 44b)
+
+Ferramentas: recarregar um script com a cena viva (instâncias da classe antiga), dois VMs vivos ao mesmo tempo (um
+"editor" e um "jogo") com referências do host a objetos de cada um, e um VM destruído enquanto o outro continua.

@@ -88,3 +88,36 @@ Depois das correções do VM: `test_embedding` 343/343 (com os 6 casos novos), `
 76/76, `test_bind` 34/34, `test_gc_native` 11/11, `test_script_info` 10/10, teste 210 igual ao `python3`, 32 testes
 numerados de exceções / métodos / propriedades / módulos, os 113 de `tests/errors/`, e o headless, softbody e
 physics2d com a mesma saída de antes. Sem bateria.
+
+## 44a2 — o bug 172 e o teste do `invoke_operator` (2026-12-11)
+
+### O que mudou
+- Regra: **um erro só fica calado quando chega a um `except`.** O `VM::clear_error()` (agora fora de linha, em
+  `builtin_exceptions.cpp`) escreve a exceção retida que ainda não foi escrita (`had_error_`, sem `fatal_error_`,
+  `pending_exception_` não nil) como não apanhada e só depois limpa. Sem API pública nova.
+- O texto saiu do `report_uncaught` para um `write_uncaught` privado; o `report_uncaught` = `write_uncaught` + a fibra
+  em `FIBER_ERROR`. O `clear_error` só escreve: a fibra fica como está (o host pode limpar dentro de uma corrotina).
+- O `take_exception` usa a limpeza calada privada `discard_error()`. O `git grep clear_error` não mostra outros
+  chamadores na libzen, nos módulos nem nos bindings (só os testes e o `gamehost`). Os sítios que repõem o
+  `had_error_` à mão (`call_fn`, `invoke`, `sorted`, `debug_value_text`, imports) não consomem exceções retidas: não
+  mudaram.
+- `gamehost`: o `check()` chama o `clear_error()` **antes** de ler o texto capturado (é lá que sai agora a mensagem do
+  172). O ramo "failed with no error text" ficou, como erro do host. O `probes/nested_errors.scene` mostra agora as
+  duas mensagens reais: `nested_errors.py:10` (AttributeError) e `nested_errors.py:20` (o listener, ZeroDivisionError).
+- `docs/zenpy_sandbox.md`: a regra numa frase. `bugs.md` 172: CORRIGIDO, com a correção.
+
+### Testes (`test_host_clear_error_writes` no `test_embedding`)
+1. `try: swallow_call(bad)` / `except`: a mensagem sai uma vez, o `except` não corre, o código a seguir corre.
+   **Falha sem a correção** (nenhuma mensagem).
+2. Sem `try`: a mensagem sai uma vez, não duas.
+3. Um nativo que vê o erro e devolve -1 com um `try` acima: o `except ZeroDivisionError` corre, sem mensagem.
+4. Guardas: a `key` de um `sorted` que falha chega ao `except`; um `for` sobre `__iter__`/`__next__` acaba com
+   `StopIteration` sem mensagem; `hasattr`/`getattr(x, n, d)` de um atributo que não existe ficam calados.
+5. 171 no `invoke_operator`: um nativo chama o `invoke_operator(x, SLOT_STR)` para um `__str__` que falha, limpa e
+   devolve 3; `[step(), swallow_str(Loud()), step()]` dá `[1, 3, 2]`. **Falha sem a correção do 171** (tirei o
+   `drop_failed_frames` do `invoke_operator`): `[1, 3, <object>]`.
+
+### Verificação
+`test_embedding` 348/348, `test_multi_vm` 3/3, `test_node_engine` 76/76, os 113 de `tests/errors/`. Pong, 10 000
+frames, `--digest-every 500`: `00f532be206ecd5e` com um VM e com um VM por cena (o pong não tem `try` acima de um
+`emit` que falhe: não mudou).

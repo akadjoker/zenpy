@@ -2435,7 +2435,7 @@ um nativo `call_it(f)` que faz `vm->call_fn(f)` e `vm->clear_error()`:
 pelo `tests/manual/gamehost` (`probes/nested_errors.scene`). Teste `test_host_swallows_callback_error` no
 `test_embedding` (os casos do `call_fn` e da closure falham sem a correção; o do `__init__` passava já).
 
-### 172. O erro de um callback chamado por um nativo perde-se quando há um `try` mais acima (média: erro invisível; POR CORRIGIR)
+### 172. O erro de um callback chamado por um nativo perde-se quando há um `try` mais acima (média: erro invisível; CORRIGIDO na J44)
 O `handler_in_reach()` procura um `try` em todos os frames da fibra, também abaixo da fronteira do nativo
 (`external_call_stop_depth_`). Com um `try` à volta da chamada ao nativo, o erro do callback fica pendente (não é
 escrito no `print_err`), à espera de que o nativo devolva -1 e o `try` o apanhe. Um host que limpa o erro e volta
@@ -2443,8 +2443,16 @@ normalmente (um `emit` com um listener que falha) perde-o sem rasto: nem mensage
 `call_it`): `try: call_it(bad)` / `except Exception: ...` não escreve nada e não entra no `except`. Sem `try` a
 mensagem aparece. Não corrigido: o `handler_in_reach` não pode parar na fronteira (a `key` do `sorted` que falha tem de
 chegar ao `try` do script), e o host não tem como escrever uma exceção pendente: precisa de uma API pública (por
-exemplo `VM::report_pending_error()`) ou de outra regra. Decisão do Luis. Visto no `gamehost`
-(`probes/nested_errors.scene`: o erro do listener aparece como "signal failed with no error text").
+exemplo `VM::report_pending_error()`) ou de outra regra. Visto no `gamehost`
+(`probes/nested_errors.scene`: o erro do listener aparecia como "signal failed with no error text").
+Correção (a regra: **um erro só fica calado quando chega a um `except`**), sem API pública nova: o `VM::clear_error()`
+escreve a exceção retida que ainda não foi escrita (`had_error_`, sem `fatal_error_`, `pending_exception_` não nil)
+como não apanhada, com o mesmo texto que sairia sem o `try`, e só depois limpa. A escrita é o `write_uncaught`, separado
+do `report_uncaught` para não pôr a fibra em `FIBER_ERROR` (o host pode limpar dentro de uma corrotina que continua).
+O `take_exception` (o `StopIteration` de um iterador, consumido de propósito) usa a limpeza calada `discard_error()`;
+não há outros chamadores do `clear_error` na libzen, nos módulos nem nos bindings. Teste
+`test_host_clear_error_writes` no `test_embedding` (o caso com `try` falha sem a correção; os outros são guardas). O
+`gamehost` chama agora o `clear_error()` antes de ler o texto.
 
 ### 173. Um método nativo que levanta um erro e devolve uma contagem deixava o script continuar (GRAVE: código corre depois de um erro; CORRIGIDO na J44)
 Um nativo que chama `vm->runtime_error()` e volta com 0 ou 1 (um `void` do `zen_bind`, ou um nativo cru que não

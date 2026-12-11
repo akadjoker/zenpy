@@ -358,6 +358,142 @@ got = use()
     CHECK(!vm.had_error() && got.type == VAL_INT && got.as.integer == 42, "expected 42");
 }
 
+/* An error is only silent when it reaches an except (bug 172). */
+static int native_check_call(VM *vm, Value *args, int)
+{
+    vm->call_fn(args[0], nullptr, 0);
+    if (vm->had_error())
+        return -1;
+    args[0] = val_int(1);
+    return 1;
+}
+static int native_swallow_str(VM *vm, Value *args, int)
+{
+    vm->invoke_operator(args[0], VM::SLOT_STR, nullptr, 0);
+    vm->clear_error();
+    args[0] = val_int(3);
+    return 1;
+}
+static int count_of(const std::string &text, const char *what)
+{
+    int n = 0;
+    for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1))
+        n++;
+    return n;
+}
+
+static void test_host_clear_error_writes()
+{
+    printf("\n[Test 3b2] A held error the host clears is written as uncaught\n");
+
+    VM vm;
+    ZenCallbacks cb = zen_default_callbacks();
+    cb.print_err = swallow_err;
+    vm.set_callbacks(cb);
+    vm.open_lib_globals(&zen_lib_base);
+    vm.def_native("swallow_call", native_swallow_call, 1);
+    vm.def_native("check_call", native_check_call, 1);
+    vm.def_native("swallow_str", native_swallow_str, 1);
+
+    TEST("try above the native: written once, no except");
+    g_swallowed.clear();
+    run_source(vm, R"(
+def bad():
+    return 1 // 0
+hit = 0
+after = 0
+try:
+    swallow_call(bad)
+    after = 1
+except:
+    hit = 1
+)");
+    Value hit = vm.get_global("hit"), after = vm.get_global("after");
+    CHECK(!vm.had_error() && hit.as.integer == 0 && after.as.integer == 1 &&
+              count_of(g_swallowed, "[zen runtime error]") == 1 && count_of(g_swallowed, "ZeroDivisionError") == 1,
+          g_swallowed.c_str());
+
+    TEST("no try: written once, not twice");
+    g_swallowed.clear();
+    run_source(vm, R"(
+after2 = 0
+swallow_call(bad)
+after2 = 1
+)");
+    Value after2 = vm.get_global("after2");
+    CHECK(!vm.had_error() && after2.as.integer == 1 && count_of(g_swallowed, "[zen runtime error]") == 1,
+          g_swallowed.c_str());
+
+    TEST("native passes the error on: except, no text");
+    g_swallowed.clear();
+    run_source(vm, R"(
+caught = ""
+try:
+    check_call(bad)
+    caught = "no"
+except ZeroDivisionError:
+    caught = "yes"
+)");
+    Value caught = vm.get_global("caught");
+    CHECK(!vm.had_error() && is_string(caught) && strcmp(as_string(caught)->chars, "yes") == 0 && g_swallowed.empty(),
+          g_swallowed.empty() ? "the except did not run" : g_swallowed.c_str());
+
+    TEST("sorted key, StopIteration, getattr: quiet");
+    g_swallowed.clear();
+    run_source(vm, R"(
+seen = []
+def key(x):
+    return 1 // 0
+try:
+    sorted([3, 1, 2], key=key)
+except ZeroDivisionError:
+    seen.append("key")
+class Count:
+    def __init__(self, n):
+        self.i = 0
+        self.n = n
+    def __iter__(self):
+        return self
+    def __next__(self):
+        if self.i >= self.n:
+            raise StopIteration
+        self.i += 1
+        return self.i
+total = 0
+for v in Count(4):
+    total += v
+seen.append(total)
+seen.append(hasattr(Count(1), "nope"))
+seen.append(getattr(Count(1), "nope", "dflt"))
+quiet = str(seen)
+)");
+    Value quiet = vm.get_global("quiet");
+    CHECK(!vm.had_error() && is_string(quiet) && strcmp(as_string(quiet)->chars, "['key', 10, False, 'dflt']") == 0 &&
+              g_swallowed.empty(),
+          is_string(quiet) ? (g_swallowed.empty() ? as_string(quiet)->chars : g_swallowed.c_str()) : "the script stopped");
+
+    TEST("swallowed __str__ error (invoke_operator)");
+    g_swallowed.clear();
+    run_source(vm, R"(
+class Loud:
+    def __str__(self):
+        return 1 // 0
+m = [0]
+def step():
+    m[0] += 1
+    return m[0]
+def go():
+    keep = [7, 8]
+    c = [step(), swallow_str(Loud()), step()]
+    return [keep, c, m[0]]
+ops = str(go())
+)");
+    Value ops = vm.get_global("ops");
+    CHECK(!vm.had_error() && is_string(ops) && strcmp(as_string(ops)->chars, "[[7, 8], [1, 3, 2], 2]") == 0 &&
+              count_of(g_swallowed, "[zen runtime error]") == 1,
+          is_string(ops) ? as_string(ops)->chars : "the script stopped");
+}
+
 /* A native method that reports an error with runtime_error() and returns normally (void, or a count) has failed:
 ** the script must stop there, or go to its except, not run on with the error set (bug 173). */
 struct Gadget
@@ -3808,6 +3944,7 @@ int main()
     test_call_script_from_cpp();
     test_bidirectional_callback();
     test_host_swallows_callback_error();
+    test_host_clear_error_writes();
     test_native_raises_and_returns();
     test_shared_globals();
     test_invoke_method();

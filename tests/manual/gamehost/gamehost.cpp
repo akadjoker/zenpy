@@ -349,11 +349,12 @@ struct Host
     bool check(const char *what)
     {
         if (!vm.had_error()) return true;
+        /* an error held for a try further up is written by clear_error() (bug 172), so it comes first */
+        vm.clear_error();
         if (getenv("GAMEHOST_RAW_ERRORS")) fprintf(stderr, "--- raw error (%s) ---\n%s---\n", what, g_errbuf.c_str());
-        /* no text: the error was left pending for a try further up (bug 172) */
+        /* no text would be a bug in the VM now: keep it visible */
         g_world->error(error_place(g_errbuf.empty() ? std::string(what) + " failed with no error text" : g_errbuf));
         g_errbuf.clear();
-        vm.clear_error();
         return false;
     }
     bool call(ScriptInstance *si, int slot, Value *args, int nargs)

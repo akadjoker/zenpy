@@ -643,6 +643,9 @@ namespace zen
         bool handler_in_reach();
         bool unwind_to_handler(ObjFiber *fiber);
         void report_uncaught(Value exc);
+        void write_uncaught(Value exc); /* the text of report_uncaught, without touching the fiber state */
+        /* Forget the error in flight without a word: it was consumed on purpose (take_exception). */
+        void discard_error() { had_error_ = false; key_error_ = false; pending_exception_ = val_nil(); fatal_error_ = false; }
         void emit_error_text(const char *text, int len);
 
         DebugHook debug_hook_ = nullptr;
@@ -846,8 +849,10 @@ namespace zen
         ** request, when request_stop() was called and the native must return -1 at once. */
         bool poll_stop();
         void clear_stop_request() { stop_requested_.store(false, std::memory_order_release); }
-        /* A host that goes on after a failed load or call puts the flag back here. */
-        void clear_error() { had_error_ = false; key_error_ = false; pending_exception_ = val_nil(); fatal_error_ = false; }
+        /* A host that goes on after a failed load or call puts the flag back here. An error is only silent
+        ** when it reaches an except: one held for a try above the native (not yet written) is written here
+        ** as uncaught, with the text it would have had without the try, before it is dropped. */
+        void clear_error();
 
         /* `obj.name` read as a value, for natives such as getattr/hasattr:
         ** instance field, then native property (its getter runs), then a

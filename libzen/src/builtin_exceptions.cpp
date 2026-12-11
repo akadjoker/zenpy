@@ -482,7 +482,7 @@ namespace zen
         for (ExcKind kind : {a, b})
             if (exception_classes_[kind] && exception_matches(pending_exception_, val_obj((Obj *)exception_classes_[kind])))
             {
-                clear_error();
+                discard_error();
                 return true;
             }
         return false;
@@ -526,6 +526,22 @@ namespace zen
 
     void VM::report_uncaught(Value exc)
     {
+        write_uncaught(exc);
+        if (current_fiber_ && current_fiber_ != main_fiber_)
+            current_fiber_->state = FIBER_ERROR;
+    }
+
+    /* Bug 172: an exception held for a try above a native, which the host clears, would be lost. The host may be
+    ** clearing it inside a coroutine that goes on, so only the text is written, the fiber state stays. */
+    void VM::clear_error()
+    {
+        if (had_error_ && !fatal_error_ && !is_nil(pending_exception_))
+            write_uncaught(pending_exception_);
+        discard_error();
+    }
+
+    void VM::write_uncaught(Value exc)
+    {
         ct::String header = "[zen runtime error] ";
         if (is_instance(exc))
         {
@@ -550,8 +566,6 @@ namespace zen
                 trace_text(this, trace);
             emit_error_text(trace.c_str(), (int)trace.size());
         }
-        if (current_fiber_ && current_fiber_ != main_fiber_)
-            current_fiber_->state = FIBER_ERROR;
     }
 
     void VM::raise_value(Value value, bool reraise)

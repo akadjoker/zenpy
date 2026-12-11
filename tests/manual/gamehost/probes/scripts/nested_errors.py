@@ -3,7 +3,7 @@
 #   after emit: [1, 2, 3] keep 1
 #   loop after: keep012
 # and two errors in the host's list, each with its file and line. Bug 171 printed "after emit:" twice and gave wrong
-# values; bug 172 (open) leaves the listener's error with no text because the emit sits inside a try.
+# values; bug 172 left the listener's error (line 20) with no text because the emit sits inside a try.
 class Bad(Node3D):
     def _ready(self):
         x = None

@@ -2463,3 +2463,33 @@ continuava: `t.fails()` seguido de `print("depois")` escrevia "depois"; `print("
 antes do `except`. Agora esses sítios saem pelo caminho do erro quando o `had_error_` está posto. Achado pelo
 `gamehost` (`probes/stale_refs.scene`: o rótulo do `add_child` saía duas vezes). Teste
 `test_native_raises_and_returns` no `test_embedding` (os três casos falham sem a correção).
+
+### 174. Três entradas do host não limpavam os registos do callee: o GC lia valores velhos ou nunca escritos (GRAVE: o GC pode marcar um objeto já libertado; CORRIGIDO na J44)
+O `invoke(instância, slot, ...)` (o que um motor usa para o `_process`), o `invoke(instância, "nome", ...)` e o `__init__`
+do `make_instance(klass, args, n)` punham o `self` e os argumentos na pilha e subiam o `stack_top` até `base + num_regs`
+sem limpar os outros registos. O GC percorre todos os registos do frame: lia o que uma chamada anterior lá deixou (que
+pode apontar para um objeto já recolhido) ou memória da pilha nunca escrita. O `invoke_operator` e o `call_fn` já
+limpavam. Achado pelo valgrind no `gamehost` (shooter, `ZEN_GC_STRESS_EVERY=50` e `--collect`: "Conditional jump depends
+on uninitialised value" em `gc_mark_value`, origem no `new_fiber` do `VM()`); o caso dos valores velhos o valgrind não o
+vê. Agora os três limpam de `1 + nargs` até `num_regs`. Teste `test_host_call_clears_registers` no `test_embedding`
+(enche a pilha acima do `stack_top` com um marcador; os três casos falham sem a correção).
+
+### 175. `VM::make_instance(klass, args, n)` não corria o `__init__` de uma classe de script (GRAVE: objeto por inicializar sem erro; CORRIGIDO na J44)
+Procurava o construtor pelo selector `"init"`, um nome antigo; o interpretador usa o `init_selector_` (`__init__`). Um
+host que cria uma instância de uma classe do script com argumentos recebia um objeto sem campos e sem erro. O ramo
+nativo (o `__init__` das exceções) nunca tinha corrido e passava o `self` em `args[0]` em vez de `args[-1]`: com o
+selector certo rebentava no `exc_init` (`raise ValueError` sem parênteses passa por aqui). Agora usa o `init_selector_`
+e o ramo nativo vai pelo `call_native_from_cpp`, como o `invoke`. Também quer dizer que o caso do `__init__` do
+`test_host_swallows_callback_error` (171) não corria o `__init__`; agora corre. Teste: o caso "make_instance(klass,
+args) runs __init__" do `test_host_call_clears_registers`.
+
+### 176. Erros que ficam calados num script de jogo (para decidir: modo estrito por omissão nos motores?)
+Não são bugs novos; são dois comportamentos documentados que um jogo encontra logo à primeira e que escondem erros de
+escrita (o erro de propósito do shooter ficou calado nos dois casos):
+- `d[k]` de uma chave que não existe dá `None` fora do modo estrito (`docs/zenpy_python_compat.md`); o Python dá
+  `KeyError`. A Lua dá `nil`, como o zen. `vm.set_strict(true)` dá o comportamento do Python.
+- `self.nome` de um campo que nunca foi atribuído (ou que só é atribuído num método que ainda não correu) dá `None`:
+  é o bug 134, aberto porque o teste no `OP_GETFIELD_IDX`/`IDXC` custava 13% no `objects`. Também de fora (`obj.nome` de
+  uma classe conhecida).
+Hipóteses: os motores ligam o modo estrito por omissão; o 134 fecha só nos acessos a `self` com um campo que nenhuma
+atribuição do `__init__` garante.

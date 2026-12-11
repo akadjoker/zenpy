@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <utility>
+#include <functional>
 #include <string>
 #include <chrono>
 #include <thread>
@@ -492,6 +493,76 @@ ops = str(go())
     CHECK(!vm.had_error() && is_string(ops) && strcmp(as_string(ops)->chars, "[[7, 8], [1, 3, 2], 2]") == 0 &&
               count_of(g_swallowed, "[zen runtime error]") == 1,
           is_string(ops) ? as_string(ops)->chars : "the script stopped");
+}
+
+/* The host's entry points clear the callee's registers: the GC scans all of them, and a register a call before left
+** (or memory never written) may point at an object that is gone (bug 174). The registers above the stack are filled
+** with a marker; a call whose locals stay unwritten must not find it there. */
+static int marked_left(VM &vm, Value fn, int nargs, std::function<void()> call)
+{
+    const Value marker = val_int(0x5EED);
+    ObjFiber *fiber = vm.current_fiber();
+    Value *base = fiber->stack_top;
+    int regs = 0;
+    if (is_bound_method(fn) && is_closure(as_bound_method(fn)->method))
+        regs = as_closure(as_bound_method(fn)->method)->func->num_regs;
+    for (int i = 0; i < regs + 4; i++)
+        base[i] = marker;
+    call();
+    int left = 0;
+    for (int i = 1 + nargs; i < regs; i++)
+        if (base[i].type == VAL_INT && base[i].as.integer == 0x5EED)
+            left++;
+    return regs > 1 + nargs ? left : -1;
+}
+
+static void test_host_call_clears_registers()
+{
+    printf("\n[Test 3b3] A host call clears the callee's registers\n");
+
+    VM vm;
+    vm.open_lib_globals(&zen_lib_base);
+    run_source(vm, R"(
+class Quiet:
+    def __init__(self, a):
+        if a > 100:
+            x = [a]
+            y = [x, a]
+            z = [y, x]
+        self.a = a
+    def calm(self, a):
+        if a > 100:
+            x = [a]
+            y = [x, a]
+            z = [y, x]
+        return a
+q = Quiet(1)
+)");
+    Value q = vm.get_global("q");
+    ObjClass *klass = as_class(vm.get_global("Quiet"));
+    Value calm = val_nil(), init = val_nil();
+    vm.instance_attr(q, intern_string(&vm.get_gc(), "calm", 4), &calm);
+    vm.instance_attr(q, intern_string(&vm.get_gc(), "__init__", 8), &init);
+    Value one[1] = {val_int(1)};
+
+    TEST("invoke by slot");
+    const int sel = vm.intern_selector("calm", 4);
+    int left = marked_left(vm, calm, 1, [&] { vm.invoke(q, sel, one, 1); });
+    CHECK(left == 0, left < 0 ? "no locals to look at" : "registers left from before");
+
+    TEST("invoke by name");
+    left = marked_left(vm, calm, 1, [&] { vm.invoke(q, "calm", one, 1); });
+    CHECK(left == 0, left < 0 ? "no locals to look at" : "registers left from before");
+
+    TEST("make_instance with __init__");
+    Value made = val_nil();
+    left = marked_left(vm, init, 1, [&] { made = vm.make_instance(klass, one, 1); });
+    CHECK(left == 0, left < 0 ? "no locals to look at" : "registers left from before");
+
+    TEST("make_instance(klass, args) runs __init__");
+    Value fa = val_nil();
+    const int r = vm.instance_attr(made, intern_string(&vm.get_gc(), "a", 1), &fa);
+    CHECK(!vm.had_error() && r == 1 && fa.type == VAL_INT && fa.as.integer == 1, "__init__ did not run (bug 175)");
 }
 
 /* A native method that reports an error with runtime_error() and returns normally (void, or a count) has failed:
@@ -3945,6 +4016,7 @@ int main()
     test_bidirectional_callback();
     test_host_swallows_callback_error();
     test_host_clear_error_writes();
+    test_host_call_clears_registers();
     test_native_raises_and_returns();
     test_shared_globals();
     test_invoke_method();

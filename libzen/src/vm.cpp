@@ -2433,7 +2433,8 @@ namespace zen
         }
 
         /* Call init if exists */
-        int init_slot = find_selector("init", 4);
+        /* the slot of __init__, as a call of the class finds it ("init" was an old name: bug 175) */
+        int init_slot = init_selector_;
         if (init_slot >= 0 && init_slot < klass->vtable_size && !is_nil(klass->vtable[init_slot]))
         {
             /* Set up args: [self, arg0, arg1, ...] on stack */
@@ -2453,7 +2454,8 @@ namespace zen
                     gc_resume(&gc_);
                     return self;
                 }
-                nat->fn(this, call_args, nargs + 1);
+                /* self below the arguments, as every native method gets it (never ran before bug 175) */
+                call_native_from_cpp(nat, self, args, nargs, true);
             }
             else if (is_closure(method))
             {
@@ -2474,6 +2476,9 @@ namespace zen
                 for (int i = 0; i <= nargs; i++)
                     base[i] = call_args[i];
                 fiber->stack_top = base + cl->func->num_regs;
+                /* the GC scans every register of the frame: none may hold what a call before left (bug 174) */
+                for (int i = 1 + nargs; i < cl->func->num_regs; i++)
+                    base[i] = val_nil();
 
                 const int depth = fiber->frame_count;
                 CallFrame *frame = &fiber->frames[fiber->frame_count++];
@@ -2639,6 +2644,8 @@ namespace zen
                         base[i + 1] = args[i];
 
                     fiber->stack_top = base + cl->func->num_regs;
+                    for (int i = 1 + nargs; i < cl->func->num_regs; i++)
+                        base[i] = val_nil(); /* bug 174 */
 
                     int saved_frame_count = fiber->frame_count; /* save before push */
                     CallFrame *frame = &fiber->frames[fiber->frame_count++];
@@ -2726,6 +2733,8 @@ namespace zen
                 base[i + 1] = args[i];
 
             fiber->stack_top = base + cl->func->num_regs;
+            for (int i = 1 + nargs; i < cl->func->num_regs; i++)
+                base[i] = val_nil(); /* bug 174 */
 
             int saved_frame_count = fiber->frame_count; /* save before push */
             CallFrame *frame = &fiber->frames[fiber->frame_count++];

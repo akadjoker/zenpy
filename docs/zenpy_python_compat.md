@@ -159,8 +159,9 @@ shows the file, the line, the function, the line of source and a caret under the
   only what a failing program prints before the error changes.
 - `len`, `range`, `super`, `iter` and `next` with the wrong number of arguments (`len()`, `len(x, 0)`) are compile
   errors, not a `TypeError` when the line runs.
-- `zip(a, b)` takes the items when it starts: a loop body that changes `b` does not change the pairs (CPython reads
-  the lists as it goes).
+- `zip()` and `enumerate()` used as a value (`z = zip(a, b)`) or in a comprehension take the items when they are
+  called: a change to `b` before `z` is read is not seen (CPython reads the lists as it goes). As the iterable of a
+  `for` they are live, as in Python.
 - `**` past 64 bits becomes a float, and a float result past the double range (`10.0 ** 400`, `10 ** 400`,
   `math.exp(1000)`, `math.pow`, `sinh`, `cosh`, `exp2`, `expm1`) is an `OverflowError`, as in CPython.
 - Not there, each with a clear error: `yield from` (yield each item in a loop), `filter(None, xs)` (use

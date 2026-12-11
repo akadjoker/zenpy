@@ -33,6 +33,57 @@ never assigned is an `AttributeError` (each one was running with a wrong meaning
   pages go back to the system); the minimum threshold is 512 KB; small lists and tuples keep their items inside the
   object. `raise` and `except` are faster (the traceback is kept raw until it reaches the top); `sorted()` shares
   `list.sort`.
+- `hash(obj)` calls the class's `__hash__` and `hash(n)` is `n`, so an instance equal to an int finds the int's key in
+  a dict or set and the other way round; `hash()` of a float past the int64 range (`inf`, `1e300`) is right; `str.join`
+  takes any iterable. Covered by `tests/203_hash_matches_eq.py` and `tests/202_join_any_iterable.py`.
+- `a = b = v` inside a function declared only `a` as a local: `b` was written as a module global and a later read of
+  the local gave `None` (bug 166). Covered by `tests/206_chain_assign_function_locals.py`.
+- `File.read`, `readlines`, `readbytes` and `io.read`/`readlines`/`readbytes` read to the end also where the size is
+  unknown (`/proc`, pipes: they gave `""`); `read(-1)` reads everything; `readbytes(n)` past the end no longer pads
+  with zeros (bug 160). Covered by `tests/205_read_to_end.py`.
+- A class that defines `__iadd__` or another in-place method, `__ne__`, `__setattr__`, `__getattribute__` or
+  `__delattr__` is an error that says so: they were ignored without a word (`+=` runs the binary operator, `!=` is
+  `not __eq__`). `"%r" % obj` no longer calls `__rmod__`. Covered by `tests/errors/inplace_dunder_*.py`,
+  `ne_dunder_refused.py` and `setattr_dunder_refused.py`.
+- An instance attribute never hides a method (an `AttributeError` when compiling, when the class is made or on the
+  slow path; `self.method_of_a_subclass` read `None`) (bug 151). Covered by `tests/184_attribute_cannot_hide_method.py`.
+- `for` over `zip()` and `enumerate()` sees what the loop body changes, as in Python (the pairs were all made first:
+  `for i, x in enumerate(v): v[i + 1] += x` gave a wrong list without an error) and is three times faster (bug 145).
+  `zip`/`enumerate` used as a value or in a comprehension still take the items when called. Covered by
+  `tests/176_for_zip_enumerate_live.py` and `tests/177_zip_enumerate_own_names.py`.
+- `math` functions given a non-number or too few arguments are a `TypeError` (they returned 0 or read stale
+  registers); `math.hypot(*xs)` takes any number of arguments; `type()`, `repr()`, `all()`, `any()`, `callable()` and
+  `hash()` with no argument are a `TypeError` too. Covered by `tests/185_math_argument_types.py` and
+  `tests/183_hypot_argument_count.py`.
+- Values that were wrong without an error: the non-literal default of a lambda written inside a call's arguments, or
+  assigned to an attribute or an item, read garbage (`tests/200_lambda_default_in_call.py`); a slice whose end is an
+  expression with an index or attribute used the wrong register (`tests/194_slice_end_expression.py`); `v[f()] = g()`
+  evaluates `g()` first, as CPython (`tests/175_assignment_order.py`); an empty `set()` or `range` is false in an
+  `if`, not only in `bool()` (`tests/182_empty_set_and_range_are_false.py`); fields only `self` assigns are no longer
+  class attributes, and `None.x = v` is an `AttributeError` (`tests/134_instance_own_fields.py`); a class inheriting
+  from an imported class no longer swaps fields (`tests/181_imported_base_class.py`); `getattr`/`hasattr`/`setattr` on
+  a class see its class variables (`tests/178_getattr_on_a_class.py`); powers of two print with CPython's shortest
+  digits (`tests/180_float_repr_power_of_two.py`).
+- Crashes: chained imports freed the middle module's fiber (`tests/179_nested_import_gc.py`); `s &= t` on a set that
+  a `for` walks read past the table, and a set that changes size inside its own `for` is now a `RuntimeError`
+  (`tests/172_set_changes_while_iterating.py`).
+- Extra arguments to the methods of `str`/`list`/`dict`/`set` and to module functions are a `TypeError`
+  (`tests/171_builtin_extra_arguments.py`, `tests/174_method_extra_arguments.py`); `dict(pairs)` takes any
+  two-item sequence as a pair (`tests/173_dict_from_pairs.py`); a float result past the double range is an
+  `OverflowError` (`tests/196_float_overflow.py`); `%x`, `%o`, `%u`, `%d` and `#` follow Python
+  (`tests/195_percent_int_format.py`); widths in `%s`, `ljust`/`rjust`/`center`/`zfill` count characters
+  (`tests/198_utf8_width.py`); clear errors for `yield from`, `filter(None, xs)`, `str.lower` taken as a function,
+  `startswith` with a tuple, `yield a, b` without parentheses and a zen keyword used as a name.
+- Collector: only the used entries of each class's vtable are marked; the table of interned strings is no longer
+  rebuilt at each collection (the sweep takes each dead string out); a finished generator frees its stack and frames
+  at once instead of at the next collection (a game city's collections went from 1060 to 196). Covered by
+  `tests/crazy/gen_release_done.py` and `tests/crazy/strtable_churn.py`.
+- Embedding: a native destructor that calls into the VM during a collection (a use-after-free) is refused (a message
+  on stderr, nil). Covered by `tests/cpp/test_embedding.cpp` (test_host_misuse).
+- Bytecode format 2.25 (from 2.2, the oldest in the repository; 1.0.0 predates it): a CRC-32 of the file in its last 4
+  bytes, so a damaged file is refused before anything in it is read (2.24 added `OP_ZIPNEXT`). A 2.0.0 VM still
+  loads older 2.x files; a VM older than 2.25 refuses a file written by 2.0.0, so ship the `.zbc` with the VM that
+  made it.
 - Tests: `run_tests.sh` runs the binaries in `build-release/bin` (not the root `bin/`), stops when one is older than
   the sources and counts a missing C++ test binary as a failure (`--skip-missing`); `tests/manual/run_real_apps.sh`
   runs every real app against CPython, under GC stress and under valgrind.

@@ -113,3 +113,19 @@ rápidos (J41/J42), e o `run_tests.sh`/`run_real_apps.sh`. **Falta, fora do pedi
 os formatos de bytecode depois do 2.16 também não estão no CHANGELOG; não os acrescentei.
 
 **Parado antes da tag**, como pede a tarefa.
+
+### Fecho (2026-12-11)
+- Versão 2.0.0 confirmada pelo Luis. CHANGELOG: acrescentadas as J36–J39 (hash e `__hash__`, `a = b = v` numa função,
+  `File.read`/`io.read` até ao fim, métodos in-place e outros ignorados passam a erro, atributo que tapava um método,
+  `zip`/`enumerate` ao vivo num `for`, `TypeError` do `math`, valores errados sem erro, crashes, o coletor da J37, o
+  destrutor nativo recusado) e a linha do bytecode: **de 2.2 para 2.25**. O 2.2 é o minor mais antigo no git (a
+  1.0.0, de 18 de maio, é anterior ao repositório, de 28 de agosto; a `v0.1.1` tem 2.7). Escrita pelo que o código faz
+  (decidido pelo Luis): um VM 2.0.0 ainda carrega os `.zbc` 2.x antigos (mesmo major, minor ≤ o seu; o CRC só se
+  exige a partir do 25) e um VM anterior ao 2.25 recusa um ficheiro da 2.0.0.
+- Corrigida a linha do `zip` que a J45 tinha posto no `docs/zenpy_python_compat.md`: num `for` o `zip`/`enumerate` é
+  ao vivo desde o bug 145 (J37); só usado como valor ou numa compreensão tira os itens no início (o que sobra do 138).
+- Só documentação: a bateria e as apps não correram outra vez.
+- Tag anotada local **`v2.0.0`** (objeto `dfab541de0c0d065604fbafa1c53ce665f5237c2`) no commit `f843786`; `main`
+  avançado por fast-forward. Sem push.
+- **O disco do repositório é NTFS (ntfs-3g) e o `27_io`/`28_os` falham ali por causa do ntfs-3g; a bateria corre-se
+  com a pasta atual em ext4.**

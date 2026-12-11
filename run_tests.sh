@@ -8,6 +8,12 @@
 #   ./run_tests.sh --bytecode   # also run each script through --dump + .zbc and compare output
 #   ./run_tests.sh --filter 11  # run only tests matching "11"
 #   ./run_tests.sh --verbose    # show output of failing tests
+#   ./run_tests.sh --skip-missing  # a C++ test binary that is not built is skipped, not a failure
+#
+# Binaries: build-release/bin by default (ninja -C build-release); ZEN_BIN=dir picks another folder, and each
+# variable below still names one binary. --stress-gc and --switch-dispatch rebuild into build/, whose binaries go to
+# the root bin/, and test those. A binary older than the newest file in libzen/src, libzen/include or cli/ stops the
+# run before any test: rebuild first. A C++ test binary that is missing is a failure unless --skip-missing.
 #
 # Environment overrides (used by CI to test non-native builds):
 #   ZEN=path/to/zen.exe         # interpreter binary to exercise
@@ -19,25 +25,12 @@ shopt -s nullglob 2>/dev/null || true
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 BUILD="$ROOT/build"
-ZEN="${ZEN:-$ROOT/bin/zen}"
-EMBED="${EMBED:-$ROOT/bin/test_embedding}"
 ZEN_RUNNER="${ZEN_RUNNER:-}"
 
-# With a runner the artifacts are scripts, not executables (node zen.js ...).
-if [[ -n "$ZEN_RUNNER" ]]; then
-    ZEN_CMD=("$ZEN_RUNNER" "$ZEN")
-    EMBED_CMD=("$ZEN_RUNNER" "$EMBED")
-    have_zen() { [[ -f "$ZEN" ]]; }
-    have_embed() { [[ -f "$EMBED" ]]; }
-else
-    ZEN_CMD=("$ZEN")
-    EMBED_CMD=("$EMBED")
-    have_zen() { [[ -x "$ZEN" ]]; }
-    have_embed() { [[ -x "$EMBED" ]]; }
-fi
 
 STRESS_GC=0
 SWITCH_DISPATCH=0
+SKIP_MISSING=0
 BYTECODE=0
 FILTER=""
 VERBOSE=0
@@ -48,6 +41,7 @@ for arg in "$@"; do
         --switch-dispatch) SWITCH_DISPATCH=1 ;;
         --bytecode) BYTECODE=1 ;;
         --verbose|-v) VERBOSE=1 ;;
+        --skip-missing) SKIP_MISSING=1 ;;
         --filter=*) FILTER="${arg#--filter=}" ;;
         --filter) shift_next=1 ;;
         *)
@@ -58,6 +52,31 @@ for arg in "$@"; do
             ;;
     esac
 done
+
+# --- Where the binaries are ---
+if [[ "$STRESS_GC" == "1" || "$SWITCH_DISPATCH" == "1" ]]; then
+    BINDIR="$ROOT/bin" # the rebuild below writes there
+else
+    BINDIR="${ZEN_BIN:-$ROOT/build-release/bin}"
+fi
+ZEN="${ZEN:-$BINDIR/zen}"
+EMBED="${EMBED:-$BINDIR/test_embedding}"
+DEBUGHOOK="${DEBUGHOOK:-$BINDIR/test_debug_hook}"
+INFO="${INFO:-$BINDIR/test_script_info}"
+GCNATIVE="${GCNATIVE:-$BINDIR/test_gc_native}"
+MULTIVM="${MULTIVM:-$BINDIR/test_multi_vm}"
+BINDTEST="${BINDTEST:-$BINDIR/test_bind}"
+NODEENG="${NODEENG:-$BINDIR/test_node_engine}"
+HOSTOUT="${HOSTOUT:-$BINDIR/test_host_output}"
+
+# With a runner the artifacts are scripts, not executables (node zen.js ...).
+if [[ -n "$ZEN_RUNNER" ]]; then
+    ZEN_CMD=("$ZEN_RUNNER" "$ZEN")
+    have_zen() { [[ -f "$ZEN" ]]; }
+else
+    ZEN_CMD=("$ZEN")
+    have_zen() { [[ -x "$ZEN" ]]; }
+fi
 
 # --- Rebuild if needed ---
 rebuild() {
@@ -82,8 +101,26 @@ rebuild() {
 if [[ "$STRESS_GC" == "1" || "$SWITCH_DISPATCH" == "1" ]]; then
     rebuild
 elif ! have_zen; then
-    echo "zen binary not found, building..."
-    rebuild
+    echo "run_tests.sh: no zen binary at $ZEN: build it first (nice ninja -C build-release)" >&2
+    exit 1
+fi
+
+# --- The binaries must be newer than the sources ---
+newest_src=$(find "$ROOT/libzen/src" "$ROOT/libzen/include" "$ROOT/cli" -type f -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -1)
+newest_t=${newest_src%% *}
+newest_t=${newest_t%.*}
+zen_t=$(stat -c %Y "$ZEN" 2>/dev/null || echo 0)
+echo "Binaries: $(dirname "$ZEN") (zen built $(date -d "@$zen_t" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo '?'))"
+stale=()
+for b in "$ZEN" "$EMBED" "$DEBUGHOOK" "$INFO" "$GCNATIVE" "$MULTIVM" "$BINDTEST" "$NODEENG" "$HOSTOUT"; do
+    [[ -f "$b" ]] || continue
+    bt=$(stat -c %Y "$b")
+    if [[ -n "$newest_t" && "$bt" -lt "$newest_t" ]]; then stale+=("$b"); fi
+done
+if [[ ${#stale[@]} -gt 0 ]]; then
+    echo "run_tests.sh: these binaries are older than ${newest_src#* }: rebuild them (nice ninja -C build-release)" >&2
+    for b in "${stale[@]}"; do echo "  $b" >&2; done
+    exit 1
 fi
 
 # --- Colors ---
@@ -205,169 +242,47 @@ EOF
 
 echo ""
 
-# --- Run C++ embedding tests ---
-if have_embed; then
-    printf "  %-40s" "test_embedding (C++)"
-    output=$("${EMBED_CMD[@]}" 2>&1) && ret=0 || ret=$?
+# --- C++ tests: a missing binary is a failure (--skip-missing skips it), except the optional ones ---
+run_cpp() { # label binary optional
+    local label="$1" bin="$2" optional="${3:-0}" output ret
+    local present=0
+    if [[ -n "$ZEN_RUNNER" ]]; then [[ -f "$bin" ]] && present=1; else [[ -x "$bin" ]] && present=1; fi
+    if [[ "$present" == "0" ]]; then
+        if [[ "$optional" == "1" ]]; then return; fi
+        printf "  %-40s" "$label (C++)"
+        if [[ "$SKIP_MISSING" == "1" ]]; then
+            echo -e "${YELLOW}SKIPPED${NC} (not built: $bin)"
+            skipped=$((skipped + 1))
+        else
+            echo -e "${RED}FAIL${NC} (not built: $bin; --skip-missing to run without it)"
+            failed=$((failed + 1))
+            failures+=("$label (missing)")
+        fi
+        return
+    fi
+    printf "  %-40s" "$label (C++)"
+    if [[ -n "$ZEN_RUNNER" ]]; then output=$("$ZEN_RUNNER" "$bin" 2>&1) && ret=0 || ret=$?
+    else output=$("$bin" 2>&1) && ret=0 || ret=$?; fi
     if [[ $ret -eq 0 ]]; then
         echo -e "${GREEN}OK${NC}"
         passed=$((passed + 1))
     else
         echo -e "${RED}FAIL${NC} (exit $ret)"
         failed=$((failed + 1))
-        failures+=("test_embedding")
+        failures+=("$label")
         if [[ "$VERBOSE" == "1" ]]; then
             echo "$output" | tail -20 | sed 's/^/    /'
         fi
     fi
-fi
-
-# --- Debug hook (zen_debug) ---
-DEBUGHOOK="${DEBUGHOOK:-$ROOT/bin/test_debug_hook}"
-if [[ -n "$ZEN_RUNNER" ]]; then have_debughook() { [[ -f "$DEBUGHOOK" ]]; }
-else have_debughook() { [[ -x "$DEBUGHOOK" ]]; }; fi
-if have_debughook; then
-    printf "  %-40s" "test_debug_hook (C++)"
-    if [[ -n "$ZEN_RUNNER" ]]; then output=$("$ZEN_RUNNER" "$DEBUGHOOK" 2>&1) && ret=0 || ret=$?
-    else output=$("$DEBUGHOOK" 2>&1) && ret=0 || ret=$?; fi
-    if [[ $ret -eq 0 ]]; then
-        echo -e "${GREEN}OK${NC}"
-        passed=$((passed + 1))
-    else
-        echo -e "${RED}FAIL${NC} (exit $ret)"
-        failed=$((failed + 1))
-        failures+=("test_debug_hook")
-        if [[ "$VERBOSE" == "1" ]]; then
-            echo "$output" | tail -20 | sed 's/^/    /'
-        fi
-    fi
-fi
-
-# --- Load-time script introspection ---
-INFO="${INFO:-$ROOT/bin/test_script_info}"
-if [[ -n "$ZEN_RUNNER" ]]; then have_info() { [[ -f "$INFO" ]]; }
-else have_info() { [[ -x "$INFO" ]]; }; fi
-if have_info; then
-    printf "  %-40s" "test_script_info (C++)"
-    if [[ -n "$ZEN_RUNNER" ]]; then output=$("$ZEN_RUNNER" "$INFO" 2>&1) && ret=0 || ret=$?
-    else output=$("$INFO" 2>&1) && ret=0 || ret=$?; fi
-    if [[ $ret -eq 0 ]]; then
-        echo -e "${GREEN}OK${NC}"
-        passed=$((passed + 1))
-    else
-        echo -e "${RED}FAIL${NC} (exit $ret)"
-        failed=$((failed + 1))
-        failures+=("test_script_info")
-        if [[ "$VERBOSE" == "1" ]]; then
-            echo "$output" | tail -20 | sed 's/^/    /'
-        fi
-    fi
-fi
-
-# --- GC-safe natives ---
-GCNATIVE="${GCNATIVE:-$ROOT/bin/test_gc_native}"
-if [[ -n "$ZEN_RUNNER" ]]; then have_gcnative() { [[ -f "$GCNATIVE" ]]; }
-else have_gcnative() { [[ -x "$GCNATIVE" ]]; }; fi
-if have_gcnative; then
-    printf "  %-40s" "test_gc_native (C++)"
-    if [[ -n "$ZEN_RUNNER" ]]; then output=$("$ZEN_RUNNER" "$GCNATIVE" 2>&1) && ret=0 || ret=$?
-    else output=$("$GCNATIVE" 2>&1) && ret=0 || ret=$?; fi
-    if [[ $ret -eq 0 ]]; then
-        echo -e "${GREEN}OK${NC}"
-        passed=$((passed + 1))
-    else
-        echo -e "${RED}FAIL${NC} (exit $ret)"
-        failed=$((failed + 1))
-        failures+=("test_gc_native")
-        if [[ "$VERBOSE" == "1" ]]; then
-            echo "$output" | tail -20 | sed 's/^/    /'
-        fi
-    fi
-fi
-
-# --- Several VMs in one process ---
-MULTIVM="${MULTIVM:-$ROOT/bin/test_multi_vm}"
-if [[ -n "$ZEN_RUNNER" ]]; then have_multivm() { [[ -f "$MULTIVM" ]]; }
-else have_multivm() { [[ -x "$MULTIVM" ]]; }; fi
-if have_multivm; then
-    printf "  %-40s" "test_multi_vm (C++)"
-    if [[ -n "$ZEN_RUNNER" ]]; then output=$("$ZEN_RUNNER" "$MULTIVM" 2>&1) && ret=0 || ret=$?
-    else output=$("$MULTIVM" 2>&1) && ret=0 || ret=$?; fi
-    if [[ $ret -eq 0 ]]; then
-        echo -e "${GREEN}OK${NC}"
-        passed=$((passed + 1))
-    else
-        echo -e "${RED}FAIL${NC} (exit $ret)"
-        failed=$((failed + 1))
-        failures+=("test_multi_vm")
-        if [[ "$VERBOSE" == "1" ]]; then
-            echo "$output" | tail -20 | sed 's/^/    /'
-        fi
-    fi
-fi
-
-# --- C++ binding layer (zen_bind.hpp) ---
-BINDTEST="${BINDTEST:-$ROOT/bin/test_bind}"
-if [[ -n "$ZEN_RUNNER" ]]; then have_bindtest() { [[ -f "$BINDTEST" ]]; }
-else have_bindtest() { [[ -x "$BINDTEST" ]]; }; fi
-if have_bindtest; then
-    printf "  %-40s" "test_bind (C++)"
-    if [[ -n "$ZEN_RUNNER" ]]; then output=$("$ZEN_RUNNER" "$BINDTEST" 2>&1) && ret=0 || ret=$?
-    else output=$("$BINDTEST" 2>&1) && ret=0 || ret=$?; fi
-    if [[ $ret -eq 0 ]]; then
-        echo -e "${GREEN}OK${NC}"
-        passed=$((passed + 1))
-    else
-        echo -e "${RED}FAIL${NC} (exit $ret)"
-        failed=$((failed + 1))
-        failures+=("test_bind")
-        if [[ "$VERBOSE" == "1" ]]; then
-            echo "$output" | tail -20 | sed 's/^/    /'
-        fi
-    fi
-fi
-
-# --- Godot-style node engine mock (zen_bind.hpp) ---
-NODEENG="${NODEENG:-$ROOT/bin/test_node_engine}"
-if [[ -n "$ZEN_RUNNER" ]]; then have_nodeeng() { [[ -f "$NODEENG" ]]; }
-else have_nodeeng() { [[ -x "$NODEENG" ]]; }; fi
-if have_nodeeng; then
-    printf "  %-40s" "test_node_engine (C++)"
-    if [[ -n "$ZEN_RUNNER" ]]; then output=$("$ZEN_RUNNER" "$NODEENG" 2>&1) && ret=0 || ret=$?
-    else output=$("$NODEENG" 2>&1) && ret=0 || ret=$?; fi
-    if [[ $ret -eq 0 ]]; then
-        echo -e "${GREEN}OK${NC}"
-        passed=$((passed + 1))
-    else
-        echo -e "${RED}FAIL${NC} (exit $ret)"
-        failed=$((failed + 1))
-        failures+=("test_node_engine")
-        if [[ "$VERBOSE" == "1" ]]; then
-            echo "$output" | tail -20 | sed 's/^/    /'
-        fi
-    fi
-fi
-
-# --- Host output hook test (only built with -DZEN_HOST_OUTPUT=ON) ---
-HOSTOUT="${HOSTOUT:-$ROOT/bin/test_host_output}"
-if [[ -n "$ZEN_RUNNER" ]]; then have_hostout() { [[ -f "$HOSTOUT" ]]; }
-else have_hostout() { [[ -x "$HOSTOUT" ]]; }; fi
-if have_hostout; then
-    printf "  %-40s" "test_host_output (C++)"
-    if [[ -n "$ZEN_RUNNER" ]]; then output=$("$ZEN_RUNNER" "$HOSTOUT" 2>&1) && ret=0 || ret=$?
-    else output=$("$HOSTOUT" 2>&1) && ret=0 || ret=$?; fi
-    if [[ $ret -eq 0 ]]; then
-        echo -e "${GREEN}OK${NC}"
-        passed=$((passed + 1))
-    else
-        echo -e "${RED}FAIL${NC} (exit $ret)"
-        failed=$((failed + 1))
-        failures+=("test_host_output")
-        if [[ "$VERBOSE" == "1" ]]; then
-            echo "$output" | tail -20 | sed 's/^/    /'
-        fi
-    fi
-fi
+}
+run_cpp test_embedding "$EMBED"
+run_cpp test_debug_hook "$DEBUGHOOK"     # zen_debug
+run_cpp test_script_info "$INFO"         # load-time script introspection
+run_cpp test_gc_native "$GCNATIVE"       # GC-safe natives
+run_cpp test_multi_vm "$MULTIVM"         # several VMs in one process
+run_cpp test_bind "$BINDTEST"
+run_cpp test_node_engine "$NODEENG"
+run_cpp test_host_output "$HOSTOUT" 1    # only built with -DZEN_HOST_OUTPUT=ON
 
 # --- Game script corpus: every script compiles (skipped when the folder is absent) ---
 if [[ -z "$ZEN_RUNNER" && -d "${ZEN_GAME_CORPUS:-/media/projectos/projects/cpp/prisma3d-games}" ]]; then
@@ -391,6 +306,7 @@ echo -e "${BOLD}=== Results ===${NC}"
 echo -e "  Passed: ${GREEN}${passed}${NC}"
 echo -e "  Failed: ${RED}${failed}${NC}"
 echo -e "  Total:  ${total}"
+if [[ $skipped -gt 0 ]]; then echo -e "  Skipped: ${YELLOW}${skipped}${NC} (--skip-missing)"; fi
 
 if [[ ${#failures[@]} -gt 0 ]]; then
     echo ""

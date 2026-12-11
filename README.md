@@ -784,6 +784,11 @@ python3 build_docs.py ./docs site/docs.html
 ./run_tests.sh --filter 41 -v   # one test, with output
 ```
 
+The tests run the binaries in `build-release/bin` (`nice ninja -C build-release`), not the root `bin/`, which only
+the `--stress-gc` / `--switch-dispatch` rebuilds write. The script prints that folder and the date of `zen`, stops
+if a binary is older than the sources (`libzen/`, `cli/`), and counts a C++ test binary that is not built as a
+failure (`--skip-missing` runs without it).
+
 `run_tests.sh` takes `ZEN`, `EMBED` and `ZEN_RUNNER` from the environment, which
 is how CI exercises the non-native builds:
 

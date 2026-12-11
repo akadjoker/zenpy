@@ -1,0 +1,7 @@
+# Differences from CPython that run_real_apps.sh accepts: deliberate, documented divergences of zen from Python only,
+# never a way to make an app pass. One per line: app | rule | reason. The rules are implemented in run_real_apps.sh.
+interp | tuple-as-list | zen has no tuple type: a tuple prints as a list (docs/zenpy_python_compat.md, "Tuples are lists"; the app's README)
+physics2d | tuple-as-list | zen has no tuple type: a tuple prints as a list (docs/zenpy_python_compat.md, "Tuples are lists"; the app's README)
+physics2d-engine | tuple-as-list | zen has no tuple type: a tuple prints as a list (docs/zenpy_python_compat.md, "Tuples are lists"; the app's README)
+physics2d-spatial | tuple-as-list | zen has no tuple type: a tuple prints as a list (docs/zenpy_python_compat.md, "Tuples are lists"; the app's README)
+textserver | tuple-as-list | zen has no tuple type: a tuple prints as a list (docs/zenpy_python_compat.md, "Tuples are lists"; the app's README)

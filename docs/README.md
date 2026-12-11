@@ -17,9 +17,10 @@ Always available in the `zen` binary.
 |--------|-------------|-----------|
 | [**base**](zenpy_base.md) | Core functions, arrays, maps | 41 functions + 2 classes |
 | [**math**](zenpy_math.md) | Mathematics, trigonometry, and Python's `math` functions | 67 functions + 5 constants |
-| [**random**](zenpy_random.md) | Python's `random`, same numbers for the same seed | 14 functions + `Random` |
+| [**random**](zenpy_random.md) | Python's `random`, same numbers for the same seed | 16 functions + `Random` |
+| [**heapq**](zenpy_heapq.md) | Python's `heapq`: a priority queue in a list | 5 functions |
 | [**struct**](zenpy_struct.md) | Binary packing/unpacking | 5 functions |
-| [**json**](zenpy_json.md) | JSON parsing and serialization | 2 functions + patterns |
+| [**json**](zenpy_json.md) | JSON parsing and serialization | 6 functions + patterns |
 | [**time**](zenpy_time.md) | Timing, delays, performance | 4 functions + patterns |
 | [**io**](zenpy_io.md) | File and stream I/O | 8 functions + 1 class |
 | [**path**](zenpy_path.md) | Path manipulation | 7 functions + patterns |

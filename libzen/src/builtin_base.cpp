@@ -968,6 +968,23 @@ namespace zen
         return 0;
     }
 
+    /* __method_kind__(method, kind): emitted after a @staticmethod (1) / @classmethod (2) is set on its class. */
+    static int nat_method_kind(VM *, Value *args, int nargs)
+    {
+        if (nargs == 2 && is_closure(args[0]) && is_int(args[1]))
+            as_closure(args[0])->func->method_kind = (uint8_t)to_integer(args[1]);
+        return 0;
+    }
+
+    /* __cls_of__(x): the prologue of a @classmethod. An instance gives its class; a class (Cls.m(), super().m())
+    ** stays. */
+    static int nat_cls_of(VM *, Value *args, int nargs)
+    {
+        if (nargs == 1 && is_instance(args[0]))
+            args[0] = val_obj((Obj *)as_instance(args[0])->klass);
+        return 1;
+    }
+
     /* For a class whose parent the compiler did not know (class_layout_open_). `(cls)` gives it the parent's
     ** slots, which the parent's methods index; `(cls, name, value)` a class variable, in the slot of that name or a
     ** new one. */
@@ -3139,6 +3156,8 @@ namespace zen
         {"__unpack_check__", nat_unpack_check, 2},
         {"__import_star__", nat_import_star, 1},
         {"__class_open__", nat_class_open, -1},
+        {"__method_kind__", nat_method_kind, 2},
+        {"__cls_of__", nat_cls_of, 1},
         {"collect", nat_collect, 0},
         {"gc_pause", nat_gc_pause, 0},
         {"gc_resume", nat_gc_resume, 0},

@@ -358,6 +358,7 @@ namespace zen
         fn->const_capacity = 0;
         fn->upvalue_count = 0;
         fn->default_count = 0;
+        fn->method_kind = 0;
         fn->code = nullptr;
         fn->lines = nullptr;
         fn->constants = nullptr;

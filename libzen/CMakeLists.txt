@@ -40,7 +40,7 @@ file(GLOB CORE_SRCS CONFIGURE_DEPENDS src/*.cpp)
 #   cmake -DZEN_MODULE_NUMPY=OFF ...
 #
 # `base` is not here: it is opened as globals, not imported.
-set(ZEN_OPTIONAL_MODULES math random time struct numpy io os path json net http subprocess)
+set(ZEN_OPTIONAL_MODULES math random time heapq struct numpy io os path json net http subprocess)
 foreach(mod IN LISTS ZEN_OPTIONAL_MODULES)
     string(TOUPPER ${mod} MOD)
     option(ZEN_MODULE_${MOD} "Build the ${mod} module" ON)

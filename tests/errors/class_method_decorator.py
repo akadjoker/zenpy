@@ -1,10 +1,14 @@
-# expect: Decorators on methods (@staticmethod, @classmethod, @property, ...) are not supported inside a class
+# expect: Decorators on methods other than @staticmethod and @classmethod
+def logged(fn):
+    return fn
+
+
 class P:
     def a(self):
         return 1
 
-    @staticmethod
-    def make():
+    @logged
+    def make(self):
         return 7
 
-print(P.make())
+print(P().make())

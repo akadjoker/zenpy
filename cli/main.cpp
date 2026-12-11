@@ -98,6 +98,9 @@ static void register_default_libs(VM &vm)
 #ifndef ZEN_NO_MODULE_TIME
     vm.register_lib(&zen_lib_time);
 #endif
+#ifndef ZEN_NO_MODULE_HEAPQ
+    vm.register_lib(&zen_lib_heapq);
+#endif
 #ifndef ZEN_NO_MODULE_STRUCT
     vm.register_lib(&zen_lib_struct);
 #endif

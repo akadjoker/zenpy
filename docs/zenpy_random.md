@@ -46,6 +46,7 @@ threads never share one.
 | `choices(population, weights=None, *, cum_weights=None, k=1)` | |
 | `gauss(mu=0.0, sigma=1.0)`, `normalvariate(mu, sigma)` | |
 | `triangular(low=0.0, high=1.0, mode=None)`, `expovariate(lambd=1.0)` | |
+| `getstate()`, `setstate(state)` | Python's layout `(3, 624 words + index, gauss_next)`, with lists for the tuples; a state saved by CPython (for example through JSON) gives the same numbers here, and the other way round |
 
 Errors are the usual ones: `ValueError: empty range in randrange(5, 5)`,
 `IndexError: Cannot choose from an empty sequence`.

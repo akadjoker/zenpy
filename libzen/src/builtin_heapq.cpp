@@ -1,0 +1,209 @@
+/*
+** builtin_heapq.cpp — heapq module for Zen
+**
+** heappush, heappop, heapify, heapreplace and heappushpop on a plain list, with CPython's own sift order
+** (_siftdown / _siftup of Lib/heapq.py), so the list holds its items in the same places as in CPython.
+** Items compare with `<` as the operators give it (zen_order): numbers, strings, lists (tuples) item by item,
+** instances through __lt__. A __lt__ that changes the size of the heap is a RuntimeError.
+*/
+#include "module.h"
+#include "vm.h"
+#include "memory.h"
+
+namespace zen
+{
+    namespace
+    {
+        void heap_store_barrier(VM *vm, ObjArray *heap, Value v)
+        {
+            if (v.type == VAL_OBJ)
+                gc_write_barrier(&vm->get_gc(), (Obj *)heap, v.as.obj);
+        }
+
+        bool heap_arg(VM *vm, const char *fn, Value v, ObjArray **out)
+        {
+            if (!is_array(v))
+            {
+                vm->runtime_error("TypeError: heapq.%s() argument 1 must be list", fn);
+                return false;
+            }
+            *out = as_array(v);
+            return true;
+        }
+
+        /* a < b; -1 with the error set (also when a __lt__ changed the heap's size) */
+        int heap_less(VM *vm, ObjArray *heap, int32_t size, Value a, Value b)
+        {
+            const int r = zen_order(vm, a, b, false);
+            if (r < 0)
+                return -1;
+            if (arr_count(heap) != size)
+            {
+                vm->runtime_error("RuntimeError: list changed size during iteration");
+                return -1;
+            }
+            return r > 0 ? 1 : 0;
+        }
+
+        /* Lib/heapq.py _siftdown: the item at pos moves up towards startpos */
+        bool sift_down(VM *vm, ObjArray *heap, int32_t startpos, int32_t pos)
+        {
+            const int32_t size = arr_count(heap);
+            const Value newitem = heap->data[pos];
+            while (pos > startpos)
+            {
+                const int32_t parentpos = (pos - 1) >> 1;
+                const Value parent = heap->data[parentpos];
+                const int lt = heap_less(vm, heap, size, newitem, parent);
+                if (lt < 0)
+                    return false;
+                if (!lt)
+                    break;
+                heap->data[pos] = parent;
+                pos = parentpos;
+            }
+            heap->data[pos] = newitem;
+            return true;
+        }
+
+        /* Lib/heapq.py _siftup: the smaller child moves up until a leaf, then the item sifts down from there */
+        bool sift_up(VM *vm, ObjArray *heap, int32_t pos)
+        {
+            const int32_t endpos = arr_count(heap);
+            const int32_t startpos = pos;
+            const Value newitem = heap->data[pos];
+            int32_t childpos = 2 * pos + 1;
+            while (childpos < endpos)
+            {
+                const int32_t rightpos = childpos + 1;
+                if (rightpos < endpos)
+                {
+                    const int lt = heap_less(vm, heap, endpos, heap->data[childpos], heap->data[rightpos]);
+                    if (lt < 0)
+                        return false;
+                    if (!lt)
+                        childpos = rightpos;
+                }
+                heap->data[pos] = heap->data[childpos];
+                pos = childpos;
+                childpos = 2 * pos + 1;
+            }
+            heap->data[pos] = newitem;
+            return sift_down(vm, heap, startpos, pos);
+        }
+
+        int nat_heappush(VM *vm, Value *args, int nargs)
+        {
+            (void)nargs;
+            ObjArray *heap;
+            if (!heap_arg(vm, "heappush", args[0], &heap))
+                return -1;
+            array_push(&vm->get_gc(), heap, args[1]);
+            if (!sift_down(vm, heap, 0, arr_count(heap) - 1))
+                return -1;
+            return 0;
+        }
+
+        int nat_heappop(VM *vm, Value *args, int nargs)
+        {
+            (void)nargs;
+            ObjArray *heap;
+            if (!heap_arg(vm, "heappop", args[0], &heap))
+                return -1;
+            if (arr_count(heap) == 0)
+            {
+                vm->runtime_error("IndexError: index out of range");
+                return -1;
+            }
+            const Value last = array_pop(heap);
+            if (arr_count(heap) == 0)
+            {
+                args[0] = last;
+                return 1;
+            }
+            const Value top = heap->data[0];
+            heap->data[0] = last;
+            if (!sift_up(vm, heap, 0))
+                return -1;
+            args[0] = top;
+            return 1;
+        }
+
+        int nat_heapreplace(VM *vm, Value *args, int nargs)
+        {
+            (void)nargs;
+            ObjArray *heap;
+            if (!heap_arg(vm, "heapreplace", args[0], &heap))
+                return -1;
+            if (arr_count(heap) == 0)
+            {
+                vm->runtime_error("IndexError: index out of range");
+                return -1;
+            }
+            const Value top = heap->data[0];
+            heap->data[0] = args[1];
+            heap_store_barrier(vm, heap, args[1]);
+            if (!sift_up(vm, heap, 0))
+                return -1;
+            args[0] = top;
+            return 1;
+        }
+
+        int nat_heappushpop(VM *vm, Value *args, int nargs)
+        {
+            (void)nargs;
+            ObjArray *heap;
+            if (!heap_arg(vm, "heappushpop", args[0], &heap))
+                return -1;
+            Value item = args[1];
+            const int32_t size = arr_count(heap);
+            if (size > 0)
+            {
+                const int lt = heap_less(vm, heap, size, heap->data[0], item);
+                if (lt < 0)
+                    return -1;
+                if (lt)
+                {
+                    const Value top = heap->data[0];
+                    heap->data[0] = item;
+                    heap_store_barrier(vm, heap, item);
+                    item = top;
+                    if (!sift_up(vm, heap, 0))
+                        return -1;
+                }
+            }
+            args[0] = item;
+            return 1;
+        }
+
+        int nat_heapify(VM *vm, Value *args, int nargs)
+        {
+            (void)nargs;
+            ObjArray *heap;
+            if (!heap_arg(vm, "heapify", args[0], &heap))
+                return -1;
+            for (int32_t i = arr_count(heap) / 2 - 1; i >= 0; i--)
+                if (!sift_up(vm, heap, i))
+                    return -1;
+            return 0;
+        }
+
+        const NativeReg heapq_functions[] = {
+            {"heappush", nat_heappush, 2},
+            {"heappop", nat_heappop, 1},
+            {"heapify", nat_heapify, 1},
+            {"heapreplace", nat_heapreplace, 2},
+            {"heappushpop", nat_heappushpop, 2},
+        };
+    } /* namespace */
+
+    const NativeLib zen_lib_heapq = {
+        "heapq",
+        heapq_functions,
+        5,
+        nullptr,
+        0,
+        nullptr,
+    };
+
+} /* namespace zen */

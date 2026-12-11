@@ -320,3 +320,51 @@ modos lado a lado e um reload a meio; o mesmo com o método removido na v2 (erro
 - Bugs: reprodutor mínimo, entrada no `bugs.md` a seguir ao 178, causa; corrige com teste se for claro e pequeno,
   senão pára e diz-me.
 - **Pára no fim da 44d.**
+
+## Revisão da 44d (Opus, 2026-12-11)
+
+Aprovada. As correções do 179 e do 180 estão certas: a libzen não tem `longjmp` nem `throw`, por isso a profundidade
+do `execute()` não fica dessincronizada, e o caso A→B→A está coberto. Digests confirmados depois de recompilar o
+`gamehost` em Release: pong `00f532be206ecd5e`, `reload.sh` `e9e6614fccb3769d`, shooter `1306f9c1ecab38a4`, iguais
+com um VM e com um VM por cena. As diferenças para o Python (o `finally` de um gerador abandonado; uma escrita simples
+num frame velho perde-se) ficam como estão.
+
+**Decisão:** a J44 fecha aqui. A última ronda só encontrou bugs pela auditoria, não pelas apps, e o 179/180 tocam no
+modelo editor + jogo dos motores; têm de chegar ao `main`. Falta a 44e (duas pontas da auditoria) e o merge.
+
+## 44e: as duas pontas da auditoria e o fecho da J44
+
+### 1. Sockets por VM (`libzen/src/builtin_net.cpp`)
+A tabela `sock_table` é por thread e os VMs da mesma thread partilham-na: um VM pode usar ou fechar o socket do outro
+pelo número, e um VM destruído deixa os seus abertos (no editor + jogo, uma fuga cada vez que o jogo é destruído).
+- Cada entrada guarda o VM que a abriu. Um handle de outro VM é inválido para este (o mesmo erro que um handle
+  fechado).
+- O `~VM` fecha os sockets que são dele (uma função da `builtin_net` chamada do destrutor, como o
+  `forget_active_vm`).
+- Teste no `test_multi_vm`: dois VMs na mesma thread; B não consegue usar nem fechar o handle de A; destruir A fecha
+  o fd (por exemplo `fcntl(fd, F_GETFD)` a falhar com `EBADF` depois, ou contar os fds abertos em `/proc/self/fd`).
+  Não precisa de rede: um socket UDP ligado a `127.0.0.1` chega.
+
+### 2. Registar o limite do `active_vm` fora do `execute()`
+No `bugs.md`, a seguir ao 180, uma entrada **181 (limite conhecido, sem correção)**: um `map_get`/`map_set` com uma
+chave instância chamado pelo host entre corridas usa o último VM que correu, não o dono do dicionário (a família do
+179). Hoje ninguém fora da libzen chama esses dois (procurado no zenpy e no prisma3d). Se aparecer um chamador, a
+correção é uma variante que recebe o VM. Um comentário curto ao lado do `active_vm` em `vm_dispatch.cpp` a apontar
+para o 181.
+
+### 3. Fecho: bateria completa uma vez e merge local no `main`
+Depois de 1 e 2 com commit:
+- A bateria completa, **uma vez**: `./run_tests.sh` (Release). Se falhar alguma coisa, pára e diz-me o quê; não
+  corrijas às cegas para a pôr verde.
+- Os três digests de referência outra vez (os dois modos de VM).
+- Se tudo passar: `git checkout main && git merge --ff-only j44-apps-jogos` (o `main` é antepassado do
+  `j44-apps-jogos` e o `j40-sem-jit` também, por isso é um fast-forward). **Não faças push.**
+- Uma linha no `CHANGELOG.md` só se o ficheiro já tiver entradas por ramo/ronda; se não, não lhe toques.
+
+### Pronto quando
+- O teste dos sockets passa e falha sem a correção (confirma-o como no 179/180).
+- O 181 está no `bugs.md`.
+- A bateria completa passou uma vez; os digests não mudaram; o `main` aponta para o mesmo commit que o
+  `j44-apps-jogos`, sem push.
+- Log `## 44e` em `tarefas/J44/log.md` com o resultado da bateria (quantos testes, tempo) e os digests.
+- **Pára no fim** e dá um resumo (`git log --oneline 16e5afe..main`).

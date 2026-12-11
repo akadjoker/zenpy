@@ -17,6 +17,7 @@
 **   3. Bug 177: two VMs alive with the same zen_bind type.
 **   4. Bugs 179 and 180: a VM run from inside a native of another (an editor that has the game VM run code): the
 **      thread's running VM for the dict code, and the modules being imported, are put back / kept per VM.
+**   5. The net module's socket table, per thread: each socket belongs to the VM that opened it; ~VM closes them.
 */
 
 #include "vm.h"
@@ -27,6 +28,9 @@
 
 #include <cstdio>
 #include <cstring>
+#ifdef __linux__
+#include <dirent.h>
+#endif
 
 using namespace zen;
 
@@ -120,6 +124,21 @@ static void run_other(VM *)
     g_other->clear_error();
 }
 static void no_op(VM *) {}
+
+#ifdef __linux__
+/* the process's open descriptors */
+static int count_open_fds()
+{
+    int n = 0;
+    if (DIR *d = opendir("/proc/self/fd"))
+    {
+        while (dirent *e = readdir(d))
+            if (e->d_name[0] != '.') n++;
+        closedir(d);
+    }
+    return n;
+}
+#endif
 
 int main()
 {
@@ -286,6 +305,41 @@ int main()
         /* without the fix B got a module built from A's import frame: no WHO */
         CHECK(ok && g_other_ok, "B's import was answered from A's import frame");
     }
+
+#if !defined(ZEN_NO_MODULE_NET) && defined(__linux__)
+    TEST("net: B cannot use or close A's socket; A's ~VM closes its own");
+    {
+        VM *pa = new VM();
+        VM &a = *pa;
+        a.open_lib_globals(&zen_lib_base);
+        a.register_lib(&zen_lib_net);
+        /* two unbound UDP sockets: no network needed */
+        const bool a_ok = run_source(a, "import net\n"
+                                        "h1 = net.udp_create()\n"
+                                        "h2 = net.udp_create()\n"
+                                        "assert net.set_blocking(h1, False) and net.set_blocking(h2, False)\n");
+        const int fds_a = count_open_fds();
+        bool b_ok = false;
+        {
+            VM b;
+            b.open_lib_globals(&zen_lib_base);
+            b.register_lib(&zen_lib_net);
+            b.def_global("h1", a.get_global("h1"));
+            b.def_global("h2", a.get_global("h2"));
+            /* without the fix both calls reach A's socket and the close closes it */
+            b_ok = run_source(b, "import net\n"
+                                 "assert not net.set_blocking(h1, True)\n"
+                                 "assert not net.close(h2)\n");
+        }
+        const bool a_still = run_source(a, "assert net.set_blocking(h1, True) and net.set_blocking(h2, True)\n");
+        const int fds_before_end = count_open_fds();
+        delete pa;
+        const int fds_after = count_open_fds();
+        /* B going closed none of A's; A going closed both */
+        CHECK(a_ok && b_ok && a_still && fds_before_end == fds_a && fds_after == fds_a - 2,
+              "another VM used or closed A's socket, or A's sockets stayed open");
+    }
+#endif
 
     printf("\nResults: %d passed, %d failed\n", g_tests_passed, g_tests_failed);
     return g_tests_failed > 0 ? 1 : 0;

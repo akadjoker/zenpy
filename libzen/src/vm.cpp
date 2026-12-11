@@ -144,6 +144,9 @@ namespace zen
     VM::~VM()
     {
         forget_active_vm(this); /* host code between runs would reach a freed VM through it */
+#ifndef ZEN_NO_MODULE_NET
+        net_close_vm_sockets(this); /* the socket table is per thread: an editor's game VM that goes leaks none */
+#endif
         delete host_refs_;
         host_refs_ = nullptr;
         free(bound_types_);

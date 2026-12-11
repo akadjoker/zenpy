@@ -793,6 +793,7 @@ namespace zen
     void deep_compare_too_deep();
     void table_changed_in_compare(); /* a user __eq__ changed the dict or set being searched: RuntimeError */
     void forget_active_vm(VM *vm);   /* ~VM: the thread's running VM is not this one any more */
+    void net_close_vm_sockets(const VM *vm); /* ~VM: close the net module's sockets this VM left open (builtin_net.cpp) */
 
     /* Full truthiness: 0, 0.0, nil, false, "", [], {}, set() and an empty range are falsy */
     inline bool is_truthy_full(Value v)

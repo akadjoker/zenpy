@@ -72,9 +72,12 @@ namespace zen
         int fd;
         bool in_use;
         bool is_udp;
+        const VM *owner; /* the VM that opened it: a handle is valid only there */
     };
 
-    /* Per thread: two VMs on two threads do not share sockets (or a table to race on). */
+    /* Per thread: two VMs on two threads do not share sockets (or a table to race on). Two VMs on one thread (an
+    ** editor and a game) share the table, so each slot names its VM: one cannot use or close the other's socket
+    ** by number, and ~VM closes the sockets its VM left open (net_close_vm_sockets). */
     static thread_local SocketSlot sock_table[MAX_SOCKETS];
     static thread_local bool sock_table_init = false;
 
@@ -87,12 +90,13 @@ namespace zen
                 sock_table[i].fd = -1;
                 sock_table[i].in_use = false;
                 sock_table[i].is_udp = false;
+                sock_table[i].owner = nullptr;
             }
             sock_table_init = true;
         }
     }
 
-    static int alloc_sock(int fd, bool udp)
+    static int alloc_sock(const VM *vm, int fd, bool udp)
     {
         init_sock_table();
         for (int i = 0; i < MAX_SOCKETS; i++)
@@ -102,18 +106,20 @@ namespace zen
                 sock_table[i].fd = fd;
                 sock_table[i].in_use = true;
                 sock_table[i].is_udp = udp;
+                sock_table[i].owner = vm;
                 return i + 1; /* 1-based handle */
             }
         }
         return -1;
     }
 
-    static int get_sock_fd(int handle)
+    /* the fd of one of this VM's open sockets, or -1 (closed, never opened, or another VM's) */
+    static int get_sock_fd(const VM *vm, int handle)
     {
         if (handle < 1 || handle > MAX_SOCKETS)
             return -1;
         SocketSlot &s = sock_table[handle - 1];
-        return s.in_use ? s.fd : -1;
+        return s.in_use && s.owner == vm ? s.fd : -1;
     }
 
     static void free_sock(int handle)
@@ -122,7 +128,20 @@ namespace zen
         {
             sock_table[handle - 1].fd = -1;
             sock_table[handle - 1].in_use = false;
+            sock_table[handle - 1].owner = nullptr;
         }
+    }
+
+    void net_close_vm_sockets(const VM *vm)
+    {
+        if (!sock_table_init)
+            return;
+        for (int i = 0; i < MAX_SOCKETS; i++)
+            if (sock_table[i].in_use && sock_table[i].owner == vm)
+            {
+                close(sock_table[i].fd);
+                free_sock(i + 1);
+            }
     }
 
     /* =========================================================
@@ -204,7 +223,7 @@ namespace zen
 
         freeaddrinfo(res);
 
-        int handle = alloc_sock(fd, false);
+        int handle = alloc_sock(vm, fd, false);
         if (handle < 0)
         {
             close(fd);
@@ -261,7 +280,7 @@ namespace zen
             return 1;
         }
 
-        int handle = alloc_sock(fd, false);
+        int handle = alloc_sock(vm, fd, false);
         if (handle < 0)
         {
             close(fd);
@@ -284,7 +303,7 @@ namespace zen
             return 1;
         }
 
-        int server_fd = get_sock_fd((int)args[0].as.integer);
+        int server_fd = get_sock_fd(vm, (int)args[0].as.integer);
         if (server_fd < 0)
         {
             args[0] = val_nil();
@@ -300,7 +319,7 @@ namespace zen
             return 1;
         }
 
-        int handle = alloc_sock(client_fd, false);
+        int handle = alloc_sock(vm, client_fd, false);
         if (handle < 0)
         {
             close(client_fd);
@@ -343,7 +362,7 @@ namespace zen
             }
         }
 
-        int handle = alloc_sock(fd, true);
+        int handle = alloc_sock(vm, fd, true);
         if (handle < 0)
         {
             close(fd);
@@ -358,7 +377,7 @@ namespace zen
     /* =========================================================
     ** send(handle, data) → int (bytes sent) or -1
     ** ========================================================= */
-    static int nat_net_send(VM * /*vm*/, Value *args, int nargs)
+    static int nat_net_send(VM *vm, Value *args, int nargs)
     {
         if (nargs < 2 || !is_int(args[0]) || !is_string(args[1]))
         {
@@ -366,7 +385,7 @@ namespace zen
             return 1;
         }
 
-        int fd = get_sock_fd((int)args[0].as.integer);
+        int fd = get_sock_fd(vm, (int)args[0].as.integer);
         if (fd < 0)
         {
             args[0] = val_int(-1);
@@ -390,7 +409,7 @@ namespace zen
             return 1;
         }
 
-        int fd = get_sock_fd((int)args[0].as.integer);
+        int fd = get_sock_fd(vm, (int)args[0].as.integer);
         if (fd < 0)
         {
             args[0] = val_nil();
@@ -426,7 +445,7 @@ namespace zen
     /* =========================================================
     ** sendto(handle, data, host, port) → int
     ** ========================================================= */
-    static int nat_net_sendto(VM * /*vm*/, Value *args, int nargs)
+    static int nat_net_sendto(VM *vm, Value *args, int nargs)
     {
         if (nargs < 4 || !is_int(args[0]) || !is_string(args[1]) ||
             !is_string(args[2]) || !is_int(args[3]))
@@ -435,7 +454,7 @@ namespace zen
             return 1;
         }
 
-        int fd = get_sock_fd((int)args[0].as.integer);
+        int fd = get_sock_fd(vm, (int)args[0].as.integer);
         if (fd < 0)
         {
             args[0] = val_int(-1);
@@ -469,7 +488,7 @@ namespace zen
             return 1;
         }
 
-        int fd = get_sock_fd((int)args[0].as.integer);
+        int fd = get_sock_fd(vm, (int)args[0].as.integer);
         if (fd < 0)
         {
             args[0] = val_nil();
@@ -518,7 +537,7 @@ namespace zen
     /* =========================================================
     ** set_blocking(handle, blocking) → bool
     ** ========================================================= */
-    static int nat_net_set_blocking(VM * /*vm*/, Value *args, int nargs)
+    static int nat_net_set_blocking(VM *vm, Value *args, int nargs)
     {
         if (nargs < 2 || !is_int(args[0]) || !is_bool(args[1]))
         {
@@ -526,7 +545,7 @@ namespace zen
             return 1;
         }
 
-        int fd = get_sock_fd((int)args[0].as.integer);
+        int fd = get_sock_fd(vm, (int)args[0].as.integer);
         if (fd < 0)
         {
             args[0] = val_bool(false);
@@ -550,7 +569,7 @@ namespace zen
     /* =========================================================
     ** set_nodelay(handle, nodelay) → bool
     ** ========================================================= */
-    static int nat_net_set_nodelay(VM * /*vm*/, Value *args, int nargs)
+    static int nat_net_set_nodelay(VM *vm, Value *args, int nargs)
     {
         if (nargs < 2 || !is_int(args[0]) || !is_bool(args[1]))
         {
@@ -558,7 +577,7 @@ namespace zen
             return 1;
         }
 
-        int fd = get_sock_fd((int)args[0].as.integer);
+        int fd = get_sock_fd(vm, (int)args[0].as.integer);
         if (fd < 0)
         {
             args[0] = val_bool(false);
@@ -574,7 +593,7 @@ namespace zen
     /* =========================================================
     ** poll(handle, timeout_ms) → bool (data available)
     ** ========================================================= */
-    static int nat_net_poll(VM * /*vm*/, Value *args, int nargs)
+    static int nat_net_poll(VM *vm, Value *args, int nargs)
     {
         if (nargs < 2 || !is_int(args[0]) || !is_int(args[1]))
         {
@@ -582,7 +601,7 @@ namespace zen
             return 1;
         }
 
-        int fd = get_sock_fd((int)args[0].as.integer);
+        int fd = get_sock_fd(vm, (int)args[0].as.integer);
         if (fd < 0)
         {
             args[0] = val_bool(false);
@@ -613,7 +632,7 @@ namespace zen
     /* =========================================================
     ** close(handle) → bool
     ** ========================================================= */
-    static int nat_net_close(VM * /*vm*/, Value *args, int nargs)
+    static int nat_net_close(VM *vm, Value *args, int nargs)
     {
         if (nargs < 1 || !is_int(args[0]))
         {
@@ -622,7 +641,7 @@ namespace zen
         }
 
         int handle = (int)args[0].as.integer;
-        int fd = get_sock_fd(handle);
+        int fd = get_sock_fd(vm, handle);
         if (fd < 0)
         {
             args[0] = val_bool(false);

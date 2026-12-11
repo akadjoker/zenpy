@@ -10,9 +10,11 @@
 ** game going on, and a digest.
 **
 **   gamehost [--frames N] [--digest-every N] [--input FILE] [--vm-per-scene] [--seed S] [--mem] [--collect]
-**            [--digest-keys a,b,c] GAME_DIR SCENE
+**            [--digest-keys a,b,c] [--lenient] [--reload-at F:file=src] [--reload-every N:file=src,...]
+**            [--editor file:Class] GAME_DIR SCENE
 ** --mem prints the RSS and the GC heap ten times; --collect runs a full collection between the phases of every frame;
-** --digest-keys puts the host's node counters and those metas in the digest line instead of the pong's.
+** --digest-keys puts the host's node counters and those metas in the digest line instead of the pong's; --editor runs
+** a second VM (an editor) that can reload scripts in the game VM and hold references to its instances.
 **
 ** Scene file: one node per line, `#` comments.
 **   <path> <Type> <script.py:Class | -> [key=value ...]
@@ -93,6 +95,10 @@ struct SignalConn
     std::string name;
     zen::Ref cb;
     uint64_t serial = 0; /* an emit skips a listener disconnected while it runs, as Godot 4 does */
+    /* connect_by_name (Godot's object + method name): cb is empty, the method is looked up on the node's current
+    ** instance at each emit, so a reloaded script's new method runs */
+    uint64_t target = 0;
+    std::string method;
 };
 static uint64_t g_next_conn = 1;
 
@@ -317,6 +323,14 @@ struct Host
     {
         return slot >= 0 && slot < k->vtable_size && is_closure(k->vtable[slot]);
     }
+    /* a method of the instance's class (script or native), through the flat vtable */
+    bool has_method(Value inst, const std::string &name) const
+    {
+        if (!is_instance(inst)) return false;
+        const ObjClass *k = as_instance(inst)->klass;
+        int slot = vm.find_selector(name.c_str(), (int)name.size());
+        return slot >= 0 && slot < k->vtable_size && !is_nil(k->vtable[slot]);
+    }
     ScriptInstance *finish_script(Node *n, Value v, ObjClass *k)
     {
         delete n->script;
@@ -508,16 +522,18 @@ void Node::emit(const char *signal, const Value *args, int nargs)
 {
     VM &vm = g_host->vm;
     /* rooted for the whole emit; one connected during the emit does not run in it */
-    std::vector<std::pair<uint64_t, int>> hold;
+    struct Held { uint64_t serial; int ref; uint64_t target; std::string method; };
+    std::vector<Held> hold;
     for (size_t i = 0; i < conns.size();)
     {
-        if (conns[i].name == signal && dead_listener(conns[i].cb.get()))
+        const SignalConn &c = conns[i];
+        if (c.name == signal && (c.target ? !alive(c.target) : dead_listener(c.cb.get())))
         {
             g_world->dead_listeners++;
             conns.erase(conns.begin() + (long)i);
             continue;
         }
-        if (conns[i].name == signal) hold.push_back({conns[i].serial, vm.ref(conns[i].cb.get())});
+        if (c.name == signal) hold.push_back({c.serial, c.target ? -1 : vm.ref(c.cb.get()), c.target, c.method});
         i++;
     }
     uint64_t self_id = id;
@@ -528,15 +544,30 @@ void Node::emit(const char *signal, const Value *args, int nargs)
         /* disconnected by an earlier listener of this emit */
         bool still = false;
         for (const SignalConn &c : conns)
-            if (c.serial == h.first) { still = true; break; }
+            if (c.serial == h.serial) { still = true; break; }
         if (!still) continue;
         Value a[4];
         for (int k = 0; k < nargs && k < 4; k++) a[k] = args[k];
         g_errbuf.clear();
-        vm.call_fn(vm.deref(h.second), a, nargs);
+        if (h.target)
+        {
+            /* by name, on the node's instance now: freed by an earlier listener, or no such method, is skipped */
+            if (!alive(h.target)) continue;
+            Node *t = g_world->by_id[h.target];
+            Value inst = g_host->instance_for(t);
+            if (!g_host->has_method(inst, h.method))
+            {
+                g_world->error(std::string("signal ") + signal + ": " + as_instance(inst)->klass->name->chars +
+                               " has no method '" + h.method + "' (connect_by_name)");
+                continue;
+            }
+            vm.invoke(inst, h.method.c_str(), a, nargs);
+        }
+        else vm.call_fn(vm.deref(h.ref), a, nargs);
         g_host->check("signal");
     }
-    for (auto &h : hold) vm.unref(h.second);
+    for (auto &h : hold)
+        if (h.ref >= 0) vm.unref(h.ref);
 }
 
 /* ---- the frame ---- */
@@ -696,12 +727,29 @@ static bool reload_script(const std::string &file, const std::string &source)
         g_world->reload_failures++;
         return false;
     }
+    /* the globals before the module runs: a top level that fails half way has already put its new class (and
+    ** whatever came before the failure) in them; they are put back, so the old version stays in this VM too */
+    std::vector<int> before((size_t)vm.num_globals());
+    for (int g = 0; g < vm.num_globals(); g++) before[(size_t)g] = vm.ref(vm.get_global(g));
     vm.run(fn);
     vm.release_function(fn);
-    if (vm.had_error())
+    const bool failed = vm.had_error();
+    std::string put_back;
+    if (failed)
     {
         vm.clear_error();
-        g_world->error("reload " + file + " (" + source + ") failed: " + error_place(g_errbuf));
+        for (int g = 0; g < (int)before.size() && g < vm.num_globals(); g++)
+            if (!same_bits(vm.get_global(g), vm.deref(before[(size_t)g])))
+            {
+                vm.set_global(g, vm.deref(before[(size_t)g]));
+                put_back += std::string(put_back.empty() ? "" : ",") + (vm.global_name(g) ? vm.global_name(g) : "?");
+            }
+    }
+    for (int r : before) vm.unref(r);
+    if (failed)
+    {
+        g_world->error("reload " + file + " (" + source + ") failed: " + error_place(g_errbuf) +
+                       (put_back.empty() ? "" : " [globals put back: " + put_back + "]"));
         g_errbuf.clear();
         g_world->reload_failures++;
         return false;
@@ -940,7 +988,24 @@ static bool n_is_inside_tree(VM *, Node *s) { return s->in_tree; }
 static void n_set_process(VM *, Node *s, bool b) { s->processing = b; }
 static void n_emit(VM *, Node *s, const char *sig) { s->emit(sig, nullptr, 0); }
 static void n_emit_with(VM *, Node *s, const char *sig, Value v) { s->emit(sig, &v, 1); }
-static void n_connect(VM *vm, Node *s, const char *sig, Value cb) { s->conns.push_back({sig, zen::Ref(*vm, cb), g_next_conn++}); }
+static void n_connect(VM *vm, Node *s, const char *sig, Value cb)
+{
+    SignalConn c;
+    c.name = sig;
+    c.cb = zen::Ref(*vm, cb);
+    c.serial = g_next_conn++;
+    s->conns.push_back(std::move(c));
+}
+/* connect_by_name(signal, target, "method"): Godot's way; the method is looked up on target's instance at each emit */
+static void n_connect_by_name(VM *, Node *s, const char *sig, Node *target, const char *method)
+{
+    SignalConn c;
+    c.name = sig;
+    c.serial = g_next_conn++;
+    c.target = target->id;
+    c.method = method;
+    s->conns.push_back(std::move(c));
+}
 static bool same_callable(Value a, Value b)
 {
     if (is_bound_method(a) && is_bound_method(b))
@@ -1051,6 +1116,11 @@ static Value t_get_meta(VM *vm, TreeHandle *, const char *key, Value dflt)
     return val_nil();
 }
 
+/* get_tree().reload_script(file, source): reload at once, from inside the calling script (old frames on the stack);
+** True when the new version is in */
+static bool reload_script(const std::string &file, const std::string &source);
+static bool t_reload_script(VM *, TreeHandle *, const char *file, const char *source) { return reload_script(file, source); }
+
 /* get_tree().count(k, n): an int meta += n, for the counters of a digest */
 static void t_count(VM *, TreeHandle *, const char *key, int n)
 {
@@ -1121,6 +1191,7 @@ static void bind_engine(VM &vm)
         .method<&n_is_inside_tree>("is_inside_tree")
         .method<&n_set_process>("set_process")
         .method<&n_connect>("connect")
+        .method<&n_connect_by_name>("connect_by_name")
         .method<&n_disconnect>("disconnect")
         .method<&n_emit>("emit")
         .method<&n_emit_with>("emit_with")
@@ -1167,6 +1238,7 @@ static void bind_engine(VM &vm)
         .method<&t_set_meta>("set_meta")
         .method<&t_get_meta>("get_meta")
         .method<&t_count>("count")
+        .method<&t_reload_script>("reload_script")
         .method<&t_frame>("frame")
         .method<&t_current_scene>("current_scene")
         .method<&t_quit>("quit")
@@ -1194,6 +1266,79 @@ static int key_code(const std::string &name)
 }
 
 /* =========================================================
+** The editor (--editor file:Class): a second VM, alive for the whole run, with the engine's types bound too, as an
+** engine with an editor has. Editor.tick(frame) runs every frame after the game's _process; its natives drive the
+** game VM from inside the editor's callback (one VM running inside a native of the other).
+** g_host is the host of the VM that runs now: it is swapped around each entry into the other VM.
+** ========================================================= */
+static Host *g_game_host = nullptr;
+static std::unique_ptr<VM> g_editor_vm;
+static std::unique_ptr<Host> g_editor_host;
+static zen::Ref g_editor_inst;
+/* the editor's host references to game instances: dropped (empty Ref) before the game VM goes */
+static std::vector<zen::Ref> g_editor_held;
+
+struct HostSwap
+{
+    Host *saved;
+    explicit HostSwap(Host *h) : saved(g_host) { g_host = h; }
+    ~HostSwap() { g_host = saved; }
+};
+
+/* game_reload(file, source): reload_script in the game VM, now */
+static bool e_game_reload(VM *, const char *file, const char *source)
+{
+    if (!g_game_host) return false;
+    HostSwap s(g_game_host);
+    return reload_script(file, source);
+}
+/* game_hold(path): the editor keeps a host reference to the game's instance of the scene node at path; its index */
+static int e_game_hold(VM *vm, const char *path)
+{
+    Node *n = g_game_host && g_world->scene ? g_world->scene->getNode(path) : nullptr;
+    if (!n)
+    {
+        vm->runtime_error("game_hold: no node %s in the game's scene", path);
+        return -1;
+    }
+    HostSwap s(g_game_host);
+    g_editor_held.push_back(zen::Ref(g_game_host->vm, g_game_host->instance_for(n)));
+    return (int)g_editor_held.size() - 1;
+}
+/* game_held(i): "dead" (its VM went), "stale" (its node was freed, or a reload left it behind) or "alive" */
+static const char *e_game_held(VM *, int i)
+{
+    if (i < 0 || (size_t)i >= g_editor_held.size() || !g_editor_held[(size_t)i]) return "dead";
+    Value v = g_editor_held[(size_t)i].get();
+    return is_instance(v) && as_instance(v)->native_data ? "alive" : "stale";
+}
+/* game_call(i, method): calls the method on the held game instance, in the game VM; an int or a str comes back */
+static Value e_game_call(VM *vm, int i, const char *method)
+{
+    if (i < 0 || (size_t)i >= g_editor_held.size() || !g_editor_held[(size_t)i])
+    {
+        vm->runtime_error("game_call: reference %d is dead (its VM is gone)", i);
+        return val_nil();
+    }
+    HostSwap s(g_game_host);
+    VM &game = g_game_host->vm;
+    Value inst = g_editor_held[(size_t)i].get();
+    if (!g_game_host->has_method(inst, method))
+    {
+        vm->runtime_error("game_call: no method %s", method);
+        return val_nil();
+    }
+    g_errbuf.clear();
+    Value r = game.invoke(inst, method, nullptr, 0);
+    if (!g_game_host->check("game_call")) return val_nil();
+    if (is_int(r)) return r;
+    if (is_string(r)) return val_obj((Obj *)new_string(&vm->get_gc(), as_string(r)->chars, as_string(r)->length));
+    return val_nil();
+}
+/* editor_class("file:Class"): that script's class in the editor VM (the file run once in this VM) */
+static Value e_editor_class(VM *, const char *spec) { return val_obj((Obj *)g_editor_host->script_class(spec)); }
+
+/* =========================================================
 ** The game: VMs, scene changes, digest
 ** ========================================================= */
 struct Game
@@ -1215,6 +1360,7 @@ struct Game
         vm->register_lib(&g_math_lib);
         host.reset(new Host(*vm));
         g_host = host.get();
+        g_game_host = host.get();
         bind_engine(*vm);
         g_world->vms_made++;
     }
@@ -1222,9 +1368,14 @@ struct Game
     {
         /* every value of this VM the world holds goes first */
         for (auto &kv : g_world->meta) kv.second.ref.reset();
+        /* the editor's references into this VM: a zen::Ref must not outlive its VM, so the host empties them
+        ** (the editor sees them as dead) */
+        for (zen::Ref &r : g_editor_held)
+            if (r.vm == vm.get()) r.reset();
         g_world->root->conns.clear();
         host.reset();
         g_host = nullptr;
+        g_game_host = nullptr;
         vm.reset();
     }
     void free_scene()
@@ -1394,7 +1545,7 @@ int main(int argc, char **argv)
 {
     long frames = 600, every = 60, seed = 12345;
     bool mem = false, collect = false;
-    const char *input = nullptr;
+    const char *input = nullptr, *editor = nullptr;
     std::vector<const char *> pos;
     Game game;
     for (int i = 1; i < argc; i++)
@@ -1414,6 +1565,7 @@ int main(int argc, char **argv)
                 return 2;
             }
         }
+        else if (!strcmp(argv[i], "--editor") && i + 1 < argc) editor = argv[++i];
         else if (!strcmp(argv[i], "--mem")) mem = true;
         else if (!strcmp(argv[i], "--collect")) collect = true; /* a full collection between the phases of a frame */
         else if (!strcmp(argv[i], "--digest-keys") && i + 1 < argc)
@@ -1431,7 +1583,7 @@ int main(int argc, char **argv)
     }
     if (pos.size() != 2)
     {
-        fprintf(stderr, "usage: gamehost [--frames N] [--digest-every N] [--input FILE] [--vm-per-scene] [--seed S] [--mem] [--collect] [--digest-keys a,b,c] [--lenient] [--reload-at F:file=src] [--reload-every N:file=src,...] GAME_DIR SCENE\n");
+        fprintf(stderr, "usage: gamehost [--frames N] [--digest-every N] [--input FILE] [--vm-per-scene] [--seed S] [--mem] [--collect] [--digest-keys a,b,c] [--lenient] [--reload-at F:file=src] [--reload-every N:file=src,...] [--editor file:Class] GAME_DIR SCENE\n");
         return 2;
     }
     World world;
@@ -1449,6 +1601,30 @@ int main(int argc, char **argv)
     g_tree_made++;
 
     game.load_scene(pos[1]);
+    if (editor)
+    {
+        /* after the game's first VM: the editor script's top level may already drive it */
+        g_editor_vm.reset(new VM());
+        VM &ev = *g_editor_vm;
+        ZenCallbacks cb = zen_default_callbacks();
+        cb.print_err = capture_err;
+        cb.print = capture_print;
+        ev.set_callbacks(cb);
+        ev.open_lib_globals(&zen_lib_base);
+        ev.set_strict(!game.lenient);
+        ev.register_lib(&g_math_lib);
+        g_editor_host.reset(new Host(ev));
+        HostSwap s(g_editor_host.get());
+        bind_engine(ev);
+        zen::bind::def_fn<&e_game_reload>(ev, "game_reload");
+        zen::bind::def_fn<&e_game_hold>(ev, "game_hold");
+        zen::bind::def_fn<&e_game_held>(ev, "game_held");
+        zen::bind::def_fn<&e_game_call>(ev, "game_call");
+        zen::bind::def_fn<&e_editor_class>(ev, "editor_class");
+        Value inst = ev.make_instance(g_editor_host->script_class(editor), nullptr, 0);
+        if (ev.had_error()) { fprintf(stderr, "gamehost: the editor's %s failed\n%s", editor, g_errbuf.c_str()); return 2; }
+        g_editor_inst = zen::Ref(ev, inst);
+    }
     const float dt = 1.0f / 60.0f;
     uint64_t h = 0xcbf29ce484222325ULL;
     auto t0 = std::chrono::steady_clock::now();
@@ -1483,6 +1659,15 @@ int main(int argc, char **argv)
         if (collect) g_host->vm.collect();
         walk(world.root, dt, false);
         if (collect) g_host->vm.collect();
+        if (g_editor_vm)
+        {
+            HostSwap s(g_editor_host.get());
+            Value a[1] = {val_int(world.frame)};
+            g_errbuf.clear();
+            g_editor_vm->invoke(g_editor_inst.get(), "tick", a, 1);
+            g_editor_host->check("editor");
+            if (collect) g_editor_vm->collect();
+        }
         world.peak_alive = std::max(world.peak_alive, (long)world.by_id.size());
         flush();
         /* inside the scene: the scene change itself does not count */
@@ -1526,6 +1711,13 @@ int main(int argc, char **argv)
 
     game.free_scene();
     game.drop_vm();
+    g_editor_held.clear();
+    g_editor_inst.reset();
+    {
+        HostSwap s(g_editor_host.get());
+        g_editor_host.reset();
+    }
+    g_editor_vm.reset();
     delete world.root;
     g_world = nullptr;
     return 0;

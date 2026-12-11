@@ -380,3 +380,156 @@ Commit `3b6dfe8`.
 | corrida longa 100 000 frames | `0e5e2355283b37e3` | igual |
 
 O pong sem reload (`00f532be206ecd5e`) e o shooter (`1306f9c1ecab38a4`) não mudaram. Bugs novos do VM: nenhum.
+
+## 44d — reload nos sítios difíceis (2026-12-11)
+
+### O que entrou no host
+- `get_tree().reload_script(ficheiro, fonte)`: o `reload_script` da 44c, chamado já, de dentro do script. O `run` do
+  módulo novo vai para uma fibra própria (`run_nested`, já existia), por isso os frames de quem chamou ficam intactos.
+  Devolve True se a versão nova entrou.
+- Um topo que falha a meio: antes de correr o módulo, o host guarda os globais (por `ref`); se o módulo falhar, repõe
+  os que mudaram e diz quais no erro (`[globals put back: Paddle,SPEED,EXTRA]`). Antes, a classe nova (definida antes
+  da linha que falhou) ficava no global: com um VM, uma cena carregada depois usava-a; com um VM por cena, compilava a
+  fonte guardada (a velha). Os dois modos divergiam. Defeito do host (da 44c), não do zen.
+- `connect_by_name(sinal, nó, "método")` (ponto 4).
+- `--editor ficheiro:Classe` (ponto 3): um segundo VM com os tipos do motor ligados, vivo a corrida toda, com
+  `tick(frame)` a cada frame e os nativos `game_reload`, `game_hold`, `game_held`, `game_call`, `editor_class` (ver o
+  README). O `g_host` passou a ser o host do VM que está a correr, trocado à volta de cada entrada no outro VM
+  (`HostSwap`). O `drop_vm` esvazia as referências do editor ao VM do jogo antes de o destruir: o `zen::Ref` diz "Must
+  not outlive the VM" e não tem outra proteção; é o host que tem de o garantir (não é bug).
+- Sondas em `tests/manual/gamehost/probes/` (uma cena cada): `reload_mid_callback.scene`, `reload_in_emit.scene`,
+  `editor_reload.scene`, `connect_by_name.scene`; o reprodutor C++ `two_vms_nested.cpp` (bugs 179 e 180).
+
+### 1. Reload a meio de um callback, com frames da classe velha na pilha (`reload_mid_callback.scene`)
+- **`Paddle._process` → `self.helper()` → reload (v1 → v2).** O `helper` e o `_process` velhos continuam até ao fim,
+  com o código velho e a instância velha. `self.hits += 1` e `self.notes.append(...)` funcionam (campos normais da
+  instância velha). `self.other()` dá o método da classe velha (`v1.other`); `type(self).VERSION` é 1; o global
+  `Paddle` já é a v2 (`Paddle.VERSION` 2, `SPEED` 2). `self.position` e `self.get_parent()` dão a referência velha
+  (`RuntimeError: position: receiver is not a native object`), apanhável. No frame seguinte o nó tem a instância v2:
+  `hits` 0 (a escrita do frame velho foi feita depois da cópia dos campos: perde-se) e `notes` com a entrada escrita
+  depois do reload (a lista é o mesmo objeto, partilhado pelas duas instâncias).
+- **`Root._process` → `pad.on_hit()` (v2) → `Notifier.notify()` → reload (v2 → v3).** O `notify` volta True; o
+  `on_hit` v2 continua (código v2, instância v2 velha), `self.other()` dá `v2.other`, `self.position` dá a referência
+  velha; volta ao `Root` com `"v2.on_hit"`. A referência `pad` que o `Root` tinha é a instância velha: `pad.on_hit()`
+  outra vez corre o código v2 e rebenta no `get_parent()` (referência velha; dentro de um `try` na sonda). O
+  `get_node("Pad")` dá a v3, com os `hits` copiados (10).
+- **Topo que falha a meio (`rmc_paddle_half.py`: `SPEED = 99`, `class Paddle`, `EXTRA = ...`, `1 // 0`), com o frame do
+  `Root` na pilha.** O `reload_script` volta False; o erro sai com ficheiro e linha; os globais ficam como antes
+  (`Paddle.VERSION` 3, `SPEED` 3, `EXTRA` não existe: `NameError`); o nó fica com a instância v3; um nó feito depois
+  (`instantiate("pad.scene")`) tem a v3. Sem a reposição dos globais, o `Paddle` global seria o da fonte que falhou
+  (VERSION 99) e os dois modos de VM divergiam (ver acima).
+- **GC.** A classe velha só está viva pelos frames e pela instância velha: a sonda chama `collect()` dentro do `helper`
+  e do `on_hit` velhos, logo a seguir ao reload, e continua a usar métodos e atributos de classe velhos. Sem erros no
+  Release, no `build-stress` com `EVERY=1` (com e sem `--collect`) e no valgrind. Nenhum bug do VM.
+
+### 2. Reload a meio de um `emit` e dentro de um gerador (`reload_in_emit.scene`)
+- **5 listeners do `ping` (L1, L2 da classe `Lis`, O1 de `Other`, L3 de `Lis`, O2); o L2 recarrega `rie_lis.py`.** O
+  `emit` guardou os listeners antes de começar: o L3 (já instância velha) corre o código v1 na instância velha
+  (`is_valid(self)` False, nativos dão referência velha), O1 e O2 correm normalmente. No `emit` seguinte os três de
+  `Lis` (L1 e L2 também: as suas ligações são a métodos das instâncias velhas) são desligados como mortos e só correm
+  O1 e O2. As instâncias novas não estão ligadas (o `_ready` não corre). É o modo do `connect` (ver o ponto 4).
+- **Um listener recarrega o script do emissor (O1 no `pong` do `Hub`).** O resto do `emit` continua (o nó emissor
+  está vivo): O2 corre, e o `Hub.after_pong` (método da instância velha do `Hub`) corre o código v1 com
+  `is_valid(self)` False. Volta ao `_process` v1 do `Hub`, que continua; o `self.get_node(...)` seguinte dá a referência
+  velha. No frame seguinte o `Hub` v2 emite: O1 e O2 correm, o `after_pong` velho é desligado como morto.
+- **Gerador da classe recarregada que chama o reload no próprio corpo e faz `yield`.** O `next()` volta com o valor
+  do `yield` velho; o gerador continua o código v1 na instância v1 (o nativo dá referência velha a partir daí). O campo
+  `g` foi copiado para a instância v2, que o retoma pelo `_process` v2 e de dentro do `emit` do `Ticker` (uma
+  `lambda`, não um método ligado, por isso não morre): `v1 step 4..10`, sempre o código velho. Sem crash, também com o
+  `collect()` dentro do corpo do gerador logo a seguir ao reload.
+- **Gerador suspenso dentro de `try`/`finally`, instância recarregada para uma v2 sem esse campo.** O gerador fica só
+  com a instância velha, que fica sem referências; dois `collect()` logo a seguir e outro dois frames depois: o
+  `finally` **nunca** corre (`fin_ran` nunca é posto). É o documentado em `docs/zenpy_python_compat.md` ("A generator
+  that is abandoned ... never runs its `finally`"; não há `close()`). O Python corre-o no `close()` ou na recolha.
+  Não é bug; fica a diferença.
+- 4 listeners mortos no digest (`dead=4`). Nenhum bug do VM.
+
+### 3. Dois VMs vivos, editor e jogo (`editor_reload.scene` com `--editor`)
+**Auditoria do estado global e `thread_local` (feita antes das sondas)** — libzen (`libzen/src`, `libzen/include`,
+módulos `builtin_*.cpp`):
+
+| estado | onde | veredicto |
+|---|---|---|
+| `active_vm` (`thread_local VM *`): o VM com que o código dos dicionários chama o `__hash__`/`__eq__` de uma chave instância | `vm_dispatch.cpp` | **bug 179** (posto pelo `execute` e nunca reposto) |
+| `import_frames` / `import_depth` (`thread_local`): os módulos a meio do import, procurados pelo nome | `vm.cpp` | **bug 180** (sem o VM dono) |
+| cache do `classify_format` (`thread_local`, 64 entradas) | `builtin_exceptions.cpp` | seguro: chave é o texto do formato (endereço, hash, tamanho); o resultado não depende do VM |
+| `nat_math_random` estado (`thread_local`) | `builtin_math.cpp` | seguro (memória); os VMs da mesma thread partilham o gerador (não é determinístico de qualquer forma; o `gamehost` troca-o) |
+| `c_stack_low` limite da pilha C (`thread_local`) | `stack_bounds.cpp` | seguro: propriedade da thread |
+| `PrintGuard` pilha/profundidade (`thread_local`) | `text_internal.h` | seguro: ponteiros só comparados, empilha/desempilha por RAII; um VM a imprimir dentro de um `__repr__` do outro só soma profundidade |
+| `values_deep_equal` pilha de pares (`thread_local`) | `memory.cpp` | seguro (o mesmo padrão); o erro de profundidade usa o `active_vm` (179) |
+| tabela de sockets (`thread_local`, handles inteiros) | `builtin_net.cpp` | seguro quanto à memória; nota: os VMs da mesma thread partilham os números (um pode usar/fechar o socket do outro) e um VM destruído não fecha os seus |
+| `g_open_defer_emfile` / `g_open_emfile_hit` (`static`) | `builtin_base.cpp` | seguro: só à volta do construtor nativo do `File`, que não chama script |
+| `gc_stress_due` contadores (`static`) | `memory.cpp` | seguro: só no build de stress, um contador de processo |
+| `get_ws_table`, tabelas do arena (`static`, preenchidas uma vez com os mesmos valores) | `memory.h`, `zen_arena.h` | seguro |
+| `debug_table` (`static`, endereços de rótulos) | `vm_execute.inl` | seguro: constante depois de preenchida |
+| `g_prof_*` (`static`) | `vm_dispatch.cpp` | seguro: só com `ZEN_OPCODE_PROFILE` |
+| `g_writer` / `g_writer_user` | `zen_host_output.cpp` | seguro: só com `ZEN_HOST_OUTPUT`, saída de processo por desenho, sem VM |
+| `g_orphan*` (com trinco) | `process_posix.cpp` | seguro: processos filhos, sem VM |
+| `ClassOf<T>::id()`, `ClassOf<T>::name`, `FnName<F>::buf`, `next_type_id` | `zen_bind.hpp` | seguro: iguais em todos os VMs (o 177 tirou o `klass`) |
+| strings internadas, selectores, globais, `exception_classes_`, estado do `random` | `VM` / `GC` | seguro: por VM |
+
+No `gamehost` (host, não libzen): `g_host` (o host do VM que corre: trocado pelo `HostSwap`), `g_errbuf` (texto do
+erro, partilhado: cada entrada limpa antes e lê depois), `g_world` (o mundo é de todos).
+
+**Os dois bugs** (reprodutor `probes/two_vms_nested.cpp`; entradas no `bugs.md`; corrigidos com teste):
+- **179.** Depois de um nativo de A fazer B correr código, `d[K(2)]` de um dicionário de A corria o `__eq__` de A no
+  VM B (B escrevia "TypeError: isinstance() arg 2 must be a class", A recebia `None`; `K(1) in d` dava False). Correção:
+  o `execute` repõe o VM do `execute` de fora (profundidade `thread_local`); fora de qualquer `execute` fica o último;
+  o `~VM` limpa-o se for ele.
+- **180.** A importa `m`; o topo de `m` faz B correr `import m`: B recebia um módulo montado com os índices e o
+  snapshot de A sobre os seus globais (`m.WHO`: AttributeError, o módulo tinha os builtins de B). Correção: cada
+  frame de import guarda o VM e só esse o encontra.
+- Testes no `test_multi_vm` (8/8; os dois novos falham sem as correções: tirei-as à mão, compilei, vi-os falhar,
+  repus).
+
+**Os casos (a sonda; os mesmos resultados com um VM e com um VM por cena, exceto onde se diz):**
+- **O editor manda recarregar a meio do seu callback** (`Editor.tick` → `game_reload("ed_pad.py", "ed_pad_v2.py")`):
+  o VM do jogo corre o topo do script novo dentro do nativo do editor; o topo da v2 usa um dicionário com chaves
+  instância (`assert _d[Key(2)] == "g2"`: passa). De volta ao editor, os seus valores estão certos (`[1, 2, 3]`,
+  `d[Key(2)]` = `two`, `Key(1) in d` True: isto é o 179, que falhava antes). `collect()` no editor logo a seguir.
+- **O import cruzado (180, a forma real):** o editor importa `ed_shared`, cujo topo faz o jogo recarregar o
+  `ed_tool.py` para uma v2 que importa `ed_shared`: o jogo corre a sua cópia do módulo (`tool v2 shared`).
+- **O mesmo ficheiro nos dois VMs, reload só num:** o editor carregou o `ed_pad.py` (`editor_class`) antes do reload
+  do jogo: continua com `VERSION` 1 depois do reload para v2, depois da mudança de cena e depois de o jogo voltar à
+  v1; um `editor_class` outra vez dá a mesma classe (o ficheiro corre uma vez por VM).
+- **Referências do editor (`zen::Ref`) a instâncias do jogo:** depois do reload a referência guardada fica `stale`
+  (instância velha sem `native_data`) e o `game_call(…, "version")` ainda corre o método velho (`pad v1`, só script);
+  uma referência nova dá `pad v2`. Mudança de cena no frame 4: com um VM as duas ficam `stale` e os métodos de script
+  ainda correm; **com um VM por cena** o VM do jogo é destruído, o host esvaziou-as antes e ficam `dead`: o
+  `game_call` dá "game_call: reference 1 is dead (its VM is gone)" (apanhado), sem crash. O editor continua: segura a
+  `Pad` da cena nova e recarrega-a no VM novo.
+- O valgrind (com `EVERY=1` e `--collect`) está limpo nos dois modos.
+
+### 4. Sinais ligados como no Godot (`connect_by_name.scene`)
+- O `Hub` liga o `hit` ao `L` das duas formas (`connect(…, l.on_hit)` e `connect_by_name(…, l, "on_hit")`) e ao `Gone`
+  por nome. Frame 2: o primeiro listener (por instância, v1) recarrega o `cbn_lis.py` para v2 a meio do `emit`; o
+  segundo (por nome) já corre o `on_hit` v2 nesse mesmo `emit`, e o `Gone` também. No `emit` seguinte a ligação por
+  instância é desligada como morta; as duas por nome correm a v2.
+- Frame 4, v3 sem `on_hit`: cada ligação por nome dá o erro "signal hit: Lis has no method 'on_hit'
+  (connect_by_name)" e o `emit` continua; o jogo continua. Frame 5, de volta à v2: as ligações por nome voltam a
+  correr (não foram desligadas).
+- Frame 6, `Gone.free()`: a ligação por nome a um nó libertado é desligada como morta no `emit` seguinte. `dead=2`.
+
+### Verificações
+| | Release | `build-stress` `EVERY=1` | `EVERY=1` e `--collect` | valgrind (stress `EVERY=1`, `--collect`, fugas definitivas) |
+|---|---|---|---|---|
+| `reload_mid_callback` | sem crash | saída igual | igual | 0 erros, saída igual |
+| `reload_in_emit` | sem crash | igual | igual | 0 erros |
+| `editor_reload` (um VM) | sem crash | igual | igual | 0 erros |
+| `editor_reload` (`--vm-per-scene`) | sem crash | igual | igual | 0 erros |
+| `connect_by_name` | sem crash | igual | igual | 0 erros |
+| `two_vms_nested.cpp` (Release) | casos certos | | | 0 erros |
+
+O stress com `EVERY=1` recolhe pouco nestas sondas (18 recolhas na `reload_mid_callback`: só nas alocações fora de
+pausa, como na 44a); por isso as sondas chamam `collect()` nos frames velhos, logo a seguir a cada reload.
+
+Digests de referência (Release, 10 000 frames, um VM e um VM por cena): pong `00f532be206ecd5e`, shooter
+`1306f9c1ecab38a4`, `reload.sh` `e9e6614fccb3769d` (também no `build-stress` com `EVERY=1`). As sondas da 44a/b dão o
+que os cabeçalhos esperam. Testes C++ (Release, recompilados): `test_embedding` 352/352, `test_node_engine` 76/76,
+`test_bind` 34/34, `test_gc_native` 11/11, `test_multi_vm` 8/8 (também no `build-stress` com `EVERY=1`). Sem bateria.
+
+### Abaixo do pedido / notas
+- O `finally` de um gerador abandonado não corre nunca (documentado); não mexi.
+- O `zen::Ref` não protege contra viver mais do que o VM (documentado); o `gamehost` esvazia as referências do editor
+  no `drop_vm`. Uma referência fraca da API (que sabe que o VM morreu) seria desenho novo.
+- Bugs novos do VM: 179 e 180 (corrigidos). Defeito do host corrigido: os globais de um topo que falha a meio.

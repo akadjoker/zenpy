@@ -1,0 +1,12 @@
+# 44d point 2: a reload inside an emit (by the 2nd of 5 listeners; by a listener, of the emitter's own script), inside
+# a generator that is resumed by _process and from inside an emit, and of an instance whose generator is suspended in
+# a try/finally.
+Hub         Node3D  scripts/rie_hub.py:Hub
+Hub/L1      Node3D  scripts/rie_lis.py:Lis
+Hub/L2      Node3D  scripts/rie_lis.py:Lis
+Hub/O1      Node3D  scripts/rie_other.py:Other
+Hub/L3      Node3D  scripts/rie_lis.py:Lis
+Hub/O2      Node3D  scripts/rie_other.py:Other
+Hub/Walker  Node3D  scripts/rie_gen.py:Walker
+Hub/Ticker  Node3D  scripts/rie_ticker.py:Ticker
+Hub/Fin     Node3D  scripts/rie_fin.py:Fin

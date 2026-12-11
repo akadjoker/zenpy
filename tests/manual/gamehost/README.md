@@ -8,7 +8,7 @@ muda). O alvo `gamehost` está em `tests/cpp/CMakeLists.txt`.
 ```
 gamehost [--frames N] [--digest-every N] [--input FICHEIRO] [--vm-per-scene] [--seed S] [--mem] [--collect]
          [--digest-keys a,b,c] [--lenient] [--reload-at F:ficheiro=fonte] [--reload-every N:ficheiro=fonte,...]
-         PASTA CENA
+         [--editor ficheiro:Classe] PASTA CENA
 ```
 
 - `--vm-per-scene`: o VM é destruído no `change_scene` e criado outro; sem a opção há um VM para o jogo todo. As duas
@@ -23,6 +23,14 @@ gamehost [--frames N] [--digest-every N] [--input FICHEIRO] [--vm-per-scene] [--
   deixa o modo por omissão do VM.
 - `--reload-at F:ficheiro=fonte` / `--reload-every N:ficheiro=fonte1,fonte2,...`: no fim do frame F (ou a cada N, com
   as fontes à vez) o script `ficheiro` é lido de `fonte`, compilado e corrido outra vez no VM vivo (ver abaixo).
+- `--editor ficheiro:Classe`: um segundo VM, o "editor", vivo a corrida toda e com os tipos do motor ligados (como um
+  motor com editor). Uma instância da classe (sem base nativa) recebe `tick(frame)` a cada frame, depois do `_process`
+  do jogo. Nativos do editor: `game_reload(ficheiro, fonte)` (o `reload_script` no VM do jogo, já: um VM a correr
+  dentro de um nativo do outro), `game_hold(caminho)` (o editor guarda um `zen::Ref` à instância do jogo do nó da
+  cena; devolve um índice), `game_held(i)` (`"alive"`, `"stale"` ou `"dead"`: o VM do jogo que a fez já não existe),
+  `game_call(i, método)` (chama o método no VM do jogo; um int ou str volta) e `editor_class("ficheiro:Classe")` (a
+  classe desse script no VM do editor). O host esvazia as referências do editor a um VM do jogo antes de o destruir
+  (`--vm-per-scene`): um `zen::Ref` não pode viver mais do que o seu VM.
 - `GAMEHOST_RAW_ERRORS=1`: escreve o texto de cada erro tal como o VM o deu.
 
 ## O que o host faz
@@ -35,12 +43,15 @@ gamehost [--frames N] [--digest-every N] [--input FICHEIRO] [--vm-per-scene] [--
   caixa a caixa, `_body_entered(other)` e o sinal `body_entered` nos dois corpos de um par novo, ressalto de um corpo
   com `bounce` contra um não rígido), `_process`, `queue_free` no fim do frame, e por fim a mudança de cena pedida.
 - Cenas e prefabs em ficheiros de texto (formato abaixo); scripts lidos do disco, uma vez por VM; cada script define
-  uma classe que estende um tipo nativo. `get_tree()` dá `change_scene(caminho)`, `instantiate(caminho)`,
+  uma classe que estende um tipo nativo. `get_tree()` dá `change_scene(caminho)`, `instantiate(caminho)`, `reload_script(ficheiro, fonte)` (abaixo),
   `count(k, n)` (uma meta inteira += n), `set_meta(k, v)` / `get_meta(k, por_omissão)` (valores que passam entre cenas e entre VMs: None, bool, int, float,
   str ou um nó), `frame()`, `current_scene()`, `quit()`.
 - `get_node("../Ball")` com caminhos relativos, `find_child`, grupos (`add_to_group` / `is_in_group` / `group=` na
   cena), `get_parent()`, `add_child`, `remove_child`, `queue_free`, `connect` / `disconnect` / `emit(sinal)` /
-  `emit_with(sinal, valor)`.
+  `emit_with(sinal, valor)`. `connect_by_name(sinal, nó, "método")` liga como o Godot (objeto + nome do método): o
+  método é procurado na instância **atual** do nó a cada `emit` (depois de um reload corre o método novo; um método
+  que já não existe é um erro e o `emit` continua; o nó libertado desliga-a como listener morto). O `connect` liga a
+  um método ligado da instância, que um reload deixa para trás (listener morto no `emit` seguinte).
 - ObjectDB: o mesmo objeto de script para o mesmo nó; um nó libertado deixa as referências do script como tombstones
   (`native_data` a nulo): cada uso dá erro, `is_valid(n)` dá False. Um listener cujo nó foi libertado é desligado no
   `emit` seguinte, como no Godot (conta como `dead` no digest).
@@ -56,7 +67,10 @@ gamehost [--frames N] [--digest-every N] [--input FICHEIRO] [--vm-per-scene] [--
   nova; os campos com o mesmo nome que a classe nova declara (e cujo valor não é o da classe velha) são copiados; o
   `_ready` não corre; a instância velha fica sem `native_data` (referência velha para quem ainda a tem: um listener,
   um gerador, um método ligado, uma closure). Uma fonte que não compila ou falha ao correr é um erro e a versão velha
-  fica. O host guarda a fonte atual de cada ficheiro: um VM criado depois (`--vm-per-scene`) compila a mesma versão.
+  fica; se o código de topo falhar a meio, os globais que já tinha mudado (a classe nova, constantes, nomes novos)
+  são repostos. O host guarda a fonte atual de cada ficheiro: um VM criado depois (`--vm-per-scene`) compila a mesma
+  versão. `get_tree().reload_script(ficheiro, fonte)` recarrega já, de dentro do script (com frames da classe velha na
+  pilha, que continuam com a instância velha); devolve True se a versão nova entrou.
   Um campo que só o `_ready` atribui não existe na instância recarregada se a versão velha não o tinha: um script
   recarregável dá-lhe um valor no corpo da classe.
 - Digest: uma linha a cada N frames (frame, cena, bola, raquetes, marcador, voltas, sons, partículas, cenas
@@ -79,5 +93,10 @@ Input: `repeat P` (frames contados módulo P) e linhas `DE ATÉ TECLA` (tecla ca
   de sintaxe em `paddle_bad.py`, de volta ao `paddle.py`).
 - `shooter/`: uma nave pelo input, ondas de inimigos com geradores, balas dos dois lados, explosões, sinais em cadeia;
   `game` → `gameover` → `game`. Correr de dentro da pasta: `./run.sh GAMEHOST --frames 10000 --digest-every 500`.
-- `probes/`: cenas pequenas que mostram um bug cada (`nested_errors.scene`: bugs 171 e 172; `stale_refs.scene`: usos
-  de nós libertados e o bug 173; `silent_errors.scene`: o bug 176). `gamehost --frames 5 --digest-every 0 probes nested_errors.scene`.
+- `probes/`: cenas pequenas que mostram um bug ou um caso cada (`nested_errors.scene`: bugs 171 e 172;
+  `stale_refs.scene`: usos de nós libertados e o bug 173; `silent_errors.scene`: o bug 176). Da 44d, o reload nos
+  sítios difíceis: `reload_mid_callback.scene` (a meio de um callback, com frames velhos na pilha; um topo que falha
+  a meio), `reload_in_emit.scene` (a meio de um `emit`, do script do emissor, dentro de um gerador, um gerador
+  suspenso num `try`/`finally`), `editor_reload.scene` (com `--editor scripts/ed_editor.py:Editor`, e com
+  `--vm-per-scene`), `connect_by_name.scene`. Reprodutores em C++ fora do build: `two_vms_bind.cpp` (bug 177),
+  `two_vms_nested.cpp` (bugs 179 e 180). `gamehost --frames 5 --digest-every 0 probes nested_errors.scene`.

@@ -1,0 +1,5 @@
+# 44d point 4: a signal connected the two ways side by side, to a bound method (connect) and by object + method name
+# (connect_by_name, as Godot does), with a reload in the middle of an emit; then a version without the method.
+Hub        Node3D  scripts/cbn_hub.py:Hub
+Hub/L      Node3D  scripts/cbn_lis.py:Lis
+Hub/Gone   Node3D  scripts/cbn_lis.py:Lis

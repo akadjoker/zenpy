@@ -1,0 +1,6 @@
+# 44d point 1: a script reloaded from inside its own callback, and from inside another class's call into it, with
+# frames of the old class on the stack; then a reload whose top level fails half way. collect() runs inside the old
+# frames, so the old class is alive only through them and the old instance.
+Root        Node3D  scripts/rmc_root.py:Root
+Root/Pad    Body3D  scripts/rmc_paddle.py:Paddle
+Root/Other  Node3D  scripts/rmc_other.py:Notifier

@@ -1,0 +1,3 @@
+# the scene the game of editor_reload.scene changes to
+Game        Node3D  scripts/ed_game.py:Game
+Game/Pad    Body3D  scripts/ed_pad.py:Pad

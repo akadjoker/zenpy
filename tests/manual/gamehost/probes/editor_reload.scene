@@ -1,0 +1,6 @@
+# 44d point 3: two VMs alive, an editor and the game, both with the engine's types bound. Run with
+#   gamehost --frames 12 --digest-every 0 --editor scripts/ed_editor.py:Editor . editor_reload.scene
+# (and with --vm-per-scene: the scene change at frame 4 destroys the game VM while the editor holds references to it)
+Game        Node3D  scripts/ed_game.py:Game
+Game/Pad    Body3D  scripts/ed_pad.py:Pad
+Game/Tool   Node3D  scripts/ed_tool.py:Tool

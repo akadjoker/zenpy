@@ -46,3 +46,9 @@ lidos antes (135, 137, 138, 157, 158, 161, 181) não foram tocados: o motor não
 
 ### 4. Bateria
 `./run_tests.sh` a partir de uma pasta em ext4: **340 passaram, 0 falharam**, os testes C++ incluídos.
+
+### 5. Passo 0: bug 59 (depois da revisão)
+Bug 59 (offsets de 64 bits no `struct`; `bugs.md`: 62 corrigido na J37, 161 medido de novo, lista antiga da auditoria
+rebaixada) feito na worktree `j46-bug59` (`0d28af9`) e juntado a este ramo sem conflitos. `build-release`
+recompilado; bateria a partir de uma pasta em ext4: **341 passaram, 0 falharam** (com o `214_struct_offset_bounds`);
+`run_real_apps.sh` em Release: all ok.

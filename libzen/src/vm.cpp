@@ -364,6 +364,11 @@ namespace zen
         frame->ret_reg = 0;
         frame->ret_count = 0;
         main_fiber_->stack_top = main_fiber_->stack + closure->func->num_regs;
+        /* (J40 10g) The GC marks every register below stack_top, the ones the script has not written yet too:
+        ** cleared, as new_fiber does. Uncleared they held the arena's uninitialised memory in a new VM (often a
+        ** freed block of an earlier VM: dangling pointers) or a previous run's values, swept since */
+        for (Value *r = main_fiber_->stack; r < main_fiber_->stack_top; r++)
+            *r = val_nil();
         main_fiber_->state = FIBER_RUNNING;
         current_fiber_ = main_fiber_;
 

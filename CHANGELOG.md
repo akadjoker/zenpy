@@ -2,8 +2,40 @@
 
 All notable changes to Zen are documented in this file.
 
-## Unreleased
+## [2.0.0] - 2026-12-11
 
+This release breaks scripts that ran before: the parser is stricter, wrong operands are errors, and a field that was
+never assigned is an `AttributeError` (each one was running with a wrong meaning).
+
+- A field that was never assigned is an `AttributeError`, as in Python, in every mode (it read `None`): a field
+  annotated in the class body without a value (`tag: str`), one only a method that has not run yet assigns, and a
+  `del` field with no class value. A `None` in the class body is still a value. Covered by
+  `tests/211_unset_field_attribute_error.py` and `tests/63_annotations_isnot_comprehensions.py`.
+- `self.s * k`, `self.s - k` and `self.p = self.p + self.v * dt` with a `None` (or a missing) field are a `TypeError`;
+  they counted it as 0 (`tests/212_none_in_fused_field_arithmetic.py`).
+- `print(*xs)`, `print(a, *xs, b, sep=..., end=...)`: a starred argument in `print` (it did not compile).
+  `tests/213_print_star.py`.
+- Embedding, several VMs: `zen_bind` keeps one class per C++ type per VM, so an editor VM and a game VM can bind the
+  same types and either can go first (`bind::class_of<C>(vm)`, `bind::is_a<C>(v)`; the global `ClassOf<C>::klass`
+  is gone); a VM run from inside a native of another gives the thread back to the caller (its dicts called
+  `__hash__`/`__eq__` on the wrong VM) and imports its own copy of a module the other is importing; each `net` socket
+  belongs to the VM that opened it (another VM's handle is invalid) and `~VM` closes the ones it left open;
+  `VM::run` clears the script's registers. Covered by `tests/cpp/test_multi_vm.cpp`.
+- Embedding, callbacks: a script called by a native that fails no longer leaves its frames behind (the caller went on
+  with a frame too many); a native method that raises and returns a count stops the script; an error is silent only
+  when it reaches an `except` (`clear_error()` writes a held exception that no `except` took); `invoke` and
+  `make_instance` clear the callee's registers before the collector can see them; `make_instance(klass, args, n)`
+  runs the script class's `__init__`; a generator resumed under a native call no longer stops halfway. Covered by
+  `tests/cpp/test_embedding.cpp` and `tests/210_generator_under_native_call.py`.
+- Hosts that run game scripts should turn on `vm.set_strict(true)`: the `gamehost` of `tests/manual/gamehost` does,
+  and its games give the same digests with it.
+- Collector: objects live in arena pages and are swept by page (the object header went from 16 to 8 bytes, empty
+  pages go back to the system); the minimum threshold is 512 KB; small lists and tuples keep their items inside the
+  object. `raise` and `except` are faster (the traceback is kept raw until it reaches the top); `sorted()` shares
+  `list.sort`.
+- Tests: `run_tests.sh` runs the binaries in `build-release/bin` (not the root `bin/`), stops when one is older than
+  the sources and counts a missing C++ test binary as a failure (`--skip-missing`); `tests/manual/run_real_apps.sh`
+  runs every real app against CPython, under GC stress and under valgrind.
 - **Stricter parser** (scripts that compiled may not any more, each was running with a wrong meaning): a statement must end its line (`x = 1 2`, `retrun x`, `var x = 1` are errors); `=` and `+=` are not values (`if x = 5:`, `y = (x = 7)`); the `{}` of an f-string holds exactly one expression (`f"{a, b}"` printed only `a`); a second `*name` in a parameter list; a NUL byte in the source (the file ended there, with exit status 0). Fixed with it: a compiler crash with more than 32 default values or after an error in a `def`; `a.n = b.n = 4` left `a.n` as `None`; a function with more than 128 parameters (64 in a lambda) could not be called by name. Embedding: new `Compiler::compile(gc, vm, source, length, filename)` and `VM::add_module_source(name, source, length)`; use them to get the NUL byte error. The bytecode of programs that were correct is unchanged. [docs/zenpy_python_compat.md](docs/zenpy_python_compat.md); covered by `tests/122_many_parameters.py`, `123_statement_end_and_assign.py`, `124_null_byte_source.py`, `tests/errors/syntax_*.py`, `star_twice*.py` and the compiler regressions block of `run_tests.sh`.
 - Wrong operands are errors, not numbers: `/ // % **`, unary minus, `x + 1` and `x - 1` on `None`, a string, list, dict or instance raise `TypeError`; `-True` is `-1`. A class can define `__truediv__` (same slot as `__div__`), `__floordiv__` and `__pow__`, and `"%s" % instance` formats. [docs/zenpy_python_compat.md](docs/zenpy_python_compat.md); covered by `tests/117_operator_type_errors.py`.
 - `xs += ys` on a list extends the list itself (every name that holds it sees it; tuples are lists, so `t += u` on one too, but with a tuple literal on the right, `t += (x,)`, a new value is built as in Python: `tests/119_tuple_literal_iadd.py`); `lstrip` / `rstrip` use their argument; `del d[k]` of a missing key is a `KeyError` and `xs.index(v)` of a missing value a `ValueError` (`index_of` still returns -1). Covered by `tests/118_list_iadd_strip_del_index.py`.

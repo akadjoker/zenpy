@@ -789,6 +789,11 @@ the `--stress-gc` / `--switch-dispatch` rebuilds write. The script prints that f
 if a binary is older than the sources (`libzen/`, `cli/`), and counts a C++ test binary that is not built as a
 failure (`--skip-missing` runs without it).
 
+The real apps of `tests/manual` (chess, an SQL database, an interpreter, a CAS, physics, a game, a CPU emulator, ...)
+must print what CPython prints: `tests/manual/run_real_apps.sh build-release` runs them all and diffs them;
+`ZEN_GC_STRESS_EVERY=50 tests/manual/run_real_apps.sh build-stress --small` and `... build-release --small --valgrind`
+are the GC stress and memory runs. The only accepted differences are in `tests/manual/real_apps_accepted.txt`.
+
 `run_tests.sh` takes `ZEN`, `EMBED` and `ZEN_RUNNER` from the environment, which
 is how CI exercises the non-native builds:
 

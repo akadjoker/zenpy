@@ -179,6 +179,14 @@
         ERROR_EXIT();               \
     } while (0)
 
+/* A method that takes no arguments, called with some (the method name is in mname). */
+#define NO_ARGS()                                                                                  \
+    do                                                                                             \
+    {                                                                                              \
+        if (__builtin_expect(arg_count != 0, 0))                                                   \
+            RT_ERROR("TypeError: %s() takes no arguments (%d given)", mname, arg_count);           \
+    } while (0)
+
 /* An int or a float: the fused field + arithmetic forms compute only these (bug 178). */
 #define ZEN_INT_OR_FLOAT(v) ((uint8_t)((v).type - VAL_INT) <= (uint8_t)(VAL_FLOAT - VAL_INT))
 

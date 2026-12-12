@@ -379,6 +379,13 @@ namespace zen
         void declare_walrus_locals();
         struct LoopBody { bool closure = false; bool rebinds = false; };
         LoopBody scan_loop_body(const Token *names, int name_count);
+        /* Names a def compiled so far in this file declares `global`: a top-level loop over one of them keeps the
+        ** variable itself, so a call that sets it in the body is seen. */
+        static const int kMaxFnGlobals = 64;
+        Token fn_globals_[kMaxFnGlobals];
+        int fn_globals_count_ = 0;
+        bool fn_globals_full_ = false; /* more names than fit: every top-level loop keeps its variable */
+        bool declared_global_by_def(const Token &name) const;
         /* A parameter default that is not a plain literal (a tuple, a list, a name, a call...).
         ** Python evaluates it once, when the def runs: it is evaluated here in the enclosing
         ** function into a hidden variable, the function's defaults array holds a marker, and
@@ -434,7 +441,8 @@ namespace zen
         ** arguments only — the shape for_statement lowers to FORPREP/FORLOOP. */
         bool builtin_range_call_ahead();
         bool name_is_rebound(const Token &name);
-        int builtin_zip_call_ahead(bool *counts);
+        int builtin_zip_call_ahead(bool *counts, bool comprehension);
+        int zip_call_arguments(int zip_n, bool zip_counts);
         void return_statement();
         void try_statement();
         void with_statement();

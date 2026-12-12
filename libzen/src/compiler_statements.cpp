@@ -395,6 +395,14 @@ namespace zen
         return body;
     }
 
+    bool Compiler::declared_global_by_def(const Token &name) const
+    {
+        for (int i = 0; i < fn_globals_count_; i++)
+            if (identifiers_equal(fn_globals_[i], name))
+                return true;
+        return fn_globals_full_;
+    }
+
     void Compiler::declare_walrus_locals()
     {
         if (!has_walrus_ || state_->parent == nullptr)
@@ -2020,12 +2028,20 @@ namespace zen
         else if (match(TOK_GLOBAL) || match(TOK_NONLOCAL))
         {
             /* Record names so bare assignment writes to global instead of creating local */
+            const bool is_global = previous_.type == TOK_GLOBAL;
             do {
                 consume(TOK_IDENTIFIER, "Expected variable name.");
                 if (state_->global_count < CompilerState::kMaxGlobals)
                     state_->globals[state_->global_count++] = previous_;
                 else
                     error("Too many global declarations in one function.");
+                if (is_global && state_->parent != nullptr && !declared_global_by_def(previous_))
+                {
+                    if (fn_globals_count_ < kMaxFnGlobals)
+                        fn_globals_[fn_globals_count_++] = previous_;
+                    else
+                        fn_globals_full_ = true;
+                }
             } while (match(TOK_COMMA));
         }
         else if (match(TOK_PRINT))
@@ -2815,7 +2831,11 @@ namespace zen
         if (outer_reg >= 0)
             own_variable = state_->try_body_depth > 0 || scan_loop_body(var_names, 0).closure;
         else if (outer_global >= 0 || unpack_globals)
-            own_variable = scan_loop_body(var_names, var_count).rebinds;
+        {
+            for (int vi = 0; vi < var_count && state_->parent == nullptr && !own_variable; vi++)
+                own_variable = declared_global_by_def(var_names[vi]);
+            own_variable = own_variable || scan_loop_body(var_names, var_count).rebinds;
+        }
 
         if (!unpack && builtin_range_call_ahead())
         {
@@ -2907,49 +2927,11 @@ namespace zen
 
         /* `for ... in zip(a, b)` / `enumerate(a)`: the loop steps the arguments itself, OP_ZIPNEXT on 3n slots. */
         bool zip_counts = false;
-        const int zip_n = builtin_zip_call_ahead(&zip_counts);
+        const int zip_n = builtin_zip_call_ahead(&zip_counts, false);
         int iter_reg;
         if (zip_n > 0)
         {
-            advance(); /* zip / enumerate */
-            advance(); /* ( */
-            iter_reg = alloc_reg();
-            for (int k = 1; k < 3 * zip_n; k++)
-                alloc_reg();
-            auto argument = [&](int dst) {
-                const int r = expression(-1);
-                if (r != dst)
-                    emit_move(dst, r);
-                free_reg(r);
-            };
-            if (zip_counts)
-            {
-                argument(iter_reg + 1);
-                if (match(TOK_COMMA) && !check(TOK_RPAREN))
-                {
-                    if (check(TOK_IDENTIFIER) && peek_token().type == TOK_EQ)
-                    {
-                        advance(); /* start */
-                        advance(); /* = */
-                    }
-                    argument(iter_reg);
-                    match(TOK_COMMA);
-                }
-                else
-                    state_->emitter.emit_asbx(OP_LOADI, iter_reg, 0, previous_.line);
-            }
-            else
-            {
-                for (int k = 0; k < zip_n; k++)
-                {
-                    argument(iter_reg + k);
-                    match(TOK_COMMA);
-                }
-            }
-            consume(TOK_RPAREN, "Expected ')' after the arguments.");
-            for (int k = zip_n; k < 3 * zip_n; k++)
-                state_->emitter.emit_abc(OP_LOADNIL, iter_reg + k, 0, 0, previous_.line);
-            state_->next_reg = iter_reg + 3 * zip_n;
+            iter_reg = zip_call_arguments(zip_n, zip_counts);
         }
         else
         {
@@ -3652,9 +3634,55 @@ namespace zen
                find_sig_class(name.start, name.length);
     }
 
+    /* current_ is `zip` / `enumerate`: reads the call into the 3n slots OP_ZIPNEXT steps, returns the first. */
+    int Compiler::zip_call_arguments(int zip_n, bool zip_counts)
+    {
+        advance(); /* zip / enumerate */
+        advance(); /* ( */
+        const int iter_reg = alloc_reg();
+        for (int k = 1; k < 3 * zip_n; k++)
+            alloc_reg();
+        auto argument = [&](int dst) {
+            const int r = expression(-1);
+            if (r != dst)
+                emit_move(dst, r);
+            free_reg(r);
+        };
+        if (zip_counts)
+        {
+            argument(iter_reg + 1);
+            if (match(TOK_COMMA) && !check(TOK_RPAREN))
+            {
+                if (check(TOK_IDENTIFIER) && peek_token().type == TOK_EQ)
+                {
+                    advance(); /* start */
+                    advance(); /* = */
+                }
+                argument(iter_reg);
+                match(TOK_COMMA);
+            }
+            else
+                state_->emitter.emit_asbx(OP_LOADI, iter_reg, 0, previous_.line);
+        }
+        else
+        {
+            for (int k = 0; k < zip_n; k++)
+            {
+                argument(iter_reg + k);
+                match(TOK_COMMA);
+            }
+        }
+        consume(TOK_RPAREN, "Expected ')' after the arguments.");
+        for (int k = zip_n; k < 3 * zip_n; k++)
+            state_->emitter.emit_abc(OP_LOADNIL, iter_reg + k, 0, 0, previous_.line);
+        state_->next_reg = iter_reg + 3 * zip_n;
+        return iter_reg;
+    }
+
     /* `zip(a, ...)` or `enumerate(a[, start])` as the whole iterable of a `for`: the number of sources OP_ZIPNEXT
-    ** steps, or 0 to call the builtin as in any other expression. */
-    int Compiler::builtin_zip_call_ahead(bool *counts)
+    ** steps, or 0 to call the builtin as in any other expression. In a comprehension the call ends at an `if`, a
+    ** `for` or the closing bracket; in a statement, at the ':'. */
+    int Compiler::builtin_zip_call_ahead(bool *counts, bool comprehension)
     {
         if (!check(TOK_IDENTIFIER))
             return 0;
@@ -3712,7 +3740,9 @@ namespace zen
             if (ok)
             {
                 advance();
-                ok = check(TOK_COLON);
+                ok = comprehension ? (check(TOK_IF) || check(TOK_FOR) || check(TOK_RBRACKET) || check(TOK_RBRACE) ||
+                                      check(TOK_RPAREN))
+                                   : check(TOK_COLON);
             }
         }
         lexer_.restore_state(saved_lex);

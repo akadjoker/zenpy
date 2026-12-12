@@ -2191,10 +2191,11 @@ Medido na J36: fechar pede uma procura do método antes dos argumentos em todas 
 argumentos (`self.balas.append(Bala())`, `no.set_position(Vec3(...))`, cerca de 2600 linhas dos jogos). Uma procura por nome a
 mais custa ~75 instruções: +16% num ciclo de `o.m(f())` + `xs.append(f())`. Fica aberto.
 
-### 136. Argumentos a mais em métodos de `str`/`list`/`dict`/`set` e nas funções dos módulos são ignorados (menor; CORRIGIDO EM PARTE na J36, ver 143)
+### 136. Argumentos a mais em métodos de `str`/`list`/`dict`/`set` e nas funções dos módulos são ignorados (menor; CORRIGIDO EM PARTE na J36 e na J50, ver 143)
 `'x'.title(0)`, `xs.sort(0)` (aceita `"desc"` por desenho), `math.sqrt(4, 1)`. Falta a aridade máxima por método.
 Também com argumentos a menos nas funções de módulo que não verificam: leem o registo que lá estava e devolvem um número
 (`math.radians()`, `math.ping_pong()`); o ASAN não vê acesso inválido (as que esperam um objeto dão `TypeError`).
+J50: ver 143 para o que passou a ser `TypeError` e o que fica.
 
 ### 137. `len`, `range`, `super`, `iter`, `next` verificam os argumentos ao compilar (menor; ACEITE/DOCUMENTADO na J45)
 `len(x, 0)` e `len()` são erro de compilação e o programa não corre; o CPython levanta `TypeError` em execução, depois de
@@ -2218,6 +2219,7 @@ de classe) e `val_nil_bare()` (só o tipo, como antes) no preenchimento de regis
 retornos, nos valores por omissão de instâncias e nas tabelas de métodos. Sobra um risco pequeno (ABERTO): um registo que
 copiou um campo em falta e é depois reutilizado por um desses `None` do ciclo pode levar o payload e passar por campo em
 falta ou nome por definir. Mais 3 sítios limpos no ciclo chegaram a +1,3% (limite 1%).
+J50: confirmado que o texto é este e que não se mexe (o custo medido já passa o limite da tarefa, +0,2%).
 
 ## Round 18 — J36 (2026-12-07)
 
@@ -2241,7 +2243,7 @@ valores errados.
 O CPython levanta `ValueError: dictionary update sequence element #0 has length 1; 2 is required`, e `TypeError` só quando o
 item não é uma sequência. E um par que não fosse lista (`dict(["ab"])`, um range, um set de dois) dava erro. Teste: `tests/173`.
 
-### 143. Argumentos a mais (bugs 136; CORRIGIDO EM PARTE na J36)
+### 143. Argumentos a mais (bugs 136; CORRIGIDO EM PARTE na J36 e na J50)
 Só onde o método já verificava a contagem, trocando o limite inferior por um intervalo no mesmo teste (nenhum ramo novo):
 `str.find`, `replace`, `pad_left`, `pad_right`, `index`, `rfind`, `rindex`, `center`, `ljust`, `rjust`, `zfill`, `partition`,
 `rpartition`; `dict.get`, `setdefault`, `pop`; `open`, `File()`, `File.seek`, `json.stringify`, `xml.stringify`,
@@ -2253,6 +2255,17 @@ ABERTO, porque não há teste nenhum a que juntar o limite: `str.len`, `sub`, `u
 `math.random`, `math.prod`, as funções de `random` (menos `random` e `getrandbits`), `os.exit`, `File.read`. Também abertos
 `net.recv`, `recvfrom`, `tcp_listen` e `http.ping`: respondem a uma contagem errada com `None`/`False` sem erro, e apertar o
 teste faria falhar em silêncio uma chamada que hoje funciona.
+J50: um teste `arg_count != 0` (`NO_ARGS()` em `vm_execute.inl`) nos métodos sem argumentos que criam um objeto, e um limite
+máximo nos que já tinham um ramo para o argumento. `TypeError` agora em: `str.upper`, `lower`, `reverse`, `title`,
+`capitalize`, `swapcase`, `isalpha`/`isdigit`/`isalnum`/`isspace`/`isupper`/`islower`; `list.copy`, `reverse`, `clear`,
+`pop` (mais de 1), `sort` (mais de 1 posicional); `dict.keys`, `values`, `items`, `copy`; `set.values`, `copy`;
+`random.seed`/`randrange`/`randint`/`uniform`/`choice`/`shuffle`/`sample` e `os.getcwd`. Teste: `tests/227`. Speed gate
+contra o `013f6fd`: pior +0,05% (`tables`). Medido e desfeito, porque passa o limite de 0,2%: `str.len`, `list.len`,
+`dict.size`, `set.size`, `dict.clear` e `set.clear` (+2,8% em `call_m_typed`, +2,5% em `method_call`, +1,3% em
+`call_m_void`: as chamadas de métodos de classes, que não passam por estes cases, gastam mais instruções; a causa no código
+gerado do `execute` não foi investigada), e o limite de `strip`/`lstrip`/`rstrip` (o mesmo efeito: +2,8%). O `list.clear`
+passou; o `dict.clear` e o `set.clear` não. Ficam abertos: esses, `str.sub` e `list.slice`,
+`time.time`, `time.sleep`, `json.loads`, `math.prod`, e `net.*` e `http.ping` (acima).
 
 ### 144. `v[f()] = g()` avaliava `f()` antes de `g()` (bugs 133; CORRIGIDO na J36)
 Um alvo que precisa de mais do que uma carga (um índice, `a.b.c`, uma chamada) numa instrução em que um dos lados chama uma
@@ -2267,6 +2280,12 @@ Escritos como o iterável inteiro de um `for`, passam por um opcode novo (`OP_ZI
 J36) que avança os argumentos durante o ciclo, sem criar pares: um ciclo destes fica 3 vezes mais rápido. Speed gate contra
 o main bad91d1: pior +0,11% (`game_frame`). `zip`/`enumerate` usados como valor e dentro de compreensões continuam a construir
 a lista no início (ABERTO, raro). Testes: `tests/176`, `tests/177`.
+J50: as compreensões de lista, set e dict e o gerador passado a uma chamada (`comprehension_into`) passam a usar o
+`OP_ZIPNEXT` quando o iterável é `zip(...)` ou `enumerate(...)` e a chamada acaba num `if`, `for` ou fecho de parêntesis
+(sem opcodes novos): `[up(i, x) for i, x in enumerate(v)]` dá `[1, 2, 3, 4]`. Fica mais rápido e com menos memória (200 000
+elementos: 0,70 s e 77 MB passam a 0,35 s e 49 MB, instruções -32%); o speed gate não mexe (pior +0,01%). Teste:
+`tests/225`. O que fica: `z = zip(a, b)`, `enumerate(zip(a, b))` e `list(zip(a, b))` como valor continuam a construir os pares
+logo.
 
 ### 146. `getattr`/`hasattr` numa classe não viam as variáveis de classe (GRAVE; CORRIGIDO na J36)
 `hasattr(Cls, "x")` dava `False` e `getattr(Cls, "x")` `AttributeError`, quando `Cls.x` funcionava. Agora resolvem como
@@ -2658,8 +2677,13 @@ seguinte de um ciclo de fora, lia o valor velho (`[7, 2, 2]` em vez de `[7, 50, 
 não consecutivos. No topo do ficheiro, `for i in range(3): i = i * 5` deixava `i` a 2 em vez de 10. Com `global i` numa
 função, o `for i` não escrevia no global. E uma closure do corpo via uma cópia do `i`, não a variável. Agora o corpo usa a
 própria variável nesses casos; os outros ciclos ficam com o código que tinham. Teste `tests/224`.
-Limite que fica: no topo do ficheiro, se uma função chamada pelo corpo mudar o global do ciclo (`global i; i = 9`), o
+Limite que ficava: no topo do ficheiro, se uma função chamada pelo corpo mudar o global do ciclo (`global i; i = 9`), o
 resto dessa volta ainda lê o valor do ciclo.
+J50: fechado no topo do ficheiro quando uma `def` já compilada declara `global` com o nome do ciclo (o compilador guarda
+os nomes de `global` das funções, `fn_globals_`; o ciclo usa então o próprio global, como no caso do corpo que o muda). O
+bytecode dos 252 ficheiros de `tests/` e `bench/` sem o caso não mudou, e o speed gate também não (pior +0,00%). Teste
+`tests/226`. Fica: um ciclo dentro de uma função que declara o nome `global` (o corpo lê o valor do ciclo; depois do ciclo
+o valor é o certo), e uma função definida depois do ciclo não existe ainda quando ele corre.
 
 ### 188. `return` com mais de 8 valores dizia "Expected newline or ';'" (MENSAGEM; CORRIGIDO)
 Agora diz que são no máximo 8 e que se devolve uma lista. Teste `tests/errors/return_nine_values.py`.

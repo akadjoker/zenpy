@@ -76,6 +76,7 @@ case STR_FIND:
 case STR_UPPER:
 {
     /* str.upper() → new uppercase string */
+    NO_ARGS();
     char *buf = (char *)checked(malloc(str->length), (size_t)(str->length));
     for (int si = 0; si < str->length; si++)
         buf[si] = (str->chars[si] >= 'a' && str->chars[si] <= 'z') ? str->chars[si] - 32 : str->chars[si];
@@ -86,6 +87,7 @@ case STR_UPPER:
 case STR_LOWER:
 {
     /* str.lower() → new lowercase string */
+    NO_ARGS();
     char *buf = (char *)checked(malloc(str->length), (size_t)(str->length));
     for (int si = 0; si < str->length; si++)
         buf[si] = (str->chars[si] >= 'A' && str->chars[si] <= 'Z') ? str->chars[si] + 32 : str->chars[si];
@@ -421,6 +423,7 @@ case STR_CONTAINS:
 case STR_REVERSE:
 {
     /* str.reverse() → reversed string (byte-level, not UTF-8 aware) */
+    NO_ARGS();
     char *buf = (char *)checked(malloc(str->length), (size_t)(str->length));
     for (int ri = 0; ri < str->length; ri++)
         buf[ri] = str->chars[str->length - 1 - ri];
@@ -499,6 +502,7 @@ case STR_TITLE:
 case STR_CAPITALIZE:
 case STR_SWAPCASE:
 {
+    NO_ARGS();
     bool title = vm_method == STR_TITLE, cap = vm_method == STR_CAPITALIZE;
     gc_pause(&gc_);
     ObjString *out = create_string(&gc_, str->chars, str->length);
@@ -526,6 +530,7 @@ case STR_ISSPACE:
 case STR_ISUPPER:
 case STR_ISLOWER:
 {
+    NO_ARGS();
     int kind = vm_method == STR_ISALPHA ? 0 : vm_method == STR_ISDIGIT ? 1 : vm_method == STR_ISALNUM ? 2 : vm_method == STR_ISSPACE ? 3 : vm_method == STR_ISUPPER ? 4 : 5;
     bool ok = str->length > 0, cased = false;
     for (int k = 0; k < str->length && ok; k++)

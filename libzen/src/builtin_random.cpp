@@ -364,6 +364,15 @@ namespace zen
             return false;
         }
 
+        /* More positional arguments than the method takes: the TypeError CPython gives. */
+        bool too_many_args(VM *vm, int nargs, int max, const char *name)
+        {
+            if (nargs <= max)
+                return false;
+            vm->runtime_error("TypeError: Random.%s() takes at most %d positional arguments (%d given)", name, max, nargs);
+            return true;
+        }
+
         const char *py_type(Value v)
         {
             if (is_nil(v)) return "NoneType";
@@ -462,6 +471,8 @@ namespace zen
             RandomState *st = state_of(vm, args);
             if (!st)
                 return -1;
+            if (too_many_args(vm, nargs, 2, "seed"))
+                return -1;
             Value a = val_nil();
             arg_at(vm, args, nargs, 0, "a", &a);
             if (!seed_from_value(vm, st, a))
@@ -513,6 +524,8 @@ namespace zen
         {
             RandomState *st = state_of(vm, args);
             if (!st)
+                return -1;
+            if (too_many_args(vm, nargs, 3, "randrange"))
                 return -1;
             Value vstart, vstop = val_nil(), vstep = val_int(1);
             const bool has_stop = arg_at(vm, args, nargs, 1, "stop", &vstop) && !is_nil(vstop);
@@ -578,6 +591,8 @@ namespace zen
             RandomState *st = state_of(vm, args);
             if (!st)
                 return -1;
+            if (too_many_args(vm, nargs, 2, "randint"))
+                return -1;
             Value va, vb;
             if (!arg_at(vm, args, nargs, 0, "a", &va) || !arg_at(vm, args, nargs, 1, "b", &vb))
             {
@@ -601,6 +616,8 @@ namespace zen
         {
             RandomState *st = state_of(vm, args);
             if (!st)
+                return -1;
+            if (too_many_args(vm, nargs, 2, "uniform"))
                 return -1;
             Value va, vb;
             if (!arg_at(vm, args, nargs, 0, "a", &va) || !arg_at(vm, args, nargs, 1, "b", &vb))
@@ -664,6 +681,8 @@ namespace zen
             RandomState *st = state_of(vm, args);
             if (!st)
                 return -1;
+            if (too_many_args(vm, nargs, 1, "choice"))
+                return -1;
             Value seq;
             if (!arg_at(vm, args, nargs, 0, "seq", &seq))
             {
@@ -686,6 +705,8 @@ namespace zen
         {
             RandomState *st = state_of(vm, args);
             if (!st)
+                return -1;
+            if (too_many_args(vm, nargs, 1, "shuffle"))
                 return -1;
             Value seq;
             if (!arg_at(vm, args, nargs, 0, "x", &seq))
@@ -713,6 +734,8 @@ namespace zen
         {
             RandomState *st = state_of(vm, args);
             if (!st)
+                return -1;
+            if (too_many_args(vm, nargs, 2, "sample"))
                 return -1;
             Value pop, vk;
             if (!arg_at(vm, args, nargs, 0, "population", &pop) || !arg_at(vm, args, nargs, 1, "k", &vk))

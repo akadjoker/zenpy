@@ -37,7 +37,11 @@ namespace zen
     /* getcwd() → string */
     static int nat_getcwd(VM *vm, Value *args, int nargs)
     {
-        (void)nargs;
+        if (nargs != 0)
+        {
+            vm->runtime_error("TypeError: getcwd() takes no arguments (%d given)", nargs);
+            return -1;
+        }
         char buf[4096];
         if (!getcwd(buf, sizeof(buf)))
         {

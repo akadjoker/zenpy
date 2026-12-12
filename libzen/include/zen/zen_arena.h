@@ -17,7 +17,12 @@
 #include <sanitizer/asan_interface.h>
 #define ZEN_POISON(p, n) __asan_poison_memory_region((p), (n))
 #define ZEN_UNPOISON(p, n) __asan_unpoison_memory_region((p), (n))
+/* noipa: at -O1 GCC would move the load of these functions into their callers, which ASAN does check. */
+#if defined(__GNUC__) && !defined(__clang__)
+#define ZEN_READS_FREE_BLOCKS __attribute__((no_sanitize_address, noipa))
+#else
 #define ZEN_READS_FREE_BLOCKS __attribute__((no_sanitize_address, noinline))
+#endif
 #else
 #define ZEN_POISON(p, n) ((void)0)
 #define ZEN_UNPOISON(p, n) ((void)0)

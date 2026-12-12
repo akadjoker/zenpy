@@ -4,6 +4,12 @@ All notable changes to Zen are documented in this file.
 
 ## Unreleased
 
+- New module `sys`: `argv`, `stdout`, `stderr` and `exit` (`docs/zenpy_sys.md`). The `zen` binary registers it; a host
+  that wants it calls `register_lib(&zen_lib_sys)`. `tests/229_sys.py`.
+- An uncaught `SystemExit` ends `zen` with its code and no traceback, as in CPython; `e.code` exists. A host chooses with
+  `VM::set_exit_handling`; the VM never ends the process.
+- `print(..., file=obj)` writes to any object with a `write` method. A `print` without `file=` compiles to the same
+  bytecode. `tests/228_print_file.py`.
 - A `for` gives back all its registers: a file or function with many `for ... in enumerate/zip` loops in a row compiles
   again (bugs.md 186, a regression of 2.0.0). `tests/223_for_releases_registers.py`.
 - The variable of a `for` is one variable for the body, a closure and the code after the loop: rebinding it in or after

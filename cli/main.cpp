@@ -116,6 +116,10 @@ static void register_default_libs(VM &vm)
 #ifndef ZEN_NO_MODULE_PATH
     vm.register_lib(&zen_lib_path);
 #endif
+#ifndef ZEN_NO_MODULE_SYS
+    vm.register_lib(&zen_lib_sys);
+#endif
+    vm.set_exit_handling(true);
 #ifndef ZEN_NO_MODULE_JSON
     vm.register_lib(&zen_lib_json);
     vm.register_lib(&zen_lib_xml);
@@ -146,6 +150,12 @@ static void install_args(VM &vm, int script_argc, char **script_argv)
         array_push(&vm.get_gc(), args_arr, val_obj((Obj *)s));
     }
     vm.def_global("args", val_obj((Obj *)args_arr));
+}
+
+/* SystemExit's code, or 1 after an error. */
+static int run_status(const VM &vm)
+{
+    return vm.exit_requested() ? vm.exit_status() : vm.had_error() ? 1 : 0;
 }
 
 static void disassemble_nested(ObjFunc *fn, VM *vm)
@@ -222,7 +232,7 @@ static int run_source(const char *source, size_t length, const char *filename,
     if (g_dis_only) return 0;
 
     vm.run(fn);
-    return vm.had_error() ? 1 : 0;
+    return run_status(vm);
 }
 
 static int run_bytecode(const uint8_t *data, size_t size, const char *filename,
@@ -253,14 +263,14 @@ static int run_bytecode(const uint8_t *data, size_t size, const char *filename,
         return 0;
 
     vm.run(fn);
-    return vm.had_error() ? 1 : 0;
+    return run_status(vm);
 }
 
 /* =========================================================
 ** REPL
 ** ========================================================= */
 
-static void repl()
+static int repl()
 {
     printf("zen %s  [type 'exit' to quit]\n", "0.1.0");
 
@@ -297,8 +307,11 @@ static void repl()
         if (fn)
         {
             vm.run(fn);
+            if (vm.exit_requested())
+                return vm.exit_status();
         }
     }
+    return 0;
 }
 
 /* =========================================================
@@ -310,8 +323,7 @@ int main(int argc, char **argv)
     if (argc == 1)
     {
         /* No arguments: REPL */
-        repl();
-        return 0;
+        return repl();
     }
 
     /* Parse flags */
@@ -376,6 +388,10 @@ int main(int argc, char **argv)
 
     if (source_code)
     {
+#ifndef ZEN_NO_MODULE_SYS
+        static const char *const name = "-e";
+        set_sys_argv(1, &name);
+#endif
         return run_source(source_code, strlen(source_code), "<cmdline>");
     }
 
@@ -386,6 +402,9 @@ int main(int argc, char **argv)
         if (!data)
             return 1;
         int sa = script_arg_start;
+#ifndef ZEN_NO_MODULE_SYS
+        set_sys_argv(argc - sa + 1, argv + sa - 1);
+#endif
         int result = is_bytecode_buffer((const uint8_t *)data, (size_t)size)
                          ? run_bytecode((const uint8_t *)data, (size_t)size, file_path, argc - sa, argv + sa)
                          : run_source(data, (size_t)size, file_path, argc - sa, argv + sa);

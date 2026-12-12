@@ -66,6 +66,9 @@ namespace zen
     extern const NativeLib zen_lib_io;     /* import io */
     extern const NativeLib zen_lib_os;     /* import os */
     extern const NativeLib zen_lib_path;   /* import path */
+    extern const NativeLib zen_lib_sys;    /* import sys: the CLI registers it, a host only if it wants it */
+    /* sys.argv of the VMs that import sys from now on (argv[0] is the script). The strings are not copied. */
+    void set_sys_argv(int argc, const char *const *argv);
     extern const NativeLib zen_lib_json;   /* import json */
     extern const NativeLib zen_lib_xml;    /* import xml (ct::Xml) */
     extern const NativeLib zen_lib_net;    /* import net */

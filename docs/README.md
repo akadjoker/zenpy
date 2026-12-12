@@ -9,7 +9,7 @@ and the tests.
 
 ---
 
-## Core Modules (12)
+## Core Modules (14)
 
 Always available in the `zen` binary.
 
@@ -25,6 +25,7 @@ Always available in the `zen` binary.
 | [**io**](zenpy_io.md) | File and stream I/O | 8 functions + 1 class |
 | [**path**](zenpy_path.md) | Path manipulation | 7 functions + patterns |
 | [**os**](zenpy_os.md) | Operating system interface | 10 functions + patterns |
+| [**sys**](zenpy_sys.md) | Arguments, stdout and stderr, exit status | 1 function + `argv`, `stdout`, `stderr` |
 | [**numpy**](zenpy_numpy.md) | Numerical computing | 40 functions + patterns |
 | [**http**](zenpy_http.md) | HTTP client operations | 5 functions + patterns |
 | [**net**](zenpy_net.md) | Network sockets & UDP | 13 functions + patterns |

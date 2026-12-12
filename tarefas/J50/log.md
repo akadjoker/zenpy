@@ -176,3 +176,10 @@ o 227 usam `list(p)` para os pares, que no zenpy são listas).
 - O `fn_written_globals_` que já existia não serve: só regista atribuições, não o `for` nem o `with` de uma função.
 - Repetido com o código final: speed gate, pior +0,05 % (`tables`); `sizes.py` igual; bateria 357 de 357, também com
   `--bytecode`; testes 176 e 224 a 227 sem relatórios em ASAN e em stress com `EVERY=1`.
+
+## Scripts reais, antes do merge (2026-12-12)
+
+- `replay_scripts.py`, J50 contra `6b58714`: 1532 corridas do animator e 51 do coco, ficheiros e saída iguais.
+- Ciclos em 24 scripts do animator: +2,1 % no total, com as mesmas instruções. Não é do zenpy (12,63 contra 12,68 G ciclos no
+  código `zen::`): é o `stbi_zlib_compress` (compressão dos PNG), com o mesmo tamanho e as mesmas instruções, que mudou de
+  endereço no binário e custa +9 %. Para medir o animator, separar sempre o `stbi` do `zen::`.

@@ -3950,7 +3950,7 @@ namespace zen
         bool starred[kMaxPrintArgs];
         bool any_star = false;
         int nvals = 0;
-        int sep_reg = -1, end_reg = -1;
+        int sep_reg = -1, end_reg = -1, file_reg = -1;
         do
         {
             if (next_is_keyword_arg())
@@ -3963,8 +3963,10 @@ namespace zen
                     sep_reg = r;
                 else if (kw.length == 3 && memcmp(kw.start, "end", 3) == 0)
                     end_reg = r;
+                else if (kw.length == 4 && memcmp(kw.start, "file", 4) == 0)
+                    file_reg = r;
                 else
-                    error("print() only accepts the keywords sep= and end=.");
+                    error("print() only accepts the keywords sep=, end= and file=.");
                 continue;
             }
             if (nvals >= kMaxPrintArgs)
@@ -3977,6 +3979,29 @@ namespace zen
             vals[nvals++] = expression(-1);
         } while (match(TOK_COMMA) && !check(TOK_RPAREN));
         consume(TOK_RPAREN, "Expected ')' after print arguments.");
+
+        /* One value alone (C=2), or written to file=. */
+        auto print_value = [&](int reg, int line) {
+            if (file_reg < 0)
+            {
+                state_->emitter.emit_abc(OP_PRINT, reg, 0, 2, line);
+                return;
+            }
+            const int top = state_->next_reg;
+            const int fn_reg = alloc_reg();
+            const int value_arg = alloc_reg();
+            const int file_arg = alloc_reg();
+            state_->emitter.emit_abx(OP_GETGLOBAL, fn_reg, find_or_add_global("__print_to__", 12), line);
+            emit_move(value_arg, reg);
+            emit_move(file_arg, file_reg);
+            state_->emitter.emit_abc(OP_CALL, fn_reg, 2, 1, line);
+            state_->next_reg = top;
+        };
+        if (file_reg >= 0 && end_reg < 0)
+        {
+            end_reg = alloc_reg();
+            state_->emitter.emit_abx(OP_LOADK, end_reg, state_->emitter.add_string_constant("\n", 1), previous_.line);
+        }
 
         if (any_star)
         {
@@ -3993,10 +4018,10 @@ namespace zen
             state_->emitter.emit_abc(OP_LOADBOOL, printed, 0, 0, line);
             auto print_one = [&](int reg) {
                 const int skip = state_->emitter.emit_jump(OP_JMPIFNOT, printed, line);
-                state_->emitter.emit_abc(OP_PRINT, sep_reg, 0, 2, line);
+                print_value(sep_reg, line);
                 state_->emitter.patch_jump(skip);
                 state_->emitter.emit_abc(OP_LOADBOOL, printed, 1, 0, line);
-                state_->emitter.emit_abc(OP_PRINT, reg, 0, 2, line);
+                print_value(reg, line);
             };
             for (int i = 0; i < nvals; i++)
             {
@@ -4019,7 +4044,7 @@ namespace zen
                 state_->next_reg = top;
             }
             if (end_reg >= 0)
-                state_->emitter.emit_abc(OP_PRINT, end_reg, 0, 2, line);
+                print_value(end_reg, line);
             else
                 state_->emitter.emit_abc(OP_PRINT, 0, 1, 1, line); /* just the newline */
         }
@@ -4042,12 +4067,12 @@ namespace zen
             }
             for (int i = 0; i < nvals; i++)
             {
-                state_->emitter.emit_abc(OP_PRINT, vals[i], 0, 2, previous_.line);
+                print_value(vals[i], previous_.line);
                 if (i < nvals - 1)
-                    state_->emitter.emit_abc(OP_PRINT, sep_reg, 0, 2, previous_.line);
+                    print_value(sep_reg, previous_.line);
             }
             if (end_reg >= 0)
-                state_->emitter.emit_abc(OP_PRINT, end_reg, 0, 2, previous_.line);
+                print_value(end_reg, previous_.line);
             else
                 state_->emitter.emit_abc(OP_PRINT, 0, 1, 1, previous_.line); /* just the newline */
         }

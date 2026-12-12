@@ -134,6 +134,11 @@ sign, `#`, `0`, width, `,` and `_`, precision, types `b c d e E f F g G n o s x 
   `norm` of the `path` module); `import os.path`, `import os.path as p` and `from os.path import join` work. `splitext`
   returns a list `[root, ext]` (a tuple in Python).
 - `random`, `heapq`, and the rest of Python's `math` (see their pages).
+- `sys` has `argv`, `stdout`, `stderr` and `exit` ([zenpy_sys.md](zenpy_sys.md)). A host such as the animator has it only if it
+  registers it.
+- `print(..., file=obj)` calls `obj.write(text)` once for each value, separator and end, on a file, `sys.stderr` or any
+  object with a `write` method; `file=None` is the standard output. `flush=` does not exist: `print` to the standard output
+  flushes at each newline, and `sys.stdout.flush()` does it after `end=""`.
 - A name a module does not have is `AttributeError`-style: `module 'math' has no attribute 'nope'`, for a read and for a
   call. `import nothere` says `ModuleNotFoundError: No module named 'nothere'` on the line of the import.
 - `__name__` is `"__main__"` in the script that runs and the module's name in an imported one.

@@ -121,6 +121,22 @@ namespace zen
             return 1;
         }
 
+        /* SystemExit.code: the argument, None without one, all of them when there are several */
+        Value exit_code(const ObjInstance *exc)
+        {
+            if (exc->num_fields <= kFieldArgs || !is_array(exc->fields[kFieldArgs]))
+                return val_nil();
+            ObjArray *list = as_array(exc->fields[kFieldArgs]);
+            const int n = arr_count(list);
+            return n == 0 ? val_nil() : n == 1 ? list->data[0] : val_obj((Obj *)list);
+        }
+
+        int system_exit_code(VM *, Value *args, int)
+        {
+            args[0] = exit_code(self_of(args));
+            return 1;
+        }
+
         int exc_repr(VM *vm, Value *args, int)
         {
             ObjInstance *self = self_of(args);
@@ -370,6 +386,8 @@ namespace zen
                 b.method("__init__", exc_init, -1).method("__str__", exc_str, 1).method("__repr__", exc_repr, 1);
             else if (spec.kind == EXC_KEY)
                 b.method("__str__", key_error_str, 1);
+            else if (spec.kind == EXC_SYSTEM_EXIT)
+                b.property("code", system_exit_code);
             exception_classes_[spec.kind] = b.end();
         }
         def_native("__exc_match__", nat_exc_match, 2);
@@ -526,9 +544,36 @@ namespace zen
 
     void VM::report_uncaught(Value exc)
     {
-        write_uncaught(exc);
+        if (handle_exit_ && exception_classes_[EXC_SYSTEM_EXIT] &&
+            exception_matches(exc, val_obj((Obj *)exception_classes_[EXC_SYSTEM_EXIT])))
+            take_exit(exc);
+        else
+            write_uncaught(exc);
         if (current_fiber_ && current_fiber_ != main_fiber_)
             current_fiber_->state = FIBER_ERROR;
+    }
+
+    /* The run ends with SystemExit(code): None is 0, a number is itself, anything else goes to stderr and is 1. */
+    void VM::take_exit(Value exc)
+    {
+        const Value code = exit_code(as_instance(exc));
+        exit_requested_ = true;
+        exit_status_ = 1;
+        if (is_nil(code))
+            exit_status_ = 0;
+        else if (is_int(code))
+            exit_status_ = (int)code.as.integer;
+        else if (is_bool(code))
+            exit_status_ = code.as.boolean ? 1 : 0;
+        else
+        {
+            ct::String text;
+            had_error_ = false;
+            zen_append_value(this, text, exc, false);
+            text += '\n';
+            emit_error_text(text.c_str(), (int)text.size());
+            had_error_ = true;
+        }
     }
 
     /* Bug 172: an exception held for a try above a native, which the host clears, would be lost. The host may be

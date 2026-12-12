@@ -504,6 +504,12 @@ namespace zen
         /* The class of the objects iter() makes over a list, string, dict, set or range. */
         void define_iterator();
         ObjClass *exception_class(ExcKind kind) const { return exception_classes_[kind]; }
+        /* With it on, an uncaught SystemExit (sys.exit, raise SystemExit) ends the run as in CPython: no traceback, a
+        ** code that is not a number written to stderr, exit_requested() true, and exit_status() what the process
+        ** should return. The VM never ends the process. Off (the default), it is reported as any uncaught exception. */
+        void set_exit_handling(bool on) { handle_exit_ = on; }
+        bool exit_requested() const { return exit_requested_; } /* a SystemExit ended the run */
+        int exit_status() const { return exit_status_; }
         bool is_exception_instance(Value v) const;
         bool exception_matches(Value exc, Value types) const;
         /* A new exception instance of `kind` with `message` as its only argument. */
@@ -645,6 +651,7 @@ namespace zen
         bool handler_in_reach();
         bool unwind_to_handler(ObjFiber *fiber);
         void report_uncaught(Value exc);
+        void take_exit(Value exc); /* an uncaught SystemExit, with set_exit_handling */
         void write_uncaught(Value exc); /* the text of report_uncaught, without touching the fiber state */
         /* Forget the error in flight without a word: it was consumed on purpose (take_exception). */
         void discard_error() { had_error_ = false; key_error_ = false; pending_exception_ = val_nil(); fatal_error_ = false; }
@@ -894,6 +901,9 @@ namespace zen
         /* Last in the class, so the offsets of the fields the interpreter loop reads do not move. */
         mutable bool kwargs_taken_ = false; /* a native looked at kwargs(): the keywords were not ignored */
         bool key_error_ = false;            /* a __hash__ or __eq__ failed inside a dict or set operation: the opcode raises it */
+        bool handle_exit_ = false;
+        bool exit_requested_ = false;
+        int exit_status_ = 0;
 
         ZEN_COLD_CALL void gc_poll();
     };

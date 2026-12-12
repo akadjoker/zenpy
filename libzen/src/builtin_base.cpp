@@ -22,6 +22,7 @@
 #include "vm.h"
 #include "memory.h"
 #include "text_internal.h"
+#include "zenconf.h"
 #include "iter_steps.h"
 #include "platform_time.h"
 #include <cstdio>
@@ -3097,6 +3098,34 @@ namespace zen
         return 1;
     }
 
+    /* __print_to__(value, out): one piece of print(..., file=out), out.write(str(value)) on whatever has a write
+    ** method; out None is the standard output. */
+    static int nat_print_to(VM *vm, Value *args, int)
+    {
+        Value write = val_nil();
+        if (!is_nil(args[1]))
+        {
+            const int found = vm->instance_attr(args[1], vm->make_string("write"), &write);
+            if (found == 0)
+                vm->runtime_error("AttributeError: '%s' object has no attribute 'write'", zen_type_name(args[1]));
+            if (found <= 0)
+                return -1;
+        }
+        if (!is_string(args[0]))
+        {
+            ct::String text;
+            zen_append_value(vm, text, args[0], false);
+            if (vm->had_error())
+                return -1;
+            args[0] = val_obj((Obj *)vm->make_string(text.c_str(), (int)text.size()));
+        }
+        if (is_nil(args[1]))
+            zen_write(as_string(args[0])->chars, (size_t)as_string(args[0])->length);
+        else
+            vm->call_fn(write, args, 1);
+        return vm->had_error() ? -1 : 0;
+    }
+
     static const NativeReg base_functions[] = {
         {"Vec2", nat_Vec2, -1},
         {"Vec3", nat_Vec3, -1},
@@ -3152,6 +3181,7 @@ namespace zen
         {"isinstance", nat_isinstance, 2},
         {"format", nat_format, -1},
         {"__format__", nat_format_spec, -1},
+        {"__print_to__", nat_print_to, 2},
         {"__kwupdate__", nat_kwupdate, 2},
         {"__unpack_check__", nat_unpack_check, 2},
         {"__import_star__", nat_import_star, 1},

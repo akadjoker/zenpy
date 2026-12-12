@@ -247,12 +247,13 @@ namespace zen
 
         const LexerState saved_lex = lexer_.save_state();
         int depth = 0;
-        int brackets = 0;
+        /* current_ is the first token of the header (or its ':') and is not read again below */
+        int brackets = is_open_bracket(current_.type) ? 1 : 0;
         bool entered = false;
         int skip_depth = -1; /* inside a nested def/class: its names are not ours */
         bool skip_entered = false;
         bool at_line_start = false;
-        bool block_header = false; /* the line starts with a keyword: its ':' ends the header */
+        bool block_header = current_.type != TOK_COLON; /* the line starts with a keyword: its ':' ends the header */
         bool except_header = false;
         bool clause_ended = false; /* a block back at depth 0 closed: a try may go on */
         Token prev = current_;
@@ -345,6 +346,53 @@ namespace zen
             prev = t;
         }
         lexer_.restore_state(saved_lex);
+    }
+
+    /* Reads ahead over the loop starting (current_ is the first token after `in`), for the two things that
+    ** decide whether its body may use the loop's own register for a loop variable:
+    ** - closure: a def, a lambda, a class or a comprehension, which keeps the variable itself;
+    ** - rebinds: the body gives one of `names` another value. */
+    Compiler::LoopBody Compiler::scan_loop_body(const Token *names, int name_count)
+    {
+        LoopBody body;
+        const LexerState saved_lex = lexer_.save_state();
+        int depth = 0;
+        int brackets = is_open_bracket(current_.type) ? 1 : 0;
+        Token before = current_;
+        Token prev = current_;
+        for (;;)
+        {
+            const Token t = lexer_.next_token();
+            if (t.type == TOK_EOF || t.type == TOK_ERROR)
+                break;
+            if (prev.type == TOK_IDENTIFIER && before.type != TOK_DOT)
+            {
+                const bool op = t.type == TOK_EQ || (t.type >= TOK_PLUS_EQ && t.type <= TOK_RSHIFT_EQ);
+                const bool listed = t.type == TOK_COMMA || before.type == TOK_COMMA;
+                const bool named = before.type == TOK_FOR || before.type == TOK_DEF || before.type == TOK_CLASS ||
+                                   before.type == TOK_IMPORT || before.type == TOK_IDENTIFIER; /* `as` */
+                if (t.type == TOK_WALRUS || (brackets == 0 && (op || listed || named)))
+                    for (int i = 0; i < name_count; i++)
+                        body.rebinds = body.rebinds || identifiers_equal(prev, names[i]);
+            }
+            if (t.type == TOK_INDENT)
+                depth++;
+            else if (t.type == TOK_DEDENT && --depth <= 0)
+                break;
+            else if (t.type == TOK_NEWLINE && depth == 0 && prev.type != TOK_COLON)
+                break; /* a one-line body */
+            else if (is_open_bracket(t.type))
+                brackets++;
+            else if (is_close_bracket(t.type))
+                brackets--;
+            else if (t.type == TOK_DEF || t.type == TOK_LAMBDA || t.type == TOK_CLASS ||
+                     (t.type == TOK_FOR && brackets > 0))
+                body.closure = true;
+            before = prev;
+            prev = t;
+        }
+        lexer_.restore_state(saved_lex);
+        return body;
     }
 
     void Compiler::declare_walrus_locals()
@@ -2691,7 +2739,7 @@ namespace zen
                 if (outer_reg < 0 && declare_function_local(var_names[0]))
                     outer_reg = resolve_local(state_, var_names[0]);
             }
-            else if (state_->parent == nullptr)
+            else
                 outer_global = find_or_add_global(var_names[0].start, var_names[0].length);
         }
 
@@ -2704,22 +2752,18 @@ namespace zen
         bool unpack_globals = false;
         if (unpack && !general)
         {
-            bool in_function = state_->parent != nullptr;
-            bool has_underscore = false;
-            for (int vi = 0; vi < var_count; vi++)
+            if (state_->parent != nullptr)
             {
-                has_underscore = has_underscore || var_names[vi].type == TOK_UNDERSCORE;
-                in_function = in_function && (var_names[vi].type == TOK_UNDERSCORE || !is_declared_global(var_names[vi]));
-            }
-            if (in_function)
-            {
-                bool consecutive = !has_underscore;
+                bool consecutive = true;
                 bool all_resolved = true;
                 for (int vi = 0; vi < var_count; vi++)
                 {
                     unpack_outer[vi] = -1;
-                    if (var_names[vi].type == TOK_UNDERSCORE)
+                    if (var_names[vi].type == TOK_UNDERSCORE || is_declared_global(var_names[vi]))
+                    {
+                        consecutive = false;
                         continue;
+                    }
                     unpack_outer[vi] = resolve_local(state_, var_names[vi]);
                     if (unpack_outer[vi] < 0 && declare_function_local(var_names[vi]))
                         unpack_outer[vi] = resolve_local(state_, var_names[vi]);
@@ -2736,7 +2780,7 @@ namespace zen
                         unpack_copy = true;
                 }
             }
-            else if (state_->parent == nullptr)
+            else
                 unpack_globals = true;
         }
 
@@ -2760,6 +2804,19 @@ namespace zen
         ** Same observable behaviour as iterating the range object: the
         ** iteration count is fixed on entry, rebinding `i` in the body
         ** does not alter the schedule, and step 0 is the same error. */
+        /* The names the body assigns stay after the loop: reserved below the loop's own registers, which are
+        ** given back at its end. */
+        const int top_before = state_->next_reg;
+        enter_reserve_region(false);
+
+        /* When the loop's register would not be the variable the rest of the program sees, the body uses the
+        ** variable itself: its local of the function or its global, written at the start of each iteration. */
+        bool own_variable = false;
+        if (outer_reg >= 0)
+            own_variable = state_->try_body_depth > 0 || scan_loop_body(var_names, 0).closure;
+        else if (outer_global >= 0 || unpack_globals)
+            own_variable = scan_loop_body(var_names, var_count).rebinds;
+
         if (!unpack && builtin_range_call_ahead())
         {
             advance(); /* range */
@@ -2806,6 +2863,8 @@ namespace zen
             int var_reg = add_local(var_names[0]);
             if (var_reg != base + 3)
                 error("internal: numeric for register layout.");
+            if (own_variable)
+                state_->locals[state_->local_count - 1].name.length = 0;
 
             int loop_idx = state_->loop_depth++;
             enter_loop_regs();
@@ -2818,7 +2877,7 @@ namespace zen
             int prep = state_->emitter.emit_asbx(OP_FORPREP, base, 0, line);
             int loop_start = state_->emitter.current_offset();
             loop.start_offset = loop_start;
-            const bool copy_each = outer_global >= 0 || (outer_reg >= 0 && state_->try_body_depth > 0);
+            const bool copy_each = outer_global >= 0 || own_variable;
             if (copy_each && outer_reg >= 0)
                 emit_move(outer_reg, var_reg);
             else if (copy_each)
@@ -2840,11 +2899,9 @@ namespace zen
 
             state_->loop_depth--;
             leave_loop_regs();
+            leave_reserve_region();
             end_scope();
-            /* end_scope released the loop variable; the schedule registers
-            ** below it are dead too. */
-            if (state_->next_reg == base + 3)
-                state_->next_reg = base;
+            release_regs_to(top_before);
             return;
         }
 
@@ -2917,6 +2974,8 @@ namespace zen
         if (!unpack)
         {
             var_reg = outer_reg >= 0 ? outer_reg : add_local(var_names[0]);
+            if (outer_reg < 0 && own_variable)
+                state_->locals[state_->local_count - 1].name.length = 0;
         }
         else
         {
@@ -2942,7 +3001,11 @@ namespace zen
             else if (unpack_base < 0)
             {
                 for (int vi = 0; vi < var_count; vi++)
+                {
                     add_local(var_names[vi]);
+                    if ((unpack_copy || own_variable) && var_names[vi].type != TOK_UNDERSCORE)
+                        state_->locals[state_->local_count - 1].name.length = 0;
+                }
             }
         }
 
@@ -2999,6 +3062,10 @@ namespace zen
                 for (int vi = 0; vi < var_count; vi++)
                     if (unpack_outer[vi] >= 0)
                         emit_move(unpack_outer[vi], var_reg + 1 + vi);
+                    else if (var_names[vi].type != TOK_UNDERSCORE) /* declared global */
+                        state_->emitter.emit_abx(OP_SETGLOBAL, var_reg + 1 + vi,
+                                                 find_or_add_global(var_names[vi].start, var_names[vi].length),
+                                                 previous_.line);
             if (unpack_globals)
                 for (int vi = 0; vi < var_count; vi++)
                     if (var_names[vi].type != TOK_UNDERSCORE)
@@ -3030,7 +3097,9 @@ namespace zen
 
         state_->loop_depth--;
         leave_loop_regs();
+        leave_reserve_region();
         end_scope();
+        release_regs_to(top_before);
     }
 
     /* =========================================================
@@ -3083,8 +3152,13 @@ namespace zen
                 int count = 0;
                 tmps[count++] = reg; /* first expr already evaluated */
 
-                while (match(TOK_COMMA) && count < kMaxReturn)
+                while (match(TOK_COMMA))
                 {
+                    if (count == kMaxReturn)
+                    {
+                        error("A return takes at most 8 values: return a list or a tuple of them, return [a, b, ...].");
+                        break;
+                    }
                     tmps[count++] = expression(-1);
                 }
 

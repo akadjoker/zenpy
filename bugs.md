@@ -2638,3 +2638,28 @@ O valgrind não vê leituras fora de um global, por isso a J45 passou; o ASAN v�
 vai até `num_functions`, a cópia guarda o seu próprio `num_functions`, e o comentário do `module.h` diz que as
 tabelas não terminam em nulo. O resto da `libzen` já usava sempre o `num_functions`. Confirmado: gamehost ok no ASAN,
 digests iguais no Release.
+
+## Round 25 — scripts reais do animator na J48 (2026-12-12)
+
+Encontrados por `tools/replay_scripts.py` do animator, que corre 1532 scripts reais com duas versões do zenpy e
+compara o que cada um produz (J36 `bad91d1` contra J48 `4dc3b17`).
+
+### 186. Muitos `for` seguidos esgotavam os registos (REGRESSÃO da J37; CORRIGIDO)
+`animator/tarefas/J5d/tiles.py` corria na J36 e deixou de compilar: "Too many registers needed at the top level of the
+file". Um `for` não numérico nunca devolvia os registos do iterador: 2 ou 3 por ciclo, e 7 com `enumerate`/`zip` desde
+o `OP_ZIPNEXT` (bug 145, J37). Numa função, as locais criadas no corpo ficavam por cima deles e prendiam-nos. Agora as
+locais do corpo são reservadas antes dos registos do ciclo, e estes voltam no fim. O `reserve_region_locals` também não
+contava o parêntese com que o cabeçalho começa (`for x in [..]:`) e não reservava nada. Teste `tests/223`.
+
+### 187. A variável do `for` lia um valor antigo depois do ciclo (VALOR ERRADO SILENCIOSO; CORRIGIDO)
+Numa função, quando o corpo do `for i in range(..)` criava uma local, o `end_scope` parava nela e o `i` do ciclo ficava
+na tabela a tapar o `i` da função: uma atribuição depois do ciclo ia para o registo errado, e o código anterior, na volta
+seguinte de um ciclo de fora, lia o valor velho (`[7, 2, 2]` em vez de `[7, 50, 51]`). Igual com `for a, b` de registos
+não consecutivos. No topo do ficheiro, `for i in range(3): i = i * 5` deixava `i` a 2 em vez de 10. Com `global i` numa
+função, o `for i` não escrevia no global. E uma closure do corpo via uma cópia do `i`, não a variável. Agora o corpo usa a
+própria variável nesses casos; os outros ciclos ficam com o código que tinham. Teste `tests/224`.
+Limite que fica: no topo do ficheiro, se uma função chamada pelo corpo mudar o global do ciclo (`global i; i = 9`), o
+resto dessa volta ainda lê o valor do ciclo.
+
+### 188. `return` com mais de 8 valores dizia "Expected newline or ';'" (MENSAGEM; CORRIGIDO)
+Agora diz que são no máximo 8 e que se devolve uma lista. Teste `tests/errors/return_nine_values.py`.

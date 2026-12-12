@@ -1157,15 +1157,18 @@ static std::vector<NativeReg> g_math_fns;
 static NativeLib g_math_lib;
 static void make_math_lib()
 {
-    for (int i = 0; zen_lib_math.functions[i].name; i++)
+    /* num_functions bounds the table: the library's own array has no null entry at the end */
+    for (int i = 0; i < zen_lib_math.num_functions; i++)
     {
         NativeReg r = zen_lib_math.functions[i];
         if (strcmp(r.name, "random") == 0) r.fn = host_math_random;
         g_math_fns.push_back(r);
     }
+    const int n = (int)g_math_fns.size();
     g_math_fns.push_back({nullptr, nullptr, 0, 0});
     g_math_lib = zen_lib_math;
     g_math_lib.functions = g_math_fns.data();
+    g_math_lib.num_functions = n;
 }
 
 static void bind_engine(VM &vm)

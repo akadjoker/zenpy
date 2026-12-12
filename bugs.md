@@ -2626,3 +2626,55 @@ referência). Achado no `tests/manual/natural/level_editor.py`. Correção, no c
 não muda): uma instância com `__setitem__` chama-o; sem ele, a escrita de volta logo a seguir ao `SETFIELD` do mesmo
 registo não faz nada para um objeto; o resto é o `TypeError: 'X' object does not support item assignment` do
 CPython (também para strings e outros tipos). Teste `tests/221_instance_setitem.py` (falha sem a correção).
+
+## Round 24 — J48, contentores pequenos (2026-12-11)
+
+### 185. O gamehost lia para lá do fim da tabela de funções do `math` (ERRO DE MEMÓRIA no host de teste; CORRIGIDO na J48)
+O `make_math_lib` do `tests/manual/gamehost/gamehost.cpp` copia as funções do `math` para trocar o `random` e
+percorria a tabela até um `name` nulo. A tabela do `builtin_math.cpp` não tem essa entrada vazia no fim: o tamanho
+está no `num_functions` (o comentário do `NativeLib` em `module.h` dizia "null-terminated", e foi isso que enganou).
+O valgrind não vê leituras fora de um global, por isso a J45 passou; o ASAN vê, e os seis jogos do gamehost davam
+`CRASH` no `run_real_apps.sh build-asan --small` (global-buffer-overflow em `gamehost.cpp:1160`). Correção: o ciclo
+vai até `num_functions`, a cópia guarda o seu próprio `num_functions`, e o comentário do `module.h` diz que as
+tabelas não terminam em nulo. O resto da `libzen` já usava sempre o `num_functions`. Confirmado: gamehost ok no ASAN,
+digests iguais no Release.
+
+## Round 25 — scripts reais do animator na J48 (2026-12-12)
+
+Encontrados por `tools/replay_scripts.py` do animator, que corre 1532 scripts reais com duas versões do zenpy e
+compara o que cada um produz (J36 `bad91d1` contra J48 `4dc3b17`).
+
+### 186. Muitos `for` seguidos esgotavam os registos (REGRESSÃO da J37; CORRIGIDO)
+`animator/tarefas/J5d/tiles.py` corria na J36 e deixou de compilar: "Too many registers needed at the top level of the
+file". Um `for` não numérico nunca devolvia os registos do iterador: 2 ou 3 por ciclo, e 7 com `enumerate`/`zip` desde
+o `OP_ZIPNEXT` (bug 145, J37). Numa função, as locais criadas no corpo ficavam por cima deles e prendiam-nos. Agora as
+locais do corpo são reservadas antes dos registos do ciclo, e estes voltam no fim. O `reserve_region_locals` também não
+contava o parêntese com que o cabeçalho começa (`for x in [..]:`) e não reservava nada. Teste `tests/223`.
+
+### 187. A variável do `for` lia um valor antigo depois do ciclo (VALOR ERRADO SILENCIOSO; CORRIGIDO)
+Numa função, quando o corpo do `for i in range(..)` criava uma local, o `end_scope` parava nela e o `i` do ciclo ficava
+na tabela a tapar o `i` da função: uma atribuição depois do ciclo ia para o registo errado, e o código anterior, na volta
+seguinte de um ciclo de fora, lia o valor velho (`[7, 2, 2]` em vez de `[7, 50, 51]`). Igual com `for a, b` de registos
+não consecutivos. No topo do ficheiro, `for i in range(3): i = i * 5` deixava `i` a 2 em vez de 10. Com `global i` numa
+função, o `for i` não escrevia no global. E uma closure do corpo via uma cópia do `i`, não a variável. Agora o corpo usa a
+própria variável nesses casos; os outros ciclos ficam com o código que tinham. Teste `tests/224`.
+Limite que fica: no topo do ficheiro, se uma função chamada pelo corpo mudar o global do ciclo (`global i; i = 9`), o
+resto dessa volta ainda lê o valor do ciclo.
+
+### 188. `return` com mais de 8 valores dizia "Expected newline or ';'" (MENSAGEM; CORRIGIDO)
+Agora diz que são no máximo 8 e que se devolve uma lista. Teste `tests/errors/return_nine_values.py`.
+
+## Round 26 — ASAN e stress do GC sobre a arena (2026-12-12)
+
+O ASAN não via os objetos do GC desde as páginas da J41: um uso depois do sweep lia memória da arena, válida para ele. Os
+"ASAN ok" da J41 à J48 não provavam isso. A arena marca agora, só em builds ASAN, os blocos livres e a sobra de cada bloco
+em uso; `test_gc_native` confirma-o, e `test_gc_native --use-after-free` tem de acabar num relatório. Os `tests/*.py` foram
+corridos com `ZEN_DEBUG_STRESS_GC` e ASAN (`ZEN_GC_STRESS_EVERY` 1, 20 e 2000): nenhum relatório. O
+`137_string_chains.py` não acaba em ASAN em tempo útil (um `mmap` por cada string grande).
+
+### 189. `collect()` chamado por um script não mudava o limiar da recolha seguinte (MEMÓRIA A MAIS; CORRIGIDO)
+Uma nativa corre com o GC em pausa, com o `next_gc` verdadeiro guardado em `pause_saved_next_gc`. O `gc_collect` escrevia
+o limiar novo em `next_gc` e o fim da pausa repunha o antigo. Depois de largar um heap grande, ou de baixar o mínimo com
+`gc_tune`, a memória voltava a crescer até ao limiar antigo: com 1 MB de mínimo chegava aos 39 MB sem uma recolha. O
+limiar novo vai agora para o que está pendente, como no `set_gc_tuning`. Teste `tests/81_gc_tuning.py`, que também passa a
+reconhecer o stress com `ZEN_GC_STRESS_EVERY`.

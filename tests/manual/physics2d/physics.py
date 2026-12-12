@@ -1,6 +1,7 @@
 # 2D rigid-body physics engine, written as ordinary Python.
 # The same file runs under CPython and zen; the printed state must match line for line.
 import math
+import os
 
 
 # ---------------------------------------------------------------- vectors
@@ -749,7 +750,7 @@ def main():
         kinds[b.shape.kind] = kinds.get(b.shape.kind, 0) + 1
     print("bodies", len(w.bodies), sorted(kinds.items()), "joints", len(w.joints))
     dt = 1.0 / 60.0
-    frames = 900
+    frames = int(os.getenv("P2D_FRAMES") or "900")  # the small level of run_real_apps.sh --small: 300
     for frame in range(1, frames + 1):
         w.step(dt)
         if frame % 30 == 0:

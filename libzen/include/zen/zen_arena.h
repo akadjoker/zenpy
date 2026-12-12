@@ -4,6 +4,31 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* ASAN does not see the arena reuse its own memory: under it, every free block and the unused end of a block in use
+** are poisoned, so a use after free or past the end of an object is reported. */
+#if defined(__SANITIZE_ADDRESS__)
+#define ZEN_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define ZEN_ASAN 1
+#endif
+#endif
+#ifdef ZEN_ASAN
+#include <sanitizer/asan_interface.h>
+#define ZEN_POISON(p, n) __asan_poison_memory_region((p), (n))
+#define ZEN_UNPOISON(p, n) __asan_unpoison_memory_region((p), (n))
+/* noipa: at -O1 GCC would move the load of these functions into their callers, which ASAN does check. */
+#if defined(__GNUC__) && !defined(__clang__)
+#define ZEN_READS_FREE_BLOCKS __attribute__((no_sanitize_address, noipa))
+#else
+#define ZEN_READS_FREE_BLOCKS __attribute__((no_sanitize_address, noinline))
+#endif
+#else
+#define ZEN_POISON(p, n) ((void)0)
+#define ZEN_UNPOISON(p, n) ((void)0)
+#define ZEN_READS_FREE_BLOCKS
+#endif
+
 /*
 ** zen_arena.h — Pool allocator (inspired by Box2D's b2BlockAllocator).
 **
@@ -51,7 +76,11 @@ struct BigObj
     size_t size;
 };
 
-inline void *&obj_block_next(void *block) { return *(void **)((char *)block + 8); }
+inline void **obj_block_link(void *block) { return (void **)((char *)block + 8); }
+/* The only accesses to a free block: its colour and its link. */
+ZEN_READS_FREE_BLOCKS inline uint8_t obj_block_color(const void *block) { return ((const uint8_t *)block)[1]; }
+ZEN_READS_FREE_BLOCKS inline void *arena_link(void *const *at) { return *at; }
+ZEN_READS_FREE_BLOCKS inline void arena_set_link(void **at, void *to) { *at = to; }
 
 struct Arena
 {

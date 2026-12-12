@@ -422,6 +422,9 @@ namespace zen
         int depth; /* arrays and objects open: 100000 `[` ran the C stack out */
         bool too_deep;
         char error[256];
+        /* the items of the arrays and objects still open, so each is built at its
+        ** final size: nothing collects while json.loads runs */
+        ct::Vector<Value> items;
     };
 
     static void jp_skip_ws(JsonParser *p)
@@ -801,25 +804,28 @@ namespace zen
     static bool jp_parse_array_items(JsonParser *p, Value *out)
     {
         p->pos++; /* skip '[' */
-        ObjArray *arr = new_array(p->gc);
-
         jp_skip_ws(p);
         if (jp_consume(p, ']'))
         {
-            *out = val_obj((Obj *)arr);
+            *out = val_obj((Obj *)new_array(p->gc));
             return true;
         }
 
+        const size_t base = p->items.size();
         for (;;)
         {
             Value elem;
             if (!jp_parse_value(p, &elem))
                 return false;
-            array_push(p->gc, arr, elem);
+            p->items.push_back(elem);
 
             jp_skip_ws(p);
             if (jp_consume(p, ']'))
             {
+                const int32_t n = (int32_t)(p->items.size() - base);
+                ObjArray *arr = new_array_inline(p->gc, n);
+                array_push_n(p->gc, arr, p->items.data() + base, n);
+                p->items.resize(base);
                 *out = val_obj((Obj *)arr);
                 return true;
             }
@@ -849,15 +855,14 @@ namespace zen
     static bool jp_parse_object_items(JsonParser *p, Value *out)
     {
         p->pos++; /* skip '{' */
-        ObjMap *map = new_map(p->gc);
-
         jp_skip_ws(p);
         if (jp_consume(p, '}'))
         {
-            *out = val_obj((Obj *)map);
+            *out = val_obj((Obj *)new_map(p->gc));
             return true;
         }
 
+        const size_t base = p->items.size();
         for (;;)
         {
             /* Key must be string */
@@ -880,11 +885,18 @@ namespace zen
             if (!jp_parse_value(p, &val))
                 return false;
 
-            map_set(p->gc, map, val_obj((Obj *)key_str), val);
+            p->items.push_back(val_obj((Obj *)key_str));
+            p->items.push_back(val);
 
             jp_skip_ws(p);
             if (jp_consume(p, '}'))
             {
+                const size_t n = p->items.size() - base;
+                ObjMap *map = new_map(p->gc);
+                map_reserve(p->gc, map, (int32_t)(n / 2));
+                for (size_t i = base; i < base + n; i += 2) /* a repeated key keeps its last value, as in CPython */
+                    map_set(p->gc, map, p->items[i], p->items[i + 1]);
+                p->items.resize(base);
                 *out = val_obj((Obj *)map);
                 return true;
             }

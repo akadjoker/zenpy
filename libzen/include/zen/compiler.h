@@ -377,6 +377,8 @@ namespace zen
         const char *src_end_ = nullptr;
         const char *current_fn_name_ = nullptr; /* the def being compiled, for error messages */
         void declare_walrus_locals();
+        struct LoopBody { bool closure = false; bool rebinds = false; };
+        LoopBody scan_loop_body(const Token *names, int name_count);
         /* A parameter default that is not a plain literal (a tuple, a list, a name, a call...).
         ** Python evaluates it once, when the def runs: it is evaluated here in the enclosing
         ** function into a hidden variable, the function's defaults array holds a marker, and

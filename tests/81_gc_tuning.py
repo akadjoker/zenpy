@@ -34,6 +34,16 @@ def churn(n):
         p = P(k, k)
         k += 1
 
+# ZEN_GC_STRESS_EVERY=N ignores the threshold too, but collects too seldom for probe() to see.
+def threshold_ignored():
+    gc_tune(64 * 1024 * 1024, 4.0)
+    collect()
+    before = gc_stats()["collections"]
+    churn(CHUNK)
+    return gc_stats()["collections"] > before
+
+STRESS = not FULL or threshold_ignored()
+
 def cycles_for(min_bytes, factor, n):
     gc_tune(min_bytes, factor)
     collect()
@@ -72,12 +82,26 @@ small_cycles, small_peak = cycles_for(1024 * 1024, 2.0, N)
 assert small_cycles > 0, "no collection ran under a 1 MB minimum"
 
 large_cycles, large_peak = cycles_for(64 * 1024 * 1024, 4.0, N)
-if FULL:
+if not STRESS:
     assert large_cycles < small_cycles, "large threshold should collect less often"
 
 # memory stays bounded under both settings (well below the volume allocated)
 assert small_peak < 16 * 1024 * 1024
 assert large_peak < 160 * 1024 * 1024
+
+# --- collect() reschedules: lowering the minimum, or dropping a big heap, takes effect at once (bug 189) ---
+gc_tune(64 * 1024 * 1024, 1.0)
+collect()
+gc_tune(1024 * 1024, 2.0)
+collect()
+assert gc_stats()["next_gc"] < 16 * 1024 * 1024, "collect() kept the old threshold"
+big = [[k] for k in range(CHUNK)]
+gc_tune(64 * 1024, 4.0)
+collect()
+grown = gc_stats()["next_gc"]
+big = None
+collect()
+assert gc_stats()["next_gc"] < grown, "collect() kept the threshold of the big heap"
 
 # --- clamping: nonsense values are accepted and clamped ---
 gc_tune(1, 0.5)

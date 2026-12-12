@@ -2,6 +2,23 @@
 
 All notable changes to Zen are documented in this file.
 
+## Unreleased
+
+- A `for` gives back all its registers: a file or function with many `for ... in enumerate/zip` loops in a row compiles
+  again (bugs.md 186, a regression of 2.0.0). `tests/223_for_releases_registers.py`.
+- The variable of a `for` is one variable for the body, a closure and the code after the loop: rebinding it in or after
+  the loop could leave an old value behind, silently (bugs.md 187). `tests/224_loop_variable_after_loop.py`.
+- A `return` of more than 8 values says so (bugs.md 188).
+- Small dicts and sets start smaller: the first growth takes 4 nodes and 8 buckets (it took 16 and 16), and their
+  node and bucket arrays come from the arena's free lists instead of malloc. A dict with 1 to 4 keys takes 261 bytes
+  (it took 773) and a set with 1 to 4 elements 197 (517); building small dicts is up to 2x faster. Lists keep their
+  first capacity of 8: a start of 4 made lists of 5 to 8 appends 14% slower for 64 bytes saved.
+- `json.loads` builds each object and array at its final size.
+- The test gamehost read past the end of the `math` function table (bugs.md 185, found by ASAN): a `NativeLib`'s
+  tables are bounded by their counts, not by a null entry.
+- `tests/manual/run_real_apps.sh --small` runs `physics2d` for 300 frames (`P2D_FRAMES`): the 900 frames passed the
+  120 s limit in the Debug GC stress build.
+
 ## [2.0.0] - 2026-12-11
 
 This release breaks scripts that ran before: the parser is stricter, wrong operands are errors, and a field that was

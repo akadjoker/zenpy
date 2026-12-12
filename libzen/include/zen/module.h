@@ -48,9 +48,9 @@ namespace zen
     struct NativeLib
     {
         const char *name;            /* "math", "os" */
-        const NativeReg *functions;  /* null-terminated array */
+        const NativeReg *functions;  /* num_functions entries: not null-terminated */
         int num_functions;
-        const NativeConst *constants; /* null-terminated array (can be nullptr) */
+        const NativeConst *constants; /* num_constants entries, not null-terminated (can be nullptr) */
         int num_constants;
         NativeLibInitFn init_fn;     /* optional — register structs/classes here */
     };

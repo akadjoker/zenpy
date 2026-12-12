@@ -1040,6 +1040,24 @@ namespace zen
             if (local.reg == state_->next_reg - 1)
                 state_->next_reg--;
         }
+
+        /* A name first assigned in the block is a local of the function and stays; the block's own locals
+        ** declared before it must still go, or their names would hide the function's. */
+        int kept = 0;
+        for (int i = 0; i < state_->local_count; i++)
+        {
+            const Local &local = state_->locals[i];
+            if (local.depth > state_->scope_depth && !local.captured)
+            {
+                if (local.record >= 0)
+                    state_->locvar_records[local.record].end_pc = state_->emitter.current_offset();
+                continue;
+            }
+            if (kept != i)
+                state_->locals[kept] = local;
+            kept++;
+        }
+        state_->local_count = kept;
     }
 
     /* Emit OP_CLOSE for the lowest captured local register (before return/move) */

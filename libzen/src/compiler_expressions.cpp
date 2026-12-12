@@ -3198,6 +3198,7 @@ namespace zen
         struct Clause
         {
             int iter_reg, var_reg, entry_jump, loop_start, nnames;
+            int zip_cfg; /* 0: the iterable is a value; else OP_ZIPNEXT's C operand */
             CondJump filters[8];
             int nfilters;
         };
@@ -3261,13 +3262,23 @@ namespace zen
             const bool unpack = nnames > 1 || nested;
             c.nnames = nnames;
 
-            c.iter_reg = alloc_reg();
-            int ir = parse_precedence(PREC_OR, c.iter_reg); /* PREC_OR: a following `if` is a filter */
-            if (ir != c.iter_reg)
-                emit_move(c.iter_reg, ir);
-            state_->next_reg = c.iter_reg + 1; /* the index MUST be iter_reg + 1 */
-            int idx_reg = alloc_reg();
-            state_->emitter.emit_asbx(OP_LOADI, idx_reg, 0, line);
+            /* `zip(a, b)` / `enumerate(a)` as the iterable are stepped live by OP_ZIPNEXT, as in a `for` statement */
+            bool zip_counts = false;
+            const int zip_n = builtin_zip_call_ahead(&zip_counts, true);
+            const bool zip_spread = zip_n > 1 && !nested && ntop == nnames && nnames == zip_n;
+            c.zip_cfg = zip_n > 0 ? zip_n | (zip_counts ? ZIP_COUNTS : 0) | (zip_spread ? ZIP_SPREAD : 0) : 0;
+            if (zip_n > 0)
+                c.iter_reg = zip_call_arguments(zip_n, zip_counts);
+            else
+            {
+                c.iter_reg = alloc_reg();
+                int ir = parse_precedence(PREC_OR, c.iter_reg); /* PREC_OR: a following `if` is a filter */
+                if (ir != c.iter_reg)
+                    emit_move(c.iter_reg, ir);
+                state_->next_reg = c.iter_reg + 1; /* the index MUST be iter_reg + 1 */
+                int idx_reg = alloc_reg();
+                state_->emitter.emit_asbx(OP_LOADI, idx_reg, 0, line);
+            }
             if (!unpack)
                 c.var_reg = add_local(names[0]);
             else
@@ -3278,7 +3289,7 @@ namespace zen
             }
             c.entry_jump = state_->emitter.emit_jump(OP_JMP, 0, line);
             c.loop_start = state_->emitter.current_offset();
-            if (unpack)
+            if (unpack && !zip_spread)
             {
                 int idx_tmp = alloc_reg();
                 int elem_tmp = nested ? alloc_reg() : -1;
@@ -3347,7 +3358,11 @@ namespace zen
             Clause &c = clauses[k];
             patch_cond_jumps(c.filters, c.nfilters);
             state_->emitter.patch_jump(c.entry_jump);
-            state_->emitter.emit_for_next(c.var_reg, c.iter_reg, c.loop_start, line);
+            if (c.zip_cfg != 0)
+                state_->emitter.emit_zip_next((c.zip_cfg & ZIP_SPREAD) ? c.var_reg + 1 : c.var_reg, c.iter_reg, c.zip_cfg,
+                                              c.loop_start, line);
+            else
+                state_->emitter.emit_for_next(c.var_reg, c.iter_reg, c.loop_start, line);
             end_scope();
         }
     }

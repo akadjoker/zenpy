@@ -90,7 +90,11 @@ def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after i
 - `s |= t`, `s &= t`, `s -= t` and `s ^= t` on a set change the set itself, as in Python: another name for it, or the caller of a
   function that got it as a parameter, sees the change. `xs.insert(i, v)` clips `i` to `[0, len]` (a negative one counts from
   the end). `xs.append(a, b)` is a `TypeError` (`xs.push(a, b)` takes several), and so is an extra argument to a builtin function
-  (`abs(x, 0)`, `round(x, 1, 0)`); the methods of `str`, `list` and `dict` and the module functions still ignore extra ones.
+  (`abs(x, 0)`, `round(x, 1, 0)`), to the methods that take none (`s.upper(1)`, `xs.copy(9)`, `d.keys(1)`, `d.copy(5)`,
+  `xs.reverse(1)`, `xs.clear(1)`, `st.copy(1)`, the `str.is*` ones) and to `xs.pop(0, 1)`, `xs.sort(1, 2)`,
+  `random.randint(1, 2, 3)` and `os.getcwd(1)`. A few calls still ignore extra arguments, where Python raises `TypeError`:
+  `d.clear(1)`, `st.clear(1)`, `s.strip(chars, 1)` (and `lstrip`, `rstrip`), the zen-only `len`, `size` and `sub`
+  methods, `time.time(1)`, `time.sleep(0, 1)` and `json.loads(s, 1, 2)`: do not pass what the call does not take.
   `del a.b[k]` and `del a[i][j]` work.
 - `/ // % **`, `+`, `-` and unary minus on operands they do not take are a `TypeError`. A class can define
   `__truediv__` (or `__div__`), `__floordiv__`, `__mod__` and `__pow__`; there is no `__rtruediv__`, `__rfloordiv__`
@@ -159,9 +163,10 @@ shows the file, the line, the function, the line of source and a caret under the
   only what a failing program prints before the error changes.
 - `len`, `range`, `super`, `iter` and `next` with the wrong number of arguments (`len()`, `len(x, 0)`) are compile
   errors, not a `TypeError` when the line runs.
-- `zip()` and `enumerate()` used as a value (`z = zip(a, b)`) or in a comprehension take the items when they are
-  called: a change to `b` before `z` is read is not seen (CPython reads the lists as it goes). As the iterable of a
-  `for` they are live, as in Python.
+- `zip()` and `enumerate()` used as a value (`z = zip(a, b)`, `enumerate(zip(a, b))`, `list(zip(a, b))`) take the items
+  when they are called: a change to `b` before `z` is read is not seen (CPython reads the lists as it goes). As the
+  iterable of a `for`, of a list, set or dict comprehension or of a generator expression passed to a call
+  (`sum(x * y for x, y in zip(a, b))`) they are live, as in Python.
 - `**` past 64 bits becomes a float, and a float result past the double range (`10.0 ** 400`, `10 ** 400`,
   `math.exp(1000)`, `math.pow`, `sinh`, `cosh`, `exp2`, `expm1`) is an `OverflowError`, as in CPython.
 - Not there, each with a clear error: decorators on methods other than `@staticmethod` and `@classmethod` (`@property`,
@@ -254,7 +259,11 @@ shows the file, the line, the function, the line of source and a caret under the
 - `d[k]` of a missing key is `None`, not a `KeyError` (`d.get(k)` is the same), unless the host turned on `set_strict`
   (the animator does: there it is a `KeyError`, an undefined name is a `NameError` and `1 + 'a'` a `TypeError`; see
   `zenpy_sandbox.md`).
-- A `for` variable is not visible after the loop.
+- A `for` variable keeps its last value after the loop, as in Python (after a loop that did not run it is not defined).
+  A function that sets the variable of a top-level loop with `global` (`global i; i = 9`) is seen by the loop's body, and
+  by the code after it, when the `def` comes before the loop in the file. It is not seen when the loop is inside a function
+  that declares the name `global` (the body keeps reading the loop's own value): there, pass the value through a
+  parameter and the return value instead.
 - `math.sqrt(-1)` is `nan`; `math.random` exists.
 - No `dataclasses`, `match` is Zen's own.
 - `struct` packs without native alignment: `struct.calcsize("BHI")` is 7 (8 in Python, which pads when the format has

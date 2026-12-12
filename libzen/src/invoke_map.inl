@@ -65,6 +65,7 @@ case MAP_DELETE:
 case MAP_KEYS:
 {
     /* map.keys() → array of keys */
+    NO_ARGS();
     ObjArray *result = new_array(&gc_);
     R[base] = val_obj((Obj *)result);
     map_keys(&gc_, map, as_array(R[base]));
@@ -73,6 +74,7 @@ case MAP_KEYS:
 case MAP_VALUES:
 {
     /* map.values() → array of values */
+    NO_ARGS();
     ObjArray *result = new_array(&gc_);
     R[base] = val_obj((Obj *)result);
     map_values(&gc_, map, as_array(R[base]));
@@ -81,6 +83,7 @@ case MAP_VALUES:
 case MAP_ITEMS:
 {
     /* map.items() → array of [key, value] pairs */
+    NO_ARGS();
     gc_pause(&gc_);
     ObjArray *result = new_array(&gc_);
     for (int32_t mi = 0; mi < map->capacity; mi++)
@@ -174,6 +177,7 @@ case MAP_DUMP:
     }
     case MAP_COPY:
     {
+        NO_ARGS();
         gc_pause(&gc_);
         ObjMap *copy = new_map(&gc_);
         for (int32_t mi = 0; mi < map->capacity; mi++)

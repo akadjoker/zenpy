@@ -49,6 +49,7 @@ case SET_CLEAR:
 case SET_VALUES:
 {
     /* set.values() → array of all values */
+    NO_ARGS();
     ObjArray *result = new_array(&gc_);
     R[base] = val_obj((Obj *)result);
     for (int32_t si = 0; si < set->capacity; si++) {
@@ -105,6 +106,8 @@ case SET_DIFFERENCE:
 case SET_SYMMETRIC_DIFFERENCE:
 case SET_COPY:
 {
+    if (vm_method == SET_COPY)
+        NO_ARGS();
     int kind = vm_method == SET_UNION ? 0 : vm_method == SET_INTERSECTION ? 1 : vm_method == SET_DIFFERENCE ? 2 : vm_method == SET_SYMMETRIC_DIFFERENCE ? 3 : 4;
     gc_pause(&gc_);
     ObjSet *out = new_set(&gc_);

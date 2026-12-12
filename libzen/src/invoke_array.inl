@@ -44,6 +44,8 @@ case ARR_POP:
     }
     if (arg_count >= 1)
     {
+        if (arg_count > 1)
+            RT_ERROR("TypeError: pop() takes at most 1 argument (%d given)", arg_count);
         if (args[0].type != VAL_INT && args[0].type != VAL_BOOL)
             RT_ERROR("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name_of(args[0]));
         int64_t pi = args[0].type == VAL_BOOL ? (int64_t)args[0].as.boolean : args[0].as.integer;
@@ -139,6 +141,7 @@ case ARR_SLICE:
 case ARR_REVERSE:
 {
     /* arr.reverse() → in-place reverse, returns arr */
+    NO_ARGS();
     array_reverse(arr);
     R[base] = receiver;
     break;
@@ -146,6 +149,7 @@ case ARR_REVERSE:
 case ARR_CLEAR:
 {
     /* arr.clear() → empty the array */
+    NO_ARGS();
     array_clear(arr);
     R[base] = val_nil();
     break;
@@ -248,6 +252,8 @@ case ARR_SORT:
     /* arr.sort() / arr.sort("desc") / arr.sort(key=f, reverse=True): stable,
     ** in place, __lt__ on instances. */
     bool descending = false;
+    if (arg_count > 1)
+        RT_ERROR("TypeError: sort() takes at most 1 positional argument (%d given)", arg_count);
     if (arg_count >= 1 && is_string(args[0]) && as_string(args[0])->length == 4 && memcmp(as_string(args[0])->chars, "desc", 4) == 0)
         descending = true;
     Value keyfn = val_nil();
@@ -322,6 +328,7 @@ case ARR_EXTEND:
 }
 case ARR_COPY:
 {
+    NO_ARGS();
     gc_pause(&gc_);
     ObjArray *copy = new_array(&gc_);
     if (arr_count(arr) > 0)

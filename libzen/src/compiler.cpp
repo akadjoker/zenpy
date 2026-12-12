@@ -118,6 +118,8 @@ namespace zen
         imported_global_count_ = 0;
         fn_written_global_count_ = 0;
         fn_written_globals_full_ = false;
+        fn_globals_count_ = 0;
+        fn_globals_full_ = false;
         last_cmp_.valid = false;
 
         const char *nul = length == (size_t)-1 ? nullptr : (const char *)memchr(source, '\0', length);
@@ -233,6 +235,8 @@ namespace zen
         cmp_chain_.valid = false;
         fn_written_global_count_ = 0;
         fn_written_globals_full_ = false;
+        fn_globals_count_ = 0;
+        fn_globals_full_ = false;
         last_cmp_.valid = false;
         global_type_hint_count_ = 0;
 

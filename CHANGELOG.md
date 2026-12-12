@@ -9,6 +9,17 @@ All notable changes to Zen are documented in this file.
 - The variable of a `for` is one variable for the body, a closure and the code after the loop: rebinding it in or after
   the loop could leave an old value behind, silently (bugs.md 187). `tests/224_loop_variable_after_loop.py`.
 - A `return` of more than 8 values says so (bugs.md 188).
+- `zip()` and `enumerate()` as the iterable of a list, set or dict comprehension, or of a generator expression passed to
+  a call, are read as the loop runs, as in a `for` (bugs.md 145): `[up(i, x) for i, x in enumerate(v)]` sees what
+  `up` writes into `v`. No new opcode; such a comprehension over 200 000 items takes half the time and a third less memory.
+  `tests/225_comprehension_zip_enumerate_live.py`.
+- A top-level `for` over a name that a `def` earlier in the file declares `global` reads and writes the global itself, so
+  a call that sets it in the body is seen (bugs.md 187). `tests/226_loop_global_set_by_function.py`.
+- An argument to a method that takes none is a `TypeError` for `str.upper`/`lower`/`title`/`capitalize`/`swapcase`/
+  `reverse`/`is*`, `list.copy`/`reverse`/`clear`, `dict.keys`/`values`/`items`/`copy`, `set.values`/`copy`, and a second one
+  for `list.pop` and `list.sort`; also `random.randint`/`uniform`/`choice`/`shuffle`/`seed`/`randrange`/`sample` and
+  `os.getcwd`. The others (`len`, `size`, `dict.clear`, `set.clear`, `strip`) still ignore it: a test in the method
+  call path cost more than the 0.2% instruction limit (bugs.md 136, 143). `tests/227_method_extra_arguments.py`.
 - Small dicts and sets start smaller: the first growth takes 4 nodes and 8 buckets (it took 16 and 16), and their
   node and bucket arrays come from the arena's free lists instead of malloc. A dict with 1 to 4 keys takes 261 bytes
   (it took 773) and a set with 1 to 4 elements 197 (517); building small dicts is up to 2x faster. Lists keep their

@@ -105,7 +105,7 @@ size_t arena_obj_block_size(size_t size)
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noinline))
 #endif
-static void *obj_page_new(Arena *a, int index)
+static void *obj_page_new(Arena *a, int index, size_t size)
 {
     if (a->page_count == a->page_capacity)
     {
@@ -126,9 +126,12 @@ static void *obj_page_new(Arena *a, int index)
     {
         char *b = base + block_size * i;
         b[1] = (char)kArenaFreeColor;
-        obj_block_next(b) = i + 1 < n ? (void *)(base + block_size * (i + 1)) : a->obj_free[index];
+        arena_set_link(obj_block_link(b), i + 1 < n ? (void *)(base + block_size * (i + 1)) : a->obj_free[index]);
     }
-    a->obj_free[index] = obj_block_next(base);
+    a->obj_free[index] = arena_link(obj_block_link(base));
+    ZEN_POISON(base, kArenaChunkSize);
+    ZEN_UNPOISON(base, size);
+    (void)size;
     return base;
 }
 
@@ -151,10 +154,11 @@ void *arena_alloc_obj(Arena *a, size_t size, size_t *taken)
     void *b = a->obj_free[index];
     if (b)
     {
-        a->obj_free[index] = obj_block_next(b);
+        a->obj_free[index] = arena_link(obj_block_link(b));
+        ZEN_UNPOISON(b, size);
         return b;
     }
-    return obj_page_new(a, index);
+    return obj_page_new(a, index, size);
 }
 
 void *arena_alloc(Arena *a, size_t size)
@@ -175,6 +179,7 @@ void *arena_alloc(Arena *a, size_t size)
     if (a->free_lists[index])
     {
         ArenaBlock *block = a->free_lists[index];
+        ZEN_UNPOISON(block, size < sizeof(ArenaBlock) ? sizeof(ArenaBlock) : size);
         a->free_lists[index] = block->next;
 #if defined(__GNUC__) || defined(__clang__)
         /* The next pop reads it and swept lists are scattered. Never a null address: it would walk the page tables. */
@@ -217,6 +222,8 @@ void *arena_alloc(Arena *a, size_t size)
 
     /* Return first block, rest goes to free-list */
     a->free_lists[index] = chunk->blocks->next;
+    ZEN_POISON(base, kArenaChunkSize);
+    ZEN_UNPOISON(base, size);
     a->bytes_allocated += block_size;
     return chunk->blocks;
 }
@@ -239,8 +246,9 @@ void arena_free(Arena *a, void *p, size_t size)
 
     /* Push onto free-list */
     ArenaBlock *block = (ArenaBlock *)p;
-    block->next = a->free_lists[index];
+    arena_set_link((void **)&block->next, a->free_lists[index]);
     a->free_lists[index] = block;
+    ZEN_POISON(block, block_size);
 }
 
 void *arena_realloc(Arena *a, void *p, size_t old_size, size_t new_size)
@@ -258,8 +266,12 @@ void *arena_realloc(Arena *a, void *p, size_t old_size, size_t new_size)
     {
         int old_idx = Arena::s_size_to_bucket[old_size];
         int new_idx = Arena::s_size_to_bucket[new_size];
-        if (old_idx == new_idx)
-            return p; /* Same bucket — no work needed! */
+        if (old_idx == new_idx) /* Same bucket — no work needed! */
+        {
+            ZEN_POISON(p, Arena::s_block_sizes[new_idx]);
+            ZEN_UNPOISON(p, new_size);
+            return p;
+        }
 
         /* Different bucket: alloc new, copy, free old */
         void *np = arena_alloc(a, new_size);

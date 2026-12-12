@@ -165,7 +165,7 @@ namespace zen
             for (int j = 0; j < n; j++)
             {
                 Obj *o = (Obj *)(pg.base + (size_t)pg.block_size * j);
-                if (o->color != kArenaFreeColor)
+                if (obj_block_color(o) != kArenaFreeColor)
                     fn(o, ud);
             }
         }
@@ -2510,7 +2510,7 @@ namespace zen
             for (; p < end; p += bs)
             {
                 Obj *o = (Obj *)p;
-                const uint8_t c = o->color;
+                const uint8_t c = obj_block_color(o);
                 if (c != white)
                 {
                     if (c != kArenaFreeColor)
@@ -2530,15 +2530,16 @@ namespace zen
                         free_obj_contents(gc, o);
                     o->color = (GCColor)kArenaFreeColor;
                     freed += bs;
+                    ZEN_POISON(p, bs);
                 }
-                *t = p;
-                t = &obj_block_next(p);
+                arena_set_link(t, p);
+                t = obj_block_link(p);
             }
             /* An empty page beyond the few kept per size class goes back to the system, so a heap that has shrunk
             ** is not swept at its peak size. */
             if (!live && empty_kept[pg.bucket]++ >= kGCEmptyPagesKept)
             {
-                *t0 = nullptr;
+                arena_set_link(t0, nullptr);
                 t = t0;
                 free(pg.base);
                 a->pages[i].base = nullptr;
@@ -2557,7 +2558,7 @@ namespace zen
         }
         for (int b = 0; b < kArenaNumBuckets; b++)
         {
-            *tail[b] = a->obj_free[b];
+            arena_set_link(tail[b], a->obj_free[b]);
             a->obj_free[b] = head[b];
         }
 
@@ -2656,12 +2657,14 @@ namespace zen
         }
         gc->born_val = gc->white_val;
 
-        /* Adjust next threshold */
-        gc->next_gc = (size_t)((double)gc->bytes_allocated * (double)gc->grow_factor);
-        if (gc->next_gc < gc->min_threshold)
-            gc->next_gc = gc->min_threshold;
-        while (gc->next_gc <= gc->bytes_allocated)
-            gc->next_gc *= 2;
+        /* Adjust next threshold. Under a pause (collect() from a script is a native call) next_gc is the "never"
+        ** sentinel and the resume restores the saved slot: the new threshold goes there. */
+        size_t &next = gc->pause_depth > 0 ? gc->pause_saved_next_gc : gc->next_gc;
+        next = (size_t)((double)gc->bytes_allocated * (double)gc->grow_factor);
+        if (next < gc->min_threshold)
+            next = gc->min_threshold;
+        while (next <= gc->bytes_allocated)
+            next *= 2;
         if (gc->limit)
         {
             /* A collection runs when the heap reaches the limit; if what survives it is over the limit,
@@ -2671,15 +2674,15 @@ namespace zen
             {
                 gc->vm = saved_vm;
                 vm->memory_exceeded();
-                gc->next_gc = 0;
+                next = 0;
                 return;
             }
-            if (gc->next_gc > gc->limit)
-                gc->next_gc = gc->limit;
+            if (next > gc->limit)
+                next = gc->limit;
         }
 #ifdef ZEN_DEBUG_GC
         fprintf(stderr, "[GC] collected %zu bytes (%zu -> %zu), next at %zu\n",
-                before - gc->bytes_allocated, before, gc->bytes_allocated, gc->next_gc);
+                before - gc->bytes_allocated, before, gc->bytes_allocated, next);
 #endif
 
         /* Re-enable GC trigger */

@@ -246,11 +246,50 @@ static void test_native_types_left_to_gc()
     CHECK(g_owned_dtor == g_owned_ctor && g_pt_dtor == g_pt_ctor, "constructor and destructor counts differ");
 }
 
-int main()
+#ifdef ZEN_ASAN
+/* An object freed by the sweep must be invisible to the program: without the arena's poisoning ASAN sees none of it. */
+static Obj *swept_object(VM &vm)
 {
+    Obj *o = (Obj *)new_array(&vm.get_gc());
+    vm.collect();
+    vm.collect();
+    return o;
+}
+
+static void test_asan_sees_swept_objects()
+{
+    VM vm;
+    TEST("ASAN sees a live object as live");
+    Obj *live = (Obj *)new_array(&vm.get_gc());
+    CHECK(!__asan_region_is_poisoned(live, sizeof(ObjArray)), "a live object is poisoned");
+
+    TEST("ASAN sees a swept object as freed");
+    Obj *o = swept_object(vm);
+    CHECK(__asan_address_is_poisoned(o) && __asan_address_is_poisoned((char *)o + sizeof(ObjArray) - 1),
+          "a swept object can still be read");
+}
+#endif
+
+int main(int argc, char **argv)
+{
+#ifdef ZEN_ASAN
+    /* Reads a swept object on purpose: must end in an ASAN report, never in the line below. */
+    if (argc > 1 && strcmp(argv[1], "--use-after-free") == 0)
+    {
+        VM vm;
+        volatile Obj *o = swept_object(vm);
+        printf("read %d from a swept object\n", (int)o->type);
+        return 0;
+    }
+#endif
+    (void)argc;
+    (void)argv;
     printf("=== GC-safe natives ===\n");
     test_dtor_vm();
     test_native_types_left_to_gc();
+#ifdef ZEN_ASAN
+    test_asan_sees_swept_objects();
+#endif
 
     {
         VM vm;

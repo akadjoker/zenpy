@@ -2663,3 +2663,18 @@ resto dessa volta ainda lê o valor do ciclo.
 
 ### 188. `return` com mais de 8 valores dizia "Expected newline or ';'" (MENSAGEM; CORRIGIDO)
 Agora diz que são no máximo 8 e que se devolve uma lista. Teste `tests/errors/return_nine_values.py`.
+
+## Round 26 — ASAN e stress do GC sobre a arena (2026-12-12)
+
+O ASAN não via os objetos do GC desde as páginas da J41: um uso depois do sweep lia memória da arena, válida para ele. Os
+"ASAN ok" da J41 à J48 não provavam isso. A arena marca agora, só em builds ASAN, os blocos livres e a sobra de cada bloco
+em uso; `test_gc_native` confirma-o, e `test_gc_native --use-after-free` tem de acabar num relatório. Os `tests/*.py` foram
+corridos com `ZEN_DEBUG_STRESS_GC` e ASAN (`ZEN_GC_STRESS_EVERY` 1, 20 e 2000): nenhum relatório. O
+`137_string_chains.py` não acaba em ASAN em tempo útil (um `mmap` por cada string grande).
+
+### 189. `collect()` chamado por um script não mudava o limiar da recolha seguinte (MEMÓRIA A MAIS; CORRIGIDO)
+Uma nativa corre com o GC em pausa, com o `next_gc` verdadeiro guardado em `pause_saved_next_gc`. O `gc_collect` escrevia
+o limiar novo em `next_gc` e o fim da pausa repunha o antigo. Depois de largar um heap grande, ou de baixar o mínimo com
+`gc_tune`, a memória voltava a crescer até ao limiar antigo: com 1 MB de mínimo chegava aos 39 MB sem uma recolha. O
+limiar novo vai agora para o que está pendente, como no `set_gc_tuning`. Teste `tests/81_gc_tuning.py`, que também passa a
+reconhecer o stress com `ZEN_GC_STRESS_EVERY`.

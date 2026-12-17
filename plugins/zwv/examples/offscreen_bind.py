@@ -1,10 +1,7 @@
 # zwv in zenpy: a web page drawn offscreen (the script owns the loop), a Python function called from JavaScript.
 #
-#   cd build-release/bin && GLIBC_TUNABLES=glibc.rtld.optional_static_tls=262144 DISPLAY=:73 \
+#   cd build-release/bin && DISPLAY=:73 \
 #       ./zen ../../plugins/zwv/examples/offscreen_bind.py [out-dir]
-#
-# GLIBC_TUNABLES: libzwv.so has initial-exec TLS (zenjs's stack limit), so glibc wants its whole TLS block (~130 KB) in the
-# static TLS room, which a dlopen'ed library does not get by default ("cannot allocate memory in static TLS block").
 #
 # The page has a button; the script clicks it (zwv.click), the page calls the bound Python function add(2, 3), shows the
 # answer and turns its panel green. The script waits for the title, reads the panel back with eval_async, checks a pixel

@@ -45,6 +45,13 @@ add_subdirectory(cli)
 # --- Tests (C++ embedding tests) ---
 add_subdirectory(tests/cpp)
 
+# --- zwv plugin: `import zwv`, zenWebView over its C API (libzwv.so) ---
+# -DZEN_PLUGIN_ZWV=ON -DZWV_DIR=<zenWebView checkout> -DZWV_LIBRARY=<its build>/libzwv.so
+option(ZEN_PLUGIN_ZWV "Build the zwv plugin (zwv.so) over zenWebView's libzwv.so" OFF)
+if(ZEN_PLUGIN_ZWV)
+    add_subdirectory(plugins/zwv)
+endif()
+
 # --- Fuzzer (requires clang + -DZEN_BUILD_FUZZ=ON) ---
 option(ZEN_BUILD_FUZZ "Build libFuzzer harness" OFF)
 add_subdirectory(tests/fuzz)

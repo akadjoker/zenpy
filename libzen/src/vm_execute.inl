@@ -6307,6 +6307,13 @@
                     remember_script_module(gidx);
                     NEXT();
                 }
+                /* No script of that name: a plugin, <name>.so in the working folder or a search path
+                ** (what `using` and `from <name> import *` already load). */
+                if (is_nil(pending_exception_) && !import_error_reported_)
+                    lib = try_load_plugin(mod_name->chars);
+            }
+            if (!lib)
+            {
                 /* ip moves past the import so the error reports this line, not the one before */
                 ++ip;
                 if (!is_nil(pending_exception_))

@@ -1482,7 +1482,16 @@ namespace zen
         }
 
         if (!handle)
+        {
+#if !defined(_WIN32)
+            /* A plugin file that is there but does not load (a missing library, no room for its static TLS) is told,
+            ** not hidden behind "No module named". */
+            const char *why = dlerror();
+            if (why && !strstr(why, "No such file"))
+                fprintf(stderr, "zen: plugin '%s' did not load: %s\n", name, why);
+#endif
             return nullptr;
+        }
 
         /* Find the opener symbol */
         typedef const NativeLib *(*OpenFn)(void);

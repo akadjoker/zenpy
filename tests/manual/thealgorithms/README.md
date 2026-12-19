@@ -14,6 +14,7 @@ Source: https://github.com/TheAlgorithms/Python (MIT), cloned at
 | ZEN_FAIL | CPython ok, zen failed: the first error line is the gap |
 | ZEN_TIMEOUT | zen slower than 10 s where CPython was not |
 
+`--stubs` puts a do-nothing `doctest.py` and an empty `__future__.py` next to each file while it runs (CPython and zen alike).
 Most files only define functions and run `doctest.testmod()` under `__main__`, so a plain run mostly shows
 parse errors, missing modules and import problems. The next step is a second pass that also calls the
 functions with the doctest examples (extracted with CPython, expected values from the docstrings).

@@ -11,8 +11,7 @@ repo commit 9059f70. Raw per-file result: `results-2026-12-19.tsv`.
 | SKIP_REF (CPython itself fails: numpy, network, input, timeout) | 371 |
 
 Most `ZEN_FAIL` files stop at the first problem, so each count below is "files whose first error is this", not
-"files that need this". `doctest` and `__future__` hide everything behind them: **do a second pass with those two
-solved** before trusting the order of the rest.
+"files that need this". `doctest` and `__future__` hide everything behind them: a second pass with those two stubbed is in the section below.
 
 Every item was reproduced with a 2-5 line file (not only read from the log).
 
@@ -25,6 +24,22 @@ Second run (`results-2026-12-19-after-fixes.tsv`): SAME 119 -> 152, ZEN_FAIL 874
 The count of ZEN_FAIL moves little because 484 files (`doctest` 322, `__future__` 162) still stop at the import, before any
 of their code runs. Not fixed on purpose (a new module is a feature, not a bug fix): decide first.
 Still open from section A: A4 `float.is_integer`, A5 `sys.maxsize`, A6 `__file__`, A7 `__import__`.
+
+## With `doctest` / `__future__` stubs in the harness (`run.py --stubs`, results-2026-12-19-stubs.tsv)
+
+The stubs live only in the harness (copied next to each file while it runs, for CPython and zen alike). zen gets no new module.
+SAME 152 -> **542**, ZEN_FAIL 838 -> 424, DIFF_OUT 18, SKIP_REF 387.
+All 18 DIFF_OUT are known and none is a new bug:
+- unseeded `random` (5): onepad_cipher, genetic_algorithm/basic_string, max_sum_sliding_window, word_search, kirkpatrick_reisch_sort
+- `set` printed in another order (3): knapsack, depth_first_search, greedy_min_vertex_cover
+- tuple printed as a list, `return a, b` gives a list (4): karger, minimum_cut, shor_algorithm, autocomplete_using_trie
+- integers past 64 bit wrap **silently** (6): sylvester_sequence, nth_fibonacci_using_matrix_exponentiation, pi_generator
+  (wrong digits), problem_057, 063, 065. This is the only class that gives wrong numbers without an error.
+
+What still stops the 424 files (first error), after the stubs:
+`collections.abc` 39, `collections` 31, `typing` 24, `itertools` 15, `dataclasses` 14, `string` 11, `functools` 10 (stdlib modules);
+`Expected expression` 23 (numpy `a[:, k]`, `...`, `/` params), `*` inside list literal 20, PEP 695 `class S[T]` 17,
+`@property` and other method decorators 15, `yield from` 10, `__file__` 14, `__import__` 5, `sys.maxsize` 7.
 
 ## A. Bugs (fix; not documented as a design difference)
 

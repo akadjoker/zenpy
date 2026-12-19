@@ -1,0 +1,1371 @@
+ZEN_FAIL	audio_filters/butterworth_filter.py	[zen runtime error] ModuleNotFoundError: No module named 'audio_filters.iir_filter'
+ZEN_FAIL	audio_filters/equal_loudness_filter.py	[line 133] Error at '=': Assigning to a slice is not supported; build a new list (xs = xs[:i] + new + xs[j:]) or change items one by one.
+ZEN_FAIL	audio_filters/iir_filter.py	[line 85] Error at '*': '*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a list, tuple or set: join them with + ([0] + list(xs)) or a loop.
+SKIP_REF	audio_filters/show_response.py	ModuleNotFoundError: No module named 'matplotlib'
+ZEN_FAIL	backtracking/all_combinations.py	[line 108] Error at 'for': a generator expression is only supported as the argument of a call (sum(x for x in xs)); use a list comprehension [x for x in xs] or a generator function.
+ZEN_FAIL	backtracking/all_permutations.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	backtracking/all_subsequences.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SAME	backtracking/coloring.py	
+SKIP_REF	backtracking/combination_sum.py	ValueError: All elements in candidates must be non-negative
+SAME	backtracking/crossword_puzzle_solver.py	
+ZEN_FAIL	backtracking/generate_parentheses.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	backtracking/generate_parentheses_iterative.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	backtracking/hamiltonian_cycle.py	
+ZEN_FAIL	backtracking/knight_tour.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	backtracking/m_coloring_problem.py	EOFError: EOF when reading a line
+ZEN_FAIL	backtracking/match_word_pattern.py	[line 53] Error at 'pattern_map': 'pattern_map' is read by the nested function 'backtrack' (line 35) before this function defines it, so that function would use a global, not this variable (Python rea
+ZEN_FAIL	backtracking/minimax.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	backtracking/n_queens.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	backtracking/n_queens_math.py	[line 132] Error at '*': '*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a list, tuple or set: join them with + ([0] + list(xs)) or a loop.
+ZEN_FAIL	backtracking/power_sum.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	backtracking/rat_in_maze.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	backtracking/sudoku.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	backtracking/sum_of_subsets.py	[line 72] Error at '*': '*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a list, tuple or set: join them with + ([0] + list(xs)) or a loop.
+SAME	backtracking/word_break.py	
+ZEN_FAIL	backtracking/word_ladder.py	[line 59] Error at '*': '*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a list, tuple or set: join them with + ([0] + list(xs)) or a loop.
+ZEN_FAIL	backtracking/word_search.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/binary_and_operator.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/binary_coded_decimal.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/binary_count_setbits.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/binary_count_trailing_zeros.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/binary_or_operator.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/binary_shifts.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/binary_twos_complement.py	[line 34] Error at 'if': Expected ')' after expression.
+ZEN_FAIL	bit_manipulation/binary_xor_operator.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/bitwise_addition_recursive.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/count_1s_brian_kernighan_method.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	bit_manipulation/count_number_of_one_bits.py	TIMEOUT
+ZEN_FAIL	bit_manipulation/excess_3_code.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/fast_walsh_hadamard_transform.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/find_previous_power_of_two.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/find_unique_number.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/gray_code_sequence.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/highest_set_bit.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/index_of_rightmost_set_bit.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/is_even.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/is_power_of_two.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/largest_pow_of_two_le_num.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/missing_number.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/next_power_of_two.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/numbers_different_signs.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/parity.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/power_of_4.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/reverse_bits.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/rotate_bits.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/single_bit_manipulation_operations.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/swap_all_odd_and_even_bits.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	bit_manipulation/xor_swap_two_integers.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	blockchain/diophantine_equation.py	SyntaxError: multiple exception types must be parenthesized
+ZEN_FAIL	blockchain/merkle_tree.py	[zen runtime error] ModuleNotFoundError: No module named 'hashlib'
+SAME	blockchain/proof_of_stake.py	
+ZEN_FAIL	blockchain/proof_of_work.py	[zen runtime error] ModuleNotFoundError: No module named 'hashlib'
+ZEN_FAIL	blockchain/simple_blockchain.py	[zen runtime error] ModuleNotFoundError: No module named 'hashlib'
+ZEN_FAIL	blockchain/simple_proof_of_work.py	[zen runtime error] ModuleNotFoundError: No module named 'hashlib'
+ZEN_FAIL	boolean_algebra/and_gate.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	boolean_algebra/imply_gate.py	[line 84] Error at '*': '*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a list, tuple or set: join them with + ([0] + list(xs)) or a loop.
+SAME	boolean_algebra/karnaugh_map_simplification.py	
+ZEN_FAIL	boolean_algebra/multiplexer.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	boolean_algebra/nand_gate.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	boolean_algebra/nimply_gate.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	boolean_algebra/nor_gate.py	[line 59] Error at '*': '*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a list, tuple or set: join them with + ([0] + list(xs)) or a loop.
+ZEN_FAIL	boolean_algebra/not_gate.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	boolean_algebra/or_gate.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	boolean_algebra/quine_mc_cluskey.py	EOFError: EOF when reading a line
+ZEN_FAIL	boolean_algebra/xnor_gate.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	boolean_algebra/xor_gate.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	cellular_automata/conways_game_of_life.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SAME	cellular_automata/elementary_cellular_automaton.py	
+SKIP_REF	cellular_automata/game_of_life.py	ModuleNotFoundError: No module named 'matplotlib'
+SKIP_REF	cellular_automata/langtons_ant.py	ModuleNotFoundError: No module named 'matplotlib'
+ZEN_FAIL	cellular_automata/nagel_schrekenberg.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	cellular_automata/one_dimensional.py	EOFError: EOF when reading a line
+SKIP_REF	cellular_automata/wa_tor.py	TIMEOUT
+SKIP_REF	ciphers/a1z26.py	EOFError: EOF when reading a line
+SKIP_REF	ciphers/affine_cipher.py	SyntaxError: multiple exception types must be parenthesized
+SKIP_REF	ciphers/atbash.py	TIMEOUT
+SKIP_REF	ciphers/autokey.py	EOFError: EOF when reading a line
+ZEN_FAIL	ciphers/baconian_cipher.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	ciphers/base16.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	ciphers/base32.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	ciphers/base58.py	[line 37] Error at '__class__': '.__class__' is not supported; use type(obj) (type(obj).__name__ for its name).
+ZEN_FAIL	ciphers/base64_cipher.py	[line 37] Error at '__class__': '.__class__' is not supported; use type(obj) (type(obj).__name__ for its name).
+ZEN_FAIL	ciphers/base85.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	ciphers/beaufort_cipher.py	[zen runtime error] ModuleNotFoundError: No module named 'string'
+SAME	ciphers/bifid.py	
+SKIP_REF	ciphers/brute_force_caesar_cipher.py	EOFError: EOF when reading a line
+SKIP_REF	ciphers/caesar_cipher.py	EOFError: EOF when reading a line
+ZEN_FAIL	ciphers/columnar_transposition.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	ciphers/cryptomath_module.py	SyntaxError: multiple exception types must be parenthesized
+ZEN_FAIL	ciphers/decrypt_caesar_with_chi_squared.py	[line 186] Error at 'if': Expected ')' after expression.
+SKIP_REF	ciphers/des_ecb.py	EOFError: EOF when reading a line
+ZEN_FAIL	ciphers/deterministic_miller_rabin.py	[line 37] Error at '3_317_044_064_679_887_385_961_981': Integer literal too large: zenpy ints are 64-bit.
+SKIP_REF	ciphers/diffie.py	EOFError: EOF when reading a line
+ZEN_FAIL	ciphers/diffie_hellman.py	[zen runtime error] ModuleNotFoundError: No module named 'binascii'
+SKIP_REF	ciphers/elgamal_key_generator.py	ImportError: attempted relative import with no known parent package
+ZEN_FAIL	ciphers/enigma_machine2.py	[line 153] Error at '
+ZEN_FAIL	ciphers/fractionated_morse_cipher.py	[zen runtime error] ModuleNotFoundError: No module named 'string'
+ZEN_FAIL	ciphers/gronsfeld_cipher.py	[zen runtime error] ModuleNotFoundError: No module named 'string'
+SKIP_REF	ciphers/hill_cipher.py	SyntaxError: multiple exception types must be parenthesized
+ZEN_FAIL	ciphers/mixed_keyword_cypher.py	[zen runtime error] ModuleNotFoundError: No module named 'string'
+ZEN_FAIL	ciphers/mono_alphabetic_ciphers.py	[zen runtime error] ModuleNotFoundError: No module named 'typing'
+SAME	ciphers/morse_code.py	
+DIFF_OUT	ciphers/onepad_cipher.py	
+ZEN_FAIL	ciphers/permutation_cipher.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	ciphers/playfair_cipher.py	[zen runtime error] ModuleNotFoundError: No module named 'itertools'
+SAME	ciphers/polybius.py	
+SKIP_REF	ciphers/porta_cipher.py	EOFError: EOF when reading a line
+ZEN_FAIL	ciphers/rabin_miller.py	[zen runtime error] OverflowError: (34, 'Numerical result out of range')
+ZEN_FAIL	ciphers/rail_fence_cipher.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	ciphers/rc4.py	EOFError: EOF when reading a line
+SKIP_REF	ciphers/rot13.py	EOFError: EOF when reading a line
+SKIP_REF	ciphers/rsa_cipher.py	ImportError: attempted relative import with no known parent package
+ZEN_FAIL	ciphers/rsa_factorization.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	ciphers/rsa_key_generator.py	SyntaxError: multiple exception types must be parenthesized
+SKIP_REF	ciphers/running_key_cipher.py	EOFError: EOF when reading a line
+ZEN_FAIL	ciphers/shuffled_shift_cipher.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	ciphers/simple_keyword_cypher.py	EOFError: EOF when reading a line
+SKIP_REF	ciphers/simple_substitution_cipher.py	EOFError: EOF when reading a line
+ZEN_FAIL	ciphers/skytale_cipher.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	ciphers/transposition_cipher.py	EOFError: EOF when reading a line
+SKIP_REF	ciphers/transposition_cipher_encrypt_decrypt_file.py	ImportError: attempted relative import with no known parent package
+ZEN_FAIL	ciphers/trifid_cipher.py	[line 32] Error at 'for': a generator expression is only supported as the argument of a call (sum(x for x in xs)); use a list comprehension [x for x in xs] or a generator function.
+ZEN_FAIL	ciphers/vernam_cipher.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	ciphers/vigenere_cipher.py	EOFError: EOF when reading a line
+ZEN_FAIL	ciphers/xor_cipher.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	ciphers/xtea.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	computer_vision/flip_augmentation.py	ModuleNotFoundError: No module named 'cv2'
+ZEN_FAIL	computer_vision/gramian.py	[line 35] Error at '@': Expected newline or ';' after statement.
+SKIP_REF	computer_vision/haralick_descriptors.py	ModuleNotFoundError: No module named 'imageio'
+SKIP_REF	computer_vision/harris_corner.py	ModuleNotFoundError: No module named 'cv2'
+ZEN_FAIL	computer_vision/horn_schunck.py	[line 51] Error at ',': Expected expression.
+SKIP_REF	computer_vision/intensity_based_segmentation.py	ModuleNotFoundError: No module named 'matplotlib'
+SKIP_REF	computer_vision/mean_threshold.py	FileNotFoundError: [Errno 2] No such file or directory: 'path_to_image'
+SKIP_REF	computer_vision/mosaic_augmentation.py	ModuleNotFoundError: No module named 'cv2'
+ZEN_FAIL	computer_vision/otsu_threshold.py	[zen runtime error] ModuleNotFoundError: No module named 'PIL'
+SKIP_REF	computer_vision/pooling_functions.py	FileNotFoundError: [Errno 2] No such file or directory: 'path_to_image'
+SKIP_REF	computer_vision/vision_transformer.py	TIMEOUT
+ZEN_FAIL	conversions/astronomical_length_scale_conversion.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	conversions/base64_to_binary.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	conversions/binary_to_base64.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	conversions/binary_to_decimal.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	conversions/binary_to_excess3.py	ModuleNotFoundError: No module named 'dostest'
+SKIP_REF	conversions/binary_to_gray.py	EOFError: EOF when reading a line
+ZEN_FAIL	conversions/binary_to_gray_code.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	conversions/binary_to_hexadecimal.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	conversions/binary_to_octal.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	conversions/convert_number_to_words.py	[line 1] Error at 'enum': Expected module name after 'from'. ('enum' is a keyword in zenpy: it cannot be a name; pick another one)
+ZEN_FAIL	conversions/decimal_to_any.py	[zen runtime error] ModuleNotFoundError: No module named 'string'
+SKIP_REF	conversions/decimal_to_binary.py	EOFError: EOF when reading a line
+ZEN_FAIL	conversions/decimal_to_hexadecimal.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	conversions/decimal_to_octal.py	
+ZEN_FAIL	conversions/endianness.py	[line 149] Error at '0xFFFFFFFFFFFFFFFF': Integer literal too large: zenpy ints are 64-bit.
+ZEN_FAIL	conversions/energy_conversions.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	conversions/excel_title_to_column.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	conversions/hex_to_bin.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	conversions/hex_to_rgb.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	conversions/hexadecimal_to_decimal.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	conversions/int_to_negative_binary_base.py	[zen runtime error] NameError: name '__import__' is not defined
+ZEN_FAIL	conversions/ipv4_conversion.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	conversions/length_conversion.py	[zen runtime error] ModuleNotFoundError: No module named 'typing'
+ZEN_FAIL	conversions/molecular_chemistry.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	conversions/negative_binary_base_to_int.py	[zen runtime error] NameError: name '__import__' is not defined
+ZEN_FAIL	conversions/octal_to_binary.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	conversions/octal_to_decimal.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	conversions/octal_to_hexadecimal.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	conversions/prefix_conversions.py	[line 7] Error at 'enum': Expected module name after 'from'. ('enum' is a keyword in zenpy: it cannot be a name; pick another one)
+ZEN_FAIL	conversions/prefix_conversions_string.py	[line 13] Error at 'enum': Expected module name after 'from'. ('enum' is a keyword in zenpy: it cannot be a name; pick another one)
+ZEN_FAIL	conversions/pressure_conversions.py	[zen runtime error] ModuleNotFoundError: No module named 'typing'
+ZEN_FAIL	conversions/rectangular_to_polar.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	conversions/rgb_cmyk_conversion.py	[line 44] Error at 'f"Expected int, found {type(r_input), type(g_input), type(b_input)}"': Unexpected text after the expression in an f-string.
+SAME	conversions/rgb_hsv_conversion.py	
+ZEN_FAIL	conversions/roman_numerals.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	conversions/speed_conversions.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	conversions/temperature_conversions.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	conversions/time_conversions.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	conversions/volume_conversions.py	[zen runtime error] ModuleNotFoundError: No module named 'typing'
+ZEN_FAIL	conversions/weight_conversion.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	data_compression/burrows_wheeler.py	EOFError: EOF when reading a line
+ZEN_FAIL	data_compression/coordinate_compression.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	data_compression/huffman.py	SyntaxError: dict unpacking cannot be used in dict comprehension
+SKIP_REF	data_compression/lempel_ziv.py	IndexError: list index out of range
+SKIP_REF	data_compression/lempel_ziv_decompress.py	IndexError: list index out of range
+ZEN_FAIL	data_compression/lz77.py	[zen runtime error] ModuleNotFoundError: No module named 'dataclasses'
+ZEN_FAIL	data_compression/move_to_front.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	data_compression/peak_signal_to_noise_ratio.py	ModuleNotFoundError: No module named 'cv2'
+ZEN_FAIL	data_compression/run_length_encoding.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	data_structures/arrays/dynamic_array.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	data_structures/arrays/equilibrium_index_in_array.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	data_structures/arrays/find_triplets_with_0_sum.py	[zen runtime error] ModuleNotFoundError: No module named 'itertools'
+ZEN_FAIL	data_structures/arrays/gas_station.py	[zen runtime error] ModuleNotFoundError: No module named 'typing'
+ZEN_FAIL	data_structures/arrays/index_2d_array_in_1d.py	[line 59] Error at 'from': 'yield from' is not supported; yield each item: 'for x in g: yield x'.
+ZEN_FAIL	data_structures/arrays/kth_largest_element.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	data_structures/arrays/median_two_array.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	data_structures/arrays/merge_intervals.py	
+ZEN_FAIL	data_structures/arrays/merge_sorted.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	data_structures/arrays/monotonic_array.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	data_structures/arrays/pairs_with_given_sum.py	[zen runtime error] ModuleNotFoundError: No module named 'itertools'
+ZEN_FAIL	data_structures/arrays/pairwise_iteration.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+ZEN_FAIL	data_structures/arrays/permutations.py	[line 38] Error at 'output': 'output' is read by the nested function 'backtrack' (line 31) before this function defines it, so that function would use a global, not this variable (Python reads it when
+ZEN_FAIL	data_structures/arrays/prefix_sum.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	data_structures/arrays/product_sum.py	[zen runtime error] ModuleNotFoundError: No module named 'timeit'
+ZEN_FAIL	data_structures/arrays/reverse_array.py	[zen runtime error] ModuleNotFoundError: No module named 'typing'
+SAME	data_structures/arrays/rotate_array.py	
+SAME	data_structures/arrays/set_matrix_zeroes.py	
+ZEN_FAIL	data_structures/arrays/sparse_table.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	data_structures/arrays/sudoku_solver.py	SyntaxError: iterable unpacking cannot be used in comprehension
+ZEN_FAIL	data_structures/binary_tree/avl_tree.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	data_structures/binary_tree/basic_binary_tree.py	[line 15] Error at 'from': 'yield from' is not supported; yield each item: 'for x in g: yield x'.
+ZEN_FAIL	data_structures/binary_tree/binary_search_tree.py	[line 111] Error at 'from': 'yield from' is not supported; yield each item: 'for x in g: yield x'.
+SKIP_REF	data_structures/binary_tree/binary_search_tree_recursive.py	ModuleNotFoundError: No module named 'pytest'
+ZEN_FAIL	data_structures/binary_tree/binary_tree_maximum_path_sum.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	data_structures/binary_tree/binary_tree_mirror.py	ValueError: root 5 is not present in the binary_tree
+ZEN_FAIL	data_structures/binary_tree/binary_tree_node_sum.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	data_structures/binary_tree/binary_tree_path_sum.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	data_structures/binary_tree/binary_tree_traversals.py	[line 40] Error at 'from': 'yield from' is not supported; yield each item: 'for x in g: yield x'.
+ZEN_FAIL	data_structures/binary_tree/diameter_of_binary_tree.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	data_structures/binary_tree/diff_views_of_binary_tree.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	data_structures/binary_tree/distribute_coins.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	data_structures/binary_tree/fenwick_tree.py	[zen runtime error] ModuleNotFoundError: No module named 'copy'
+ZEN_FAIL	data_structures/binary_tree/flatten_binarytree_to_linkedlist.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	data_structures/binary_tree/floor_and_ceiling.py	[line 27] Error at 'from': 'yield from' is not supported; yield each item: 'for x in g: yield x'.
+ZEN_FAIL	data_structures/binary_tree/inorder_tree_traversal_2022.py	[line 53] Error at '*': '*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a list, tuple or set: join them with + ([0] + list(xs)) or a loop.
+ZEN_FAIL	data_structures/binary_tree/is_sorted.py	[line 42] Error at 'from': 'yield from' is not supported; yield each item: 'for x in g: yield x'.
+ZEN_FAIL	data_structures/binary_tree/is_sum_tree.py	[line 29] Error at 'from': 'yield from' is not supported; yield each item: 'for x in g: yield x'.
+ZEN_FAIL	data_structures/binary_tree/lazy_segment_tree.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	data_structures/binary_tree/lowest_common_ancestor.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	data_structures/binary_tree/maximum_fenwick_tree.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	data_structures/binary_tree/maximum_sum_bst.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	data_structures/binary_tree/merge_two_binary_trees.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	data_structures/binary_tree/mirror_binary_tree.py	[line 25] Error at 'from': 'yield from' is not supported; yield each item: 'for x in g: yield x'.
+ZEN_FAIL	data_structures/binary_tree/non_recursive_segment_tree.py	[line 47] Error at '[': Expected ':' after class name.
+SKIP_REF	data_structures/binary_tree/number_of_possible_binary_trees.py	EOFError: EOF when reading a line
+ZEN_FAIL	data_structures/binary_tree/persistent_segment_tree.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	data_structures/binary_tree/red_black_tree.py	[line 422] Error at 'property': Decorators on methods other than @staticmethod and @classmethod (@property, ...) are not supported inside a class; use a plain method.
+SAME	data_structures/binary_tree/segment_tree.py	
+ZEN_FAIL	data_structures/binary_tree/segment_tree_other.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+ZEN_FAIL	data_structures/binary_tree/serialize_deserialize_binary_tree.py	[line 39] Error at 'from': 'yield from' is not supported; yield each item: 'for x in g: yield x'.
+ZEN_FAIL	data_structures/binary_tree/splay_tree.py	[line 227] Error at 'from': 'yield from' is not supported; yield each item: 'for x in g: yield x'.
+ZEN_FAIL	data_structures/binary_tree/symmetric_tree.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	data_structures/binary_tree/treap.py	EOFError: EOF when reading a line
+ZEN_FAIL	data_structures/binary_tree/wavelet_tree.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SAME	data_structures/disjoint_set/alternate_disjoint_set.py	
+SKIP_REF	data_structures/disjoint_set/disjoint_set.py	NameError: name 'Node' is not defined. Did you mean: 'None'?
+ZEN_FAIL	data_structures/hashing/bloom_filter.py	[line 87] Error at 'property': Decorators on methods other than @staticmethod and @classmethod (@property, ...) are not supported inside a class; use a plain method.
+SKIP_REF	data_structures/hashing/double_hash.py	ImportError: attempted relative import with no known parent package
+ZEN_FAIL	data_structures/hashing/hash_map.py	[line 20] Error at '[': Expected ':' after class name.
+SKIP_REF	data_structures/hashing/hash_table.py	ImportError: attempted relative import with no known parent package
+SKIP_REF	data_structures/hashing/hash_table_with_linked_list.py	ImportError: attempted relative import with no known parent package
+SKIP_REF	data_structures/hashing/quadratic_probing.py	ImportError: attempted relative import with no known parent package
+SAME	data_structures/hashing/number_theory/prime_numbers.py	
+SKIP_REF	data_structures/hashing/tests/test_hash_map.py	ModuleNotFoundError: No module named 'pytest'
+ZEN_FAIL	data_structures/heap/binomial_heap.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	data_structures/heap/heap.py	[line 9] Error at 'abstractmethod': Decorators on methods other than @staticmethod and @classmethod (@property, ...) are not supported inside a class; use a plain method.
+ZEN_FAIL	data_structures/heap/heap_generic.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+ZEN_FAIL	data_structures/heap/max_heap.py	[line 62] Error at 'property': Decorators on methods other than @staticmethod and @classmethod (@property, ...) are not supported inside a class; use a plain method.
+ZEN_FAIL	data_structures/heap/min_heap.py	[zen runtime error] AttributeError: 'Node' object has no attribute '__class__'
+ZEN_FAIL	data_structures/heap/randomized_heap.py	[line 12] Error at '[': Expected ':' after class name.
+ZEN_FAIL	data_structures/heap/skew_heap.py	[line 11] Error at '[': Expected ':' after class name.
+ZEN_FAIL	data_structures/kd_tree/build_kdtree.py	[zen runtime error] ModuleNotFoundError: No module named 'data_structures.kd_tree.kd_node'
+ZEN_FAIL	data_structures/kd_tree/kd_node.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	data_structures/kd_tree/nearest_neighbour_search.py	[line 30] Error at '|': Expected newline or ';' after statement.
+ZEN_FAIL	data_structures/kd_tree/example/example_usage.py	[zen runtime error] ModuleNotFoundError: No module named 'data_structures.kd_tree.build_kdtree'
+SAME	data_structures/kd_tree/example/hypercube_points.py	
+SKIP_REF	data_structures/kd_tree/tests/test_kdtree.py	ModuleNotFoundError: No module named 'pytest'
+ZEN_FAIL	data_structures/linked_list/circular_linked_list.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	data_structures/linked_list/deque_doubly.py	[line 14] Error at 'class': A class inside a class body is not supported; define it at module level.
+ZEN_FAIL	data_structures/linked_list/doubly_linked_list.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	data_structures/linked_list/doubly_linked_list_two.py	[line 19] Error at '[': Expected ':' after class name.
+ZEN_FAIL	data_structures/linked_list/floyds_cycle_detection.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+SAME	data_structures/linked_list/from_sequence.py	
+ZEN_FAIL	data_structures/linked_list/has_loop.py	[line 26] Error at 'property': Decorators on methods other than @staticmethod and @classmethod (@property, ...) are not supported inside a class; use a plain method.
+ZEN_FAIL	data_structures/linked_list/is_palindrome.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	data_structures/linked_list/kth_element_from_end.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	data_structures/linked_list/merge_sort_linked_list.py	NameError: name 'Node' is not defined. Did you mean: 'None'?
+ZEN_FAIL	data_structures/linked_list/merge_two_lists.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	data_structures/linked_list/middle_element_of_linked_list.py	EOFError: EOF when reading a line
+ZEN_FAIL	data_structures/linked_list/partition_linked_list.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	data_structures/linked_list/print_reverse.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	data_structures/linked_list/remove_nth_node_from_end_of_list.py	EOFError: EOF when reading a line
+ZEN_FAIL	data_structures/linked_list/reverse_k_group.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	data_structures/linked_list/rotate_to_the_right.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	data_structures/linked_list/singly_linked_list.py	EOFError: EOF when reading a line
+ZEN_FAIL	data_structures/linked_list/skip_list.py	[line 16] Error at '[': Expected ':' after class name.
+SKIP_REF	data_structures/linked_list/sorted_linked_list.py	EOFError: EOF when reading a line
+ZEN_FAIL	data_structures/linked_list/swap_nodes.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	data_structures/linked_list/xor_linked_list.py	[zen runtime error] ModuleNotFoundError: No module named 'dataclasses'
+SAME	data_structures/queues/circular_queue.py	
+ZEN_FAIL	data_structures/queues/circular_queue_linked_list.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	data_structures/queues/double_ended_queue.py	[line 38] Error at 'dataclass': Decorators on methods other than @staticmethod and @classmethod (@property, ...) are not supported inside a class; use a plain method.
+ZEN_FAIL	data_structures/queues/linked_queue.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	data_structures/queues/monotonic_queue.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	data_structures/queues/priority_queue_using_list.py	UnderFlowError: All queues are empty
+ZEN_FAIL	data_structures/queues/queue_by_list.py	[line 6] Error at '[': Expected ':' after class name.
+ZEN_FAIL	data_structures/queues/queue_by_two_stacks.py	[line 6] Error at '[': Expected ':' after class name.
+ZEN_FAIL	data_structures/queues/queue_on_pseudo_stack.py	[zen runtime error] ModuleNotFoundError: No module named 'typing'
+SKIP_REF	data_structures/stacks/balanced_parentheses.py	ImportError: attempted relative import with no known parent package
+SKIP_REF	data_structures/stacks/dijkstras_two_stack_algorithm.py	ImportError: attempted relative import with no known parent package
+SKIP_REF	data_structures/stacks/infix_to_postfix_conversion.py	ImportError: attempted relative import with no known parent package
+SKIP_REF	data_structures/stacks/infix_to_prefix_conversion.py	EOFError: EOF when reading a line
+SKIP_REF	data_structures/stacks/kth_next_greater_element.py	TIMEOUT
+ZEN_FAIL	data_structures/stacks/largest_rectangle_histogram.py	[line 20] Error at '*': '*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a list, tuple or set: join them with + ([0] + list(xs)) or a loop.
+ZEN_FAIL	data_structures/stacks/lexicographical_numbers.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+SKIP_REF	data_structures/stacks/next_greater_element.py	TIMEOUT
+SKIP_REF	data_structures/stacks/postfix_evaluation.py	EOFError: EOF when reading a line
+ZEN_FAIL	data_structures/stacks/postfix_to_infix_conversion.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	data_structures/stacks/prefix_evaluation.py	
+ZEN_FAIL	data_structures/stacks/stack.py	[line 16] Error at '[': Expected ':' after class name.
+ZEN_FAIL	data_structures/stacks/stack_tracking_min_max.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	data_structures/stacks/stack_using_two_queues.py	EOFError: EOF when reading a line
+ZEN_FAIL	data_structures/stacks/stack_with_doubly_linked_list.py	[line 11] Error at '[': Expected ':' after class name.
+ZEN_FAIL	data_structures/stacks/stack_with_singly_linked_list.py	[line 11] Error at '[': Expected ':' after class name.
+SAME	data_structures/stacks/stock_span_problem.py	
+ZEN_FAIL	data_structures/suffix_tree/suffix_tree.py	[zen runtime error] ModuleNotFoundError: No module named 'data_structures.suffix_tree.suffix_tree_node'
+ZEN_FAIL	data_structures/suffix_tree/suffix_tree_node.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	data_structures/suffix_tree/example/example_usage.py	[zen runtime error] ModuleNotFoundError: No module named 'data_structures.suffix_tree.suffix_tree'
+ZEN_FAIL	data_structures/suffix_tree/tests/test_suffix_tree.py	[line 14] Error at '.': Expected ')' after parent class.
+ZEN_FAIL	data_structures/trie/radix_tree.py	[line 20] Error at 'match': Expected method name. ('match' is a keyword in zenpy: it cannot be a name; pick another one)
+SAME	data_structures/trie/trie.py	
+ZEN_FAIL	digital_image_processing/change_brightness.py	[zen runtime error] ModuleNotFoundError: No module named 'PIL'
+ZEN_FAIL	digital_image_processing/change_contrast.py	[zen runtime error] ModuleNotFoundError: No module named 'PIL'
+SKIP_REF	digital_image_processing/convert_to_negative.py	ModuleNotFoundError: No module named 'cv2'
+SAME	digital_image_processing/index_calculation.py	
+SKIP_REF	digital_image_processing/sepia.py	ModuleNotFoundError: No module named 'cv2'
+SKIP_REF	digital_image_processing/test_digital_image_processing.py	ModuleNotFoundError: No module named 'cv2'
+SKIP_REF	digital_image_processing/dithering/burkes.py	ModuleNotFoundError: No module named 'cv2'
+SKIP_REF	digital_image_processing/edge_detection/canny.py	ModuleNotFoundError: No module named 'cv2'
+SKIP_REF	digital_image_processing/filters/bilateral_filter.py	ModuleNotFoundError: No module named 'cv2'
+SKIP_REF	digital_image_processing/filters/convolve.py	ModuleNotFoundError: No module named 'cv2'
+SKIP_REF	digital_image_processing/filters/gabor_filter.py	ModuleNotFoundError: No module named 'cv2'
+SKIP_REF	digital_image_processing/filters/gaussian_filter.py	ModuleNotFoundError: No module named 'cv2'
+SKIP_REF	digital_image_processing/filters/laplacian_filter.py	ModuleNotFoundError: No module named 'cv2'
+SKIP_REF	digital_image_processing/filters/local_binary_pattern.py	SyntaxError: multiple exception types must be parenthesized
+SKIP_REF	digital_image_processing/filters/median_filter.py	ModuleNotFoundError: No module named 'cv2'
+SKIP_REF	digital_image_processing/filters/sobel_filter.py	ModuleNotFoundError: No module named 'cv2'
+SKIP_REF	digital_image_processing/histogram_equalization/histogram_stretch.py	ModuleNotFoundError: No module named 'cv2'
+SKIP_REF	digital_image_processing/morphological_operations/dilation_operation.py	FileNotFoundError: [Errno 2] No such file or directory: '/media/projectos/projects/cpp/engines/TheAlgorithms-Python/digital_image_processing/morphological_operations/image_data/lena.jpg'
+SKIP_REF	digital_image_processing/morphological_operations/erosion_operation.py	FileNotFoundError: [Errno 2] No such file or directory: '/media/projectos/projects/cpp/engines/TheAlgorithms-Python/digital_image_processing/morphological_operations/image_data/lena.jpg'
+SKIP_REF	digital_image_processing/resize/resize.py	ModuleNotFoundError: No module named 'cv2'
+SKIP_REF	digital_image_processing/rotation/rotation.py	ModuleNotFoundError: No module named 'cv2'
+SAME	divide_and_conquer/closest_pair_of_points.py	
+SKIP_REF	divide_and_conquer/convex_hull.py	SyntaxError: multiple exception types must be parenthesized
+SKIP_REF	divide_and_conquer/heaps_algorithm.py	EOFError: EOF when reading a line
+SKIP_REF	divide_and_conquer/heaps_algorithm_iterative.py	EOFError: EOF when reading a line
+SAME	divide_and_conquer/inversions.py	
+ZEN_FAIL	divide_and_conquer/kth_order_statistic.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	divide_and_conquer/max_difference_pair.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	divide_and_conquer/max_subarray.py	ModuleNotFoundError: No module named 'matplotlib'
+ZEN_FAIL	divide_and_conquer/mergesort.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	divide_and_conquer/minimum_element_of_array.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	divide_and_conquer/peak.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SAME	divide_and_conquer/power.py	
+ZEN_FAIL	divide_and_conquer/strassen_matrix_multiplication.py	[line 180] Error at ',': Only keyword arguments may follow a '*' spread.
+SKIP_REF	divide_and_conquer/tests/test_strassen_matrix_multiplication.py	ModuleNotFoundError: No module named 'pytest'
+ZEN_FAIL	dynamic_programming/abbreviation.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	dynamic_programming/all_construct.py	[line 39] Error at '*': '*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a list, tuple or set: join them with + ([0] + list(xs)) or a loop.
+ZEN_FAIL	dynamic_programming/bitmask.py	[zen runtime error] ModuleNotFoundError: No module named 'collections'
+SKIP_REF	dynamic_programming/catalan_numbers.py	SyntaxError: multiple exception types must be parenthesized
+ZEN_FAIL	dynamic_programming/climbing_stairs.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	dynamic_programming/combination_sum_iv.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	dynamic_programming/edit_distance.py	EOFError: EOF when reading a line
+SKIP_REF	dynamic_programming/egg_dropping.py	SyntaxError: multiple exception types must be parenthesized
+ZEN_FAIL	dynamic_programming/factorial.py	[zen runtime error] ModuleNotFoundError: No module named 'functools'
+SKIP_REF	dynamic_programming/fast_fibonacci.py	IndexError: list index out of range
+SKIP_REF	dynamic_programming/fibonacci.py	EOFError: EOF when reading a line
+ZEN_FAIL	dynamic_programming/fizz_buzz.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	dynamic_programming/floyd_warshall.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	dynamic_programming/integer_partition.py	EOFError: EOF when reading a line
+ZEN_FAIL	dynamic_programming/iterating_through_submasks.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+DIFF_OUT	dynamic_programming/knapsack.py	
+ZEN_FAIL	dynamic_programming/largest_divisible_subset.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	dynamic_programming/longest_common_subsequence.py	[line 63] Error at 'match': Expected the value to match after it. ('match' is a keyword in zenpy: it cannot be a name; pick another one)
+ZEN_FAIL	dynamic_programming/longest_common_substring.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	dynamic_programming/longest_increasing_subsequence.py	[line 57] Error at '*': '*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a list, tuple or set: join them with + ([0] + list(xs)) or a loop.
+ZEN_FAIL	dynamic_programming/longest_increasing_subsequence_iterative.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	dynamic_programming/longest_increasing_subsequence_o_nlogn.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	dynamic_programming/longest_palindromic_subsequence.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	dynamic_programming/longest_repeating_subsequence.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	dynamic_programming/matrix_chain_multiplication.py	[line 123] Error at 'for': a generator expression is only supported as the argument of a call (sum(x for x in xs)); use a list comprehension [x for x in xs] or a generator function.
+ZEN_FAIL	dynamic_programming/matrix_chain_order.py	[zen runtime error] AttributeError: module 'sys' has no attribute 'maxsize'; it has: argv, stdout, stderr, exit
+ZEN_FAIL	dynamic_programming/max_non_adjacent_sum.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SAME	dynamic_programming/max_product_subarray.py	
+ZEN_FAIL	dynamic_programming/max_subarray_sum.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+ZEN_FAIL	dynamic_programming/min_distance_up_bottom.py	[zen runtime error] ModuleNotFoundError: No module named 'functools'
+ZEN_FAIL	dynamic_programming/minimum_coin_change.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	dynamic_programming/minimum_cost_path.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	dynamic_programming/minimum_partition.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	dynamic_programming/minimum_size_subarray_sum.py	
+ZEN_FAIL	dynamic_programming/minimum_squares_to_represent_a_number.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	dynamic_programming/minimum_steps_to_one.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	dynamic_programming/minimum_tickets_cost.py	[zen runtime error] ModuleNotFoundError: No module named 'functools'
+ZEN_FAIL	dynamic_programming/narcissistic_number.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	dynamic_programming/needleman_wunsch.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	dynamic_programming/optimal_binary_search_tree.py	[zen runtime error] AttributeError: module 'sys' has no attribute 'maxsize'; it has: argv, stdout, stderr, exit
+SKIP_REF	dynamic_programming/palindrome_partitioning.py	EOFError: EOF when reading a line
+ZEN_FAIL	dynamic_programming/range_sum_query.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	dynamic_programming/regex_match.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	dynamic_programming/rod_cutting.py	
+ZEN_FAIL	dynamic_programming/smith_waterman.py	[line 15] Error at 'match': Expected parameter name. ('match' is a keyword in zenpy: it cannot be a name; pick another one)
+ZEN_FAIL	dynamic_programming/subset_generation.py	[line 51] Error at '*': '*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a list, tuple or set: join them with + ([0] + list(xs)) or a loop.
+ZEN_FAIL	dynamic_programming/sum_of_subset.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	dynamic_programming/trapped_water.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	dynamic_programming/tribonacci.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	dynamic_programming/viterbi.py	[zen runtime error] ModuleNotFoundError: No module named 'typing'
+ZEN_FAIL	dynamic_programming/wildcard_matching.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	dynamic_programming/word_break.py	[zen runtime error] ModuleNotFoundError: No module named 'functools'
+ZEN_FAIL	electronics/apparent_power.py	[zen runtime error] ModuleNotFoundError: No module named 'cmath'
+ZEN_FAIL	electronics/builtin_voltage.py	[zen runtime error] ModuleNotFoundError: No module named 'scipy.constants'
+ZEN_FAIL	electronics/capacitor_equivalence.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	electronics/carrier_concentration.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	electronics/charging_capacitor.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	electronics/charging_inductor.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	electronics/circular_convolution.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	electronics/coulombs_law.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	electronics/electric_conductivity.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	electronics/electric_power.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	electronics/electrical_impedance.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	electronics/full_wave_rectifier.py	[zen runtime error] ModuleNotFoundError: No module named 'typing'
+ZEN_FAIL	electronics/half_wave_rectifier.py	[zen runtime error] ModuleNotFoundError: No module named 'typing'
+ZEN_FAIL	electronics/ic_555_timer.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	electronics/ind_reactance.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	electronics/ohms_law.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	electronics/power_factor_correction.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	electronics/real_and_reactive_power.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	electronics/resistor_color_code.py	[line 358] Error at 'if': Expected ')' after expression.
+ZEN_FAIL	electronics/resistor_equivalence.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	electronics/resonant_frequency.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	electronics/star_delta_conversions.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	electronics/wheatstone_bridge.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	file_transfer/receive_file.py	ConnectionRefusedError: [Errno 111] Connection refused
+SKIP_REF	file_transfer/send_file.py	TIMEOUT
+ZEN_FAIL	file_transfer/tests/test_send_file.py	[line 11] Error at ',': A tuple needs parentheses here: write (a, b).
+SKIP_REF	financial/annuity_due_future_value.py	EOFError: EOF when reading a line
+ZEN_FAIL	financial/equated_monthly_installments.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	financial/expected_shortfall.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+ZEN_FAIL	financial/exponential_moving_average.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+ZEN_FAIL	financial/fractional_differentiation.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+ZEN_FAIL	financial/interest.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	financial/kelly_criterion.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	financial/macaulay_duration.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	financial/ordinary_annuity_future_value.py	EOFError: EOF when reading a line
+ZEN_FAIL	financial/present_value.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	financial/price_plus_tax.py	
+ZEN_FAIL	financial/sharpe_ratio.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	financial/simple_moving_average.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+SKIP_REF	financial/straight_line_depreciation.py	EOFError: EOF when reading a line
+ZEN_FAIL	financial/streaming_moving_average.py	[line 75] Error at 'property': Decorators on methods other than @staticmethod and @classmethod (@property, ...) are not supported inside a class; use a plain method.
+ZEN_FAIL	financial/time_and_half_pay.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	financial/value_at_risk.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+ZEN_FAIL	fractals/barnsley_fern.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	fractals/hilbert_curve.py	ModuleNotFoundError: No module named 'matplotlib'
+SKIP_REF	fractals/julia_sets.py	ModuleNotFoundError: No module named 'matplotlib'
+SKIP_REF	fractals/koch_snowflake.py	ModuleNotFoundError: No module named 'matplotlib'
+SKIP_REF	fractals/mandelbrot.py	TIMEOUT
+ZEN_FAIL	fractals/sierpinski_carpet.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	fractals/sierpinski_triangle.py	ValueError: Correct format for using this script: python fractals.py <int:depth_for_fractal>
+SKIP_REF	fractals/vicsek.py	TIMEOUT
+SKIP_REF	fuzzy_logic/fuzzy_operations.py	ModuleNotFoundError: No module named 'matplotlib'
+ZEN_FAIL	fuzzy_logic/fuzzy_set_operations.py	[zen runtime error] ModuleNotFoundError: No module named 'numpy.typing'
+ZEN_FAIL	genetic_algorithm/basic_string.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	genetic_algorithm/travelling_salesman_problem.py	[zen runtime error] ModuleNotFoundError: No module named 'copy'
+ZEN_FAIL	geodesy/haversine_distance.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	geodesy/lamberts_ellipsoidal_distance.py	ImportError: attempted relative import with no known parent package
+ZEN_FAIL	geodesy/radar_target_calculation.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	geometry/braik_mac_construction.py	[line 69] Error at 'property': Decorators on methods other than @staticmethod and @classmethod (@property, ...) are not supported inside a class; use a plain method.
+ZEN_FAIL	geometry/geometry.py	[line 110] Error at 'property': Decorators on methods other than @staticmethod and @classmethod (@property, ...) are not supported inside a class; use a plain method.
+ZEN_FAIL	geometry/graham_scan.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	geometry/jarvis_march.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	geometry/monotone_chain.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	geometry/ramer_douglas_peucker.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	geometry/rotating_calipers.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	geometry/segment_intersection.py	EOFError: EOF when reading a line
+ZEN_FAIL	geometry/shoelace.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	geometry/triangle.py	[line 77] Error at 'property': Decorators on methods other than @staticmethod and @classmethod (@property, ...) are not supported inside a class; use a plain method.
+ZEN_FAIL	geometry/tests/test_graham_scan.py	[zen runtime error] ModuleNotFoundError: No module named 'geometry.graham_scan'
+ZEN_FAIL	geometry/tests/test_jarvis_march.py	[zen runtime error] ModuleNotFoundError: No module named 'geometry.jarvis_march'
+SKIP_REF	graphics/bezier_curve.py	ModuleNotFoundError: No module named 'matplotlib'
+SKIP_REF	graphics/bresenham_line_basic.py	ModuleNotFoundError: No module named 'matplotlib'
+SKIP_REF	graphics/bresenham_line_generalized.py	ModuleNotFoundError: No module named 'matplotlib'
+SKIP_REF	graphics/butterfly_pattern.py	EOFError: EOF when reading a line
+SKIP_REF	graphics/digital_differential_analyzer_line.py	ModuleNotFoundError: No module named 'matplotlib'
+ZEN_FAIL	graphics/vector3_for_2d_rendering.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	graphs/a_star.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	graphs/ant_colony_optimization_algorithms.py	[zen runtime error] ModuleNotFoundError: No module named 'copy'
+SAME	graphs/articulation_points.py	
+SKIP_REF	graphs/basic_graphs.py	EOFError: EOF when reading a line
+SKIP_REF	graphs/bellman_ford.py	EOFError: EOF when reading a line
+ZEN_FAIL	graphs/bi_directional_dijkstra.py	[zen runtime error] ModuleNotFoundError: No module named 'queue'
+ZEN_FAIL	graphs/bidirectional_a_star.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	graphs/bidirectional_breadth_first_search.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	graphs/bidirectional_search.py	[zen runtime error] ModuleNotFoundError: No module named 'collections'
+ZEN_FAIL	graphs/boruvka.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	graphs/breadth_first_search.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	graphs/breadth_first_search_2.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	graphs/breadth_first_search_shortest_path.py	ValueError: No path from vertex: G to vertex: Foo
+ZEN_FAIL	graphs/breadth_first_search_shortest_path_2.py	[zen runtime error] ModuleNotFoundError: No module named 'collections'
+ZEN_FAIL	graphs/breadth_first_search_zero_one_shortest_path.py	[line 33] Error at 'property': Decorators on methods other than @staticmethod and @classmethod (@property, ...) are not supported inside a class; use a plain method.
+ZEN_FAIL	graphs/check_bipatrite.py	[line 73] Error at 'visited': 'visited' is read by the nested function 'depth_first_search' (line 64) before this function defines it, so that function would use a global, not this variable (Python re
+ZEN_FAIL	graphs/check_cycle.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	graphs/connected_components.py	[line 30] Error at '*': '*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a list, tuple or set: join them with + ([0] + list(xs)) or a loop.
+ZEN_FAIL	graphs/deep_clone_graph.py	[line 19] Error at ']': Expected '=' after field name in class body.
+ZEN_FAIL	graphs/depth_first_search.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	graphs/depth_first_search_2.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	graphs/dijkstra.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	graphs/dijkstra_2.py	EOFError: EOF when reading a line
+ZEN_FAIL	graphs/dijkstra_algorithm.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	graphs/dijkstra_alternate.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	graphs/dijkstra_binary_grid.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	graphs/dinic.py	
+ZEN_FAIL	graphs/directed_and_undirected_weighted_graph.py	[zen runtime error] ModuleNotFoundError: No module named 'collections'
+ZEN_FAIL	graphs/edmonds_blossom_algorithm.py	[line 13] Error at 'match': Expected parameter name. ('match' is a keyword in zenpy: it cannot be a name; pick another one)
+SKIP_REF	graphs/edmonds_karp_multiple_source_and_sink.py	AttributeError: 'FlowNetwork' object has no attribute 'verticesCount'. Did you mean: 'vertices_count'?
+ZEN_FAIL	graphs/eulerian_path_and_circuit_for_undirected_graph.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	graphs/even_tree.py	[zen runtime error] ModuleNotFoundError: No module named 'collections'
+ZEN_FAIL	graphs/finding_bridges.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	graphs/frequent_pattern_graph_miner.py	TypeError: unhashable type: 'list'
+SAME	graphs/g_topological_sort.py	
+ZEN_FAIL	graphs/gale_shapley_bigraph.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	graphs/graph_adjacency_list.py	ModuleNotFoundError: No module named 'pytest'
+SKIP_REF	graphs/graph_adjacency_matrix.py	ModuleNotFoundError: No module named 'pytest'
+ZEN_FAIL	graphs/graph_centrality.py	[line 112] Error at ',': Expected expression.
+ZEN_FAIL	graphs/graph_list.py	[line 14] Error at '[': Expected ':' after class name.
+ZEN_FAIL	graphs/graph_peripherality.py	[line 110] Error at ',': Expected expression.
+SKIP_REF	graphs/graphs_floyd_warshall.py	EOFError: EOF when reading a line
+ZEN_FAIL	graphs/greedy_best_first.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	graphs/greedy_min_vertex_cover.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	graphs/hopcroft_karp.py	SyntaxError: iterable unpacking cannot be used in comprehension
+ZEN_FAIL	graphs/johnson.py	[line 36] Error at 'else': 'else' after a loop is not supported in zenpy; set a flag before the loop (found = False), set it where you break, and test it after.
+SAME	graphs/kahns_algorithm_long.py	
+ZEN_FAIL	graphs/kahns_algorithm_topo.py	[zen runtime error] ModuleNotFoundError: No module named 'collections'
+ZEN_FAIL	graphs/karger.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	graphs/lanczos_eigenvectors.py	[line 111] Error at ',': Expected expression.
+ZEN_FAIL	graphs/markov_chain.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	graphs/matching_min_vertex_cover.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	graphs/minimum_path_sum.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	graphs/minimum_spanning_tree_boruvka.py	[line 101] Error at 'class': A class inside a class body is not supported; define it at module level.
+SKIP_REF	graphs/minimum_spanning_tree_kruskal.py	EOFError: EOF when reading a line
+ZEN_FAIL	graphs/minimum_spanning_tree_kruskal2.py	[line 8] Error at '[': Expected ':' after class name.
+SKIP_REF	graphs/minimum_spanning_tree_prims.py	EOFError: EOF when reading a line
+ZEN_FAIL	graphs/minimum_spanning_tree_prims2.py	[line 50] Error at '[': Expected ':' after class name.
+ZEN_FAIL	graphs/multi_heuristic_astar.py	[zen runtime error] TypeError: 'function' object is not subscriptable
+SKIP_REF	graphs/page_rank.py	EOFError: EOF when reading a line
+ZEN_FAIL	graphs/prim.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+ZEN_FAIL	graphs/random_graph_generator.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	graphs/scc_kosaraju.py	EOFError: EOF when reading a line
+SAME	graphs/strongly_connected_components.py	
+ZEN_FAIL	graphs/tarjans_scc.py	[zen runtime error] ModuleNotFoundError: No module named 'collections'
+ZEN_FAIL	graphs/travelling_salesman_problem.py	[line 107] Error at '*': '*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a list, tuple or set: join them with + ([0] + list(xs)) or a loop.
+ZEN_FAIL	graphs/tests/test_edmonds_blossom_algorithm.py	[line 6] Error at '.': Expected ')' after parent class.
+SKIP_REF	graphs/tests/test_graphs_floyd_warshall.py	ModuleNotFoundError: No module named 'pytest'
+SKIP_REF	graphs/tests/test_johnson.py	ModuleNotFoundError: No module named 'pytest'
+ZEN_FAIL	graphs/tests/test_min_spanning_tree_kruskal.py	[zen runtime error] ModuleNotFoundError: No module named 'graphs.minimum_spanning_tree_kruskal'
+ZEN_FAIL	graphs/tests/test_min_spanning_tree_prim.py	[zen runtime error] ModuleNotFoundError: No module named 'collections'
+SAME	greedy_methods/activity_selection.py	
+ZEN_FAIL	greedy_methods/best_time_to_buy_and_sell_stock.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	greedy_methods/fractional_cover_problem.py	[line 12] Error at 'property': Decorators on methods other than @staticmethod and @classmethod (@property, ...) are not supported inside a class; use a plain method.
+ZEN_FAIL	greedy_methods/fractional_knapsack.py	[line 41] Error at 'if': Expected ')' after expression.
+ZEN_FAIL	greedy_methods/fractional_knapsack_2.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	greedy_methods/gas_station.py	[zen runtime error] ModuleNotFoundError: No module named 'dataclasses'
+ZEN_FAIL	greedy_methods/minimize_deviation_in_array.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	greedy_methods/minimum_coin_change.py	EOFError: EOF when reading a line
+ZEN_FAIL	greedy_methods/minimum_waiting_time.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	greedy_methods/optimal_merge_pattern.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	greedy_methods/sliding_window.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	greedy_methods/smallest_range.py	[zen runtime error] AttributeError: module 'sys' has no attribute 'maxsize'; it has: argv, stdout, stderr, exit
+SAME	hashes/adler32.py	
+SKIP_REF	hashes/chaos_machine.py	EOFError: EOF when reading a line
+ZEN_FAIL	hashes/crc32.py	[line 123] Error at ''Hello World'': Expected ')' after arguments.
+SAME	hashes/djb2.py	
+ZEN_FAIL	hashes/elf.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	hashes/enigma_machine.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	hashes/fletcher16.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	hashes/hamming_code.py	
+ZEN_FAIL	hashes/jenkins_one_at_a_time.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	hashes/luhn.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	hashes/md5.py	[line 40] Error at '""': Expected newline or ';' after statement.
+SAME	hashes/sdbm.py	
+ZEN_FAIL	hashes/sha1.py	[line 65] Error at '"\x80"': Expected newline or ';' after statement.
+ZEN_FAIL	hashes/sha256.py	[line 122] Error at '"\x80"': Expected newline or ';' after statement.
+SKIP_REF	knapsack/greedy_knapsack.py	EOFError: EOF when reading a line
+ZEN_FAIL	knapsack/knapsack.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	knapsack/recursive_approach_knapsack.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	knapsack/tests/test_greedy_knapsack.py	ModuleNotFoundError: No module named 'pytest'
+ZEN_FAIL	knapsack/tests/test_knapsack.py	[line 15] Error at '.': Expected ')' after parent class.
+ZEN_FAIL	linear_algebra/gauss_jordan.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	linear_algebra/gaussian_elimination.py	[line 40] Error at ':': Expected ']' after subscript.
+ZEN_FAIL	linear_algebra/jacobi_iteration_method.py	[line 141] Error at ',': Expected expression.
+ZEN_FAIL	linear_algebra/lu_decomposition.py	[line 100] Error at ':': Expected expression.
+ZEN_FAIL	linear_algebra/matrix_inversion.py	[zen runtime error] AttributeError: module 'np' has no attribute 'linalg'; it has: zeros, ones, full, arange, linspace, array, zeros_like, ones_like, add, subtract, multiply, divide, mod, power, minim
+ZEN_FAIL	linear_algebra/src/conjugate_gradient.py	[zen runtime error] ModuleNotFoundError: No module named 'typing'
+ZEN_FAIL	linear_algebra/src/gaussian_elimination_pivoting.py	[line 55] Error at ':': Expected expression.
+ZEN_FAIL	linear_algebra/src/lib.py	[line 108] Error at 'overload': Decorators on methods other than @staticmethod and @classmethod (@property, ...) are not supported inside a class; use a plain method.
+SKIP_REF	linear_algebra/src/polynom_for_points.py	ValueError: The program cannot work out a fitting polynomial.
+ZEN_FAIL	linear_algebra/src/power_iteration.py	[line 91] Error at 'j': Expected ')' after arguments.
+ZEN_FAIL	linear_algebra/src/rank_of_matrix.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	linear_algebra/src/rayleigh_quotient.py	[line 55] Error at 'j': Expected ']' after array elements.
+SKIP_REF	linear_algebra/src/schur_complement.py	ModuleNotFoundError: No module named 'pytest'
+SKIP_REF	linear_algebra/src/test_linear_algebra.py	ModuleNotFoundError: No module named 'pytest'
+SAME	linear_algebra/src/transformations_2d.py	
+ZEN_FAIL	linear_programming/simplex.py	[line 50] Error at ',': Expected expression.
+ZEN_FAIL	machine_learning/apriori_algorithm.py	[zen runtime error] ModuleNotFoundError: No module named 'collections'
+ZEN_FAIL	machine_learning/astar.py	[zen runtime error] TypeError: zeros: expected int argument
+ZEN_FAIL	machine_learning/automatic_differentiation.py	[line 12] Error at 'enum': Expected module name after 'from'. ('enum' is a keyword in zenpy: it cannot be a name; pick another one)
+ZEN_FAIL	machine_learning/data_transformations.py	[zen runtime error] ModuleNotFoundError: No module named 'statistics'
+ZEN_FAIL	machine_learning/dbscan.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	machine_learning/decision_tree.py	[zen runtime error] AttributeError: 'Float64Array' object has no attribute 'ndim'
+SKIP_REF	machine_learning/dimensionality_reduction.py	ModuleNotFoundError: No module named 'pytest'
+ZEN_FAIL	machine_learning/federated_averaging.py	[line 126] Error at '|': Expected ')' after parameters.
+ZEN_FAIL	machine_learning/frequent_pattern_growth.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	machine_learning/gaussian_mixture_model.py	ModuleNotFoundError: No module named 'matplotlib'
+SKIP_REF	machine_learning/gaussian_naive_bayes.py	ModuleNotFoundError: No module named 'matplotlib'
+SKIP_REF	machine_learning/gradient_boosting_classifier.py	ModuleNotFoundError: No module named 'sklearn'
+SKIP_REF	machine_learning/gradient_boosting_regressor.py	ModuleNotFoundError: No module named 'matplotlib'
+ZEN_FAIL	machine_learning/gradient_descent.py	[zen runtime error] AttributeError: module 'np' has no attribute 'allclose'; it has: zeros, ones, full, arange, linspace, array, zeros_like, ones_like, add, subtract, multiply, divide, mod, power, min
+SKIP_REF	machine_learning/k_means_clust.py	ModuleNotFoundError: No module named 'pandas'
+SKIP_REF	machine_learning/k_medoids.py	ModuleNotFoundError: No module named 'sklearn'
+SKIP_REF	machine_learning/k_nearest_neighbors.py	ModuleNotFoundError: No module named 'sklearn'
+SKIP_REF	machine_learning/linear_discriminant_analysis.py	EOFError: EOF when reading a line
+SKIP_REF	machine_learning/linear_regression.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	machine_learning/linear_regression_vectorized.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	machine_learning/logistic_regression.py	ModuleNotFoundError: No module named 'matplotlib'
+ZEN_FAIL	machine_learning/loss_functions.py	[line 208] Error at '|': Expected ')' after parameters.
+SKIP_REF	machine_learning/mab.py	ModuleNotFoundError: No module named 'matplotlib'
+ZEN_FAIL	machine_learning/mean_shift.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	machine_learning/mfcc.py	[line 248] Error at ',': Expected expression.
+ZEN_FAIL	machine_learning/mini_batch_gradient_descent.py	[line 67] Error at '@': Expected ')' after expression.
+ZEN_FAIL	machine_learning/multilayer_perceptron_classifier.py	[zen runtime error] ModuleNotFoundError: No module named 'numpy.random'
+ZEN_FAIL	machine_learning/naive_bayes_text_classification.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	machine_learning/ordinary_least_squares_regression.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	machine_learning/polynomial_regression.py	ModuleNotFoundError: No module named 'matplotlib'
+SKIP_REF	machine_learning/principle_component_analysis.py	ModuleNotFoundError: No module named 'sklearn'
+ZEN_FAIL	machine_learning/q_learning.py	[line 15] Error at 'State': Expected newline or ';' after statement.
+SKIP_REF	machine_learning/random_forest_classifier.py	ModuleNotFoundError: No module named 'matplotlib'
+SKIP_REF	machine_learning/random_forest_regressor.py	ModuleNotFoundError: No module named 'sklearn'
+SKIP_REF	machine_learning/ridge_regression.py	ModuleNotFoundError: No module named 'pandas'
+ZEN_FAIL	machine_learning/rmsprop.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	machine_learning/scoring_functions.py	
+SAME	machine_learning/self_organizing_map.py	
+SKIP_REF	machine_learning/sequential_minimum_optimization.py	ModuleNotFoundError: No module named 'pandas'
+ZEN_FAIL	machine_learning/similarity_search.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	machine_learning/support_vector_machines.py	[zen runtime error] AttributeError: module 'np' has no attribute 'ndarray'; it has: zeros, ones, full, arange, linspace, array, zeros_like, ones_like, add, subtract, multiply, divide, mod, power, mini
+SKIP_REF	machine_learning/t_stochastic_neighbour_embedding.py	ModuleNotFoundError: No module named 'sklearn'
+ZEN_FAIL	machine_learning/word_frequency_functions.py	[zen runtime error] ModuleNotFoundError: No module named 'string'
+SKIP_REF	machine_learning/forecasting/run.py	ModuleNotFoundError: No module named 'pandas'
+SKIP_REF	machine_learning/local_weighted_learning/local_weighted_learning.py	ModuleNotFoundError: No module named 'matplotlib'
+ZEN_FAIL	maths/abs.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	maths/addition_without_arithmetic.py	EOFError: EOF when reading a line
+ZEN_FAIL	maths/aliquot_sum.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/allocation_number.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SAME	maths/arc_length.py	
+ZEN_FAIL	maths/area.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/area_under_curve.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	maths/autocorrelation.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/average_absolute_deviation.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/average_mean.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	maths/average_median.py	[line 29] Error at 'if': Expected ')' after expression.
+ZEN_FAIL	maths/average_mode.py	[zen runtime error] ModuleNotFoundError: No module named 'typing'
+ZEN_FAIL	maths/bailey_borwein_plouffe.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/base_neg2_conversion.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/basic_maths.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/bearing.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	maths/binary_exponentiation.py	TIMEOUT
+ZEN_FAIL	maths/binary_multiplication.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/binomial_coefficient.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/binomial_distribution.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/binomial_expansion.py	[zen runtime error] ModuleNotFoundError: No module named 'maths.binomial_coefficient'
+ZEN_FAIL	maths/ceil.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	maths/chebyshev_distance.py	
+ZEN_FAIL	maths/check_polygon.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	maths/chinese_remainder_theorem.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	maths/cholesky_decomposition.py	[line 56] Error at ':': Expected expression.
+ZEN_FAIL	maths/chudnovsky_algorithm.py	[zen runtime error] ModuleNotFoundError: No module named 'decimal'
+SKIP_REF	maths/collatz_sequence.py	EOFError: EOF when reading a line
+SAME	maths/combinations.py	
+ZEN_FAIL	maths/continued_fraction.py	[zen runtime error] ModuleNotFoundError: No module named 'fractions'
+ZEN_FAIL	maths/convolve_1d.py	[line 46] Error at 'property': Decorators on methods other than @staticmethod and @classmethod (@property, ...) are not supported inside a class; use a plain method.
+SAME	maths/decimal_isolate.py	
+SKIP_REF	maths/decimal_to_fraction.py	ValueError: Please enter a valid number
+SAME	maths/derangement.py	
+ZEN_FAIL	maths/digital_root.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	maths/disarium.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/dodecahedron.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/double_factorial.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/dual_number_automatic_differentiation.py	[line 43] Error at '__add__': '__radd__ = __add__' is not supported: a class variable cannot hold a method; define 'def __radd__(self, ...)' that returns self.__add__(...)
+ZEN_FAIL	maths/ear_clipping_polygon_triangulation.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/entropy.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	maths/euclidean_distance.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	maths/euler_method.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+ZEN_FAIL	maths/euler_modified.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+ZEN_FAIL	maths/eulers_totient.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	maths/extended_euclidean_algorithm.py	1
+SKIP_REF	maths/factorial.py	EOFError: EOF when reading a line
+ZEN_FAIL	maths/factors.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/fast_inverse_sqrt.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/fermat_little_theorem.py	[zen runtime error] OverflowError: (34, 'Numerical result out of range')
+ZEN_FAIL	maths/fibonacci.py	[zen runtime error] ModuleNotFoundError: No module named 'functools'
+ZEN_FAIL	maths/find_max.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	maths/find_min.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	maths/first_fundamental_form.py	ModuleNotFoundError: No module named 'sympy'
+ZEN_FAIL	maths/floor.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	maths/gamma.py	EOFError: EOF when reading a line
+ZEN_FAIL	maths/gaussian.py	[zen runtime error] AttributeError: module 'numpy' has no attribute 'pi'; it has: zeros, ones, full, arange, linspace, array, zeros_like, ones_like, add, subtract, multiply, divide, mod, power, minimu
+ZEN_FAIL	maths/gcd_of_n_numbers.py	[zen runtime error] ModuleNotFoundError: No module named 'collections'
+ZEN_FAIL	maths/geometric_mean.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	maths/germain_primes.py	ModuleNotFoundError: No module named 'pytest'
+SKIP_REF	maths/greatest_common_divisor.py	SyntaxError: multiple exception types must be parenthesized
+SAME	maths/hardy_ramanujanalgo.py	
+ZEN_FAIL	maths/integer_square_root.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/interquartile_range.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	maths/is_int_palindrome.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	maths/is_ip_v4_address_valid.py	EOFError: EOF when reading a line
+SKIP_REF	maths/is_ipv6_address_valid.py	EOFError: EOF when reading a line
+ZEN_FAIL	maths/is_square_free.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	maths/jaccard_similarity.py	[zen runtime error] ValueError: Set a and b must either both be sets or be either a list or a tuple.
+SKIP_REF	maths/joint_probability_distribution.py	EOFError: EOF when reading a line
+ZEN_FAIL	maths/josephus_problem.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/juggler_sequence.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	maths/karatsuba.py	
+ZEN_FAIL	maths/keith_number.py	[zen runtime error] ModuleNotFoundError: No module named 'collections'
+ZEN_FAIL	maths/kth_lexicographic_permutation.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/laplace_transformation.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	maths/largest_of_very_large_numbers.py	EOFError: EOF when reading a line
+SKIP_REF	maths/least_common_multiple.py	SyntaxError: multiple exception types must be parenthesized
+SAME	maths/line_intersection.py	
+ZEN_FAIL	maths/line_length.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	maths/liouville_lambda.py	[zen runtime error] ModuleNotFoundError: No module named 'maths.prime_factors'
+SAME	maths/lucas_lehmer_primality_test.py	
+SKIP_REF	maths/lucas_series.py	EOFError: EOF when reading a line
+ZEN_FAIL	maths/maclaurin_series.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/manhattan_distance.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/matrix_exponentiation.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	maths/max_sum_sliding_window.py	ValueError: Invalid Input
+ZEN_FAIL	maths/minkowski_distance.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/mobius_function.py	[zen runtime error] ModuleNotFoundError: No module named 'maths.is_square_free'
+ZEN_FAIL	maths/modular_division.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	maths/modular_exponential.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/monte_carlo.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+ZEN_FAIL	maths/monte_carlo_dice.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	maths/ncr_combinations.py	EOFError: EOF when reading a line
+SKIP_REF	maths/next_prime_number.py	EOFError: EOF when reading a line
+ZEN_FAIL	maths/number_of_digits.py	[line 103] Error at '1267650600228229401496703205376': Integer literal too large: zenpy ints are 64-bit.
+ZEN_FAIL	maths/odd_sieve.py	[line 27] Error at '"\x01"': Expected ')' after arguments.
+ZEN_FAIL	maths/padovan_sequence.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	maths/pell_number.py	
+ZEN_FAIL	maths/perfect_cube.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	maths/perfect_number.py	EOFError: EOF when reading a line
+ZEN_FAIL	maths/perfect_square.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/persistence.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/pi_generator.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	maths/pi_monte_carlo_estimation.py	EOFError: EOF when reading a line
+ZEN_FAIL	maths/points_are_collinear_3d.py	[zen runtime error] TypeError: 'function' object is not subscriptable
+SKIP_REF	maths/pollard_rho.py	pollard_rho.py: error: the following arguments are required: num
+ZEN_FAIL	maths/polynomial_evaluation.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+SKIP_REF	maths/power_using_recursion.py	EOFError: EOF when reading a line
+SKIP_REF	maths/prime_check.py	ModuleNotFoundError: No module named 'pytest'
+ZEN_FAIL	maths/prime_factors.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	maths/prime_numbers.py	EOFError: EOF when reading a line
+SKIP_REF	maths/prime_sieve_eratosthenes.py	EOFError: EOF when reading a line
+SKIP_REF	maths/primelib.py	SyntaxError: multiple exception types must be parenthesized
+SAME	maths/print_multiplication_table.py	
+ZEN_FAIL	maths/pythagoras.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/qr_decomposition.py	[line 47] Error at ',': Expected expression.
+ZEN_FAIL	maths/quadratic_equations_complex_numbers.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	maths/radians.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	maths/radix2_fft.py	ModuleNotFoundError: No module named 'mpmath'
+SKIP_REF	maths/recursive_digit_sum.py	EOFError: EOF when reading a line
+ZEN_FAIL	maths/remove_digit.py	[zen runtime error] NameError: name '__import__' is not defined
+ZEN_FAIL	maths/reverse_factorial_recursive.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/segmented_sieve.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/shoelace_area.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	maths/sieve_of_atkin.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	maths/sieve_of_eratosthenes.py	EOFError: EOF when reading a line
+ZEN_FAIL	maths/sigmoid.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	maths/signum.py	
+ZEN_FAIL	maths/simultaneous_linear_equation_solver.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/sin.py	[zen runtime error] NameError: name '__import__' is not defined
+SKIP_REF	maths/sock_merchant.py	EOFError: EOF when reading a line
+ZEN_FAIL	maths/softmax.py	[zen runtime error] ModuleNotFoundError: No module named 'numpy.exceptions'
+ZEN_FAIL	maths/solovay_strassen_primality_test.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	maths/spearman_rank_correlation_coefficient.py	ValueError: Need at least 2 data points to calculate correlation
+SAME	maths/sum_of_arithmetic_series.py	
+SKIP_REF	maths/sum_of_digits.py	TIMEOUT
+SAME	maths/sum_of_geometric_progression.py	
+ZEN_FAIL	maths/sum_of_harmonic_series.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/sumset.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+DIFF_OUT	maths/sylvester_sequence.py	
+ZEN_FAIL	maths/tanh.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	maths/test_abs.py	ModuleNotFoundError: No module named 'pytest'
+SKIP_REF	maths/test_factorial.py	ModuleNotFoundError: No module named 'pytest'
+SKIP_REF	maths/test_prime_check.py	ImportError: attempted relative import with no known parent package
+ZEN_FAIL	maths/three_sum.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/tonelli_shanks.py	[line 120] Error at 'else': 'else' after a loop is not supported in zenpy; set a flag before the loop (found = False), set it where you break, and test it after.
+ZEN_FAIL	maths/trailing_zeroes.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/trapezoidal_rule.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/triplet_sum.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	maths/twin_prime.py	ModuleNotFoundError: No module named 'pytest'
+ZEN_FAIL	maths/two_pointer.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	maths/two_sum.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	maths/volume.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	maths/weddles_rule.py	ModuleNotFoundError: No module named 'sympy'
+ZEN_FAIL	maths/weighted_average.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	maths/zellers_congruence.py	zellers_congruence.py: error: the following arguments are required: date_input
+ZEN_FAIL	maths/numerical_analysis/adams_bashforth.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+ZEN_FAIL	maths/numerical_analysis/bisection.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+ZEN_FAIL	maths/numerical_analysis/bisection_2.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/numerical_analysis/brent_method.py	[line 84] Error at 'if': Expected ']' after array elements.
+SAME	maths/numerical_analysis/gauss_seidel_method.py	
+ZEN_FAIL	maths/numerical_analysis/integration_by_simpson_approx.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/numerical_analysis/intersection.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+ZEN_FAIL	maths/numerical_analysis/nevilles_method.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	maths/numerical_analysis/newton_forward_interpolation.py	EOFError: EOF when reading a line
+ZEN_FAIL	maths/numerical_analysis/newton_raphson.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+ZEN_FAIL	maths/numerical_analysis/nth_root.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/numerical_analysis/numerical_integration.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	maths/numerical_analysis/proper_fractions.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/numerical_analysis/runge_kutta.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/numerical_analysis/runge_kutta_fehlberg_45.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+ZEN_FAIL	maths/numerical_analysis/runge_kutta_gills.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+SAME	maths/numerical_analysis/secant_method.py	
+ZEN_FAIL	maths/numerical_analysis/simpson_rule.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/numerical_analysis/square_root.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/numerical_analysis/weierstrass_method.py	[line 9] Error at '|': Expected ')' after parameters.
+ZEN_FAIL	maths/polynomials/single_indeterminate_operations.py	[line 181] Error at '__ne__': __ne__ is not supported: zenpy computes '!=' as 'not __eq__'; define __eq__ only.
+ZEN_FAIL	maths/series/alternate_harmonic_series.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	maths/series/alternating_harmonic_series.py	
+ZEN_FAIL	maths/series/arithmetic.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/series/geometric.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	maths/series/geometric_series.py	EOFError: EOF when reading a line
+ZEN_FAIL	maths/series/harmonic.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	maths/series/harmonic_series.py	EOFError: EOF when reading a line
+SAME	maths/series/hexagonal_numbers.py	
+ZEN_FAIL	maths/series/logarithmic_series.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	maths/series/p_series.py	EOFError: EOF when reading a line
+ZEN_FAIL	maths/special_numbers/abundant_numbers.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	maths/special_numbers/armstrong_numbers.py	EOFError: EOF when reading a line
+ZEN_FAIL	maths/special_numbers/automorphic_number.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/special_numbers/bell_numbers.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	maths/special_numbers/carmichael_number.py	SyntaxError: multiple exception types must be parenthesized
+ZEN_FAIL	maths/special_numbers/catalan_number.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/special_numbers/deficient_numbers.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/special_numbers/disarum_number.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/special_numbers/evil_number.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	maths/special_numbers/hamming_numbers.py	EOFError: EOF when reading a line
+ZEN_FAIL	maths/special_numbers/happy_number.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/special_numbers/harshad_numbers.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/special_numbers/hexagonal_number.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/special_numbers/jacobsthal_number.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	maths/special_numbers/kaprekar_constant.py	SyntaxError: multiple exception types must be parenthesized
+ZEN_FAIL	maths/special_numbers/kaprekar_number.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	maths/special_numbers/krishnamurthy_number.py	EOFError: EOF when reading a line
+SKIP_REF	maths/special_numbers/perfect_number.py	EOFError: EOF when reading a line
+ZEN_FAIL	maths/special_numbers/polygonal_numbers.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/special_numbers/pronic_number.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/special_numbers/proth_number.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/special_numbers/spy_number.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/special_numbers/triangular_numbers.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/special_numbers/trimorphic_number.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/special_numbers/ugly_numbers.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	maths/special_numbers/weird_number.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	matrix/binary_search_matrix.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	matrix/count_islands_in_matrix.py	
+SKIP_REF	matrix/count_negative_numbers_in_sorted_matrix.py	TIMEOUT
+ZEN_FAIL	matrix/count_paths.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	matrix/cramers_rule_2x2.py	
+ZEN_FAIL	matrix/inverse_of_matrix.py	[line 69] Error at ',': Expected ':' before block.
+ZEN_FAIL	matrix/kronecker_product.py	[line 21] Error at 'for': a generator expression is only supported as the argument of a call (sum(x for x in xs)); use a list comprehension [x for x in xs] or a generator function.
+ZEN_FAIL	matrix/largest_square_area_in_matrix.py	[line 77] Error at 'largest_square_area': 'largest_square_area' is read by the nested function 'update_area_of_max_square' (line 72) before this function defines it, so that function would use a globa
+SKIP_REF	matrix/matrix_based_game.py	EOFError: EOF when reading a line
+ZEN_FAIL	matrix/matrix_class.py	[line 134] Error at 'property': Decorators on methods other than @staticmethod and @classmethod (@property, ...) are not supported inside a class; use a plain method.
+ZEN_FAIL	matrix/matrix_equalization.py	[zen runtime error] AttributeError: module 'sys' has no attribute 'maxsize'; it has: argv, stdout, stderr, exit
+ZEN_FAIL	matrix/matrix_multiplication_recursion.py	[zen runtime error] TypeError: 'function' object is not subscriptable
+ZEN_FAIL	matrix/matrix_operation.py	[line 10] Error at '[': Expected ')' after parameters.
+ZEN_FAIL	matrix/max_area_of_island.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	matrix/median_matrix.py	SyntaxError: iterable unpacking cannot be used in comprehension
+ZEN_FAIL	matrix/nth_fibonacci_using_matrix_exponentiation.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	matrix/pascal_triangle.py	TIMEOUT
+ZEN_FAIL	matrix/rotate_matrix.py	[line 65] Error at '=': Assigning to a slice is not supported; build a new list (xs = xs[:i] + new + xs[j:]) or change items one by one.
+SKIP_REF	matrix/searching_in_sorted_matrix.py	EOFError: EOF when reading a line
+ZEN_FAIL	matrix/sherman_morrison.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	matrix/similar_matrices.py	ModuleNotFoundError: No module named 'sympy'
+ZEN_FAIL	matrix/spiral_print.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	matrix/transitive_closure.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	matrix/validate_sudoku_board.py	NameError: name 'valid_board' is not defined
+SKIP_REF	matrix/tests/test_matrix_operation.py	ModuleNotFoundError: No module named 'pytest'
+ZEN_FAIL	networking_flow/dinic.py	[zen runtime error] ModuleNotFoundError: No module named 'collections'
+ZEN_FAIL	networking_flow/ford_fulkerson.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	networking_flow/minimum_cut.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	networking_flow/push_relabel.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	neural_network/back_propagation_neural_network.py	ModuleNotFoundError: No module named 'matplotlib'
+SKIP_REF	neural_network/convolution_neural_network.py	ModuleNotFoundError: No module named 'matplotlib'
+ZEN_FAIL	neural_network/lstm.py	[line 409] Error at ',': Expected ']' after slice.
+SKIP_REF	neural_network/perceptron.py	EOFError: EOF when reading a line
+SKIP_REF	neural_network/simple_neural_network.py	EOFError: EOF when reading a line
+ZEN_FAIL	neural_network/sliding_window_attention.py	[line 80] Error at ',': Expected expression.
+ZEN_FAIL	neural_network/two_hidden_layers_neural_network.py	[zen runtime error] AttributeError: module 'np' has no attribute 'float64'; it has: zeros, ones, full, arange, linspace, array, zeros_like, ones_like, add, subtract, multiply, divide, mod, power, mini
+ZEN_FAIL	neural_network/activation_functions/binary_step.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	neural_network/activation_functions/exponential_linear_unit.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	neural_network/activation_functions/gaussian_error_linear_unit.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	neural_network/activation_functions/leaky_rectified_linear_unit.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	neural_network/activation_functions/mish.py	ImportError: attempted relative import with no known parent package
+ZEN_FAIL	neural_network/activation_functions/rectified_linear_unit.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	neural_network/activation_functions/scaled_exponential_linear_unit.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	neural_network/activation_functions/soboleva_modified_hyperbolic_tangent.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	neural_network/activation_functions/softplus.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	neural_network/activation_functions/softsign.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	neural_network/activation_functions/squareplus.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	neural_network/activation_functions/swish.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	neural_network/optimizers/adagrad.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	neural_network/optimizers/adam_optimizer.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	neural_network/optimizers/momentum_sgd.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	neural_network/optimizers/muon_optimizer.py	[line 66] Error at '@': Expected newline or ';' after statement.
+ZEN_FAIL	neural_network/optimizers/nesterov_accelerated_sgd.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	other/activity_selection.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	other/alternative_list_arrange.py	[line 20] Error at 'if': Expected ')' after expression.
+ZEN_FAIL	other/bankers_algorithm.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	other/cheap_progress.py	TIMEOUT
+ZEN_FAIL	other/dancing_links.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	other/davis_putnam_logemann_loveland.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	other/doomsday.py	[line 49] Error at 'if': Expected ')' after expression.
+ZEN_FAIL	other/fischer_yates_shuffle.py	[zen runtime error] ModuleNotFoundError: No module named 'typing'
+ZEN_FAIL	other/gauss_easter.py	[zen runtime error] ModuleNotFoundError: No module named 'datetime'
+ZEN_FAIL	other/graham_scan.py	[line 12] Error at 'enum': Expected module name after 'from'. ('enum' is a keyword in zenpy: it cannot be a name; pick another one)
+ZEN_FAIL	other/greedy.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	other/guess_the_number_search.py	EOFError: EOF when reading a line
+ZEN_FAIL	other/h_index.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	other/least_recently_used.py	[line 10] Error at '[': Expected ':' after class name.
+ZEN_FAIL	other/lfu_cache.py	[line 10] Error at '[': Expected ':' after class name.
+SKIP_REF	other/linear_congruential_generator.py	TIMEOUT
+ZEN_FAIL	other/lru_cache.py	[line 10] Error at '[': Expected ':' after class name.
+ZEN_FAIL	other/magicdiamondpattern.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	other/majority_vote_algorithm.py	[zen runtime error] ModuleNotFoundError: No module named 'collections'
+SKIP_REF	other/maximum_subsequence.py	EOFError: EOF when reading a line
+SKIP_REF	other/nested_brackets.py	EOFError: EOF when reading a line
+ZEN_FAIL	other/number_container_system.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	other/password.py	EOFError: EOF when reading a line
+ZEN_FAIL	other/pipeline.py	[line 34] Error at '*': '*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a list, tuple or set: join them with + ([0] + list(xs)) or a loop.
+SAME	other/quine.py	
+SAME	other/scoring_algorithm.py	
+SKIP_REF	other/sdes.py	EOFError: EOF when reading a line
+ZEN_FAIL	other/sliding_window_maximum.py	[zen runtime error] ModuleNotFoundError: No module named 'collections'
+SKIP_REF	other/token_bucket.py	TIMEOUT
+SKIP_REF	other/tower_of_hanoi.py	EOFError: EOF when reading a line
+ZEN_FAIL	other/word_search.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	physics/altitude_pressure.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	physics/archimedes_principle_of_buoyant_force.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	physics/basic_orbital_capture.py	[zen runtime error] ModuleNotFoundError: No module named 'scipy.constants'
+ZEN_FAIL	physics/boyles_law.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	physics/bragg_angle.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	physics/casimir_effect.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	physics/center_of_mass.py	[zen runtime error] ModuleNotFoundError: No module named 'collections'
+ZEN_FAIL	physics/centripetal_force.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	physics/coulombs_law.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	physics/doppler_frequency.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	physics/escape_velocity.py	EOFError: EOF when reading a line
+ZEN_FAIL	physics/faraday_lenz_law.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	physics/first_law_of_thermodynamics.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	physics/fresnel_diffract.py	[line 147] Error at 'j': Expected ')' after arguments.
+ZEN_FAIL	physics/grahams_law.py	[line 62] Error at 'if': Expected ')' after expression.
+ZEN_FAIL	physics/hamiltonian.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	physics/hookes_law.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	physics/horizontal_projectile_motion.py	EOFError: EOF when reading a line
+ZEN_FAIL	physics/hubble_parameter.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	physics/ideal_gas_law.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	physics/in_static_equilibrium.py	[line 57] Error at ',': Expected expression.
+ZEN_FAIL	physics/kinetic_energy.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	physics/lens_formulae.py	
+ZEN_FAIL	physics/light_aberration.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	physics/lorentz_transformation_four_vector.py	ModuleNotFoundError: No module named 'sympy'
+ZEN_FAIL	physics/magnetic_flux.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	physics/malus_law.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	physics/mass_energy_equivalence.py	[zen runtime error] ModuleNotFoundError: No module named 'scipy.constants'
+ZEN_FAIL	physics/maxwells_equations.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	physics/mirror_formulae.py	
+SKIP_REF	physics/n_body_simulation.py	ModuleNotFoundError: No module named 'matplotlib'
+ZEN_FAIL	physics/newtons_law_of_gravitation.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	physics/newtons_second_law_of_motion.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	physics/orbital_transfer_work.py	EOFError: EOF when reading a line
+ZEN_FAIL	physics/period_of_pendulum.py	[zen runtime error] ModuleNotFoundError: No module named 'scipy.constants'
+ZEN_FAIL	physics/photoelectric_effect.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	physics/potential_energy.py	[zen runtime error] ModuleNotFoundError: No module named 'scipy.constants'
+ZEN_FAIL	physics/rainfall_intensity.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	physics/relativistic_kinetic_energy.py	[zen runtime error] ModuleNotFoundError: No module named 'scipy.constants'
+ZEN_FAIL	physics/relativistic_velocity_summation.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	physics/reynolds_number.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	physics/rms_speed_of_molecule.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	physics/shear_stress.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SAME	physics/snells_law.py	
+ZEN_FAIL	physics/speed_of_sound.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	physics/speeds_of_gas_molecules.py	[zen runtime error] ModuleNotFoundError: No module named 'scipy.constants'
+ZEN_FAIL	physics/terminal_velocity.py	[zen runtime error] ModuleNotFoundError: No module named 'scipy.constants'
+SAME	project_euler/problem_001/sol1.py	
+SAME	project_euler/problem_001/sol2.py	
+SAME	project_euler/problem_001/sol3.py	
+SAME	project_euler/problem_001/sol4.py	
+SAME	project_euler/problem_001/sol5.py	
+SAME	project_euler/problem_001/sol6.py	
+SAME	project_euler/problem_001/sol7.py	
+SAME	project_euler/problem_002/sol1.py	
+SAME	project_euler/problem_002/sol2.py	
+SAME	project_euler/problem_002/sol3.py	
+SKIP_REF	project_euler/problem_002/sol4.py	SyntaxError: multiple exception types must be parenthesized
+SAME	project_euler/problem_002/sol5.py	
+SKIP_REF	project_euler/problem_003/sol1.py	SyntaxError: multiple exception types must be parenthesized
+SKIP_REF	project_euler/problem_003/sol2.py	SyntaxError: multiple exception types must be parenthesized
+SKIP_REF	project_euler/problem_003/sol3.py	SyntaxError: multiple exception types must be parenthesized
+SAME	project_euler/problem_004/sol1.py	
+SAME	project_euler/problem_004/sol2.py	
+SKIP_REF	project_euler/problem_005/sol1.py	SyntaxError: multiple exception types must be parenthesized
+SKIP_REF	project_euler/problem_005/sol2.py	SyntaxError: multiple exception types must be parenthesized
+SAME	project_euler/problem_006/sol1.py	
+SAME	project_euler/problem_006/sol2.py	
+SAME	project_euler/problem_006/sol3.py	
+SAME	project_euler/problem_006/sol4.py	
+SAME	project_euler/problem_007/sol1.py	
+SKIP_REF	project_euler/problem_007/sol2.py	SyntaxError: multiple exception types must be parenthesized
+ZEN_FAIL	project_euler/problem_007/sol3.py	[zen runtime error] ModuleNotFoundError: No module named 'itertools'
+ZEN_FAIL	project_euler/problem_008/sol1.py	[zen runtime error] AttributeError: module 'sys' has no attribute 'maxsize'; it has: argv, stdout, stderr, exit
+ZEN_FAIL	project_euler/problem_008/sol2.py	[zen runtime error] ModuleNotFoundError: No module named 'functools'
+ZEN_FAIL	project_euler/problem_008/sol3.py	[zen runtime error] AttributeError: module 'sys' has no attribute 'maxsize'; it has: argv, stdout, stderr, exit
+SAME	project_euler/problem_009/sol1.py	
+SAME	project_euler/problem_009/sol2.py	
+SAME	project_euler/problem_009/sol3.py	
+SAME	project_euler/problem_009/sol4.py	
+SAME	project_euler/problem_010/sol1.py	
+ZEN_FAIL	project_euler/problem_010/sol2.py	[zen runtime error] ModuleNotFoundError: No module named 'collections.abc'
+SAME	project_euler/problem_010/sol3.py	
+ZEN_FAIL	project_euler/problem_011/sol1.py	[zen runtime error] NameError: name '__file__' is not defined
+ZEN_FAIL	project_euler/problem_011/sol2.py	[zen runtime error] NameError: name '__file__' is not defined
+SAME	project_euler/problem_012/sol1.py	
+ZEN_FAIL	project_euler/problem_012/sol2.py	[line 53] Error at 'for': Expected ')' after argument to next().
+ZEN_FAIL	project_euler/problem_013/sol1.py	[zen runtime error] NameError: name '__file__' is not defined
+ZEN_FAIL	project_euler/problem_013/sol2.py	[zen runtime error] NameError: name '__file__' is not defined
+SKIP_REF	project_euler/problem_014/sol1.py	EOFError: EOF when reading a line
+SKIP_REF	project_euler/problem_014/sol2.py	EOFError: EOF when reading a line
+ZEN_FAIL	project_euler/problem_015/sol1.py	[zen runtime error] OverflowError: factorial() result does not fit in 64 bits
+SAME	project_euler/problem_015/sol2.py	
+SKIP_REF	project_euler/problem_016/sol1.py	EOFError: EOF when reading a line
+SKIP_REF	project_euler/problem_016/sol2.py	EOFError: EOF when reading a line
+SKIP_REF	project_euler/problem_017/sol1.py	EOFError: EOF when reading a line
+ZEN_FAIL	project_euler/problem_018/solution.py	[zen runtime error] NameError: name '__file__' is not defined
+SAME	project_euler/problem_019/sol1.py	
+SKIP_REF	project_euler/problem_020/sol1.py	EOFError: EOF when reading a line
+SKIP_REF	project_euler/problem_020/sol2.py	EOFError: EOF when reading a line
+SKIP_REF	project_euler/problem_020/sol3.py	EOFError: EOF when reading a line
+SKIP_REF	project_euler/problem_020/sol4.py	EOFError: EOF when reading a line
+SKIP_REF	project_euler/problem_021/sol1.py	EOFError: EOF when reading a line
+ZEN_FAIL	project_euler/problem_022/sol1.py	[zen runtime error] NameError: name '__file__' is not defined
+ZEN_FAIL	project_euler/problem_022/sol2.py	[zen runtime error] NameError: name '__file__' is not defined
+SAME	project_euler/problem_023/sol1.py	
+ZEN_FAIL	project_euler/problem_024/sol1.py	[zen runtime error] ModuleNotFoundError: No module named 'itertools'
+SKIP_REF	project_euler/problem_025/sol1.py	EOFError: EOF when reading a line
+SKIP_REF	project_euler/problem_025/sol2.py	EOFError: EOF when reading a line
+SKIP_REF	project_euler/problem_025/sol3.py	EOFError: EOF when reading a line
+ZEN_FAIL	project_euler/problem_026/sol1.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	project_euler/problem_027/sol1.py	
+SAME	project_euler/problem_028/sol1.py	
+SKIP_REF	project_euler/problem_029/sol1.py	EOFError: EOF when reading a line
+SAME	project_euler/problem_030/sol1.py	
+SKIP_REF	project_euler/problem_031/sol1.py	EOFError: EOF when reading a line
+SAME	project_euler/problem_031/sol2.py	
+ZEN_FAIL	project_euler/problem_032/sol32.py	[zen runtime error] ModuleNotFoundError: No module named 'itertools'
+ZEN_FAIL	project_euler/problem_033/sol1.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SAME	project_euler/problem_034/sol1.py	
+ZEN_FAIL	project_euler/problem_035/sol1.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	project_euler/problem_036/sol1.py	EOFError: EOF when reading a line
+ZEN_FAIL	project_euler/problem_037/sol1.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	project_euler/problem_038/sol1.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	project_euler/problem_039/sol1.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SAME	project_euler/problem_040/sol1.py	
+ZEN_FAIL	project_euler/problem_041/sol1.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	project_euler/problem_042/solution42.py	[zen runtime error] NameError: name '__file__' is not defined
+ZEN_FAIL	project_euler/problem_043/sol1.py	[zen runtime error] ModuleNotFoundError: No module named 'itertools'
+SAME	project_euler/problem_044/sol1.py	
+SAME	project_euler/problem_045/sol1.py	
+ZEN_FAIL	project_euler/problem_046/sol1.py	[line 102] Error at 'else': 'else' after a loop is not supported in zenpy; set a flag before the loop (found = False), set it where you break, and test it after.
+ZEN_FAIL	project_euler/problem_047/sol1.py	[zen runtime error] ModuleNotFoundError: No module named 'functools'
+ZEN_FAIL	project_euler/problem_048/sol1.py	[zen runtime error] OverflowError: (34, 'Numerical result out of range')
+ZEN_FAIL	project_euler/problem_049/sol1.py	[zen runtime error] ModuleNotFoundError: No module named 'itertools'
+ZEN_FAIL	project_euler/problem_050/sol1.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	project_euler/problem_051/sol1.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SAME	project_euler/problem_052/sol1.py	
+ZEN_FAIL	project_euler/problem_053/sol1.py	[zen runtime error] OverflowError: factorial() result does not fit in 64 bits
+ZEN_FAIL	project_euler/problem_054/sol1.py	[line 136] Error at 'property': Decorators on methods other than @staticmethod and @classmethod (@property, ...) are not supported inside a class; use a plain method.
+SKIP_REF	project_euler/problem_054/test_poker_hand.py	ModuleNotFoundError: No module named 'pytest'
+ZEN_FAIL	project_euler/problem_055/sol1.py	[line 75] Error at 'else': 'else' after a loop is not supported in zenpy; set a flag before the loop (found = False), set it where you break, and test it after.
+ZEN_FAIL	project_euler/problem_056/sol1.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+DIFF_OUT	project_euler/problem_057/sol1.py	
+ZEN_FAIL	project_euler/problem_058/sol1.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	project_euler/problem_059/sol1.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	project_euler/problem_060/sol1.py	[line 232] Error at '*': '*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a list, tuple or set: join them with + ([0] + list(xs)) or a loop.
+ZEN_FAIL	project_euler/problem_062/sol1.py	[zen runtime error] ModuleNotFoundError: No module named 'collections'
+DIFF_OUT	project_euler/problem_063/sol1.py	
+SKIP_REF	project_euler/problem_064/sol1.py	EOFError: EOF when reading a line
+DIFF_OUT	project_euler/problem_065/sol1.py	
+ZEN_FAIL	project_euler/problem_067/sol1.py	[zen runtime error] NameError: name '__file__' is not defined
+ZEN_FAIL	project_euler/problem_067/sol2.py	[zen runtime error] NameError: name '__file__' is not defined
+ZEN_FAIL	project_euler/problem_068/sol1.py	[line 89] Error at '=': Assigning to a slice is not supported; build a new list (xs = xs[:i] + new + xs[j:]) or change items one by one.
+SAME	project_euler/problem_069/sol1.py	
+ZEN_FAIL	project_euler/problem_070/sol1.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SAME	project_euler/problem_071/sol1.py	
+ZEN_FAIL	project_euler/problem_072/sol1.py	[zen runtime error] TypeError: buffer index must be integer
+ZEN_FAIL	project_euler/problem_072/sol2.py	[zen runtime error] AttributeError: set has no method 'difference_update'
+SAME	project_euler/problem_073/sol1.py	
+SAME	project_euler/problem_074/sol1.py	
+ZEN_FAIL	project_euler/problem_074/sol2.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	project_euler/problem_075/sol1.py	[zen runtime error] ModuleNotFoundError: No module named 'collections'
+SKIP_REF	project_euler/problem_076/sol1.py	EOFError: EOF when reading a line
+ZEN_FAIL	project_euler/problem_077/sol1.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	project_euler/problem_078/sol1.py	[zen runtime error] ModuleNotFoundError: No module named 'itertools'
+SKIP_REF	project_euler/problem_079/sol1.py	SyntaxError: iterable unpacking cannot be used in comprehension
+ZEN_FAIL	project_euler/problem_080/sol1.py	[zen runtime error] ModuleNotFoundError: No module named 'decimal'
+ZEN_FAIL	project_euler/problem_081/sol1.py	[zen runtime error] NameError: name '__file__' is not defined
+ZEN_FAIL	project_euler/problem_082/sol1.py	[zen runtime error] NameError: name '__file__' is not defined
+ZEN_FAIL	project_euler/problem_085/sol1.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	project_euler/problem_086/sol1.py	[zen runtime error] AttributeError: 'float' object has no attribute 'is_integer'
+ZEN_FAIL	project_euler/problem_087/sol1.py	[zen runtime error] AttributeError: set has no method 'difference_update'
+ZEN_FAIL	project_euler/problem_089/sol1.py	[zen runtime error] NameError: name '__file__' is not defined
+ZEN_FAIL	project_euler/problem_091/sol1.py	[line 53] Error at ',': Only keyword arguments may follow a '*' spread.
+ZEN_FAIL	project_euler/problem_092/sol1.py	[line 98] Error at '*': '*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a list, tuple or set: join them with + ([0] + list(xs)) or a loop.
+SAME	project_euler/problem_094/sol1.py	
+SAME	project_euler/problem_095/sol1.py	
+ZEN_FAIL	project_euler/problem_097/sol1.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	project_euler/problem_099/sol1.py	[zen runtime error] NameError: name '__file__' is not defined
+SAME	project_euler/problem_100/sol1.py	
+ZEN_FAIL	project_euler/problem_101/sol1.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	project_euler/problem_102/sol1.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	project_euler/problem_104/sol1.py	[zen runtime error] AttributeError: module 'sys' has no attribute 'set_int_max_str_digits'; it has: argv, stdout, stderr, exit
+ZEN_FAIL	project_euler/problem_107/sol1.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	project_euler/problem_109/sol1.py	[line 68] Error at '*': '*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a list, tuple or set: join them with + ([0] + list(xs)) or a loop.
+ZEN_FAIL	project_euler/problem_111/sol1.py	[zen runtime error] TypeError: sqrt: expected buffer argument
+ZEN_FAIL	project_euler/problem_112/sol1.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	project_euler/problem_113/sol1.py	
+SAME	project_euler/problem_114/sol1.py	
+ZEN_FAIL	project_euler/problem_115/sol1.py	[zen runtime error] ModuleNotFoundError: No module named 'itertools'
+SAME	project_euler/problem_116/sol1.py	
+SAME	project_euler/problem_117/sol1.py	
+ZEN_FAIL	project_euler/problem_119/sol1.py	[zen runtime error] OverflowError: cannot convert float value to a 64-bit integer
+SAME	project_euler/problem_120/sol1.py	
+ZEN_FAIL	project_euler/problem_121/sol1.py	[zen runtime error] ModuleNotFoundError: No module named 'itertools'
+SKIP_REF	project_euler/problem_122/sol1.py	TIMEOUT
+ZEN_FAIL	project_euler/problem_123/sol1.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	project_euler/problem_124/sol1.py	[line 69] Error at '*': '*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a list, tuple or set: join them with + ([0] + list(xs)) or a loop.
+SAME	project_euler/problem_125/sol1.py	
+SAME	project_euler/problem_129/sol1.py	
+SAME	project_euler/problem_131/sol1.py	
+SAME	project_euler/problem_135/sol1.py	
+SKIP_REF	project_euler/problem_136/sol1.py	TIMEOUT
+SAME	project_euler/problem_137/sol1.py	
+SAME	project_euler/problem_138/sol1.py	
+SAME	project_euler/problem_142/sol1.py	
+SAME	project_euler/problem_144/sol1.py	
+SKIP_REF	project_euler/problem_145/sol1.py	TIMEOUT
+SAME	project_euler/problem_164/sol1.py	
+SAME	project_euler/problem_173/sol1.py	
+ZEN_FAIL	project_euler/problem_174/sol1.py	[zen runtime error] ModuleNotFoundError: No module named 'collections'
+ZEN_FAIL	project_euler/problem_180/sol1.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	project_euler/problem_187/sol1.py	TIMEOUT
+SAME	project_euler/problem_188/sol1.py	
+SAME	project_euler/problem_190/sol1.py	
+SAME	project_euler/problem_191/sol1.py	
+ZEN_FAIL	project_euler/problem_203/sol1.py	[line 54] Error at '*': '*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a list, tuple or set: join them with + ([0] + list(xs)) or a loop.
+ZEN_FAIL	project_euler/problem_205/sol1.py	[zen runtime error] ModuleNotFoundError: No module named 'itertools'
+SAME	project_euler/problem_206/sol1.py	
+SAME	project_euler/problem_207/sol1.py	
+SAME	project_euler/problem_234/sol1.py	
+SAME	project_euler/problem_301/sol1.py	
+ZEN_FAIL	project_euler/problem_345/sol1.py	[zen runtime error] ModuleNotFoundError: No module named 'numpy.typing'
+SAME	project_euler/problem_493/sol1.py	
+SAME	project_euler/problem_551/sol1.py	
+ZEN_FAIL	project_euler/problem_587/sol1.py	[zen runtime error] ModuleNotFoundError: No module named 'itertools'
+ZEN_FAIL	project_euler/problem_686/sol1.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	project_euler/problem_800/sol1.py	
+DIFF_OUT	quantum/shor_algorithm.py	
+SKIP_REF	scheduling/cpuschedulingalgorithms.py	ModuleNotFoundError: No module named 'matplotlib'
+ZEN_FAIL	scheduling/first_come_first_served.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	scheduling/highest_response_ratio_next.py	[zen runtime error] ModuleNotFoundError: No module named 'statistics'
+ZEN_FAIL	scheduling/job_sequence_with_deadline.py	[line 50] Error at 'for': a generator expression is only supported as the argument of a call (sum(x for x in xs)); use a list comprehension [x for x in xs] or a generator function.
+ZEN_FAIL	scheduling/job_sequencing_with_deadline.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	scheduling/multi_level_feedback_queue.py	[zen runtime error] ModuleNotFoundError: No module named 'collections'
+ZEN_FAIL	scheduling/non_preemptive_shortest_job_first.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	scheduling/round_robin.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	scheduling/shortest_job_first.py	ModuleNotFoundError: No module named 'pandas'
+ZEN_FAIL	scheduling/weighted_interval_scheduling.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	searches/binary_search.py	EOFError: EOF when reading a line
+SKIP_REF	searches/binary_tree_traversal.py	EOFError: EOF when reading a line
+ZEN_FAIL	searches/double_linear_search.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	searches/double_linear_search_recursion.py	NameError: name 'Comparable' is not defined
+SKIP_REF	searches/exponential_search.py	EOFError: EOF when reading a line
+ZEN_FAIL	searches/fibonacci_search.py	[zen runtime error] ModuleNotFoundError: No module named 'functools'
+SKIP_REF	searches/hill_climbing.py	ModuleNotFoundError: No module named 'matplotlib'
+ZEN_FAIL	searches/interpolation_search.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	searches/jump_search.py	EOFError: EOF when reading a line
+SKIP_REF	searches/linear_search.py	EOFError: EOF when reading a line
+SAME	searches/median_of_medians.py	
+SAME	searches/quick_select.py	
+SKIP_REF	searches/sentinel_linear_search.py	EOFError: EOF when reading a line
+SKIP_REF	searches/simple_binary_search.py	EOFError: EOF when reading a line
+SKIP_REF	searches/simulated_annealing.py	ImportError: attempted relative import with no known parent package
+SKIP_REF	searches/tabu_search.py	tabu_search.py: error: the following arguments are required: -f/--File, -i/--Iterations, -s/--Size
+SKIP_REF	searches/ternary_search.py	EOFError: EOF when reading a line
+ZEN_FAIL	sorts/adaptive_merge_sort.py	[line 5] Error at '...': Expected expression.
+ZEN_FAIL	sorts/bead_sort.py	[zen runtime error] AssertionError: 
+SKIP_REF	sorts/benchmark_sorts.py	TIMEOUT
+SKIP_REF	sorts/binary_insertion_sort.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/bitonic_sort.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/bogo_sort.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/bubble_sort.py	TIMEOUT
+ZEN_FAIL	sorts/bubble_sort_recursive.py	[line 9] Error at '...': Expected expression.
+SKIP_REF	sorts/bucket_sort.py	SyntaxError: iterable unpacking cannot be used in comprehension
+SKIP_REF	sorts/circle_sort.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/cocktail_shaker_sort.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/comb_sort.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/counting_sort.py	EOFError: EOF when reading a line
+ZEN_FAIL	sorts/cycle_sort.py	[line 10] Error at '...': Expected expression.
+SKIP_REF	sorts/cyclic_sort.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/double_sort.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/dutch_national_flag_sort.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/exchange_sort.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/external_sort.py	external_sort.py: error: the following arguments are required: <filename>
+ZEN_FAIL	sorts/flash_sort.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	sorts/gnome_sort.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/heap_sort.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/insertion_sort.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/intro_sort.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/iterative_merge_sort.py	EOFError: EOF when reading a line
+DIFF_OUT	sorts/kirkpatrick_reisch_sort.py	
+SKIP_REF	sorts/merge_insertion_sort.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/merge_sort.py	EOFError: EOF when reading a line
+ZEN_FAIL	sorts/msd_radix_sort.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	sorts/natural_sort.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	sorts/odd_even_sort.py	EOFError: EOF when reading a line
+ZEN_FAIL	sorts/odd_even_transposition_parallel.py	[zen runtime error] ModuleNotFoundError: No module named 'multiprocessing'
+ZEN_FAIL	sorts/odd_even_transposition_single_threaded.py	[line 20] Error at '...': Expected expression.
+SKIP_REF	sorts/pancake_sort.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/patience_sort.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/pigeon_sort.py	EOFError: EOF when reading a line
+SAME	sorts/pigeonhole_sort.py	
+SKIP_REF	sorts/power_sort.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/quick_sort.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/quick_sort_3_partition.py	EOFError: EOF when reading a line
+ZEN_FAIL	sorts/radix_sort.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	sorts/recursive_insertion_sort.py	EOFError: EOF when reading a line
+ZEN_FAIL	sorts/recursive_mergesort_array.py	[line 12] Error at '...': Expected expression.
+ZEN_FAIL	sorts/recursive_quick_sort.py	[line 15] Error at '...': Expected expression.
+SKIP_REF	sorts/reverse_selection.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/reversort.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/selection_sort.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/shell_sort.py	EOFError: EOF when reading a line
+ZEN_FAIL	sorts/shrink_shell_sort.py	[line 27] Error at '...': Expected expression.
+ZEN_FAIL	sorts/slowsort.py	[line 18] Error at '...': Expected expression.
+ZEN_FAIL	sorts/smoothsort.py	[line 17] Error at '...': Expected expression.
+ZEN_FAIL	sorts/stalin_sort.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	sorts/stooge_sort.py	EOFError: EOF when reading a line
+ZEN_FAIL	sorts/strand_sort.py	[line 6] Error at '...': Expected expression.
+ZEN_FAIL	sorts/tim_sort.py	[line 6] Error at '...': Expected expression.
+SAME	sorts/topological_sort.py	
+ZEN_FAIL	sorts/tree_sort.py	[line 14] Error at '...': Expected expression.
+SKIP_REF	sorts/unknown_sort.py	EOFError: EOF when reading a line
+SKIP_REF	sorts/wiggle_sort.py	EOFError: EOF when reading a line
+ZEN_FAIL	strings/aho_corasick.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SAME	strings/alternative_string_arrange.py	
+ZEN_FAIL	strings/anagrams.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	strings/autocomplete_using_trie.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	strings/barcode_validator.py	EOFError: EOF when reading a line
+ZEN_FAIL	strings/bitap_string_match.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	strings/booths_algorithm.py	
+ZEN_FAIL	strings/boyer_moore_horspool.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+ZEN_FAIL	strings/boyer_moore_search.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	strings/bpe_tokenizer.py	[line 121] Error at '""': Expected newline or ';' after statement.
+ZEN_FAIL	strings/camel_case_to_snake_case.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	strings/can_string_be_rearranged_as_palindrome.py	EOFError: EOF when reading a line
+ZEN_FAIL	strings/capitalize.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	strings/check_anagrams.py	EOFError: EOF when reading a line
+ZEN_FAIL	strings/count_vowels.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	strings/count_vowels_consonants.py	
+ZEN_FAIL	strings/credit_card_validator.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	strings/damerau_levenshtein_distance.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	strings/detecting_english_programmatically.py	[zen runtime error] ModuleNotFoundError: No module named 'string'
+ZEN_FAIL	strings/dna.py	[zen runtime error] ModuleNotFoundError: No module named 're'
+SAME	strings/edit_distance.py	
+ZEN_FAIL	strings/frequency_finder.py	[zen runtime error] ModuleNotFoundError: No module named 'string'
+ZEN_FAIL	strings/hamming_distance.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	strings/indian_phone_validator.py	[line 23] Error at 'match': Expected expression. ('match' is a keyword in zenpy: it cannot be a name; pick another one)
+ZEN_FAIL	strings/is_contains_unique_chars.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	strings/is_isogram.py	EOFError: EOF when reading a line
+ZEN_FAIL	strings/is_isomorphic.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	strings/is_pangram.py	TIMEOUT
+ZEN_FAIL	strings/is_polish_national_id.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	strings/is_spain_national_id.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	strings/is_srilankan_phone_number.py	[zen runtime error] ModuleNotFoundError: No module named 're'
+ZEN_FAIL	strings/is_valid_email_address.py	[zen runtime error] ModuleNotFoundError: No module named 'string'
+ZEN_FAIL	strings/jaro_winkler.py	[zen runtime error] ModuleNotFoundError: No module named 'collections'
+ZEN_FAIL	strings/join.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	strings/knuth_morris_pratt.py	[zen runtime error] ModuleNotFoundError: No module named '__future__'
+SKIP_REF	strings/largest_smallest_words.py	EOFError: EOF when reading a line
+SKIP_REF	strings/levenshtein_distance.py	EOFError: EOF when reading a line
+ZEN_FAIL	strings/longest_word_in_sentence.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	strings/lower.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	strings/manacher.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	strings/min_cost_string_conversion.py	
+SAME	strings/min_window_substring.py	
+SAME	strings/naive_string_search.py	
+ZEN_FAIL	strings/ngram.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	strings/palindrome.py	TIMEOUT
+SKIP_REF	strings/pig_latin.py	EOFError: EOF when reading a line
+ZEN_FAIL	strings/prefix_function.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SAME	strings/rabin_karp.py	
+ZEN_FAIL	strings/remove_duplicate.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	strings/reverse_letters.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	strings/reverse_words.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	strings/snake_case_to_camel_pascal_case.py	[line 46] Error at '*': '*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a list, tuple or set: join them with + ([0] + list(xs)) or a loop.
+ZEN_FAIL	strings/split.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	strings/string_is_valid_number.py	[line 7] Error at 'enum': Expected module name after 'from'. ('enum' is a keyword in zenpy: it cannot be a name; pick another one)
+ZEN_FAIL	strings/string_switch_case.py	[zen runtime error] ModuleNotFoundError: No module named 're'
+SAME	strings/strip.py	
+ZEN_FAIL	strings/suffix_automaton.py	[zen runtime error] ModuleNotFoundError: No module named 'dataclasses'
+ZEN_FAIL	strings/text_justification.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	strings/title.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	strings/top_k_frequent_words.py	[zen runtime error] ModuleNotFoundError: No module named 'collections'
+ZEN_FAIL	strings/upper.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	strings/wave_string.py	[zen runtime error] NameError: name '__import__' is not defined
+ZEN_FAIL	strings/wildcard_pattern_matching.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+ZEN_FAIL	strings/word_occurrence.py	[zen runtime error] ModuleNotFoundError: No module named 'collections'
+ZEN_FAIL	strings/word_patterns.py	[zen runtime error] ModuleNotFoundError: No module named 'pprint'
+ZEN_FAIL	strings/z_function.py	[zen runtime error] ModuleNotFoundError: No module named 'doctest'
+SKIP_REF	tests/test_find_and_fix_pep798.py	ModuleNotFoundError: No module named 'pytest'
+SKIP_REF	tests/test_sorts.py	ModuleNotFoundError: No module named 'pytest'
+SKIP_REF	web_programming/co2_emission.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/covid_stats_via_xpath.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/crawl_google_results.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/crawl_google_scholar_citation.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/crypto_price.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/crypto_price_tracker.py	SyntaxError: multiple exception types must be parenthesized
+SKIP_REF	web_programming/currency_converter.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/current_stock_price.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/current_weather.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/daily_horoscope.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/download_images_from_google_query.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/emails_from_url.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/fetch_anime_and_play.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/fetch_bbc_news.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/fetch_github_info.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/fetch_jobs.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/fetch_quotes.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/fetch_well_rx_price.py	SyntaxError: multiple exception types must be parenthesized
+SKIP_REF	web_programming/get_amazon_product_data.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/get_imdb_top_250_movies_csv.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/get_ip_geolocation.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/get_top_billionaires.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/get_top_hn_posts.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/giphy.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/instagram_crawler.py	SyntaxError: multiple exception types must be parenthesized
+SKIP_REF	web_programming/instagram_pic.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/instagram_video.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/nasa_data.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/open_google_results.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/random_anime_character.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/recaptcha_verification.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/reddit.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/search_books_by_isbn.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/slack_message.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/test_fetch_github_info.py	ModuleNotFoundError: No module named 'httpx2'
+SKIP_REF	web_programming/world_covid19_stats.py	ModuleNotFoundError: No module named 'httpx2'

@@ -193,8 +193,8 @@ namespace zen
         Token type_tok = previous_;
         bool simple = !check(TOK_DOT) && !check(TOK_LBRACKET);
         while (match(TOK_DOT)) consume(TOK_IDENTIFIER, "Expected type name.");
-        if (simple)
-            skip_nullable_suffix();
+        if (simple && skip_nullable_suffix())
+            simple = false; /* a real union (A | B): no single class to promise */
         if (match(TOK_LBRACKET))
         {
             const bool is_array = type_tok.length == 5 && memcmp(type_tok.start, "Array", 5) == 0;
@@ -212,6 +212,7 @@ namespace zen
                 else if (match(TOK_RBRACKET)) depth--;
                 else advance();
             }
+            skip_nullable_suffix(); /* list[int] | None */
             return;
         }
         if (simple && param_reg >= 0)
@@ -808,27 +809,7 @@ namespace zen
 
         /* Ignore return type annotation: -> Type */
         if (match(TOK_ARROW))
-        {
-            if (check(TOK_STRING) || check(TOK_FSTRING))
-            {
-                advance(); /* quoted return type like 'list[int]' */
-            }
-            else
-            {
-                consume(TOK_IDENTIFIER, "Expected return type name.");
-                while (match(TOK_DOT)) consume(TOK_IDENTIFIER, "Expected type name.");
-                if (match(TOK_LBRACKET))
-                {
-                    int depth = 1;
-                    while (depth > 0 && !check(TOK_EOF))
-                    {
-                        if (match(TOK_LBRACKET)) depth++;
-                        else if (match(TOK_RBRACKET)) depth--;
-                        else advance();
-                    }
-                }
-            }
-        }
+            skip_return_type();
 
         declare_walrus_locals();
         if (params.has_kwargs)
@@ -1179,29 +1160,7 @@ namespace zen
                 ** on a free def. (`-> Self` is read by the signature
                 ** pre-scan, not here.) */
                 if (match(TOK_ARROW))
-                {
-                    if (check(TOK_STRING) || check(TOK_FSTRING))
-                    {
-                        advance();
-                    }
-                    else
-                    {
-                        consume(TOK_IDENTIFIER, "Expected return type name.");
-                        while (match(TOK_DOT)) consume(TOK_IDENTIFIER, "Expected type name.");
-                        if (match(TOK_LBRACKET))
-                        {
-                            int depth = 1;
-                            while (depth > 0 && !check(TOK_EOF))
-                            {
-                                if (match(TOK_LBRACKET)) depth++;
-                                else if (match(TOK_RBRACKET)) depth--;
-                                else advance();
-                            }
-                        }
-                        if (match(TOK_PIPE))
-                            consume(TOK_IDENTIFIER, "Expected type name.");
-                    }
-                }
+                    skip_return_type();
 
                 declare_walrus_locals();
                 if (params.has_kwargs)
@@ -1329,8 +1288,8 @@ namespace zen
                         field_class_tok = previous_;
                         has_field_class = !check(TOK_DOT) && !check(TOK_LBRACKET);
                         while (match(TOK_DOT)) consume(TOK_IDENTIFIER, "Expected type name.");
-                        if (has_field_class)
-                            skip_nullable_suffix();
+                        if (has_field_class && skip_nullable_suffix())
+                            has_field_class = false;
                         if (match(TOK_LBRACKET))
                         {
                             int depth = 1;
@@ -2081,8 +2040,8 @@ namespace zen
                         advance();
                         has_simple_type = !check(TOK_DOT) && !check(TOK_LBRACKET);
                         while (match(TOK_DOT)) consume(TOK_IDENTIFIER, "Expected type name.");
-                        if (has_simple_type)
-                            skip_nullable_suffix();
+                        if (has_simple_type && skip_nullable_suffix())
+                            has_simple_type = false;
                         if (match(TOK_LBRACKET))
                         {
                             /* Only Array[Class] is a VM performance hint.

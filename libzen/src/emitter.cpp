@@ -332,6 +332,12 @@ namespace zen
 
             switch (str[i])
             {
+            case '\n': /* backslash-newline: the line continues inside the string */
+                break;
+            case '\r':
+                if (i + 1 < len && str[i + 1] == '\n')
+                    i++;
+                break;
             case 'n':
                 buf[out++] = '\n';
                 break;

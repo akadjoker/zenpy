@@ -96,6 +96,10 @@ def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after i
   `d.clear(1)`, `st.clear(1)`, `s.strip(chars, 1)` (and `lstrip`, `rstrip`), the zen-only `len`, `size` and `sub`
   methods, `time.time(1)`, `time.sleep(0, 1)` and `json.loads(s, 1, 2)`: do not pass what the call does not take.
   `del a.b[k]` and `del a[i][j]` work.
+- Annotations are read and dropped: `-> None`, `-> A | B`, `a: list[int] | None = None`, `x: int | None = 5` and
+  `self.x: int = 5` (an attribute annotation needs its value). A single class name is a speed hint; a union
+  (`A | B`) is not. Unary `+x` is `-(-x)`: the number itself, a `TypeError` for anything else. A backslash before
+  a newline inside a string (`"a \` + newline + `b"`) continues the line, as in Python.
 - `/ // % **`, `+`, `-` and unary minus on operands they do not take are a `TypeError`. A class can define
   `__truediv__` (or `__div__`), `__floordiv__`, `__mod__` and `__pow__`; there is no `__rtruediv__`, `__rfloordiv__`
   or `__rpow__`.

@@ -2759,15 +2759,45 @@ namespace zen
         return false;
     }
 
-    void Compiler::skip_nullable_suffix()
+    /* One type in an annotation: None, a quoted type, or Name(.Name)*[...]. */
+    void Compiler::skip_type_atom()
+    {
+        if (match(TOK_NONE) || match(TOK_STRING) || match(TOK_FSTRING))
+            return;
+        consume(TOK_IDENTIFIER, "Expected type name.");
+        while (match(TOK_DOT)) consume(TOK_IDENTIFIER, "Expected type name.");
+        if (match(TOK_LBRACKET))
+        {
+            int depth = 1;
+            while (depth > 0 && !check(TOK_EOF))
+            {
+                if (match(TOK_LBRACKET)) depth++;
+                else if (match(TOK_RBRACKET)) depth--;
+                else advance();
+            }
+        }
+    }
+
+    /* `-> Type` after the parameters: None, `A | B`, `list[int] | None` are all read and dropped. */
+    void Compiler::skip_return_type()
+    {
+        skip_type_atom();
+        skip_nullable_suffix();
+    }
+
+    /* Returns true when a member other than None followed (a real union). */
+    bool Compiler::skip_nullable_suffix()
     {
         if (match(TOK_QMARK))
-            return;
-        if (check(TOK_PIPE))
+            return false;
+        bool real_union = false;
+        while (match(TOK_PIPE))
         {
-            advance();
-            consume(TOK_NONE, "Expected 'None' after '|' in a type annotation.");
+            if (!check(TOK_NONE))
+                real_union = true;
+            skip_type_atom();
         }
+        return real_union;
     }
 
     void Compiler::set_local_type_hint(int reg, const Token &type_tok)

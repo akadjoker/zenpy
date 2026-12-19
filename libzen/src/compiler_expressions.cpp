@@ -226,6 +226,7 @@ namespace zen
             return variable(token, dest, kNoAssign);
         case TOK_SUPER:
             return super_expr(dest);
+        case TOK_PLUS:
         case TOK_MINUS:
         case TOK_TILDE:
         case TOK_NOT:
@@ -961,6 +962,11 @@ namespace zen
                 }
             }
             state_->emitter.emit_abc(OP_NEG, reg, operand, 0, token.line);
+            break;
+        case TOK_PLUS:
+            /* `+x`: the number itself, and a TypeError for anything else, as -(-x) gives */
+            state_->emitter.emit_abc(OP_NEG, reg, operand, 0, token.line);
+            state_->emitter.emit_abc(OP_NEG, reg, reg, 0, token.line);
             break;
         case TOK_TILDE:
             state_->emitter.emit_abc(OP_BNOT, reg, operand, 0, token.line);
@@ -2312,6 +2318,16 @@ namespace zen
             capture_receiver_origin(obj, origin);
         consume(TOK_IDENTIFIER, "Expected field name after '.'.");
         Token field = previous_;
+
+        /* `self.x: int = 5`: the annotation of an attribute is read and dropped, then the `=` is taken as usual */
+        if (can_assign == kStatementAssign && check(TOK_COLON))
+        {
+            advance();
+            skip_type_atom();
+            skip_nullable_suffix();
+            if (!check(TOK_EQ))
+                error_at_current("An annotated attribute needs a value: 'self.x: int = 0'.");
+        }
 
         int reg = (dest >= 0) ? dest : alloc_reg();
 

@@ -632,7 +632,9 @@ namespace zen
         ** stays a plain class hint — checked field/method forms already
         ** fall back on a None receiver, so nullable adds nothing at run
         ** time; the annotation is for the reader. */
-        void skip_nullable_suffix();
+        bool skip_nullable_suffix(); /* true when a non-None union member followed */
+        void skip_type_atom();
+        void skip_return_type();
         void set_global_type_hint(int gidx, const Token &type_tok);
         void set_local_array_element_type(int reg, const Token &type_tok);
         void set_global_array_element_type(int gidx, const Token &type_tok);

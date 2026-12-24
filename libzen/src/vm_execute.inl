@@ -1974,6 +1974,17 @@
                     RT_ERROR("argument of type '%s' is not iterable", zen_type_name_of(haystack));
                 }
             }
+            else if (is_fiber(haystack))
+            {
+                /* a generator gives its items one by one, and stops at the one that matches */
+                SAVE_IP();
+                Value item;
+                while (!found && generator_next(as_fiber(haystack), &item))
+                    found = values_equal(item, needle) || values_deep_equal(item, needle);
+                LOAD_STATE();
+                if (had_error_)
+                    ERROR_EXIT();
+            }
             else
             {
                 RT_ERROR("argument of type '%s' is not iterable", val_type_str(haystack));
@@ -3803,14 +3814,8 @@
                     goto getfield_done;
                 }
             }
-            if (is_native(receiver) && as_native(receiver)->name)
-            {
-                const char *tn = as_native(receiver)->name->chars;
-                if (!strcmp(tn, "str") || !strcmp(tn, "list") || !strcmp(tn, "dict") || !strcmp(tn, "int") ||
-                    !strcmp(tn, "float"))
-                    RT_ERROR("AttributeError: '%s.%s' is not supported: %s is a function in zenpy, not a class; "
-                             "use a lambda (key=lambda s: s.%s())", tn, name->chars, tn, name->chars);
-            }
+            if (is_type_value(receiver) && is_native(receiver))
+                RT_ERROR("AttributeError: type object '%s' has no attribute '%s'", as_native(receiver)->name->chars, name->chars);
             RT_ERROR("'%s' object has no attribute '%s'", zen_type_name_of(receiver), name->chars);
         getfield_done:
             NEXT();
@@ -3971,7 +3976,7 @@
                 map_set(&gc_, mod, val_obj((Obj *)name), val);
                 goto setfield_done;
             }
-            RT_ERROR("cannot set field '%s' on this type", name->chars);
+            RT_ERROR("AttributeError: '%s' object has no attribute '%s'", zen_type_name_of(receiver), name->chars);
         setfield_done:
             NEXT();
         }
@@ -4252,6 +4257,8 @@
                     ERROR_EXIT();
                 R[ZEN_A(i)] = r;
             }
+            else if (is_type_value(container) && is_type_argument(key))
+                R[ZEN_A(i)] = container; /* list[int], Stack[str]: only annotations tell it from the type */
             else
             {
                 RT_ERROR("'%s' object is not subscriptable", zen_type_name_of(container));
@@ -6631,7 +6638,7 @@
                     RT_ERROR("ImportError: cannot import module '%s' (its own error is shown above)", mod_name->chars);
                 }
                 RT_ERROR("ModuleNotFoundError: No module named '%s'%s", mod_name->chars,
-                         find_script_lib(mod_name->chars) ? " (left out of this build)" : "");
+                         find_script_lib(mod_name->chars) ? " (left out of this build)" : missing_module_hint(mod_name->chars));
             }
 
             /* Build ObjMap: name_string → Value(native) */

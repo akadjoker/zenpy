@@ -398,7 +398,7 @@ namespace zen
             *out = r;
             return 1;
         }
-        runtime_error("TypeError: '%s' object is not iterable%s", zen_type_name(*src), strcmp(zen_type_name(*src), "File") == 0 ? "; read its lines with f.readlines() or f.read().splitlines()" : "");
+        runtime_error("TypeError: '%s' object is not iterable", zen_type_name(*src));
         return -1;
     }
 
@@ -484,7 +484,7 @@ namespace zen
             }
             return iter_instance_next(src, idx, out);
         }
-        runtime_error("TypeError: '%s' object is not iterable%s", zen_type_name(it), strcmp(zen_type_name(it), "File") == 0 ? "; read its lines with f.readlines() or f.read().splitlines()" : "");
+        runtime_error("TypeError: '%s' object is not iterable", zen_type_name(it));
         return -1;
     }
 
@@ -572,13 +572,13 @@ namespace zen
             }
             else if (!find_instance_method(x, "__getitem__", &fn))
             {
-                runtime_error("TypeError: '%s' object is not iterable%s", zen_type_name(x), strcmp(zen_type_name(x), "File") == 0 ? "; read its lines with f.readlines() or f.read().splitlines()" : "");
+                runtime_error("TypeError: '%s' object is not iterable", zen_type_name(x));
                 return false;
             }
         }
         else if (!(is_array(x) || is_string(x) || is_map(x) || is_set(x) || is_range(x)))
         {
-            runtime_error("TypeError: '%s' object is not iterable%s", zen_type_name(x), strcmp(zen_type_name(x), "File") == 0 ? "; read its lines with f.readlines() or f.read().splitlines()" : "");
+            runtime_error("TypeError: '%s' object is not iterable", zen_type_name(x));
             return false;
         }
         if (!iterator_class_)
@@ -836,6 +836,53 @@ namespace zen
         return v.type == VAL_INT || v.type == VAL_BOOL;
     }
 
+    /* A class or the function of a builtin type: what `int | None` and `list[int]` are made of. */
+    static bool is_type_value(Value v)
+    {
+        if (is_class(v))
+            return true;
+        if (!is_native(v) || !as_native(v)->name)
+            return false;
+        static const char *const names[] = {"int", "float", "str", "bool", "list", "tuple", "dict", "set", "frozenset",
+                                            "range", "type"};
+        for (const char *n : names)
+            if (!strcmp(as_native(v)->name->chars, n))
+                return true;
+        return false;
+    }
+
+    /* What may stand between the brackets of a type: a type, None, `...`, or a list of these. Anything else (a number, a
+    ** string) is a real index, and the error stays. */
+    static bool is_type_argument(Value v, int depth = 0)
+    {
+        if (is_nil(v) || is_type_value(v))
+            return true;
+        if (is_instance(v))
+            return !strcmp(as_instance(v)->klass->name->chars, "ellipsis");
+        if (!is_array(v) || depth > 8)
+            return false;
+        for (int32_t i = 0; i < arr_count(as_array(v)); i++)
+            if (!is_type_argument(as_array(v)->data[i], depth + 1))
+                return false;
+        return true;
+    }
+
+    /* The end of the error for a module Python has and zenpy does not. */
+    static const char *missing_module_hint(const char *name)
+    {
+        static const char *const hints[][2] = {
+            {"enum", "; zenpy has no Enum: use a class with constants (class Kind: RED = 1)"},
+            {"dataclasses", "; zenpy has no dataclasses: write the class with its __init__"},
+            {"contextlib", "; write a class with __enter__ and __exit__"},
+            {"asyncio", "; a generator is the coroutine of zenpy"},
+            {"threading", "; a script runs in one thread"},
+            {"unittest", "; use assert"}};
+        for (const auto &h : hints)
+            if (!strcmp(name, h[0]))
+                return h[1];
+        return "";
+    }
+
     /* | & ^ when the operands are not two ints. kind as in set_binop: 0 |, 1 &, 3 ^. in_place: `|=` and friends.
     ** False: the operator does not take these types. */
     static bool bitwise_slow(GC *gc, Value b, Value c, int kind, Value *out, bool in_place)
@@ -853,6 +900,35 @@ namespace zen
                 *out = val_obj((Obj *)result);
             gc_resume(gc);
             return true;
+        }
+        if (kind == 0 && is_map(b) && is_map(c) && !as_map(b)->is_module && !as_map(c)->is_module)
+        {
+            gc_pause(gc);
+            ObjMap *m = in_place ? as_map(b) : new_map(gc);
+            for (ObjMap *from : {as_map(b), as_map(c)})
+                for (int32_t i = 0; from != m && i < from->capacity; i++)
+                    if (from->nodes[i].hash != 0xFFFFFFFFu)
+                        map_set(gc, m, from->nodes[i].key, from->nodes[i].value);
+            gc_resume(gc);
+            *out = val_obj((Obj *)m);
+            return true;
+        }
+        if (kind == 0 && !is_bit_operand(b) && is_type_argument(b) && is_type_argument(c) &&
+            (is_type_value(b) || is_type_value(c) || is_array(b)))
+        {
+            /* int | None: the list of the types, which isinstance() takes as it takes a tuple of them */
+            gc_pause(gc);
+            ObjArray *types = new_array(gc);
+            for (Value v : {b, c})
+            {
+                if (is_array(v))
+                    array_append(gc, types, as_array(v));
+                else
+                    array_push(gc, types, v);
+            }
+            gc_resume(gc);
+            *out = val_obj((Obj *)types);
+            return arr_count(types) > 0;
         }
         if (!is_bit_operand(b) || !is_bit_operand(c))
             return false;

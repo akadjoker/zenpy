@@ -526,6 +526,8 @@ namespace zen
         case TOK_LSHIFT:
         case TOK_RSHIFT:
             return binary(op, left, dest);
+        case TOK_AT:
+            return matmul(op, left, dest);
 
         /* Comparison */
         case TOK_EQEQ:
@@ -1188,6 +1190,24 @@ namespace zen
         if (dest < 0)
             free_reg(right);
         return result_reg(dest, left);
+    }
+
+    /* `a @ b`: only classes have it, so it is a cold operation and not an opcode. */
+    int Compiler::matmul(Token op, int left, int dest)
+    {
+        const int top = state_->next_reg;
+        const int pair = alloc_reg();
+        const int second = alloc_reg();
+        emit_move(pair, left);
+        const int right = parse_precedence(PREC_FACTOR + 1, second);
+        if (right != second)
+            emit_move(second, right);
+        state_->next_reg = top;
+        const int reg = result_reg(dest, left);
+        state_->emitter.emit_abc(OP_COLD, reg, pair, COLD_MATMUL, op.line);
+        if (left != reg)
+            free_reg(left);
+        return reg;
     }
 
     int Compiler::binary(Token op, int left, int dest)

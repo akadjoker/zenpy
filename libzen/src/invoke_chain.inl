@@ -115,7 +115,8 @@
             op_invoke_extra:
                 SAVE_IP();
                 Value extra;
-                const int done = zen_extra_method(this, receiver, mname, args, arg_count, &extra);
+                const int done = is_fiber(receiver) ? generator_method(as_fiber(receiver), mname, args, arg_count, &extra)
+                                                    : zen_extra_method(this, receiver, mname, args, arg_count, &extra);
                 if (done < 0)
                     ERROR_EXIT();
                 if (done == 0)

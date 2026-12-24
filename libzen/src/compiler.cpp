@@ -1821,6 +1821,16 @@ namespace zen
             return dest >= 0 ? dest : alloc_reg();
         }
 
+        /* __file__: the path this file was compiled with */
+        if (name.length == 8 && memcmp(name.start, "__file__", 8) == 0 && current_file_ && !check(TOK_EQ) &&
+            find_global_slot("__file__", 8) < 0)
+        {
+            const int r = (dest >= 0) ? dest : alloc_reg();
+            state_->emitter.emit_abx(OP_LOADK, r, state_->emitter.add_string_constant(current_file_, (int)strlen(current_file_)),
+                                     name.line);
+            return r;
+        }
+
         /* Global */
         int gidx = find_or_add_global(name.start, name.length);
         int r = (dest >= 0) ? dest : alloc_reg();
@@ -2318,6 +2328,7 @@ namespace zen
         case TOK_STAR:
         case TOK_SLASH:
         case TOK_PERCENT:
+        case TOK_AT:
         case TOK_DSLASH:    return PREC_FACTOR;
         case TOK_DSTAR:     return PREC_POWER;
         case TOK_LPAREN:

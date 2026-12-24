@@ -653,6 +653,56 @@
         pending_exception_ = exc;
     }
 
+    /* gen.send(v), gen.close() and gen.__next__(). 1: done; 0: a generator has no such method; -1: the error is set. */
+    int VM::generator_method(ObjFiber *gen, const char *name, const Value *args, int nargs, Value *out)
+    {
+        const bool send = !strcmp(name, "send"), close = !strcmp(name, "close");
+        if (!send && !close && strcmp(name, "__next__") != 0)
+            return 0;
+        if (nargs != (send ? 1 : 0))
+        {
+            runtime_error("TypeError: generator.%s() takes %s (%d given)", name, send ? "exactly one argument" : "no arguments", nargs);
+            return -1;
+        }
+        if (close)
+        {
+            *out = val_nil();
+            if (gen->state == FIBER_RUNNING)
+            {
+                runtime_error("ValueError: generator already executing");
+                return -1;
+            }
+            /* The exception that would run the clauses of a try around the yield does not exist: better an error than
+            ** a finally that silently never runs. */
+            for (int i = 0; gen->state == FIBER_SUSPENDED && gen->yield_dest >= 0 && i < gen->frame_count; i++)
+            {
+                const ObjFunc *fn = gen->frames[i].func;
+                const int pc = (int)(gen->frames[i].ip - fn->code);
+                for (int h = 0; h < fn->handler_count; h++)
+                    if (pc >= fn->handlers[h].start && pc <= fn->handlers[h].end)
+                    {
+                        runtime_error("RuntimeError: generator.close() cannot stop a generator inside a try or a with; "
+                                      "run it to its end");
+                        return -1;
+                    }
+            }
+            gen->state = FIBER_DONE;
+            return 1;
+        }
+        if (send && gen->yield_dest < 0 && gen->state == FIBER_SUSPENDED && !is_nil(args[0]))
+        {
+            runtime_error("TypeError: can't send non-None value to a just-started generator");
+            return -1;
+        }
+        if (send && is_string(args[0]) && is_obj(args[0]))
+            args[0].as.obj->flags |= OBJ_FLAG_SHARED;
+        if (generator_next(gen, out, send ? args[0] : val_nil()))
+            return 1;
+        if (!had_error_)
+            runtime_error("StopIteration");
+        return -1;
+    }
+
     bool VM::cold_op(int kind, Value *a, Value *b)
     {
         switch (kind)
@@ -746,6 +796,31 @@
             b[2] = val_nil();
             if (step == 0)
                 b[3] = is_fiber(b[0]) && !ended_before ? as_fiber(b[0])->transfer_value : val_nil();
+            return true;
+        }
+        case COLD_MATMUL:
+        {
+            const Value lhs = b[0], rhs = b[1];
+            Value fn;
+            Value r = val_nil();
+            bool done = false;
+            if (find_instance_method(lhs, "__matmul__", &fn))
+            {
+                Value arg = rhs;
+                r = call_method(lhs, fn, &arg, 1);
+                done = had_error_ || !is_not_implemented(r);
+            }
+            if (!done && find_instance_method(rhs, "__rmatmul__", &fn))
+            {
+                Value arg = lhs;
+                r = call_method(rhs, fn, &arg, 1);
+                done = had_error_ || !is_not_implemented(r);
+            }
+            if (!done)
+                runtime_error("TypeError: unsupported operand type(s) for @: '%s' and '%s'", zen_type_name(lhs), zen_type_name(rhs));
+            if (had_error_)
+                return false;
+            *a = r;
             return true;
         }
         case COLD_SUPER_GET:

@@ -398,6 +398,7 @@ namespace zen
         COLD_KW_NEED,     /* the same for one without a default: a TypeError when it is not there */
         COLD_KW_END,      /* the dict (or None) R[B] must have no entry left: a keyword no parameter has */
         COLD_SUPER_GET,   /* R[A] = super().name: R[A] is self, R[B] the parent class, R[B+1] the name */
+        COLD_MATMUL,      /* R[A] = R[B] @ R[B+1]: __matmul__, then __rmatmul__ */
         COLD_COUNT
     };
 

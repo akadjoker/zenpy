@@ -170,6 +170,9 @@ namespace zen
             advance();
             from_import_statement();
         }
+        else if (check(TOK_IDENTIFIER) && current_.length == 4 && memcmp(current_.start, "type", 4) == 0 &&
+                 peek_token().type == TOK_IDENTIFIER)
+            type_alias_statement();
         else
         {
             statement();
@@ -5293,6 +5296,29 @@ namespace zen
         const int name_ki = state_->emitter.add_string_constant(name, len);
         state_->emitter.emit_abc(OP_INVOKE, base, nargs, 1, line);
         state_->emitter.emit((uint32_t)((sel << 16) | (name_ki & 0xFFFF)), line);
+    }
+
+    /* type Name[T] = ...: what is on the right is for a type checker (it may name what comes later), so it is not read;
+    ** the name is a class that can stand in annotations. */
+    void Compiler::type_alias_statement()
+    {
+        advance(); /* type */
+        advance();
+        const Token name = previous_;
+        if (check(TOK_LBRACKET))
+            skip_brackets();
+        consume(TOK_EQ, "Expected '=' after the name in a type statement.");
+        while (!check(TOK_NEWLINE) && !check(TOK_EOF) && !check(TOK_DEDENT) && !check(TOK_SEMICOLON) && !check(TOK_ERROR))
+            advance();
+        declare_function_local(name);
+        const int top = state_->next_reg;
+        const int reg = alloc_reg();
+        Token object = name;
+        object.start = "object";
+        object.length = 6;
+        const int value = named_variable(object, reg, kNoAssign);
+        store_to_lhs(name, value);
+        state_->next_reg = top;
     }
 
     void Compiler::with_statement()

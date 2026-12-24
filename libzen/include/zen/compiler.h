@@ -490,6 +490,7 @@ namespace zen
         void return_statement();
         void try_statement();
         void with_statement();
+        void type_alias_statement();
         void with_item(int line);
         void emit_invoke_named(int base, int nargs, const char *name, int line);
         void finally_dispatch(const CompilerState::FinallyCtx &ctx, int act_reg, int val_reg, int line);
@@ -587,6 +588,7 @@ namespace zen
         int variable(Token token, int dest, AssignLevel can_assign);
         int unary(Token token, int dest);
         int binary(Token op, int left, int dest);
+        int matmul(Token op, int left, int dest);
         int comparison(Token op, int left, int dest);
         bool comparison_follows();
         void chain_comparisons(int reg, int right, int line, int first, bool first_single);

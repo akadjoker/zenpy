@@ -3,6 +3,7 @@
 #include "debug.h"
 #include "name_tables.h"
 #include "platform_file.h"
+#include "text_internal.h"
 #include "zenconf.h"
 #include <cstdarg>
 #include <cstdio>
@@ -2604,34 +2605,48 @@ namespace zen
         zen::destroy_instance(&gc_, inst);
     }
 
+    /* A method of a builtin type, for a value or for the type's own function (str.lower). */
     bool VM::builtin_type_has_method(Value receiver, const char *name)
     {
         if (is_vec(receiver))
             return true;
         const int sel = find_selector(name, (int)strlen(name));
-        if (sel < 0)
-            return false;
-        if (is_array(receiver)) return arr_method(sel) != 0;
-        if (is_string(receiver)) return str_method(sel) != 0;
-        if (is_map(receiver)) return map_method(sel) != 0;
-        if (is_set(receiver)) return set_method(sel) != 0;
-        if (is_buffer(receiver)) return buf_method(sel) != 0;
-        return false;
+        if (sel >= 0)
+        {
+            const char *type = is_native(receiver) && as_native(receiver)->name ? as_native(receiver)->name->chars : "";
+            if (is_array(receiver) || !strcmp(type, "list") || !strcmp(type, "tuple"))
+            {
+                if (arr_method(sel))
+                    return true;
+            }
+            else if (is_string(receiver) || !strcmp(type, "str"))
+            {
+                if (str_method(sel))
+                    return true;
+            }
+            else if (is_map(receiver) || !strcmp(type, "dict"))
+            {
+                if (map_method(sel))
+                    return true;
+            }
+            else if (is_set(receiver) || !strcmp(type, "set") || !strcmp(type, "frozenset"))
+            {
+                if (set_method(sel))
+                    return true;
+            }
+            else if (is_buffer(receiver) && buf_method(sel))
+                return true;
+        }
+        return zen_has_extra_method(receiver, name);
     }
 
     bool VM::builtin_method_value(Value receiver, ObjString *name, Value *out)
     {
-        const int sel = find_selector(name->chars, name->length);
-        uint8_t known = 0;
-        if (sel >= 0)
-        {
-            if (is_array(receiver)) known = arr_method(sel);
-            else if (is_string(receiver)) known = str_method(sel);
-            else if (is_map(receiver)) known = map_method(sel);
-            else if (is_set(receiver)) known = set_method(sel);
-            else if (is_buffer(receiver)) known = buf_method(sel);
-        }
-        if (!known)
+        if (is_vec(receiver) || is_instance(receiver) || !builtin_type_has_method(receiver, name->chars))
+            return false;
+        /* the name keeps its own selector: another's would send the call to a method that is not this one */
+        const int sel = intern_selector(name->chars, name->length);
+        if (sel < 0)
             return false;
         *out = invoke_wrapper(receiver, name, sel);
         return true;
@@ -2639,7 +2654,7 @@ namespace zen
 
     Value VM::unbound_method_value(ObjClass *klass, ObjString *name)
     {
-        const int sel = find_selector(name->chars, name->length);
+        const int sel = intern_selector(name->chars, name->length);
         return invoke_wrapper(val_obj((Obj *)klass), name, sel < 0 ? 0 : sel);
     }
 

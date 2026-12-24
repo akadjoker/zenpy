@@ -1599,7 +1599,7 @@ namespace zen
         const ObjFunc *fn = frame ? frame->func : nullptr;
         if (!fn || !fn->lines || fn->code_count <= 0)
             return 0;
-        long pc = frame->ip - fn->code;
+        long pc = frame_pc(current_fiber_, current_fiber_->frame_count - 1 - depth);
         pc = pc < 0 ? 0 : (pc >= fn->code_count ? fn->code_count - 1 : pc);
         return fn->lines[pc];
     }
@@ -1610,8 +1610,7 @@ namespace zen
         const ObjFunc *fn = frame ? frame->func : nullptr;
         if (!fn || index < 0)
             return nullptr;
-        /* a frame that is calling holds the address after its call: the call itself is one back */
-        const long pc = frame->ip - fn->code - (depth > 0 ? 1 : 0);
+        const long pc = frame_pc(current_fiber_, current_fiber_->frame_count - 1 - depth);
         for (int i = 0; i < fn->locvar_count; i++)
         {
             const LocVar &var = fn->locvars[i];
@@ -2531,7 +2530,7 @@ namespace zen
                 frame->func = cl->func;
                 frame->ip = cl->func->code;
                 frame->base = base;
-                frame->ret_reg = 0;
+                frame->ret_reg = depth > 0 ? (int)(base - fiber->frames[depth - 1].base) : 0;
                 frame->ret_count = 0;
                 int prev_stop_depth = external_call_stop_depth_;
                 external_call_stop_depth_ = fiber->frame_count - 1;

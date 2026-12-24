@@ -934,7 +934,7 @@ namespace zen
             parent_name_tok = previous_;
             parent_reg = alloc_reg();
             named_variable(parent_name_tok, parent_reg, kNoAssign);
-            if (check(TOK_COMMA))
+            if (match(TOK_COMMA) && !check(TOK_RPAREN))
                 error_at_current("A class has one parent class: there is no multiple inheritance (mixins); "
                                  "chain them (class B(A), class C(B)) or keep the helper as a field.");
             consume(TOK_RPAREN, "Expected ')' after parent class.");
@@ -1699,6 +1699,24 @@ namespace zen
         return true;
     }
 
+    /* A native module wins over a file of its name, which would be ignored without a word: refuse the import and say
+    ** which file to rename. Looked for beside the importing file, when it is compiled: no cost when it runs. */
+    void Compiler::refuse_shadowed_module(const char *name)
+    {
+        if (!vm_->find_lib(name) || !current_file_ || current_file_[0] == '<')
+            return;
+        const char *slash = strrchr(current_file_, '/');
+        const int dir = slash ? (int)(slash - current_file_) + 1 : 0;
+        char file[1024];
+        const int n = snprintf(file, sizeof(file), "%.*s%s.py", dir, current_file_, name);
+        const ZenCallbacks &cb = vm_->callbacks();
+        if (n < 0 || n >= (int)sizeof(file) || !cb.io.exists(file, cb.userdata))
+            return;
+        char text[1200];
+        snprintf(text, sizeof(text), "'%s' is a native module, so the file '%s' would be ignored: rename the file.", name, file);
+        error(text);
+    }
+
     /* R[reg] = the module `path`.  `os.path` is a part of the os module, not a module of its own:
     ** it is read from the os map. */
     void Compiler::emit_import(int reg, const char *path, int len, int line)
@@ -1706,6 +1724,7 @@ namespace zen
         const bool os_path = len == 7 && memcmp(path, "os.path", 7) == 0;
         const char *name = os_path ? "os" : path;
         const int name_len = os_path ? 2 : len;
+        refuse_shadowed_module(os_path ? "os" : path);
         ObjString *mod_str = intern_string(gc_, name, name_len, hash_string(name, name_len));
         state_->emitter.emit_abx(OP_IMPORT, reg, state_->emitter.add_constant(val_obj((Obj *)mod_str)), line);
         if (os_path)
@@ -1812,6 +1831,7 @@ namespace zen
         /* from <module> import *  (native modules/plugins only) */
         if (match(TOK_STAR))
         {
+            refuse_shadowed_module(mod_path);
             const NativeLib *lib = vm_->find_lib(mod_path);
             if (!lib)
                 lib = vm_->try_load_plugin(mod_path);

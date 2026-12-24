@@ -128,14 +128,6 @@
         RT_ERROR("NameError: name '%s' is not defined", colon_ ? colon_ + 1 : gname_);      \
     } while (0)
 
-/* The same from a handler whose ip still points at its own instruction: a trace reads the line one word back. */
-#define UNDEFINED_GLOBAL_ERROR_HERE(gi_) \
-    do                                   \
-    {                                    \
-        ++ip;                            \
-        UNDEFINED_GLOBAL_ERROR(gi_);     \
-    } while (0)
-
 /* `if obj:` with an instance whose class has __bool__ or __len__ runs it; everything else is is_truthy_full. */
 #define ZEN_TRUTH(var_, value_)                                                              \
     do                                                                                       \
@@ -626,7 +618,7 @@
             if (__builtin_expect(is_obj(v) && is_string(v), 0))
                 v.as.obj->flags |= OBJ_FLAG_SHARED;
             else if (__builtin_expect(v.type == VAL_NIL && is_undefined_global(v), 0))
-                UNDEFINED_GLOBAL_ERROR_HERE(ZEN_BX(i));
+                UNDEFINED_GLOBAL_ERROR(ZEN_BX(i));
             R[ZEN_A(i)] = v;
             NEXT();
         }
@@ -650,7 +642,7 @@
             uint32_t i = *ip;
             const Value v = globals_[ZEN_BX(i)];
             if (__builtin_expect(v.type == VAL_NIL && is_undefined_global(v), 0))
-                UNDEFINED_GLOBAL_ERROR_HERE(ZEN_BX(i));
+                UNDEFINED_GLOBAL_ERROR(ZEN_BX(i));
             R[ZEN_A(i)] = v;
             NEXT();
         }
@@ -816,7 +808,8 @@
                 else
                 {
                     LOAD_STATE();
-                    if (__builtin_expect(strict(), 0))
+                    /* only `"text" + obj` / `obj + "text"` turn the object into text, and not in strict mode */
+                    if (__builtin_expect(strict() || !(is_string(vb) || is_string(vc)), 0))
                         RT_ERROR("TypeError: unsupported operand type(s) for +: '%s' and '%s'",
                                  zen_type_name_of(vb), zen_type_name_of(vc));
                     Value sv = vb, sc = vc;
@@ -1345,8 +1338,8 @@
             ** produce exactly what OP_ADD would with vc = val_int(imm). The
             ** two numeric paths below ARE NUM_BINOP(+) specialised for an
             ** int right operand; the object path mirrors OP_ADD's remaining
-            ** branches (instance operator overload with stringify fallback,
-            ** string + number concatenation, everything else an error). */
+            ** branches (instance operator overload, string + number
+            ** concatenation, everything else an error). */
             uint32_t i = *ip;
             Value vb = R[ZEN_B(i)];
             int8_t imm = (int8_t)ZEN_C(i);
@@ -1360,35 +1353,13 @@
                 RT_ERROR("unsupported operand type(s) for +: '%s' and 'int'", zen_type_name_of(vb));
             else if (is_instance(vb))
             {
-                Value vc = val_int((int64_t)imm);
                 Value result;
                 SAVE_IP();
-                if (try_binary_operator(this, vb, vc, SLOT_ADD, SLOT_RADD, &result))
-                {
-                    if (had_error_) ERROR_EXIT();
-                    LOAD_STATE();
-                    R[ZEN_A(i)] = result;
-                }
-                else
-                {
-                    LOAD_STATE();
-                    if (__builtin_expect(strict(), 0))
-                        RT_ERROR("TypeError: unsupported operand type(s) for +: '%s' and 'int'", zen_type_name_of(vb));
-                    Value sv = vb, sc = vc;
-                    Value str_result;
-                    if (try_string_operator(this, sv, &str_result))
-                        sv = str_result;
-                    else
-                        sv = default_to_string(&gc_, sv);
-                    if (had_error_) ERROR_EXIT();
-                    if (try_string_operator(this, sc, &str_result))
-                        sc = str_result;
-                    else
-                        sc = default_to_string(&gc_, sc);
-                    if (had_error_) ERROR_EXIT();
-                    LOAD_STATE();
-                    R[ZEN_A(i)] = val_obj((Obj *)new_string_concat(&gc_, as_string(sv), as_string(sc)));
-                }
+                if (!try_binary_operator(this, vb, val_int((int64_t)imm), SLOT_ADD, SLOT_RADD, &result))
+                    RT_ERROR("TypeError: unsupported operand type(s) for +: '%s' and 'int'", zen_type_name_of(vb));
+                if (had_error_) ERROR_EXIT();
+                LOAD_STATE();
+                R[ZEN_A(i)] = result;
             }
             else if (is_string(vb))
             {
@@ -1717,7 +1688,6 @@
         CASE(OP_CONTAINS)
         {
             uint32_t i = *ip;
-            ++ip;
             SAVE_IP();
             Value needle = R[ZEN_B(i)];
             Value haystack = R[ZEN_C(i)];
@@ -1873,7 +1843,7 @@
             }
 
             R[ZEN_A(i)] = val_bool(found);
-            DISPATCH();
+            NEXT();
         }
 
         /* --- Identity check (pointer comparison) --- */
@@ -1958,13 +1928,13 @@
             call_a = ZEN_A(*ip);
             call_nargs = ZEN_B(*ip);
             call_nresults = ZEN_C(*ip);
-            ++ip;
+        /* From here ip stays on the last word of the calling instruction, so that an error is reported on its line:
+        ** frame->ip is that word, except once a script frame is pushed, when it is the one after (frame_pc). */
         op_call_shared:
         {
             int a = call_a;
             int nargs = call_nargs;
             int nresults = call_nresults;
-            SAVE_IP();
 
             /* Keyword arguments for a callee without a visible signature
             ** travel as a map in the last argument slot (flag 0x40). It is
@@ -2014,12 +1984,13 @@
                 }
                 if (!kcl)
                 {
-                    if (is_undefined_global(callee) && ZEN_OP(ip[-2]) == OP_CALLGLOBAL && (int)ZEN_A(ip[-2]) == a)
-                        UNDEFINED_GLOBAL_ERROR(ZEN_BX(ip[-1]));
+                    if (is_undefined_global(callee) && ZEN_OP(ip[-1]) == OP_CALLGLOBAL && (int)ZEN_A(ip[-1]) == a)
+                        UNDEFINED_GLOBAL_ERROR(ZEN_BX(*ip));
                     if (!is_class(callee) && !is_bound_method(callee))
                         RT_ERROR("TypeError: '%s' object is not callable", zen_type_name_of(callee));
                     RT_ERROR("TypeError: keyword arguments need a function the compiler can see (or a native function)");
                 }
+                SAVE_IP();
                 if (!bind_keyword_args(kcl->func, &R[a + 1], &nargs, kwmap, fiber->stack_end))
                     ERROR_EXIT();
                 kwmap = nullptr;
@@ -2058,7 +2029,7 @@
                     if (had_error_)
                         ERROR_EXIT();
                     COPY_NATIVE_RESULTS(&R[a], &R[a + 1], nret, nresults);
-                    DISPATCH();
+                    NEXT();
                 }
                 /* kwmap != nullptr never gets here: the check above already
                 ** rejected it, a bound method is not a native. */
@@ -2089,6 +2060,8 @@
                     new_frame->ret_count = nresults;
                     fiber->stack_top = new_frame->base + fn->num_regs;
                     clear_new_regs(new_frame->base, nargs + so, fn->num_regs);
+                    ++ip;
+                    SAVE_IP();
                     ENTER_FRAME(new_frame, fn, cl, cbase);
                     DISPATCH();
                 }
@@ -2106,6 +2079,7 @@
                 /* Generator function: create a suspended fiber instead of calling */
                 if (fn->is_generator)
                 {
+                    SAVE_IP();
                     ObjFiber *gen = make_generator(cl, so ? cbase : nullptr, cbase + so, nargs);
                     if (!gen)
                         ERROR_EXIT();
@@ -2116,7 +2090,7 @@
                         if (!zen_unpack_values(this, R[a], &R[a], nresults, -1))
                             ERROR_EXIT();
                     }
-                    DISPATCH();
+                    NEXT();
                 }
 
                 if (fiber->frame_count >= kMaxFrames)
@@ -2168,6 +2142,8 @@
                     int used = so + (fn->arity < 0 ? ((-fn->arity - 1) + 1) : fn->arity);
                     clear_new_regs(new_frame->base, used, fn->num_regs);
                 }
+                ++ip;
+                SAVE_IP();
                 ENTER_FRAME(new_frame, fn, cl, cbase);
                 DISPATCH();
             }
@@ -2180,7 +2156,7 @@
                 if (had_error_)
                     ERROR_EXIT();
                 COPY_NATIVE_RESULTS(&R[a], &R[a + 1], nret, nresults);
-                DISPATCH();
+                NEXT();
             }
 
             if (is_class(callee))
@@ -2215,10 +2191,10 @@
                 if (ctor_src && ctor_src->native_ctor &&
                     !(found && is_closure(init_method) && as_closure(init_method)->func->calls_super_init))
                 {
-                    /* ip was saved at op_call_shared, so a runtime_error from
-                    ** the ctor reports the right line. Like every other native
-                    ** it runs with the GC paused, and a failure stops here
-                    ** rather than continuing into __init__ with null data. */
+                    /* Like every other native it runs with the GC paused, and a
+                    ** failure stops here rather than continuing into __init__
+                    ** with null data. */
+                    SAVE_IP();
                     gc_pause(&gc_);
                     inst->native_data = ctor_src->native_ctor(this, nargs, &R[a + 1]);
                     gc_resume(&gc_);
@@ -2303,6 +2279,8 @@
                         clear_new_regs(new_frame->base, used, fn->num_regs);
                     }
 
+                    ++ip;
+                    SAVE_IP();
                     ENTER_FRAME(new_frame, fn, cl, &R[a]);
                     DISPATCH();
                 }
@@ -2316,7 +2294,7 @@
                         ERROR_EXIT();
                     /* Result is still R[a] = the instance */
                     UNPACK_SINGLE_RESULT(a, nresults);
-                    DISPATCH();
+                    NEXT();
                 }
                 else if (nargs > 0 && !ctor_src)
                 {
@@ -2325,30 +2303,32 @@
                 }
                 /* No init and no args (or native_ctor consumed them) — just return the instance */
                 UNPACK_SINGLE_RESULT(a, nresults);
-                DISPATCH();
+                NEXT();
             }
             /* Struct construction: allocate and fill, no frame pushed and no
             ** re-entry, so it lives outside execute() where it does not add
             ** to the register pressure every other opcode pays for. */
             if (is_struct_def(callee))
             {
+                SAVE_IP();
                 if (!call_make_struct(R, a, nargs, callee))
                     ERROR_EXIT();
                 UNPACK_SINGLE_RESULT(a, nresults);
-                DISPATCH();
+                NEXT();
             }
             if (is_native_struct_def(callee))
             {
+                SAVE_IP();
                 call_make_native_struct(R, a, nargs, callee);
                 UNPACK_SINGLE_RESULT(a, nresults);
-                DISPATCH();
+                NEXT();
             }
             if (is_undefined_global(R[a]))
             {
                 R[a] = val_nil_bare();
                 R[a].as.integer = 0;
-                if (ZEN_OP(ip[-2]) == OP_CALLGLOBAL && (int)ZEN_A(ip[-2]) == a)
-                    UNDEFINED_GLOBAL_ERROR(ZEN_BX(ip[-1]));
+                if (ZEN_OP(ip[-1]) == OP_CALLGLOBAL && (int)ZEN_A(ip[-1]) == a)
+                    UNDEFINED_GLOBAL_ERROR(ZEN_BX(*ip));
             }
             RT_ERROR("'%s' object is not callable", zen_type_name_of(R[a]));
         }
@@ -2363,8 +2343,6 @@
             int nresults = ZEN_C(i);
             uint32_t word2 = *(++ip);
             int ngeneric = (int)(word2 & 0xFFFF);
-            ++ip;
-            SAVE_IP();
 
             Value callee = R[a];
             if (!is_closure(callee))
@@ -2453,6 +2431,8 @@
                 int used = ngeneric + used_value;
                 clear_new_regs(new_frame->base, used, fn->num_regs);
             }
+            ++ip;
+            SAVE_IP();
             ENTER_FRAME(new_frame, fn, cl, &R[a + 1]);
             DISPATCH();
         }
@@ -2471,7 +2451,6 @@
             call_nresults = ZEN_C(*ip);
             ++ip;
             R[call_a] = globals_[ZEN_BX(*ip)];
-            ++ip;
             /* Calling a native with plain positional arguments — a script
             ** driving engine code does this every frame — needs none of the
             ** general path: no spread to expand, no keyword map, no class or
@@ -2501,7 +2480,7 @@
                         if (had_error_)
                             ERROR_EXIT();
                         COPY_NATIVE_RESULTS(&R[call_a], &R[call_a + 1], nret, call_nresults);
-                        DISPATCH();
+                        NEXT();
                     }
                 }
             }
@@ -2620,7 +2599,7 @@
             ZEN_GC_SAFEPOINT(); /* the loop's back edge */
             const uint32_t i = *ip;
             const int32_t offset = (int32_t)ip[1];
-            ip += 2;
+            ++ip;
             SAVE_IP();
             const int step = zip_next(&R[ZEN_B(i)], ZEN_C(i), &R[ZEN_A(i)]);
             LOAD_STATE();
@@ -2628,7 +2607,7 @@
                 ERROR_EXIT();
             if (step > 0)
                 ip += offset;
-            DISPATCH();
+            NEXT();
         }
 
         CASE(OP_ITER)
@@ -2735,6 +2714,11 @@
             if (__builtin_expect(ret_count > 1 && nresults != ret_count, 0))
             {
                 bool unpacked;
+                --caller_frame->ip; /* the caller runs again: an error is its call's */
+                /* __iter__ or __next__ of the value may run: above the caller's registers and the value */
+                fiber->stack_top = caller_base + caller_frame->func->num_regs;
+                if (fiber->stack_top <= &R[a])
+                    fiber->stack_top = &R[a] + 1;
                 if (nresults == 1)
                     unpacked = zen_unpack_values(this, R[a], &caller_base[ret_reg], ret_count, -1);
                 else
@@ -2753,6 +2737,7 @@
                     LOAD_STATE_FROM(caller_frame);
                     ERROR_EXIT();
                 }
+                ++caller_frame->ip;
                 copy_count = ret_count;
                 goto ret_copied;
             }
@@ -2900,6 +2885,7 @@
             }
             if (target->state == FIBER_RUNNING)
             {
+                --ip;
                 RT_ERROR("cannot resume running fiber");
             }
 
@@ -2923,6 +2909,7 @@
 
             if (fiber_depth_ >= kMaxFiberDepth)
             {
+                --ip;
                 RT_ERROR("fiber resume depth exceeded");
             }
             ++fiber_depth_;
@@ -2949,6 +2936,7 @@
 
             if (!fiber->caller)
             {
+                --ip;
                 RT_ERROR("yield outside of fiber");
             }
 
@@ -2990,11 +2978,13 @@
             {
                 if (target->state == FIBER_ERROR)
                 {
+                    --ip;
                     RT_ERROR("await: fiber error: %s",
                              target->error ? target->error->chars : "unknown");
                 }
                 if (target->state == FIBER_RUNNING)
                 {
+                    --ip;
                     RT_ERROR("await: cannot await running fiber");
                 }
 
@@ -3013,6 +3003,7 @@
 
                 if (fiber_depth_ >= kMaxFiberDepth)
                 {
+                    --ip;
                     RT_ERROR("await: fiber depth exceeded");
                 }
                 ++fiber_depth_;
@@ -3061,10 +3052,12 @@
                 }
                 if (target->state == FIBER_RUNNING)
                 {
+                    --ip;
                     RT_ERROR("cannot iterate running fiber");
                 }
                 if (fiber_depth_ >= kMaxFiberDepth && c_stack_low())
                 {
+                    --ip;
                     RT_ERROR("RecursionError: maximum recursion depth exceeded (generators inside generators)");
                 }
 
@@ -3156,10 +3149,12 @@
             else if (is_map(iterable))
             {
                 /* Map/dict iteration not yet implemented */
+                --ip;
                 RT_ERROR("'for' on dicts requires calling .items(), .keys(), or .values()");
             }
             else
             {
+                --ip;
                 RT_ERROR("'for' requires an iterable (array, string, or generator)");
             }
             DISPATCH();
@@ -3199,10 +3194,12 @@
                 }
                 if (target->state == FIBER_RUNNING)
                 {
+                    --ip;
                     RT_ERROR("cannot iterate running fiber");
                 }
                 if (fiber_depth_ >= kMaxFiberDepth && c_stack_low())
                 {
+                    --ip;
                     RT_ERROR("RecursionError: maximum recursion depth exceeded (generators inside generators)");
                 }
 
@@ -3283,7 +3280,10 @@
                 int64_t pos = R[b + 1].as.integer;
                 const int step = iter_step_table(as_map(iterable), pos, R[a]);
                 if (__builtin_expect(step < 0, 0))
+                {
+                    --ip;
                     RT_ERROR("RuntimeError: dictionary changed size during iteration");
+                }
                 if (step > 0)
                 {
                     R[b + 1] = val_int(pos);
@@ -3296,7 +3296,10 @@
                 int64_t pos = R[b + 1].as.integer;
                 const int step = iter_step_table(as_set(iterable), pos, R[a]);
                 if (__builtin_expect(step < 0, 0))
+                {
+                    --ip;
                     RT_ERROR("RuntimeError: set changed size during iteration");
+                }
                 if (step > 0)
                 {
                     R[b + 1] = val_int(pos);
@@ -3309,11 +3312,13 @@
                 /* __iter__ / __next__ / __getitem__: R[b] becomes the iterator
                 ** on the first step, R[b+1] counts for __getitem__. */
                 Value src = iterable, idx = R[b + 1], item;
+                --ip;
                 SAVE_IP();
                 const int step = iter_instance_next(&src, &idx, &item);
                 LOAD_STATE();
                 if (step < 0)
                     ERROR_EXIT();
+                ++ip;
                 R[b] = src;
                 R[b + 1] = idx;
                 if (step == 0)
@@ -3327,6 +3332,7 @@
             }
             else
             {
+                --ip;
                 RT_ERROR("'for' requires an iterable (array, string, or generator)");
             }
             ip += offset; /* next element in R[a]: back to the body */
@@ -4479,7 +4485,6 @@
                         ** a native callee accepts it, op_call_shared checks */
                         call_nargs = kwmap ? ((arg_count + 1) | 0x40) : arg_count;
                         call_nresults = nresults;
-                        ++ip;
                         goto op_call_shared;
                     }
                     RT_ERROR("'%s' has no method '%s'", klass->name->chars, mname);
@@ -4746,6 +4751,7 @@
                 ObjFiber *cur = fiber;
                 Value *saved_top = cur->stack_top;
                 const bool paused = !(nat->flags & ZEN_NATIVE_GC_SAFE);
+                SAVE_IP();
                 if (paused)
                     gc_pause(&gc_);
                 int nret = nat->generic_fn(this, receiver, type_args, ngeneric, value_args, nvalue);
@@ -4775,11 +4781,10 @@
                 /* Closure branch never reaches NEXT() (it exits via
                 ** LOAD_STATE()/DISPATCH() into the callee), so it must
                 ** account for all 3 words itself before saving ip for the
-                ** eventual return — this is the exact spot the original
-                ** bug lived: advancing only 2 here corrupts the caller's
-                ** registers on return (see the comment above this CASE). */
-                ip += 3;
-                SAVE_IP();
+                ** eventual return, just before it enters the callee — this
+                ** is the exact spot the original bug lived: advancing only
+                ** 2 corrupts the caller's registers on return (see the
+                ** comment above this CASE). */
                 ObjClosure *cl = as_closure(mval);
                 ObjFunc *fn = cl->func;
                 if (fn->generic_arity == 0)
@@ -4870,6 +4875,8 @@
                     clear_new_regs(new_frame->base, used, fn->num_regs);
                 }
 
+                ip += 3;
+                SAVE_IP();
                 ENTER_FRAME(new_frame, fn, cl, &R[base]);
                 DISPATCH();
             }
@@ -4926,7 +4933,7 @@
                         if (__builtin_expect(is_string(av), 0))
                             av.as.obj->flags |= OBJ_FLAG_SHARED;
                     }
-                    ip += 2;
+                    ++ip;
                     SAVE_IP();
                     int nret = call_native(this, nat, &R[base + 1], arg_count);
                     if (__builtin_expect(nret < 0 || had_error_, 0))
@@ -4936,7 +4943,7 @@
                         RT_ERROR("native method '%s' returned error", nat->name ? nat->name->chars : "?");
                     }
                     COPY_NATIVE_RESULTS(&R[base], &R[base + 1], nret, nresults);
-                    DISPATCH();
+                    NEXT();
                 }
                 goto op_invoke_entry;
             }
@@ -5461,7 +5468,6 @@
             ObjClass *klass = as_class(R[ZEN_A(i)]);
             if (ObjString *hidden = class_field_hiding_method(klass))
             {
-                ++ip; /* the trace reads the line of ip - 1 */
                 RT_ERROR("AttributeError: '%s.%s' is a method; zenpy instance attributes cannot hide methods",
                          klass->name->chars, hidden->chars);
             }
@@ -6203,7 +6209,6 @@
             uint32_t i = *ip;
             int a = ZEN_A(i);
             int b = ZEN_B(i);
-            ++ip;
             SAVE_IP();
 
             Value src = R[b];
@@ -6247,6 +6252,8 @@
             new_frame->ret_count = 1;
             fiber->stack_top = new_frame->base + fn->num_regs;
             clear_new_regs(new_frame->base, 0, fn->num_regs);
+            ++ip;
+            SAVE_IP();
             ENTER_FRAME(new_frame, fn, cl, &R[a + 1]);
             DISPATCH();
         }
@@ -6314,8 +6321,6 @@
             }
             if (!lib)
             {
-                /* ip moves past the import so the error reports this line, not the one before */
-                ++ip;
                 if (!is_nil(pending_exception_))
                 {
                     SAVE_IP();
@@ -6419,7 +6424,7 @@
         {
             uint32_t i = *ip;
             if (__builtin_expect(is_undefined_global(R[ZEN_A(i)]), 0))
-                UNDEFINED_GLOBAL_ERROR_HERE(ZEN_BX(i));
+                UNDEFINED_GLOBAL_ERROR(ZEN_BX(i));
             NEXT();
         }
 
@@ -6491,7 +6496,6 @@
 #undef RT_ERROR
 #undef ZEN_FIELD_PRESENT
 #undef ZEN_INT_OR_FLOAT
-#undef UNDEFINED_GLOBAL_ERROR_HERE
 #undef UNDEFINED_GLOBAL_ERROR
 #undef FILL_VARARG_DEFAULTS
 #undef ZEN_METER_TICK

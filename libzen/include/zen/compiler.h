@@ -425,6 +425,7 @@ namespace zen
         void const_declaration();
         void import_statement();
         void forget_free_refs(const Token &name);
+        void refuse_shadowed_module(const char *name);
         void emit_import(int reg, const char *path, int len, int line);
         bool match_as(); /* `as` is a plain identifier everywhere else */
         void using_statement();

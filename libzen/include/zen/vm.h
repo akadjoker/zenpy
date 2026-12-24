@@ -92,6 +92,16 @@ namespace zen
         int ret_count;       /* quantos resultados o caller espera (-1=all) */
     };
 
+    /* The instruction frame `i` of a fiber is on (an index in its code). The innermost frame holds it, and so does one
+    ** whose callee was entered from C++ (a native calling back, an operator method: the callee's registers are above the
+    ** caller's); a frame that made a script call holds the instruction after the call. */
+    inline int frame_pc(const ObjFiber *fiber, int i)
+    {
+        const CallFrame &frame = fiber->frames[i];
+        const bool made_script_call = i + 1 < fiber->frame_count && fiber->frames[i + 1].ret_reg < frame.func->num_regs;
+        return (int)(frame.ip - frame.func->code) - (made_script_call ? 1 : 0);
+    }
+
     /* stack_bounds.cpp: this thread's C stack is nearly used up. */
     bool c_stack_low();
 

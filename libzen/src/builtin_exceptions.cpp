@@ -287,7 +287,7 @@ namespace zen
             {
                 CallFrame *frame = &fiber->frames[i];
                 ObjFunc *func = frame->func;
-                const int offset = (int)(frame->ip - func->code - 1);
+                const int offset = frame_pc(fiber, i);
                 const int line = (offset >= 0 && offset < func->code_count) ? func->lines[offset] : 0;
                 const char *fname = func->name ? func->name->chars : "<script>";
                 const char *src = func->source ? func->source->chars : "?";
@@ -314,7 +314,7 @@ namespace zen
             {
                 const CallFrame *frame = &fiber->frames[i];
                 const ObjFunc *func = frame->func;
-                const int offset = (int)(frame->ip - func->code - 1);
+                const int offset = frame_pc(fiber, i);
                 *out++ = func->source ? val_obj((Obj *)func->source) : val_nil();
                 *out++ = val_int((offset >= 0 && offset < func->code_count) ? func->lines[offset] : 0);
                 *out++ = func->name ? val_obj((Obj *)func->name) : val_nil();

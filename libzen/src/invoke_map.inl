@@ -232,13 +232,12 @@ default:
         ** GC safe point all behave as for any other call. The receiver slot
         ** R[base] becomes the callee and the arguments already sit in
         ** R[base+1..]; spread/keyword bits were stripped above, so
-        ** arg_count is the plain count. ip is moved past the second word of
-        ** this instruction, as OP_CALL expects. */
+        ** arg_count is the plain count. ip is on the second word of this
+        ** instruction, the last one, as op_call_shared expects. */
         R[base] = callable;
         call_a = base;
         call_nargs = kwmap ? ((arg_count + 1) | 0x40) : arg_count;
         call_nresults = nresults;
-        ++ip;
         goto op_call_shared;
     }
     if (!found)

@@ -454,7 +454,8 @@ print(copy["nested"]["b"])      # → 999 (changed)
 
 - Map keys must be strings in JSON (Zen maps can have any key type). Non-string keys are converted to strings during stringify.
 - Functions, closures, and custom classes cannot be serialized.
-- NaN and Infinity are serialized as `null` (JSON spec).
+- NaN and Infinity cannot be written: `json.dumps(float("inf"))` is a `ValueError` (CPython writes `Infinity`).
+- `json.JSONDecodeError` is another name for `ValueError`, what `json.loads` raises.
 - Binary data (typed arrays) must be encoded as arrays of bytes or base64 strings.
 - Comments are NOT supported (pure JSON).
 

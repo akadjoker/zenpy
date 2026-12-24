@@ -1,0 +1,361 @@
+/* =========================================================
+** builtin_file.cpp — open() and the File class it returns, which is also io.File
+**
+**   with open("notes.txt") as f:
+**       for line in f: ...        # each line with its "\n"
+**   f.read([n]), readline([n]), readlines(), write(s), writelines(it), flush(), seek(pos[, whence]), tell(), close()
+**   f.readbytes([n]) → Uint8Array, f.writebytes(buf); f.closed
+**
+** Every byte goes through the host's ZenIO callbacks.
+** ========================================================= */
+
+#include "vm.h"
+#include "memory.h"
+#include "text_internal.h"
+#include <cerrno>
+#include <cstdlib>
+#include <cstring>
+
+namespace zen
+{
+    namespace
+    {
+        struct FileData
+        {
+            ZenFile handle;
+            bool closed;
+            bool readable;
+            bool writable;
+            bool binary;
+        };
+
+        /* open() may collect and try again when the descriptors are used up; see zen_open_file */
+        bool g_open_defer_emfile = false;
+        bool g_open_emfile_hit = false;
+
+        void *file_ctor(VM *vm, int argc, Value *args)
+        {
+            if ((unsigned)(argc - 1) > 1u || !is_string(args[0]))
+            {
+                vm->runtime_error("File() expects (path[, mode])");
+                return nullptr;
+            }
+            const char *path = as_cstring(args[0]);
+            const char *mode = "r";
+            if (argc >= 2 && is_string(args[1]))
+                mode = as_cstring(args[1]);
+
+            const ZenCallbacks &cb = vm->callbacks();
+            ZenFile h = cb.io.open(path, mode, cb.userdata);
+            const int open_errno = errno;
+            const bool used_up = open_errno == EMFILE || open_errno == ENFILE;
+            if (!h && g_open_defer_emfile && used_up)
+            {
+                g_open_emfile_hit = true;
+                return nullptr;
+            }
+            if (!h)
+            {
+                vm->runtime_error("%s: File: cannot open '%s' (mode '%s')%s%s",
+                                  mode[0] == 'r' && !used_up ? "FileNotFoundError" : "OSError", path, mode,
+                                  used_up ? ": " : "", used_up ? strerror(open_errno) : "");
+                return nullptr;
+            }
+            FileData *fd = (FileData *)checked(malloc(sizeof(FileData)), sizeof(FileData));
+            fd->handle = h;
+            fd->closed = false;
+            fd->readable = strchr(mode, 'r') || strchr(mode, '+');
+            fd->writable = strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, 'x') || strchr(mode, '+');
+            fd->binary = strchr(mode, 'b') != nullptr;
+            return fd;
+        }
+
+        void file_dtor(VM *vm, void *data)
+        {
+            FileData *fd = (FileData *)data;
+            if (vm && fd && !fd->closed && fd->handle) /* no VM: no callbacks to close with */
+            {
+                const ZenCallbacks &cb = vm->callbacks();
+                cb.io.close(fd->handle, cb.userdata);
+            }
+            free(fd);
+        }
+
+        enum Need { ANY, READ, WRITE };
+
+        /* The open file behind self, or null with the error set. */
+        FileData *file_of(VM *vm, Value *args, const char *what, Need need)
+        {
+            FileData *fd = zen_instance_data<FileData>(args[-1]);
+            if (!fd || fd->closed)
+                vm->runtime_error("ValueError: I/O operation on closed file (File.%s)", what);
+            else if (need == READ && !fd->readable)
+                vm->runtime_error("OSError: File.%s: file not open for reading", what);
+            else if (need == WRITE && !fd->writable)
+                vm->runtime_error("OSError: File.%s: file not open for writing", what);
+            else
+                return fd;
+            return nullptr;
+        }
+
+        /* The rest of the file, or `size` bytes of it when that is an int from 0 up: read(), read(-1) and read(None) go
+        ** to the end, also of /proc files and pipes (no size from a seek). free() it. */
+        char *file_bytes(VM *vm, FileData *fd, const char *what, const Value *size, long *n)
+        {
+            const long want = size && is_int(*size) && size->as.integer >= 0 ? (long)size->as.integer : -1;
+            char *buf = read_to_end(vm->callbacks(), fd->handle, want, 100L * 1024 * 1024, n);
+            if (!buf && *n == -2)
+                vm->runtime_error("MemoryError: File.%s: out of memory", what);
+            else if (!buf)
+                vm->runtime_error("OSError: File.%s: cannot read it (a directory%s", what, *n == -1 ? ", or over 100 MB)" : "?)");
+            return buf;
+        }
+
+        int file_read(VM *vm, Value *args, int nargs)
+        {
+            FileData *fd = file_of(vm, args, "read", READ);
+            long n = 0;
+            char *buf = fd ? file_bytes(vm, fd, "read", nargs >= 1 ? &args[0] : nullptr, &n) : nullptr;
+            if (!buf)
+                return -1;
+            args[0] = val_obj((Obj *)create_string(&vm->get_gc(), buf, (int)n));
+            free(buf);
+            return 1;
+        }
+
+        int file_readbytes(VM *vm, Value *args, int nargs)
+        {
+            FileData *fd = file_of(vm, args, "readbytes", READ);
+            long n = 0;
+            char *raw = fd ? file_bytes(vm, fd, "readbytes", nargs >= 1 ? &args[0] : nullptr, &n) : nullptr;
+            if (!raw)
+                return -1;
+            ObjBuffer *buf = new_buffer(&vm->get_gc(), BUF_UINT8, (int32_t)n);
+            memcpy(buf->data, raw, (size_t)n);
+            free(raw);
+            args[0] = val_obj((Obj *)buf);
+            return 1;
+        }
+
+        /* The lines without their line breaks */
+        int file_readlines(VM *vm, Value *args, int)
+        {
+            FileData *fd = file_of(vm, args, "readlines", READ);
+            long n = 0;
+            char *raw = fd ? file_bytes(vm, fd, "readlines", nullptr, &n) : nullptr;
+            if (!raw)
+                return -1;
+            GC *gc = &vm->get_gc();
+            ObjArray *lines = new_array(gc);
+            args[0] = val_obj((Obj *)lines);
+            const char *p = raw, *e = raw + n;
+            while (p < e)
+            {
+                const char *nl = (const char *)memchr(p, '\n', (size_t)(e - p));
+                if (!nl)
+                    nl = e;
+                int len = (int)(nl - p);
+                if (len > 0 && p[len - 1] == '\r')
+                    len--;
+                array_push(gc, lines, val_obj((Obj *)vm->make_string(p, len)));
+                p = nl + 1;
+            }
+            free(raw);
+            return 1;
+        }
+
+        int file_readline(VM *vm, Value *args, int nargs)
+        {
+            FileData *fd = file_of(vm, args, "readline", READ);
+            return fd ? file_readline_result(vm, args, nargs, fd->handle, fd->binary) : -1;
+        }
+
+        /* `for line in f`: the file is its own iterator, as in Python */
+        int file_self(VM *, Value *args, int)
+        {
+            args[0] = args[-1];
+            return 1;
+        }
+
+        int file_next(VM *vm, Value *args, int)
+        {
+            FileData *fd = file_of(vm, args, "__next__", READ);
+            if (!fd || file_readline_result(vm, args, 0, fd->handle, fd->binary) < 0)
+                return -1;
+            if (as_string(args[0])->length > 0)
+                return 1;
+            vm->runtime_error("StopIteration");
+            return -1;
+        }
+
+        int file_writelines(VM *vm, Value *args, int nargs)
+        {
+            FileData *fd = file_of(vm, args, "writelines", WRITE);
+            return fd ? file_writelines_result(vm, args, nargs, fd->handle) : -1;
+        }
+
+        int write_bytes(VM *vm, Value *args, FileData *fd, const void *data, long size)
+        {
+            const ZenCallbacks &cb = vm->callbacks();
+            args[0] = val_int((int64_t)cb.io.write(fd->handle, data, size, cb.userdata));
+            return 1;
+        }
+
+        int file_write(VM *vm, Value *args, int nargs)
+        {
+            FileData *fd = file_of(vm, args, "write", WRITE);
+            if (!fd)
+                return -1;
+            if (nargs == 1 && is_string(args[0]))
+                return write_bytes(vm, args, fd, as_string(args[0])->chars, (long)as_string(args[0])->length);
+            vm->runtime_error("TypeError: File.write: argument must be str");
+            return -1;
+        }
+
+        int file_writebytes(VM *vm, Value *args, int nargs)
+        {
+            FileData *fd = file_of(vm, args, "writebytes", WRITE);
+            if (!fd)
+                return -1;
+            if (nargs == 1 && is_buffer(args[0]))
+            {
+                const ObjBuffer *b = as_buffer(args[0]);
+                return write_bytes(vm, args, fd, b->data, (long)b->count * buffer_elem_size[b->btype]);
+            }
+            vm->runtime_error("TypeError: File.writebytes: argument must be a buffer");
+            return -1;
+        }
+
+        int move_to(VM *vm, Value *args, FileData *fd, int64_t offset, int whence)
+        {
+            const ZenCallbacks &cb = vm->callbacks();
+            const int64_t pos = cb.io.seek(fd->handle, offset, whence, cb.userdata);
+            if (pos < 0)
+            {
+                vm->runtime_error("OSError: cannot move to that position of the file");
+                return -1;
+            }
+            args[0] = val_int(pos);
+            return 1;
+        }
+
+        /* f.seek(offset, whence=0): 0 from the start, 1 from here, 2 from the end; the new position */
+        int file_seek(VM *vm, Value *args, int nargs)
+        {
+            FileData *fd = file_of(vm, args, "seek", ANY);
+            if (!fd)
+                return -1;
+            if ((unsigned)(nargs - 1) > 1u || !is_int(args[0]) || (nargs == 2 && !is_int(args[1])))
+            {
+                vm->runtime_error("File.seek() expects (offset[, whence])");
+                return -1;
+            }
+            return move_to(vm, args, fd, args[0].as.integer, nargs == 2 ? (int)args[1].as.integer : 0);
+        }
+
+        int file_tell(VM *vm, Value *args, int)
+        {
+            FileData *fd = file_of(vm, args, "tell", ANY);
+            return fd ? move_to(vm, args, fd, 0, 1) : -1;
+        }
+
+        /* A move to where the file already is hands what was written to the system (C's fseek does); a pipe cannot move,
+        ** and what it answers does not matter. */
+        int file_flush(VM *vm, Value *args, int)
+        {
+            FileData *fd = file_of(vm, args, "flush", ANY);
+            if (!fd)
+                return -1;
+            const ZenCallbacks &cb = vm->callbacks();
+            if (fd->writable)
+                cb.io.seek(fd->handle, 0, 1, cb.userdata);
+            return 0;
+        }
+
+        int file_close(VM *vm, Value *args, int)
+        {
+            FileData *fd = zen_instance_data<FileData>(args[-1]);
+            if (!fd || fd->closed)
+                return 0;
+            const ZenCallbacks &cb = vm->callbacks();
+            cb.io.close(fd->handle, cb.userdata);
+            fd->closed = true;
+            return 0;
+        }
+
+        int file_closed(VM *, Value *args, int)
+        {
+            const FileData *fd = zen_instance_data<FileData>(args[-1]);
+            args[0] = val_bool(!fd || fd->closed);
+            return 1;
+        }
+    } /* namespace */
+
+    int zen_open_file(VM *vm, Value *args, int nargs)
+    {
+        if ((unsigned)(nargs - 1) > 1u || !is_string(args[0]) || (nargs == 2 && !is_string(args[1])))
+        {
+            vm->runtime_error("TypeError: open() expects a path string and an optional mode string");
+            return -1;
+        }
+        const int file_idx = vm->find_global("File");
+        const Value file_class = file_idx >= 0 ? vm->get_global(file_idx) : val_nil();
+        if (!is_class(file_class))
+        {
+            vm->runtime_error("open(): File class is not available");
+            return -1;
+        }
+        ObjClass *klass = as_class(file_class);
+        ObjInstance *inst = new_instance(&vm->get_gc(), klass);
+
+        ObjClass *ctor_src = klass;
+        while (ctor_src && !ctor_src->native_ctor)
+            ctor_src = ctor_src->parent;
+
+        if (ctor_src)
+        {
+            g_open_defer_emfile = ctor_src->native_ctor == file_ctor;
+            g_open_emfile_hit = false;
+            inst->native_data = ctor_src->native_ctor(vm, nargs, args);
+            if (g_open_emfile_hit && !vm->had_error())
+            {
+                /* files nobody closed hold their descriptors until the GC runs: collect (the instance
+                ** above is garbage now), then make it again; a second failure raises as usual */
+                g_open_emfile_hit = false;
+                g_open_defer_emfile = false;
+                gc_collect(vm);
+                inst = new_instance(&vm->get_gc(), klass);
+                inst->native_data = ctor_src->native_ctor(vm, nargs, args);
+            }
+            g_open_defer_emfile = false;
+            if (vm->had_error())
+                return -1;
+        }
+        args[0] = val_obj((Obj *)inst);
+        return 1;
+    }
+
+    void zen_define_file_class(VM *vm)
+    {
+        vm->def_class("File")
+            .ctor(file_ctor)
+            .dtor(file_dtor)
+            .method("read",       file_read,       -1)
+            .method("readline",   file_readline,   -1)
+            .method("readlines",  file_readlines,   0)
+            .method("readbytes",  file_readbytes,  -1)
+            .method("write",      file_write,       1)
+            .method("writelines", file_writelines,  1)
+            .method("writebytes", file_writebytes,  1)
+            .method("flush",      file_flush,       0)
+            .method("seek",       file_seek,       -1)
+            .method("tell",       file_tell,        0)
+            .method("close",      file_close,       0)
+            .method("__iter__",   file_self,        0)
+            .method("__next__",   file_next,        0)
+            .method("__enter__",  file_self,        0) /* `with open(...) as f:` */
+            .method("__exit__",   file_close,      -1)
+            .property("closed",   file_closed)
+            .end();
+    }
+} /* namespace zen */

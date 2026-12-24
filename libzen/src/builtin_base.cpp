@@ -28,228 +28,11 @@
 #include "platform_time.h"
 #include <cstdio>
 #include <cstdlib>
-#include <cerrno>
 #include <cstring>
 #include <ctime>
 
 namespace zen
 {
-    struct BaseFileData
-    {
-        ZenFile handle;
-        bool closed;
-        bool readable;
-        bool writable;
-        bool binary;
-    };
-
-    /* open() may collect and try again when the descriptors are used up; see nat_open */
-    static bool g_open_defer_emfile = false;
-    static bool g_open_emfile_hit = false;
-
-    static void *base_file_ctor(VM *vm, int argc, Value *args)
-    {
-        if ((unsigned)(argc - 1) > 1u || !is_string(args[0]))
-        {
-            vm->runtime_error("File() expects (path[, mode])");
-            return nullptr;
-        }
-        const char *path = as_cstring(args[0]);
-        const char *mode = "r";
-        if (argc >= 2 && is_string(args[1]))
-            mode = as_cstring(args[1]);
-
-        const ZenCallbacks &cb = vm->callbacks();
-        ZenFile h = cb.io.open(path, mode, cb.userdata);
-        const int open_errno = errno;
-        if (!h && g_open_defer_emfile && (open_errno == EMFILE || open_errno == ENFILE))
-        {
-            g_open_emfile_hit = true;
-            return nullptr;
-        }
-        if (!h)
-        {
-            vm->runtime_error("%s: File: cannot open '%s' (mode '%s')%s%s",
-                              mode[0] == 'r' && open_errno != EMFILE && open_errno != ENFILE ? "FileNotFoundError" : "OSError", path, mode,
-                              open_errno == EMFILE || open_errno == ENFILE ? ": " : "",
-                              open_errno == EMFILE || open_errno == ENFILE ? strerror(open_errno) : "");
-            return nullptr;
-        }
-        BaseFileData *fd = (BaseFileData *)malloc(sizeof(BaseFileData));
-        fd->handle = h;
-        fd->closed = false;
-        fd->readable = strchr(mode, 'r') || strchr(mode, '+');
-        fd->writable = strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, 'x') || strchr(mode, '+');
-        fd->binary = strchr(mode, 'b') != nullptr;
-        return fd;
-    }
-
-    static void base_file_dtor(VM *vm, void *data)
-    {
-        BaseFileData *fd = (BaseFileData *)data;
-        if (vm && fd && !fd->closed && fd->handle) /* no VM: no callbacks to close with */
-        {
-            const ZenCallbacks &cb = vm->callbacks();
-            cb.io.close(fd->handle, cb.userdata);
-        }
-        free(fd);
-    }
-
-    static int base_file_read(VM *vm, Value *args, int nargs)
-    {
-        BaseFileData *fd = zen_instance_data<BaseFileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.read)"); return -1; }
-        if (!fd->readable) { vm->runtime_error("OSError: File.read: file not open for reading"); return -1; }
-        const ZenCallbacks &cb = vm->callbacks();
-        /* read(), read(-1) and read(None): up to the end, also of /proc files and pipes (no size from a seek) */
-        const long want = nargs >= 1 && is_int(args[0]) && args[0].as.integer >= 0 ? (long)args[0].as.integer : -1;
-        long n = 0;
-        char *buf = read_to_end(cb, fd->handle, want, 100L * 1024 * 1024, &n);
-        if (!buf) { vm->runtime_error(n == -1 ? "OSError: File.read: cannot read it (a directory, or over 100 MB)" : n == -2 ? "MemoryError: File.read: out of memory" : "OSError: File.read: cannot read it (a directory?)"); return -1; }
-        ObjString *s = create_string(&vm->get_gc(), buf, (int)n);
-        free(buf);
-        args[0] = val_obj((Obj *)s);
-        return 1;
-    }
-
-    static int base_file_readlines(VM *vm, Value *args, int)
-    {
-        BaseFileData *fd = zen_instance_data<BaseFileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.readlines)"); return -1; }
-        if (!fd->readable) { vm->runtime_error("OSError: File.readlines: file not open for reading"); return -1; }
-        const ZenCallbacks &cb = vm->callbacks();
-
-        GC *gc = &vm->get_gc();
-        ObjArray *arr = new_array(gc);
-        args[0] = val_obj((Obj *)arr); /* root array against GC during string creation */
-        long n = 0;
-        char *raw = read_to_end(cb, fd->handle, -1, 100L * 1024 * 1024, &n);
-        if (!raw) { vm->runtime_error(n == -1 ? "OSError: File.readlines: cannot read it (a directory, or over 100 MB)" : n == -2 ? "MemoryError: File.readlines: out of memory" : "OSError: File.readlines: cannot read it (a directory?)"); return -1; }
-
-        const char *p = raw;
-        const char *e = raw + n;
-        while (p < e)
-        {
-            const char *nl = (const char *)memchr(p, '\n', (size_t)(e - p));
-            if (!nl) nl = e;
-            int len = (int)(nl - p);
-            if (len > 0 && p[len - 1] == '\r') len--;
-            ObjString *line = vm->make_string(p, len);
-            array_push(gc, as_array(args[0]), val_obj((Obj *)line));
-            p = nl + 1;
-        }
-        free(raw);
-        return 1;
-    }
-
-    /* f.readline(size?) → str */
-    static int base_file_readline(VM *vm, Value *args, int nargs)
-    {
-        BaseFileData *fd = zen_instance_data<BaseFileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.readline)"); return -1; }
-        if (!fd->readable) { vm->runtime_error("OSError: File.readline: file not open for reading"); return -1; }
-        return file_readline_result(vm, args, nargs, fd->handle, fd->binary);
-    }
-
-    /* f.writelines(lines) */
-    static int base_file_writelines(VM *vm, Value *args, int nargs)
-    {
-        BaseFileData *fd = zen_instance_data<BaseFileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.writelines)"); return -1; }
-        if (!fd->writable) { vm->runtime_error("OSError: File.writelines: file not open for writing"); return -1; }
-        return file_writelines_result(vm, args, nargs, fd->handle);
-    }
-
-    static int base_file_write(VM *vm, Value *args, int nargs)
-    {
-        BaseFileData *fd = zen_instance_data<BaseFileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.write)"); return -1; }
-        if (!fd->writable) { vm->runtime_error("OSError: File.write: file not open for writing"); return -1; }
-        if (nargs < 1 || !is_string(args[0]))
-        {
-            vm->runtime_error("TypeError: File.write: argument must be str");
-            return -1;
-        }
-        ObjString *data = as_string(args[0]);
-        const ZenCallbacks &cb = vm->callbacks();
-        long n = cb.io.write(fd->handle, data->chars, (long)data->length, cb.userdata);
-        args[0] = val_int((int64_t)n);
-        return 1;
-    }
-
-    static int base_file_close(VM *vm, Value *args, int)
-    {
-        BaseFileData *fd = zen_instance_data<BaseFileData>(args[-1]);
-        if (!fd || fd->closed) return 0;
-        const ZenCallbacks &cb = vm->callbacks();
-        cb.io.close(fd->handle, cb.userdata);
-        fd->closed = true;
-        return 0;
-    }
-
-    /* `with open(...) as f:` — __enter__ gives the file back, __exit__ closes it */
-    static int base_file_enter(VM *, Value *args, int)
-    {
-        args[0] = args[-1];
-        return 1;
-    }
-
-    static int base_file_exit(VM *vm, Value *args, int)
-    {
-        return base_file_close(vm, args, 0);
-    }
-
-    static int nat_open(VM *vm, Value *args, int nargs)
-    {
-        if ((unsigned)(nargs - 1) > 1u || !is_string(args[0]))
-        {
-            vm->runtime_error("open() expects path string and optional mode");
-            return -1;
-        }
-        int file_idx = vm->find_global("File");
-        if (file_idx < 0)
-        {
-            vm->runtime_error("open(): File class is not available");
-            return -1;
-        }
-        Value file_class = vm->get_global(file_idx);
-        if (!is_class(file_class))
-        {
-            vm->runtime_error("open(): File is not a class");
-            return -1;
-        }
-
-        ObjClass *klass = as_class(file_class);
-        ObjInstance *inst = new_instance(&vm->get_gc(), klass);
-
-        ObjClass *ctor_src = klass;
-        while (ctor_src && !ctor_src->native_ctor)
-            ctor_src = ctor_src->parent;
-
-        if (ctor_src && ctor_src->native_ctor)
-        {
-            int argc = nargs >= 2 ? 2 : 1;
-            g_open_defer_emfile = ctor_src->native_ctor == base_file_ctor;
-            g_open_emfile_hit = false;
-            inst->native_data = ctor_src->native_ctor(vm, argc, args);
-            if (g_open_emfile_hit && !vm->had_error())
-            {
-                /* files nobody closed hold their descriptors until the GC runs: collect (the instance
-                ** above is garbage now), then make it again; a second failure raises as usual */
-                g_open_emfile_hit = false;
-                g_open_defer_emfile = false;
-                gc_collect(vm);
-                inst = new_instance(&vm->get_gc(), klass);
-                inst->native_data = ctor_src->native_ctor(vm, argc, args);
-            }
-            g_open_defer_emfile = false;
-            if (vm->had_error()) return -1;
-        }
-        args[0] = val_obj((Obj *)inst);
-        return 1;
-    }
-
-
     /* =========================================================
     ** str(val) → string
     ** ========================================================= */
@@ -282,6 +65,26 @@ namespace zen
         py_append_value(vm, out, v, false); /* str(x) == what print(x) shows */
         args[0] = val_obj((Obj *)vm->make_string(out.c_str(), (int)out.size()));
         return 1;
+    }
+
+    /* self.name(arg): 1, the result in *out; 0, self is not an instance with that method; -1, the error is set. */
+    static int call_dunder(VM *vm, Value self, const char *name, Value *out, const Value *arg = nullptr)
+    {
+        Value fn;
+        if (!is_instance(self) || !vm->find_instance_method(self, name, &fn))
+            return 0;
+        Value own = arg ? *arg : val_nil(); /* a native method leaves its result here */
+        *out = vm->call_method(self, fn, &own, arg ? 1 : 0);
+        return vm->had_error() ? -1 : 1;
+    }
+
+    /* a.op(b), then b.rop(a) when a has none or answers NotImplemented */
+    static int call_dunders(VM *vm, Value a, Value b, const char *op, const char *rop, Value *out)
+    {
+        int done = call_dunder(vm, a, op, out, &b);
+        if (done == 0 || (done > 0 && vm->is_not_implemented(*out)))
+            done = call_dunder(vm, b, rop, out, &a);
+        return done > 0 && vm->is_not_implemented(*out) ? 0 : done;
     }
 
     /* =========================================================
@@ -383,7 +186,16 @@ namespace zen
             args[0] = val_int(neg ? (int64_t)(0 - mag) : (int64_t)mag);
             return 1;
         }
-        vm->runtime_error("TypeError: int() argument must be a string or a real number, not '%s'", zen_type_name(v));
+        for (const char *name : {"__int__", "__index__"})
+        {
+            const int done = call_dunder(vm, v, name, &args[0]);
+            if (done > 0 && !is_int(args[0]) && !is_bool(args[0]))
+                vm->runtime_error("TypeError: %s returned non-int (type %s)", name, zen_type_name(args[0]));
+            if (done != 0)
+                return vm->had_error() ? -1 : 1;
+        }
+        vm->runtime_error("TypeError: int() argument must be a string, a bytes-like object or a real number, not '%s'",
+                          zen_type_name(v));
         return -1;
     }
 
@@ -433,6 +245,16 @@ namespace zen
             }
             args[0] = val_float(d);
             return 1;
+        }
+        for (const char *name : {"__float__", "__index__"})
+        {
+            const int done = call_dunder(vm, v, name, &args[0]);
+            if (done > 0 && name[2] == 'i' && is_int(args[0]))
+                args[0] = val_float((double)args[0].as.integer);
+            if (done > 0 && !is_float(args[0]))
+                vm->runtime_error("TypeError: %s.%s returned non-float (type %s)", zen_type_name(v), name, zen_type_name(args[0]));
+            if (done != 0)
+                return vm->had_error() ? -1 : 1;
         }
         vm->runtime_error("TypeError: float() argument must be a string or a real number, not '%s'", zen_type_name(v));
         return -1;
@@ -656,33 +478,41 @@ namespace zen
     }
 
     /* =========================================================
-    ** input(prompt?) → string (reads line from stdin)
+    ** input(prompt?) → string (reads line from stdin; EOFError at its end)
     ** ========================================================= */
     static int nat_input(VM *vm, Value *args, int nargs)
     {
-        /* Print prompt if given */
-        if (nargs >= 1 && is_string(args[0]))
+        if (nargs >= 1)
         {
-            ObjString *prompt = as_string(args[0]);
-            fwrite(prompt->chars, 1, prompt->length, stdout);
-            fflush(stdout);
+            ct::String prompt;
+            py_append_value(vm, prompt, args[0], false);
+            if (vm->had_error())
+                return -1;
+            zen_write(prompt.c_str(), prompt.size());
         }
+        fflush(stdout);
 
-        /* Read line */
-        char buf[4096];
-        if (!fgets(buf, sizeof(buf), stdin))
+        ct::String line;
+        char buf[512];
+        bool any = false;
+        while (fgets(buf, sizeof(buf), stdin))
         {
-            args[0] = val_nil();
-            return 1;
+            any = true;
+            line += buf;
+            if (line.size() && line[line.size() - 1] == '\n')
+                break;
         }
-        /* Strip trailing newline */
-        int len = (int)strlen(buf);
-        if (len > 0 && buf[len - 1] == '\n')
+        if (!any)
+        {
+            vm->runtime_error("EOFError: EOF when reading a line");
+            return -1;
+        }
+        size_t len = line.size();
+        if (len > 0 && line[len - 1] == '\n')
             len--;
-        if (len > 0 && buf[len - 1] == '\r')
+        if (len > 0 && line[len - 1] == '\r')
             len--;
-
-        args[0] = val_obj((Obj *)vm->make_string(buf, len));
+        args[0] = val_obj((Obj *)vm->make_string(line.c_str(), (int)len));
         return 1;
     }
 
@@ -827,30 +657,42 @@ namespace zen
     ** isinstance(obj, cls) → bool
     ** ========================================================= */
 
-    /* isinstance(x, Cls), isinstance(x, (A, B)), and the builtin type
-    ** functions as types: isinstance(1, int), isinstance("s", str), ... */
-    static int py_isinstance_one(Value obj, Value cls)
+    /* Is obj of the class `cls`, of a builtin type (its function: isinstance(1, int), or its name, which is what type(1)
+    ** gives), or of one in a tuple of them? -1: cls is none of these. */
+    static int py_isinstance_one(VM *vm, Value obj, Value cls, int depth = 0)
     {
+        if (is_array(cls) && depth < 32)
+        {
+            int r = 0;
+            for (int32_t i = 0; i < arr_count(as_array(cls)) && r == 0; i++)
+                r = py_isinstance_one(vm, obj, as_array(cls)->data[i], depth + 1);
+            return r;
+        }
         if (is_class(cls))
         {
-            if (!is_instance(obj)) return 0;
             ObjClass *target = as_class(cls);
+            if (!target->parent && target->sealed && !strcmp(target->name->chars, "object")) return 1; /* everything is one */
+            if (!is_instance(obj)) return 0;
             for (ObjClass *k = as_instance(obj)->klass; k; k = k->parent)
                 if (k == target) return 1;
             return 0;
         }
-        if (is_native(cls) && as_native(cls)->name)
+        if (is_string(cls) || (is_native(cls) && as_native(cls)->name))
         {
-            const char *n = as_native(cls)->name->chars;
+            const char *n = is_string(cls) ? as_string(cls)->chars : as_native(cls)->name->chars;
             if (!strcmp(n, "int")) return is_int(obj) || is_bool(obj);
             if (!strcmp(n, "float")) return is_float(obj);
             if (!strcmp(n, "str")) return is_string(obj);
             if (!strcmp(n, "bool")) return is_bool(obj);
             if (!strcmp(n, "list") || !strcmp(n, "tuple")) return is_array(obj);
-            if (!strcmp(n, "dict")) return is_map(obj);
+            if (!strcmp(n, "dict")) return is_map(obj) && !as_map(obj)->is_module;
             if (!strcmp(n, "set")) return is_set(obj);
             if (!strcmp(n, "range")) return is_range(obj);
             if (!strcmp(n, "object")) return 1;
+            if (!strcmp(n, "NoneType")) return is_nil(obj);
+            if (!strcmp(n, "function")) return !is_class(obj) && !is_instance(obj) && vm->is_callable(obj);
+            if (!strcmp(n, "generator")) return is_fiber(obj);
+            if (!strcmp(n, "type")) return is_class(obj) || (is_native(obj) && py_isinstance_one(vm, val_nil(), obj) >= 0);
             if (!strcmp(n, "Vec2")) return is_vec2(obj);
             if (!strcmp(n, "Vec3")) return is_vec3(obj);
         }
@@ -858,79 +700,176 @@ namespace zen
     }
     static int nat_isinstance(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 2) { vm->runtime_error("isinstance() takes two arguments"); return -1; }
-        Value obj = args[0], cls = args[1];
-        int r = -1;
-        if (is_array(cls))
+        const int r = nargs == 2 ? py_isinstance_one(vm, args[0], args[1]) : -1;
+        if (r < 0)
         {
-            ObjArray *arr = as_array(cls);
-            r = 0;
-            for (int32_t i = 0; i < arr_count(arr) && r == 0; i++)
-                r = py_isinstance_one(obj, arr->data[i]);
+            if (nargs != 2)
+                vm->runtime_error("TypeError: isinstance expected 2 arguments, got %d", nargs);
+            else
+                vm->runtime_error("TypeError: isinstance() arg 2 must be a type, a tuple of types, or a union");
+            return -1;
         }
-        else
-            r = py_isinstance_one(obj, cls);
-        if (r < 0) { vm->runtime_error("isinstance() arg 2 must be a class or a tuple of classes"); return -1; }
         args[0] = val_bool(r == 1);
         return 1;
+    }
+
+    /* The AttributeError of a value without that attribute, by kind as CPython words it */
+    static int no_attribute(VM *vm, Value v, const ObjString *name)
+    {
+        if (is_map(v) && as_map(v)->is_module)
+        {
+            char text[256];
+            vm->module_missing_attr_text(as_map(v), name->chars, text, (int)sizeof(text));
+            vm->runtime_error("%s", text);
+        }
+        else if (is_class(v))
+            vm->runtime_error("AttributeError: type object '%s' has no attribute '%s'", as_class(v)->name->chars, name->chars);
+        else
+            vm->runtime_error("AttributeError: '%s' object has no attribute '%s'", zen_type_name(v), name->chars);
+        return -1;
+    }
+
+    /* The (object, name) arguments of getattr and the others */
+    static bool attr_arguments(VM *vm, const char *who, Value *args, int nargs, int need)
+    {
+        if (nargs < need)
+            vm->runtime_error("TypeError: %s expected %s%d arguments, got %d", who, need == 2 && who[0] == 'g' ? "at least " : "",
+                              need, nargs);
+        else if (!is_string(args[1]))
+            vm->runtime_error("TypeError: attribute name must be string, not '%s'", zen_type_name(args[1]));
+        else
+            return true;
+        return false;
     }
 
     /* getattr(obj, name[, default]) / hasattr(obj, name): an instance's fields,
     ** native properties and methods, as `obj.name` resolves them. */
     static int nat_getattr(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 2 || !is_string(args[1])) { vm->runtime_error("getattr() expects (object, name[, default])"); return -1; }
+        if (!attr_arguments(vm, "getattr", args, nargs, 2)) return -1;
         Value v;
         int found = vm->instance_attr(args[0], as_string(args[1]), &v);
+        if (found == 0 && !is_instance(args[0]) && !is_class(args[0]))
+            found = vm->builtin_method_value(args[0], as_string(args[1]), &v); /* getattr("a b", "split") */
         if (found < 0) return -1;
         if (found > 0) { args[0] = v; return 1; }
         if (nargs >= 3) { args[0] = args[2]; return 1; }
-        vm->runtime_error("object has no attribute '%s'", as_string(args[1])->chars);
-        return -1;
+        return no_attribute(vm, args[0], as_string(args[1]));
     }
     static int nat_hasattr(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 2 || !is_string(args[1])) { vm->runtime_error("hasattr() expects (object, name)"); return -1; }
-        args[0] = val_bool(vm->instance_has_attr(args[0], as_string(args[1])));
+        if (!attr_arguments(vm, "hasattr", args, nargs, 2)) return -1;
+        args[0] = val_bool(vm->instance_has_attr(args[0], as_string(args[1])) ||
+                           (is_obj(args[0]) && !is_instance(args[0]) && !is_class(args[0]) &&
+                            vm->builtin_type_has_method(args[0], as_string(args[1])->chars)));
         return 1;
     }
     static int nat_setattr(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 3 || !is_string(args[1])) { vm->runtime_error("setattr() expects (object, name, value)"); return -1; }
+        if (!attr_arguments(vm, "setattr", args, nargs, 3)) return -1;
         int stored = vm->instance_set_attr(args[0], as_string(args[1]), args[2]);
         if (stored < 0) return -1;
-        if (stored == 0) { vm->runtime_error("setattr() needs an instance of a class"); return -1; }
+        if (stored == 0) return no_attribute(vm, args[0], as_string(args[1]));
         args[0] = val_nil();
         return 1;
     }
     static int nat_delattr(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 2 || !is_string(args[1])) { vm->runtime_error("delattr() expects (object, name)"); return -1; }
+        if (!attr_arguments(vm, "delattr", args, nargs, 2)) return -1;
         int deleted = vm->instance_delete_attr(args[0], as_string(args[1]));
         if (deleted < 0) return -1;
-        if (deleted == 0)
-        {
-            vm->runtime_error("AttributeError: '%s' object has no attribute '%s'",
-                              zen_type_name(args[0]), as_string(args[1])->chars);
-            return -1;
-        }
+        if (deleted == 0) return no_attribute(vm, args[0], as_string(args[1]));
         args[0] = val_nil();
         return 1;
     }
     static int nat_issubclass(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 2 || !is_class(args[0])) { vm->runtime_error("issubclass() arg 1 must be a class"); return -1; }
-        ObjClass *klass = as_class(args[0]);
+        if (nargs < 2 || !(is_class(args[0]) || is_native(args[0])))
+        {
+            vm->runtime_error("TypeError: issubclass() arg 1 must be a class");
+            return -1;
+        }
         bool result = false;
         const int count = is_array(args[1]) ? arr_count(as_array(args[1])) : 1;
         for (int i = 0; i < count && !result; i++)
         {
-            Value target = is_array(args[1]) ? as_array(args[1])->data[i] : args[1];
-            if (!is_class(target)) { vm->runtime_error("issubclass() arg 2 must be a class or a tuple of classes"); return -1; }
-            for (ObjClass *k = klass; k && !result; k = k->parent)
+            const Value target = is_array(args[1]) ? as_array(args[1])->data[i] : args[1];
+            if (py_isinstance_one(vm, val_nil(), target) < 0)
+            {
+                vm->runtime_error("TypeError: issubclass() arg 2 must be a class, a tuple of classes, or a union");
+                return -1;
+            }
+            const char *name = is_class(target) ? as_class(target)->name->chars
+                               : is_native(target) ? as_native(target)->name->chars : as_string(target)->chars;
+            result = !strcmp(name, "object");
+            if (is_native(args[0]) && as_native(args[0])->name) /* a builtin type */
+                result |= !strcmp(name, as_native(args[0])->name->chars) ||
+                          (!strcmp(name, "int") && !strcmp(as_native(args[0])->name->chars, "bool"));
+            for (ObjClass *k = is_class(args[0]) && is_class(target) ? as_class(args[0]) : nullptr; k && !result; k = k->parent)
                 result = k == as_class(target);
         }
         args[0] = val_bool(result);
+        return 1;
+    }
+
+    /* id(x): the address of an object, as in CPython. A number, None and a bool have none: an odd one made from the value,
+    ** so that `id(a) == id(b)` still says what `a is b` says. */
+    static int nat_id(VM *vm, Value *args, int nargs)
+    {
+        if (!one_argument(vm, "id", nargs))
+            return -1;
+        const Value v = args[0];
+        uint64_t n = 0;
+        if (is_obj(v))
+            n = (uint64_t)(uintptr_t)v.as.obj;
+        else if (is_int(v))
+            n = ((uint64_t)v.as.integer << 3) | 1;
+        else if (is_bool(v))
+            n = v.as.boolean ? 0x1003 : 0x2003;
+        else if (is_nil(v))
+            n = 0x3003;
+        else
+        {
+            memcpy(&n, &v.as, sizeof n < sizeof v.as ? sizeof n : sizeof v.as);
+            n |= 5;
+        }
+        args[0] = val_int((int64_t)(n & (uint64_t)INT64_MAX));
+        return 1;
+    }
+
+    /* vars(obj): a new dict with what the instance (or the module) holds; writing to it changes nothing in obj. */
+    static int nat_vars(VM *vm, Value *args, int nargs)
+    {
+        const Value subject = nargs == 1 ? args[0] : val_nil();
+        GC *gc = &vm->get_gc();
+        ObjMap *out = new_map(gc);
+        if (is_instance(subject))
+        {
+            const ObjInstance *inst = as_instance(subject);
+            const ObjClass *k = inst->klass;
+            for (int32_t i = 0; i < inst->num_fields && i < k->num_fields; i++)
+            {
+                const Value v = inst->fields[i];
+                if (!k->field_names[i] || is_missing_field(v))
+                    continue;
+                if (i < k->num_field_defaults && !is_unset_default(k->field_defaults[i]) && v.type == k->field_defaults[i].type &&
+                    values_equal(v, k->field_defaults[i]))
+                    continue; /* still what the class body gave it: a class variable */
+                map_set(gc, out, val_obj((Obj *)k->field_names[i]), v);
+            }
+        }
+        else if (is_map(subject) && as_map(subject)->is_module)
+        {
+            if (!zen_map_fill(vm, out, subject))
+                return -1;
+        }
+        else
+        {
+            vm->runtime_error(nargs == 1 ? "TypeError: vars() argument must have __dict__ attribute"
+                                         : "TypeError: vars() without an object is not supported: a function's variables have no dict");
+            return -1;
+        }
+        args[0] = val_obj((Obj *)out);
         return 1;
     }
 
@@ -1692,22 +1631,21 @@ namespace zen
             kwarg_get(vm, "start", &start_value);
         if (!is_int(start_value))
         {
-            vm->runtime_error("enumerate(): start must be an int");
+            vm->runtime_error("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name(start_value));
             return -1;
         }
-        const int64_t start = start_value.as.integer;
+        int64_t n = start_value.as.integer;
 
-        ct::Vector<Value> items;
-        if (!py_collect(vm, args[0], items, "enumerate"))
-            return -1;
         ObjArray *result = new_array(gc);
-        for (size_t i = 0; i < items.size(); i++)
-        {
+        const bool ok = for_each_item(vm, args[0], [&](Value item) {
             ObjArray *pair = new_array_inline(gc, 2);
-            array_push(gc, pair, val_int(start + (int64_t)i));
-            array_push(gc, pair, items[i]);
+            array_push(gc, pair, val_int(n++));
+            array_push(gc, pair, item);
             array_push(gc, result, val_obj((Obj *)pair));
-        }
+            return true;
+        });
+        if (!ok)
+            return -1;
 
         args[0] = val_obj((Obj *)result);
         return 1;
@@ -1718,149 +1656,125 @@ namespace zen
     ** ========================================================= */
     static int nat_zip(VM *vm, Value *args, int nargs)
     {
-        if (nargs == 0) { args[0] = val_obj((Obj *)new_array(&vm->get_gc())); return 1; }
         GC *gc = &vm->get_gc();
-
-        /* Any iterables (lists, strings, dicts, sets, ranges) */
-        ct::Vector<ct::Vector<Value>> cols;
-        cols.resize((size_t)nargs);
-        size_t min_len = SIZE_MAX;
-        for (int a = 0; a < nargs; a++)
-        {
-            if (!py_collect(vm, args[a], cols[a], "zip")) return -1;
-            if (cols[a].size() < min_len) min_len = cols[a].size();
-        }
-        if (min_len == SIZE_MAX) min_len = 0;
-
-        Value strict;
-        if (kwarg_get(vm, "strict", &strict) && py_truthy(vm, strict))
-        {
-            for (int a = 1; a < nargs; a++)
-            {
-                if (cols[a].size() != cols[0].size())
-                {
-                    const bool shorter = cols[a].size() < cols[0].size();
-                    if (a == 1)
-                        vm->runtime_error("ValueError: zip() argument 2 is %s than argument 1", shorter ? "shorter" : "longer");
-                    else
-                        vm->runtime_error("ValueError: zip() argument %d is %s than arguments 1-%d", a + 1,
-                                          shorter ? "shorter" : "longer", a);
-                    return -1;
-                }
-            }
-        }
-
         ObjArray *result = new_array(gc);
-        for (size_t i = 0; i < min_len; i++)
+        Value strict;
+        const bool check = kwarg_get(vm, "strict", &strict) && py_truthy(vm, strict);
+
+        /* One item from each in turn, as CPython: zip(it, it) pairs neighbours, and one endless generator is fine. */
+        ct::Vector<IterWalk> walks;
+        for (int a = 0; a < nargs; a++)
+            walks.push_back(IterWalk(args[a]));
+        while (nargs > 0)
         {
             ObjArray *tuple = nargs <= kArrayLiteralInline ? new_array_inline(gc, nargs) : new_array(gc);
-            for (int a = 0; a < nargs; a++)
-                array_push(gc, tuple, cols[a][i]);
-            array_push(gc, result, val_obj((Obj *)tuple));
+            int a = 0, r = 1;
+            Value item;
+            for (; a < nargs && (r = walks[(size_t)a].next(vm, &item)) > 0; a++)
+                array_push(gc, tuple, item);
+            if (r < 0)
+                return -1;
+            if (r > 0)
+            {
+                array_push(gc, result, val_obj((Obj *)tuple));
+                continue;
+            }
+            if (!check)
+                break;
+            /* strict: argument a ended first; the ones before it gave one more, the ones after it must have ended too */
+            bool longer = false;
+            if (a == 0)
+                for (a = 1; a < nargs && !longer; a += !longer)
+                {
+                    if ((r = walks[(size_t)a].next(vm, &item)) < 0)
+                        return -1;
+                    longer = r > 0;
+                }
+            if (a == nargs)
+                break;
+            vm->runtime_error("ValueError: zip() argument %d is %s than argument%s%d", a + 1, longer ? "longer" : "shorter",
+                              a == 1 ? " " : "s 1-", a);
+            return -1;
         }
-
         args[0] = val_obj((Obj *)result);
         return 1;
     }
 
     /* =========================================================
-    ** map(fn, iterable) → [fn(v0), fn(v1), ...]
+    ** map(fn, iterable, ...) → [fn(a0, b0), fn(a1, b1), ...]
     ** ========================================================= */
     static int nat_map(VM *vm, Value *args, int nargs)
     {
-        (void)nargs;
-        GC *gc = &vm->get_gc();
-        Value fn = args[0];
-        Value src = args[1], idx = val_int(0), item;
-
-        ObjArray *result = new_array(gc);
-        Value call_arg[1];
-        if (is_array(src))
+        if (nargs < 2)
         {
-            /* a list: the length is read at every turn, the function may change it */
-            ObjArray *list = as_array(src);
-            for (int32_t i = 0; i < arr_count(list); i++)
+            vm->runtime_error("TypeError: map() must have at least two arguments.");
+            return -1;
+        }
+        GC *gc = &vm->get_gc();
+        const Value fn = args[0];
+        ObjArray *result = new_array(gc);
+        if (nargs == 2)
+        {
+            const bool ok = for_each_item(vm, args[1], [&](Value item) {
+                const Value r = vm->call_fn(fn, &item, 1);
+                if (vm->had_error())
+                    return false;
+                array_push(gc, result, r);
+                return true;
+            });
+            if (!ok)
+                return -1;
+        }
+        else
+        {
+            ct::Vector<IterWalk> walks;
+            ct::Vector<Value> items;
+            for (int a = 1; a < nargs; a++)
+                walks.push_back(IterWalk(args[a]));
+            items.resize(walks.size());
+            for (;;)
             {
-                call_arg[0] = list->data[i];
-                Value r = vm->call_fn(fn, call_arg, 1);
+                int r = 1;
+                for (size_t a = 0; a < walks.size() && r > 0; a++)
+                    r = walks[a].next(vm, &items[a]);
+                if (r < 0)
+                    return -1;
+                if (r == 0)
+                    break;
+                const Value v = vm->call_fn(fn, items.data(), nargs - 1);
                 if (vm->had_error())
                     return -1;
-                array_push(gc, result, r);
+                array_push(gc, result, v);
             }
-            args[0] = val_obj((Obj *)result);
-            return 1;
         }
-        for (;;)
-        {
-            const int step = vm->iter_step(&src, &idx, &item);
-            if (step < 0)
-                return -1;
-            if (step == 0)
-                break;
-            if (step == 2)
-                continue;
-            call_arg[0] = item;
-            Value r = vm->call_fn(fn, call_arg, 1);
-            if (vm->had_error())
-                return -1;
-            array_push(gc, result, r);
-        }
-
         args[0] = val_obj((Obj *)result);
         return 1;
     }
 
     /* =========================================================
-    ** filter(fn, iterable) → [v for v in iterable if fn(v)]
+    ** filter(fn, iterable) → [v for v in iterable if fn(v)]; fn None keeps the true ones
     ** ========================================================= */
     static int nat_filter(VM *vm, Value *args, int nargs)
     {
         (void)nargs;
         GC *gc = &vm->get_gc();
-        Value fn = args[0];
-        Value src = args[1], idx = val_int(0), item;
-        if (is_nil(fn))
-        {
-            vm->runtime_error("TypeError: filter(None, xs) is not supported; use [x for x in xs if x]");
-            return -1;
-        }
-
+        const Value fn = args[0];
         ObjArray *result = new_array(gc);
-        Value call_arg[1];
-        if (is_array(src))
-        {
-            /* a list: the length is read at every turn, the function may change it */
-            ObjArray *list = as_array(src);
-            for (int32_t i = 0; i < arr_count(list); i++)
-            {
-                item = list->data[i];
-                call_arg[0] = item;
-                Value r = vm->call_fn(fn, call_arg, 1);
-                if (vm->had_error())
-                    return -1;
-                if (py_truthy(vm, r))
-                    array_push(gc, result, item);
-            }
-            args[0] = val_obj((Obj *)result);
-            return 1;
-        }
-        for (;;)
-        {
-            const int step = vm->iter_step(&src, &idx, &item);
-            if (step < 0)
-                return -1;
-            if (step == 0)
-                break;
-            if (step == 2)
-                continue;
-            call_arg[0] = item;
-            Value r = vm->call_fn(fn, call_arg, 1);
+        const bool ok = for_each_item(vm, args[1], [&](Value item) {
+            Value r = item; /* a native fn leaves its result in its argument */
+            if (!is_nil(fn))
+                r = vm->call_fn(fn, &r, 1);
             if (vm->had_error())
-                return -1;
-            if (py_truthy(vm, r))
+                return false;
+            const bool keep = py_truthy(vm, r);
+            if (vm->had_error())
+                return false;
+            if (keep)
                 array_push(gc, result, item);
-        }
-
+            return true;
+        });
+        if (!ok)
+            return -1;
         args[0] = val_obj((Obj *)result);
         return 1;
     }
@@ -2013,7 +1927,7 @@ namespace zen
             }
             return true;
         }
-        vm->runtime_error("TypeError: '%s' object is not iterable%s", zen_type_name(v), strcmp(zen_type_name(v), "File") == 0 ? "; read its lines with f.readlines() or f.read().splitlines()" : "");
+        vm->runtime_error("TypeError: '%s' object is not iterable", zen_type_name(v));
         return false;
     }
 
@@ -2303,7 +2217,7 @@ namespace zen
 
     static int nat_abs(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 1) { vm->runtime_error("abs() takes one argument"); return -1; }
+        if (nargs < 1) { one_argument(vm, "abs", 0); return -1; }
         Value v = args[0];
         if (is_int(v))
         {
@@ -2318,13 +2232,10 @@ namespace zen
         else if (is_bool(v)) args[0] = val_int(v.as.boolean ? 1 : 0);
         else
         {
-            Value m;
-            if (is_instance(v) && vm->find_instance_method(v, "__abs__", &m))
-                vm->runtime_error("TypeError: bad operand type for abs(): '%s' (abs() does not call __abs__ in zenpy: "
-                                  "call the method, x.__abs__())", zen_type_name(v));
-            else
+            const int done = call_dunder(vm, v, "__abs__", &args[0]);
+            if (done == 0)
                 vm->runtime_error("TypeError: bad operand type for abs(): '%s'", zen_type_name(v));
-            return -1;
+            return done > 0 ? 1 : -1;
         }
         return 1;
     }
@@ -2400,11 +2311,14 @@ namespace zen
 
     static int nat_round(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 1) { vm->runtime_error("round() takes at least one argument"); return -1; }
+        if (nargs < 1) { vm->runtime_error("TypeError: round() missing required argument 'number' (pos 1)"); return -1; }
         if (!is_numeric_like(args[0]))
         {
-            vm->runtime_error("TypeError: type %s doesn't define __round__ method", zen_type_name(args[0]));
-            return -1;
+            const Value self = args[0];
+            const int done = call_dunder(vm, self, "__round__", &args[0], nargs >= 2 && !is_nil(args[1]) ? &args[1] : nullptr);
+            if (done == 0)
+                vm->runtime_error("TypeError: type %s doesn't define __round__ method", zen_type_name(self));
+            return done > 0 ? 1 : -1;
         }
         if (nargs >= 2 && !is_nil(args[1]) && !ZEN_INTLIKE_V(args[1]))
         {
@@ -2486,28 +2400,67 @@ namespace zen
 
     static int nat_sum(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 1) { vm->runtime_error("sum() takes at least one argument"); return -1; }
-        ct::Vector<Value> items;
-        if (!py_collect(vm, args[0], items, "sum")) return -1;
+        if (nargs < 1) { vm->runtime_error("TypeError: sum() takes at least 1 positional argument (0 given)"); return -1; }
         Value acc = nargs >= 2 ? args[1] : val_int(0);
-        for (const Value &x : items)
+        if (is_string(acc))
         {
+            vm->runtime_error("TypeError: sum() can't sum strings [use ''.join(seq) instead]");
+            return -1;
+        }
+        double carry = 0.0; /* what the float additions lost, added at the end (Neumaier), as CPython does since 3.12 */
+        bool own = false;   /* acc is a list made here: the next one is added in place */
+        const bool ok = for_each_item(vm, args[0], [&](Value x) {
+            if (ZEN_INTLIKE_V(acc) && ZEN_INTLIKE_V(x))
+            {
+                const int64_t a = to_integer(acc), b = to_integer(x);
+                const int64_t r = (int64_t)((uint64_t)a + (uint64_t)b);
+                if (((a ^ r) & (b ^ r)) < 0)
+                {
+                    vm->runtime_error("OverflowError: %lld + %lld does not fit in a 64-bit integer", (long long)a, (long long)b);
+                    return false;
+                }
+                acc = val_int(r);
+                return true;
+            }
+            if (is_numeric_like(acc) && is_numeric_like(x))
+            {
+                const double a = to_number(acc), b = to_number(x), t = a + b;
+                if (is_float(acc) || is_float(x))
+                    carry += fabs(a) >= fabs(b) ? (a - t) + b : (b - t) + a;
+                acc = val_float(t);
+                return true;
+            }
             if (is_array(acc) && is_array(x))
             {
-                ct::Vector<Value> joined;
-                py_collect(vm, acc, joined, "sum");
-                ObjArray *xa = as_array(x);
-                for (int32_t k = 0; k < arr_count(xa); k++)
-                    joined.push_back(xa->data[k]);
-                acc = py_array_from(vm, joined);
-                continue;
+                GC *gc = &vm->get_gc();
+                if (!own)
+                {
+                    ObjArray *copy = new_array(gc);
+                    array_push_n(gc, copy, as_array(acc)->data, arr_count(as_array(acc)));
+                    acc = val_obj((Obj *)copy);
+                    own = true;
+                }
+                array_push_n(gc, as_array(acc), as_array(x)->data, arr_count(as_array(x)));
+                return true;
             }
-            if (!is_numeric_like(acc) || !is_numeric_like(x)) { vm->runtime_error("TypeError: sum() adds numbers and lists only, not '%s' and '%s'; add objects with + in a loop", zen_type_name(acc), zen_type_name(x)); return -1; }
-            if (ZEN_INTLIKE_V(acc) && ZEN_INTLIKE_V(x))
-                acc = val_int(to_integer(acc) + to_integer(x));
-            else
-                acc = val_float(to_number(acc) + to_number(x));
-        }
+            if (is_float(acc) && carry != 0.0 && zen_isfinite(carry)) /* an object takes over: it gets the exact float so far */
+            {
+                acc = val_float(acc.as.number + carry);
+                carry = 0.0;
+            }
+            Value next;
+            const int done = call_dunders(vm, acc, x, "__add__", "__radd__", &next);
+            if (done == 0 && is_array(acc))
+                vm->runtime_error("TypeError: can only concatenate list (not \"%s\") to list", zen_type_name(x));
+            else if (done == 0)
+                vm->runtime_error("TypeError: unsupported operand type(s) for +: '%s' and '%s'", zen_type_name(acc), zen_type_name(x));
+            acc = next;
+            own = false;
+            return done > 0;
+        });
+        if (!ok) return -1;
+        if (is_float(acc) && carry != 0.0 && zen_isfinite(carry))
+            acc = val_float(acc.as.number + carry);
         args[0] = acc;
         return 1;
     }
@@ -2516,7 +2469,7 @@ namespace zen
     ** and the keys kept where the collector sees them. */
     static int nat_sorted(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 1) { vm->runtime_error("sorted() takes one argument"); return -1; }
+        if (nargs < 1) { vm->runtime_error("TypeError: sorted expected 1 argument, got 0"); return -1; }
         ct::Vector<Value> items;
         if (!py_collect(vm, args[0], items, "sorted")) return -1;
         Value kv;
@@ -2531,29 +2484,62 @@ namespace zen
 
     static int nat_reversed(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 1) { vm->runtime_error("reversed() takes one argument"); return -1; }
+        if (!one_argument(vm, "reversed", nargs)) return -1;
         ct::Vector<Value> items;
+        const Value v = args[0];
+        if (is_instance(v))
+        {
+            const int done = call_dunder(vm, v, "__reversed__", &args[0]);
+            if (done != 0)
+                return done > 0 && py_collect(vm, args[0], items, "reversed") ? (args[0] = py_array_from(vm, items), 1) : -1;
+            Value n, item, at;
+            const int sized = call_dunder(vm, v, "__len__", &n);
+            if (sized < 0)
+                return -1;
+            if (sized > 0 && is_int(n) && vm->find_instance_method(v, "__getitem__", &at))
+            {
+                for (int64_t i = n.as.integer - 1; i >= 0; i--)
+                {
+                    at = val_int(i);
+                    if (call_dunder(vm, v, "__getitem__", &item, &at) < 0)
+                        return -1;
+                    items.push_back(item);
+                }
+                args[0] = py_array_from(vm, items);
+                return 1;
+            }
+        }
+        if (is_instance(v) || is_set(v) || is_fiber(v))
+        {
+            vm->runtime_error("TypeError: '%s' object is not reversible", zen_type_name(v));
+            return -1;
+        }
         if (!py_collect(vm, args[0], items, "reversed")) return -1;
         py_reverse(items);
         args[0] = py_array_from(vm, items);
         return 1;
     }
 
+    /* any() and all() stop at the item that decides, so an endless generator is fine. */
+    static int any_all(VM *vm, Value *args, bool want)
+    {
+        bool found = false;
+        const bool ok = for_each_item(vm, args[0], [&](Value item) {
+            found = py_truthy(vm, item) == want;
+            return !found && !vm->had_error();
+        });
+        if (!ok)
+            return -1;
+        args[0] = val_bool(found == want);
+        return 1;
+    }
     static int nat_any(VM *vm, Value *args, int nargs)
     {
-        ct::Vector<Value> items;
-        if (!one_argument(vm, "any", nargs) || !py_collect(vm, args[0], items, "any")) return -1;
-        for (const Value &x : items) if (py_truthy(vm, x)) { args[0] = val_bool(true); return 1; }
-        args[0] = val_bool(false);
-        return 1;
+        return one_argument(vm, "any", nargs) ? any_all(vm, args, true) : -1;
     }
     static int nat_all(VM *vm, Value *args, int nargs)
     {
-        ct::Vector<Value> items;
-        if (!one_argument(vm, "all", nargs) || !py_collect(vm, args[0], items, "all")) return -1;
-        for (const Value &x : items) if (!py_truthy(vm, x)) { args[0] = val_bool(false); return 1; }
-        args[0] = val_bool(true);
-        return 1;
+        return one_argument(vm, "all", nargs) ? any_all(vm, args, false) : -1;
     }
 
     static int nat_list(VM *vm, Value *args, int nargs)
@@ -2563,72 +2549,102 @@ namespace zen
         args[0] = py_array_from(vm, items);
         return 1;
     }
+    /* A script's __hash__ or __eq__ failed in the set or dict a native is filling: the error is set. */
+    static bool key_failed(VM *vm)
+    {
+        if (!vm->key_error_)
+            return false;
+        vm->key_error_ = false;
+        return true;
+    }
     static int nat_set(VM *vm, Value *args, int nargs)
     {
-        ct::Vector<Value> items;
-        if (nargs >= 1 && !py_collect(vm, args[0], items, "set")) return -1;
         GC *gc = &vm->get_gc();
         ObjSet *st = new_set(gc);
-        for (const Value &x : items) set_add(gc, st, x);
+        if (nargs >= 1 && !zen_set_fill(vm, st, args[0]))
+            return -1;
         args[0] = val_obj((Obj *)st);
         return 1;
     }
-    static int nat_dict(VM *vm, Value *args, int nargs)
+
+    bool zen_set_fill(VM *vm, ObjSet *st, Value src)
+    {
+        ct::Vector<Value> items; /* copied first: src may be st, or change st */
+        if (!py_collect(vm, src, items, "set"))
+            return false;
+        for (const Value &x : items)
+            set_add(&vm->get_gc(), st, x);
+        return !key_failed(vm);
+    }
+
+    bool zen_map_fill(VM *vm, ObjMap *m, Value src)
     {
         GC *gc = &vm->get_gc();
-        ObjMap *m = new_map(gc);
-        if (nargs >= 1)
+        Value fn;
+        if (is_map(src))
         {
-            if (is_map(args[0]))
-            {
-                ObjMap *src = as_map(args[0]);
-                for (int32_t i = 0; i < src->capacity; i++)
-                    if (src->nodes[i].hash != 0xFFFFFFFFu)
-                        map_set(gc, m, src->nodes[i].key, src->nodes[i].value);
-            }
-            else
-            {
-                ct::Vector<Value> items;
-                if (!py_collect(vm, args[0], items, "dict")) return -1;
-                for (size_t n = 0; n < items.size(); n++)
-                {
-                    const Value pair = items[n];
-                    ct::Vector<Value> parts;
-                    const Value *kv;
-                    int len;
-                    if (is_array(pair))
-                    {
-                        kv = as_array(pair)->data;
-                        len = arr_count(as_array(pair));
-                    }
-                    else if (is_string(pair) || is_map(pair) || is_set(pair) || is_range(pair) || is_fiber(pair) ||
-                             (is_instance(pair) && vm->instance_iterable(pair)))
-                    {
-                        if (!py_collect(vm, pair, parts, "dict")) return -1;
-                        kv = parts.data();
-                        len = (int)parts.size();
-                    }
-                    else
-                    {
-                        vm->runtime_error("TypeError: cannot convert dictionary update sequence element #%d to a sequence", (int)n);
-                        return -1;
-                    }
-                    if (len != 2)
-                    {
-                        vm->runtime_error("ValueError: dictionary update sequence element #%d has length %d; 2 is required", (int)n, len);
-                        return -1;
-                    }
-                    map_set(gc, m, kv[0], kv[1]);
-                }
-            }
+            ObjMap *from = as_map(src);
+            for (int32_t i = 0; from != m && i < from->capacity; i++)
+                if (from->nodes[i].hash != 0xFFFFFFFFu)
+                    map_set(gc, m, from->nodes[i].key, from->nodes[i].value);
+            return !key_failed(vm);
         }
-        if (vm->kwargs()) /* dict(a=1, b=2) */
+        ct::Vector<Value> items;
+        if (vm->find_instance_method(src, "keys", &fn))
         {
-            ObjMap *kw = vm->kwargs();
-            for (int32_t i = 0; i < kw->capacity; i++)
-                if (kw->nodes[i].hash != 0xFFFFFFFFu)
-                    map_set(gc, m, kw->nodes[i].key, kw->nodes[i].value);
+            /* a mapping of the script's own: its keys(), each read with __getitem__ */
+            const Value keys = vm->call_method(src, fn, nullptr, 0);
+            if (vm->had_error() || !py_collect(vm, keys, items, "dict"))
+                return false;
+            if (!vm->find_instance_method(src, "__getitem__", &fn))
+            {
+                vm->runtime_error("TypeError: '%s' object is not subscriptable", zen_type_name(src));
+                return false;
+            }
+            for (const Value &key : items)
+            {
+                Value arg = key;
+                const Value v = vm->call_method(src, fn, &arg, 1);
+                if (vm->had_error())
+                    return false;
+                map_set(gc, m, key, v);
+            }
+            return !key_failed(vm);
         }
+        if (!py_collect(vm, src, items, "dict"))
+            return false;
+        ct::Vector<Value> parts;
+        for (size_t n = 0; n < items.size(); n++)
+        {
+            const Value pair = items[n];
+            const bool sequence = is_array(pair) || is_string(pair) || is_map(pair) || is_set(pair) || is_range(pair) ||
+                                  is_fiber(pair) || (is_instance(pair) && vm->instance_iterable(pair));
+            if (!sequence)
+            {
+                vm->runtime_error("TypeError: cannot convert dictionary update sequence element #%d to a sequence", (int)n);
+                return false;
+            }
+            parts.clear();
+            if (!py_collect(vm, pair, parts, "dict"))
+                return false;
+            if (parts.size() != 2)
+            {
+                vm->runtime_error("ValueError: dictionary update sequence element #%d has length %d; 2 is required", (int)n,
+                                  (int)parts.size());
+                return false;
+            }
+            map_set(gc, m, parts[0], parts[1]);
+        }
+        return !key_failed(vm);
+    }
+
+    static int nat_dict(VM *vm, Value *args, int nargs)
+    {
+        ObjMap *m = new_map(&vm->get_gc());
+        if (nargs >= 1 && !zen_map_fill(vm, m, args[0]))
+            return -1;
+        if (vm->kwargs() && !zen_map_fill(vm, m, val_obj((Obj *)vm->kwargs()))) /* dict(a=1, b=2) */
+            return -1;
         args[0] = val_obj((Obj *)m);
         return 1;
     }
@@ -2646,9 +2662,12 @@ namespace zen
         const char *name = base == 16 ? "hex" : base == 8 ? "oct" : "bin";
         if (!one_argument(vm, name, nargs))
             return -1;
+        const Value v0 = args[0];
+        if (call_dunder(vm, v0, "__index__", &args[0]) < 0)
+            return -1;
         if (!(is_int(args[0]) || is_bool(args[0])))
         {
-            vm->runtime_error("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name(args[0]));
+            vm->runtime_error("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name(v0));
             return -1;
         }
         int64_t v = to_integer(args[0]);
@@ -2669,14 +2688,13 @@ namespace zen
 
     static int nat_divmod(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 2) { vm->runtime_error("divmod() takes two arguments"); return -1; }
-        if (is_vec(args[0]) || is_vec(args[1])) { vm->runtime_error("divmod(): bad operand type"); return -1; }
+        if (nargs < 2) { vm->runtime_error("TypeError: divmod expected 2 arguments, got %d", nargs); return -1; }
         Value a = args[0], b = args[1];
         ct::Vector<Value> pair;
         if (ZEN_INTLIKE_V(a) && ZEN_INTLIKE_V(b))
         {
             int64_t x = to_integer(a), y = to_integer(b);
-            if (y == 0) { vm->runtime_error("divmod(): division by zero"); return -1; }
+            if (y == 0) { vm->runtime_error("ZeroDivisionError: integer division or modulo by zero"); return -1; }
             int64_t q, r;
             if (y == -1)
             {
@@ -2699,12 +2717,14 @@ namespace zen
         {
             if (!is_numeric_like(a) || !is_numeric_like(b))
             {
-                vm->runtime_error("TypeError: unsupported operand type(s) for divmod(): '%s' and '%s'", zen_type_name(a),
-                                  zen_type_name(b));
-                return -1;
+                const int done = call_dunders(vm, a, b, "__divmod__", "__rdivmod__", &args[0]);
+                if (done == 0)
+                    vm->runtime_error("TypeError: unsupported operand type(s) for divmod(): '%s' and '%s'", zen_type_name(a),
+                                      zen_type_name(b));
+                return done > 0 ? 1 : -1;
             }
             double x = to_number(a), y = to_number(b);
-            if (y == 0.0) { vm->runtime_error("divmod(): division by zero"); return -1; }
+            if (y == 0.0) { vm->runtime_error("ZeroDivisionError: float divmod()"); return -1; }
             double r;
             const double q = float_floordiv(x, y, &r);
             pair.push_back(val_float(q)); pair.push_back(val_float(r));
@@ -2733,11 +2753,26 @@ namespace zen
 
     static int nat_pow(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 2) { vm->runtime_error("pow() takes two or three arguments"); return -1; }
+        if (nargs < 2) { vm->runtime_error("TypeError: pow() missing required argument 'exp' (pos 2)"); return -1; }
+        if (nargs == 2 && (is_instance(args[0]) || is_instance(args[1])))
+        {
+            Value r;
+            const int done = call_dunders(vm, args[0], args[1], "__pow__", "__rpow__", &r);
+            if (done != 0)
+            {
+                args[0] = r;
+                return done;
+            }
+        }
         for (int k = 0; k < nargs && k < 3; k++)
             if (!is_numeric_like(args[k]) && !(k == 2 && is_nil(args[k])))
             {
-                vm->runtime_error("TypeError: unsupported operand type(s) for pow(): '%s'", zen_type_name(args[k]));
+                if (nargs == 2)
+                    vm->runtime_error("TypeError: unsupported operand type(s) for ** or pow(): '%s' and '%s'",
+                                      zen_type_name(args[0]), zen_type_name(args[1]));
+                else
+                    vm->runtime_error("TypeError: unsupported operand type(s) for ** or pow(): '%s', '%s', '%s'",
+                                      zen_type_name(args[0]), zen_type_name(args[1]), zen_type_name(args[2]));
                 return -1;
             }
         if (nargs >= 3 && !is_nil(args[2]))
@@ -2826,9 +2861,7 @@ namespace zen
         }
         else
         {
-            ct::String type;
-            py_append_value(vm, type, v, true);
-            vm->runtime_error("object %s has no len()", type.c_str());
+            vm->runtime_error("TypeError: object of type '%s' has no len()", zen_type_name(v));
             return -1;
         }
         return 1;
@@ -2839,7 +2872,7 @@ namespace zen
         if (!one_argument(vm, "callable", nargs))
             return -1;
         Value v = args[0];
-        args[0] = val_bool(is_closure(v) || is_native(v) || is_class(v) || is_bound_method(v));
+        args[0] = val_bool(vm->is_callable(v));
         return 1;
     }
 
@@ -2916,7 +2949,9 @@ namespace zen
             vm->key_error_ = false;
             return -1;
         }
-        args[0] = val_int((int64_t)(h & 0x3fffffffu));
+        /* The number an int key of the same hash has (244002641 undoes the factor hash_value multiplies ints by), so
+        ** an object whose __hash__ returns hash("name") is looked up where the key "name" is. */
+        args[0] = val_int((int64_t)(uint32_t)(h * 244002641u));
         return 1;
     }
 
@@ -3169,6 +3204,8 @@ namespace zen
         {"callable", nat_callable, 1},
         {"len", nat_len, 1},
         {"hash", nat_hash, 1},
+        {"id", nat_id, 1, ZEN_NATIVE_GC_SAFE},
+        {"vars", nat_vars, -1, ZEN_NATIVE_MAX(1)},
         {"getattr", nat_getattr, -1, ZEN_NATIVE_MAX(3)},
         {"hasattr", nat_hasattr, 2},
         {"setattr", nat_setattr, 3},
@@ -3213,9 +3250,9 @@ namespace zen
         {"clock",    nat_clock,    0},
         {"enumerate", nat_enumerate, -1, ZEN_NATIVE_MAX(2)},
         {"zip",      nat_zip,      -1},
-        {"map",      nat_map,      2},
+        {"map",      nat_map,      -1},
         {"filter",   nat_filter,   2},
-        {"open",     nat_open,     -1},
+        {"open",     zen_open_file, -1},
         {"Int8Array",    nat_Int8Array,    1},
         {"Int16Array",   nat_Int16Array,   1},
         {"Int32Array",   nat_Int32Array,   1},
@@ -3314,7 +3351,10 @@ namespace zen
         for (int i = 0; i < arr_count(listeners); i++)
         {
             const int before = arr_count(listeners);
-            vm->call_fn(listeners->data[i], args, nargs);
+            ct::Vector<Value> own; /* a native listener leaves its result in its first argument */
+            for (int a = 0; a < nargs; a++)
+                own.push_back(args[a]);
+            vm->call_fn(listeners->data[i], own.data(), nargs);
             if (vm->had_error()) return -1;
             if (arr_count(listeners) < before)
                 i -= before - arr_count(listeners); /* the ones after it moved down */
@@ -3344,18 +3384,7 @@ namespace zen
 
     static void base_lib_init(VM *vm)
     {
-        vm->def_class("File")
-            .ctor(base_file_ctor)
-            .dtor(base_file_dtor)
-            .method("read",      base_file_read,      -1)
-            .method("readlines", base_file_readlines,  0)
-            .method("readline",  base_file_readline,  -1)
-            .method("writelines", base_file_writelines, 1)
-            .method("write",     base_file_write,      1)
-            .method("close",     base_file_close,      0)
-            .method("__enter__", base_file_enter,      0)
-            .method("__exit__",  base_file_exit,      -1)
-            .end();
+        zen_define_file_class(vm);
 
         vm->def_class("Signal")
             .field("_listeners")

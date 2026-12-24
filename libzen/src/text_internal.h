@@ -202,6 +202,16 @@ namespace zen
 
     /* builtin_base.cpp: the text print() shows for a value (repr: strings quoted) */
     void zen_append_value(VM *vm, ct::String &out, Value v, bool repr);
+    /* builtin_base.cpp: `d.update(src)` and `s.update(src)`: a mapping (a dict, or an object with keys()) or pairs into m;
+    ** the items of any iterable into st. With the collector paused; false with the error set. */
+    bool zen_map_fill(VM *vm, ObjMap *m, Value src);
+    bool zen_set_fill(VM *vm, ObjSet *st, Value src);
+    /* builtin_file.cpp: open(path, mode="r"), and the File class it makes, defined as the global File */
+    int zen_open_file(VM *vm, Value *args, int nargs);
+    void zen_define_file_class(VM *vm);
+    /* builtin_methods.cpp: self.name(args) for a builtin type, where OP_INVOKE has no case of its own. 1: done, the result
+    ** in *out; 0: the type has no such method; -1: the error is set. It may run script code. */
+    int zen_extra_method(VM *vm, Value self, const char *name, Value *args, int nargs, Value *out);
     /* The type name Python's messages use: 'NoneType', 'int', 'list', or a class's own name. */
     const char *zen_type_name(Value v);
 

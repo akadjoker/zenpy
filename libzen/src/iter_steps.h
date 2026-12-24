@@ -77,6 +77,46 @@ namespace zen
         ++pos;
         return true;
     }
+
+    /* A walk over any iterable from a native. Natives run with the collector paused, and a script's collect() waits
+    ** for them (VM::collect_from_script), so what is held here needs no root. */
+    struct IterWalk
+    {
+        Value src;
+        Value pos = val_int(0);
+
+        explicit IterWalk(Value iterable) : src(iterable) {}
+        /* 1: an item is in *out; 0: the end; -1: the error is set */
+        int next(VM *vm, Value *out)
+        {
+            int r;
+            while ((r = vm->iter_step(&src, &pos, out)) == 2)
+                ;
+            return r;
+        }
+    };
+
+    /* each(item) for the items of any iterable until it returns false. A list's length is read at every turn: the
+    ** callback may change it. False with the error set. */
+    template <class Each>
+    static bool for_each_item(VM *vm, Value src, Each &&each)
+    {
+        if (is_array(src))
+        {
+            ObjArray *list = as_array(src);
+            for (int32_t i = 0; i < arr_count(list); i++)
+                if (!each(list->data[i]))
+                    break;
+            return !vm->had_error();
+        }
+        IterWalk walk(src);
+        Value item;
+        int r;
+        while ((r = walk.next(vm, &item)) > 0)
+            if (!each(item))
+                break;
+        return r >= 0 && !vm->had_error();
+    }
 }
 
 #endif /* ZEN_ITER_STEPS_H */

@@ -4,19 +4,7 @@
 ** All I/O goes through ZenIO callbacks (vm->callbacks().io).
 ** Embedders (SDL, WASM, etc.) can replace open/read/write/close.
 **
-** File class (via ClassBuilder, registered in init_fn):
-**   f = File("path.txt", "r")
-**   data = f.read()          # read all → string
-**   f.read(1024)             # read N bytes → string
-**   f.readline()             # next line with its "\n" → string
-**   f.writelines(list)       # write each string
-**   f.write("hello")         # write string → int
-**   f.seek(0)                # seek SET
-**   f.seek(0, 2)             # seek END
-**   pos = f.tell()           # current position
-**   buf = f.readbytes()      # read all → Uint8Array
-**   f.writebytes(buf)        # write buffer → int
-**   f.close()
+** File: see builtin_file.cpp.
 **
 ** Module-level helpers:
 **   io.read(path)            → string
@@ -34,237 +22,11 @@
 #include "memory.h"
 #include "text_internal.h"
 #include <cstdio>
-#include <cerrno>
 #include <cstring>
 #include <cstdlib>
 
 namespace zen
 {
-    /* ============================================================
-    ** File class — native data wraps a ZenFile handle
-    ** ============================================================ */
-
-    struct FileData
-    {
-        ZenFile handle;
-        bool    closed;
-        bool    readable;
-        bool    writable;
-        bool    binary;
-    };
-
-    /* File(path, mode?) — constructor */
-    static void *file_ctor(VM *vm, int argc, Value *args)
-    {
-        if ((unsigned)(argc - 1) > 1u || !is_string(args[0]))
-        {
-            vm->runtime_error("File() expects (path[, mode])");
-            return nullptr;
-        }
-        const char *path = as_cstring(args[0]);
-        const char *mode = "r";
-        if (argc >= 2 && is_string(args[1]))
-            mode = as_cstring(args[1]);
-
-        const ZenCallbacks &cb = vm->callbacks();
-        ZenFile h = cb.io.open(path, mode, cb.userdata);
-        const int open_errno = errno;
-        if (!h)
-        {
-            vm->runtime_error("%s: File: cannot open '%s' (mode '%s')%s%s",
-                              mode[0] == 'r' && open_errno != EMFILE && open_errno != ENFILE ? "FileNotFoundError" : "OSError", path, mode,
-                              open_errno == EMFILE || open_errno == ENFILE ? ": " : "",
-                              open_errno == EMFILE || open_errno == ENFILE ? strerror(open_errno) : "");
-            return nullptr;
-        }
-        FileData *fd = (FileData *)malloc(sizeof(FileData));
-        fd->handle = h;
-        fd->closed = false;
-        fd->readable = strchr(mode, 'r') || strchr(mode, '+');
-        fd->writable = strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, 'x') || strchr(mode, '+');
-        fd->binary = strchr(mode, 'b') != nullptr;
-        return fd;
-    }
-
-    /* destructor — auto-close on GC */
-    static void file_dtor(VM *vm, void *data)
-    {
-        FileData *fd = (FileData *)data;
-        if (vm && fd && !fd->closed && fd->handle) /* no VM: no callbacks to close with */
-        {
-            const ZenCallbacks &cb = vm->callbacks();
-            cb.io.close(fd->handle, cb.userdata);
-        }
-        free(fd);
-    }
-
-    /* f.read(size?) → string */
-    static int file_read(VM *vm, Value *args, int nargs)
-    {
-        FileData *fd = zen_instance_data<FileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.read)"); return -1; }
-        if (!fd->readable) { vm->runtime_error("OSError: File.read: file not open for reading"); return -1; }
-        const ZenCallbacks &cb = vm->callbacks();
-        /* read(), read(-1) and read(None): up to the end, also of /proc files and pipes (no size from a seek) */
-        const long want = nargs >= 1 && is_int(args[0]) && args[0].as.integer >= 0 ? (long)args[0].as.integer : -1;
-        long n = 0;
-        char *buf = read_to_end(cb, fd->handle, want, 100L * 1024 * 1024, &n);
-        if (!buf) { vm->runtime_error(n == -1 ? "OSError: File.read: cannot read it (a directory, or over 100 MB)" : n == -2 ? "MemoryError: File.read: out of memory" : "OSError: File.read: cannot read it (a directory?)"); return -1; }
-        ObjString *s = create_string(&vm->get_gc(), buf, (int)n);
-        free(buf);
-        args[0] = val_obj((Obj *)s);
-        return 1;
-    }
-
-    /* f.readlines() → list of strings */
-    static int file_readlines(VM *vm, Value *args, int)
-    {
-        FileData *fd = zen_instance_data<FileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.readlines)"); return -1; }
-        if (!fd->readable) { vm->runtime_error("OSError: File.readlines: file not open for reading"); return -1; }
-        const ZenCallbacks &cb = vm->callbacks();
-
-        GC *gc = &vm->get_gc();
-        ObjArray *arr = new_array(gc);
-        args[0] = val_obj((Obj *)arr); /* root array against GC during string creation */
-        long n = 0;
-        char *raw = read_to_end(cb, fd->handle, -1, 100L * 1024 * 1024, &n);
-        if (!raw) { vm->runtime_error(n == -1 ? "OSError: File.readlines: cannot read it (a directory, or over 100 MB)" : n == -2 ? "MemoryError: File.readlines: out of memory" : "OSError: File.readlines: cannot read it (a directory?)"); return -1; }
-
-        const char *p = raw;
-        const char *e = raw + n;
-        while (p < e)
-        {
-            const char *nl = (const char *)memchr(p, '\n', (size_t)(e - p));
-            if (!nl) nl = e;
-            int len = (int)(nl - p);
-            if (len > 0 && p[len - 1] == '\r') len--;
-            ObjString *line = vm->make_string(p, len);
-            array_push(gc, as_array(args[0]), val_obj((Obj *)line));
-            p = nl + 1;
-        }
-        free(raw);
-        return 1;
-    }
-
-    /* f.readline(size?) → str */
-    static int file_readline(VM *vm, Value *args, int nargs)
-    {
-        FileData *fd = zen_instance_data<FileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.readline)"); return -1; }
-        if (!fd->readable) { vm->runtime_error("OSError: File.readline: file not open for reading"); return -1; }
-        return file_readline_result(vm, args, nargs, fd->handle, fd->binary);
-    }
-
-    /* f.writelines(lines) */
-    static int file_writelines(VM *vm, Value *args, int nargs)
-    {
-        FileData *fd = zen_instance_data<FileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.writelines)"); return -1; }
-        if (!fd->writable) { vm->runtime_error("OSError: File.writelines: file not open for writing"); return -1; }
-        return file_writelines_result(vm, args, nargs, fd->handle);
-    }
-
-    /* f.write(str) → int */
-    static int file_write(VM *vm, Value *args, int nargs)
-    {
-        FileData *fd = zen_instance_data<FileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.write)"); return -1; }
-        if (!fd->writable) { vm->runtime_error("OSError: File.write: file not open for writing"); return -1; }
-        if (nargs < 1 || !is_string(args[0]))
-        { vm->runtime_error("TypeError: File.write: argument must be str"); return -1; }
-        ObjString *data = as_string(args[0]);
-        const ZenCallbacks &cb = vm->callbacks();
-        long n = cb.io.write(fd->handle, data->chars, (long)data->length, cb.userdata);
-        args[0] = val_int((int64_t)n);
-        return 1;
-    }
-
-    /* f.seek(offset, whence?) — 0=SET 1=CUR 2=END */
-    static int file_seek(VM *vm, Value *args, int nargs)
-    {
-        FileData *fd = zen_instance_data<FileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.seek)"); return -1; }
-        if ((unsigned)(nargs - 1) > 1u || !is_int(args[0]))
-        { vm->runtime_error("File.seek() expects (offset[, whence])"); return -1; }
-        const int64_t offset = args[0].as.integer;
-        int whence = 0;
-        if (nargs >= 2 && is_int(args[1])) whence = (int)args[1].as.integer;
-        const ZenCallbacks &cb = vm->callbacks();
-        args[0] = val_int(cb.io.seek(fd->handle, offset, whence, cb.userdata));
-        return 1;
-    }
-
-    /* f.tell() → int */
-    static int file_tell(VM *vm, Value *args, int nargs)
-    {
-        (void)nargs;
-        FileData *fd = zen_instance_data<FileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.tell)"); return -1; }
-        const ZenCallbacks &cb = vm->callbacks();
-        args[0] = val_int(cb.io.seek(fd->handle, 0, 1, cb.userdata));
-        return 1;
-    }
-
-    /* f.close() → nil */
-    static int file_close(VM *vm, Value *args, int nargs)
-    {
-        (void)nargs;
-        FileData *fd = zen_instance_data<FileData>(args[-1]);
-        if (!fd || fd->closed) return 0;
-        const ZenCallbacks &cb = vm->callbacks();
-        cb.io.close(fd->handle, cb.userdata);
-        fd->closed = true;
-        return 0;
-    }
-
-    /* `with io.File(...) as f:` — __enter__ gives the file back, __exit__ closes it */
-    static int file_enter(VM *, Value *args, int)
-    {
-        args[0] = args[-1];
-        return 1;
-    }
-
-    static int file_exit(VM *vm, Value *args, int)
-    {
-        return file_close(vm, args, 0);
-    }
-
-    /* f.readbytes(size?) → Uint8Array */
-    static int file_readbytes(VM *vm, Value *args, int nargs)
-    {
-        FileData *fd = zen_instance_data<FileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.readbytes)"); return -1; }
-        if (!fd->readable) { vm->runtime_error("OSError: File.readbytes: file not open for reading"); return -1; }
-        const ZenCallbacks &cb = vm->callbacks();
-        /* only the bytes there are: a short read made a buffer of `size` with zeros at the end */
-        const long want = nargs >= 1 && is_int(args[0]) && args[0].as.integer >= 0 ? (long)args[0].as.integer : -1;
-        long n = 0;
-        char *raw = read_to_end(cb, fd->handle, want, 100L * 1024 * 1024, &n);
-        if (!raw) { vm->runtime_error(n == -1 ? "OSError: File.readbytes: cannot read it (a directory, or over 100 MB)" : n == -2 ? "MemoryError: File.readbytes: out of memory" : "OSError: File.readbytes: cannot read it (a directory?)"); return -1; }
-        ObjBuffer *buf = new_buffer(&vm->get_gc(), BUF_UINT8, (int32_t)n);
-        memcpy(buf->data, raw, (size_t)n);
-        free(raw);
-        args[0] = val_obj((Obj *)buf);
-        return 1;
-    }
-
-    /* f.writebytes(buffer) → int */
-    static int file_writebytes(VM *vm, Value *args, int nargs)
-    {
-        FileData *fd = zen_instance_data<FileData>(args[-1]);
-        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.writebytes)"); return -1; }
-        if (!fd->writable) { vm->runtime_error("OSError: File.writebytes: file not open for writing"); return -1; }
-        if (nargs < 1 || !is_buffer(args[0]))
-        { vm->runtime_error("TypeError: File.writebytes: argument must be a buffer"); return -1; }
-        ObjBuffer *b = as_buffer(args[0]);
-        int elem_sz = buffer_elem_size[b->btype];
-        const ZenCallbacks &cb = vm->callbacks();
-        long n = cb.io.write(fd->handle, b->data, (long)(b->count * elem_sz), cb.userdata);
-        args[0] = val_int((int64_t)n);
-        return 1;
-    }
-
     /* ============================================================
     ** Module-level convenience functions (all use ZenIO callbacks)
     ** ============================================================ */
@@ -424,34 +186,19 @@ namespace zen
         {"exists",     nat_exists,     1},
         {"size",       nat_size,       1},
         {"readlines",  nat_readlines,  1, ZEN_NATIVE_GC_SAFE},
-        {nullptr, nullptr, 0}
+        {"open",       zen_open_file, -1},
     };
 
-    /* init_fn: register File class via ClassBuilder */
+    /* io.File: a class of the module's own, the same one open() gives (builtin_file.cpp) */
     static void io_lib_init(VM *vm)
     {
-        vm->def_class("File")
-            .ctor(file_ctor)
-            .dtor(file_dtor)
-            .method("read",       file_read,       -1)
-            .method("readlines",  file_readlines,   0)
-            .method("readline",   file_readline,   -1)
-            .method("writelines", file_writelines,  1)
-            .method("write",      file_write,       1)
-            .method("seek",       file_seek,       -1)
-            .method("tell",       file_tell,        0)
-            .method("close",      file_close,       0)
-            .method("__enter__",  file_enter,       0)
-            .method("__exit__",   file_exit,       -1)
-            .method("readbytes",  file_readbytes,  -1)
-            .method("writebytes", file_writebytes,  1)
-            .end();
+        zen_define_file_class(vm);
     }
 
     extern const NativeLib zen_lib_io = {
         "io",
         io_functions,
-        8,
+        (int)(sizeof(io_functions) / sizeof(io_functions[0])),
         nullptr, 0,
         io_lib_init
     };

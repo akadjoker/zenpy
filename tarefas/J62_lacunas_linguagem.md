@@ -50,3 +50,10 @@ Um lote de cada vez, um build por lote (dois se houver falhas). No fim de cada l
 
 ## Acrescentos da sessão Animator (24/12, 20h)
 - B: `for a, b, c, d, e, f, g, h, i in rows` dá "At most 8 plain names in a for target"; com `[a, ...]` funciona. Tirar o limite ou usar o caminho dos parênteses retos.
+
+## Achados ao escrever o `deque` e o `copy` (24/12, por leitura, sem correr)
+- A: `super().__init__([], maxlen=3)` sobre um `__init__` nativo perde os nomes sem avisar: em `vm_execute.inl`, no ramo `is_native(mval)`
+  da chamada por `super()`, o `call_native` não recebe `skw`.
+- B: `d += x` numa instância não procura `__iadd__` antes de `__add__`.
+- C: `id()` não existe; tem de dar o endereço do objeto (o `copy` nativo usa-o como chave do `memo`).
+- C: `re.Pattern` e `re.Match` com `__copy__` e `__deepcopy__` que devolvem o próprio (em `libzen/modules_new/builtin_re.cpp`).

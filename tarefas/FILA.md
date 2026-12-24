@@ -86,6 +86,6 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
 - [x] T5d escrita e revista: `re` em `libzen/modules_new/builtin_re.cpp` (111 717 de 112 000 padrões iguais ao CPython, os outros são recusas
   claras; +89 KB, opção `ZEN_MODULE_RE`). Integrar na T5a pelos passos do `J60_re_log.md`, **depois** de o `match` servir como nome (J62 B8);
   verificar o `obj_owns` novo da J59 com `Pattern` e `Match`
-- [ ] T5c/e em C++ adiantadas em `libzen/modules_new/`: `deque`, `copy`, `base64`, `hashlib`, `crc32`: escritos, **agente parado** desde as 20:26 (id a7f5504cf9699232f); retomar só depois da J59,
-  um agente pesado de cada vez. Falta preencher `@RESULTADOS@` em `J60_cpp_log.md` e rever
+- [x] T5c/e em C++ escritos e revistos por leitura: `deque`, `copy`, `base64`, `hashlib`, `zlib` (só crc32/adler32). **Nunca ligados nem
+  corridos**, só verificados com `check_syntax.sh`. Integração e comandos de amanhã em `J60_cpp_log.md`
 - [ ] T3  - [ ] T4  - [ ] T5  - [ ] T6

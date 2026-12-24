@@ -14,9 +14,9 @@ switch (vm_method)
 {
 case SET_ADD:
 {
-    /* set.add(val) → returns true if newly added */
-    if (arg_count != 1) { RT_ERROR("add() expects 1 argument"); }
-    R[base] = val_bool(set_add(&gc_, set, args[0]));
+    if (arg_count != 1) { RT_ERROR("TypeError: set.add() takes exactly one argument (%d given)", arg_count); }
+    set_add(&gc_, set, args[0]);
+    R[base] = val_nil();
     break;
 }
 case SET_HAS:

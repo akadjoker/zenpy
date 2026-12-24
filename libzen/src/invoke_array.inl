@@ -106,7 +106,7 @@ case ARR_INSERT:
     /* shift right */
     memmove(&arr->data[idx + 1], &arr->data[idx], (size_t)(count - idx) * sizeof(Value));
     arr->data[idx] = args[1];
-    R[base] = val_int(arr_count(arr));
+    R[base] = val_nil();
     break;
 }
 case ARR_SLICE:
@@ -140,10 +140,10 @@ case ARR_SLICE:
 }
 case ARR_REVERSE:
 {
-    /* arr.reverse() → in-place reverse, returns arr */
+    /* arr.reverse() → in-place reverse, returns None */
     NO_ARGS();
     array_reverse(arr);
-    R[base] = receiver;
+    R[base] = val_nil();
     break;
 }
 case ARR_CLEAR:

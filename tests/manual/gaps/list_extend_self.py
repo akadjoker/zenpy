@@ -1,0 +1,1 @@
+x = [1, 2]; x += x; x.extend(x); print(x)

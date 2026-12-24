@@ -1,0 +1,1 @@
+print(isinstance(True, int), isinstance(1, bool), isinstance(1.0, float), isinstance("", str), isinstance([], list), isinstance({}, dict), isinstance(set(), set), isinstance(None, type(None)), isinstance(1, object))

@@ -1,0 +1,1 @@
+print("a b".title(), "aB".swapcase(), "ab".capitalize(), "a.b.c".rsplit(".", 1), "a=b".partition("="), "a=b=c".rpartition("="), "abab".rfind("b"), "abab".count("ab"), "x".isalpha(), "1".isdigit(), " ".isspace())

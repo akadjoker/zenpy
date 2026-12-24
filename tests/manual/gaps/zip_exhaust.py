@@ -1,0 +1,6 @@
+z = zip([1, 2], [3, 4])
+print(list(z), list(z))
+e = enumerate([1])
+print(list(e), list(e))
+r = reversed([1, 2])
+print(list(r), list(r))

@@ -15,6 +15,7 @@
 #include "module.h"
 #include "vm.h"
 #include "memory.h"
+#include "text_internal.h"
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -373,16 +374,6 @@ namespace zen
             return true;
         }
 
-        const char *py_type(Value v)
-        {
-            if (is_nil(v)) return "NoneType";
-            if (is_float(v)) return "float";
-            if (is_string(v)) return "str";
-            if (is_array(v)) return "list";
-            if (is_map(v)) return "dict";
-            return "object";
-        }
-
         bool as_index(VM *vm, Value v, int64_t *out)
         {
             if (is_int(v) || is_bool(v))
@@ -390,7 +381,7 @@ namespace zen
                 *out = to_integer(v);
                 return true;
             }
-            vm->runtime_error("TypeError: '%s' object cannot be interpreted as an integer", py_type(v));
+            vm->runtime_error("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name(v));
             return false;
         }
 
@@ -401,7 +392,7 @@ namespace zen
                 *out = to_number(v);
                 return true;
             }
-            vm->runtime_error("TypeError: must be real number, not %s", py_type(v));
+            vm->runtime_error("TypeError: must be real number, not %s", zen_type_name(v));
             return false;
         }
 
@@ -632,9 +623,23 @@ namespace zen
             return 1;
         }
 
-        /* Number of items and a way to read them, for lists and strings. */
-        bool sequence_length(VM *vm, Value seq, int64_t *n)
+        /* Number of items and a way to read them, for lists, strings and ranges; an instance that can be walked (a
+        ** deque, a class with __getitem__) becomes the list of its items first. */
+        bool sequence_length(VM *vm, Value &seq, int64_t *n)
         {
+            if (is_instance(seq) && vm->instance_iterable(seq) && !zen_spread_to_array(vm, seq, &seq))
+                return false;
+            if (is_range(seq))
+            {
+                const uint64_t count = range_count(as_range(seq));
+                if (count > (uint64_t)INT64_MAX)
+                {
+                    vm->runtime_error("OverflowError: Python int too large to convert to C ssize_t");
+                    return false;
+                }
+                *n = (int64_t)count;
+                return true;
+            }
             if (is_array(seq))
             {
                 *n = arr_count(as_array(seq));
@@ -650,7 +655,7 @@ namespace zen
                 *n = count;
                 return true;
             }
-            vm->runtime_error("TypeError: object of type '%s' has no len()", py_type(seq));
+            vm->runtime_error("TypeError: object of type '%s' has no len()", zen_type_name(seq));
             return false;
         }
 
@@ -658,6 +663,12 @@ namespace zen
         {
             if (is_array(seq))
                 return as_array(seq)->data[index];
+            if (is_range(seq))
+            {
+                int64_t item = 0;
+                range_item(as_range(seq), (uint64_t)index, &item);
+                return val_int(item);
+            }
             ObjString *s = as_string(seq);
             int64_t chars = 0;
             int i = 0;
@@ -716,7 +727,7 @@ namespace zen
             }
             if (!is_array(seq))
             {
-                vm->runtime_error("TypeError: '%s' object does not support item assignment", py_type(seq));
+                vm->runtime_error("TypeError: '%s' object does not support item assignment", zen_type_name(seq));
                 return -1;
             }
             ObjArray *arr = as_array(seq);
@@ -744,6 +755,11 @@ namespace zen
                 return -1;
             }
             int64_t n, k;
+            if (is_map(pop) || is_set(pop))
+            {
+                vm->runtime_error("TypeError: Population must be a sequence.  For dicts or sets, use sorted(d).");
+                return -1;
+            }
             if (!sequence_length(vm, pop, &n) || !as_index(vm, vk, &k))
                 return -1;
             if (k < 0 || k > n)

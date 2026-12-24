@@ -1,7 +1,7 @@
 /*
 ** builtin_heapq.cpp — heapq module for Zen
 **
-** heappush, heappop, heapify, heapreplace and heappushpop on a plain list, with CPython's own sift order
+** heappush, heappop, heapify, heapreplace, heappushpop, nlargest and nsmallest on a plain list, with CPython's own sift order
 ** (_siftdown / _siftup of Lib/heapq.py), so the list holds its items in the same places as in CPython.
 ** Items compare with `<` as the operators give it (zen_order): numbers, strings, lists (tuples) item by item,
 ** instances through __lt__. A __lt__ that changes the size of the heap is a RuntimeError.
@@ -9,6 +9,7 @@
 #include "module.h"
 #include "vm.h"
 #include "memory.h"
+#include "text_internal.h"
 
 namespace zen
 {
@@ -188,19 +189,48 @@ namespace zen
             return 0;
         }
 
+        /* nsmallest(n, iterable, key=None) is sorted(iterable, key=key)[:n], as CPython defines it; nlargest the same with
+        ** reverse=True. A keyword key arrives in its place (native_keywords.cpp). */
+        int first_sorted(VM *vm, Value *args, int nargs, const char *fn, bool largest)
+        {
+            if (nargs < 2 || !(is_int(args[0]) || is_bool(args[0])))
+            {
+                if (nargs < 2)
+                    vm->runtime_error("TypeError: %s() missing %d required positional argument%s", fn, 2 - nargs, nargs ? "" : "s");
+                else
+                    vm->runtime_error("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name(args[0]));
+                return -1;
+            }
+            Value items;
+            if (!zen_spread_to_array(vm, args[1], &items) ||
+                !vm->sort_list(as_array(items), nargs >= 3 ? args[2] : val_nil(), largest))
+                return -1;
+            ObjArray *list = as_array(items);
+            const int64_t n = to_integer(args[0]);
+            while (arr_count(list) > (n < 0 ? 0 : n))
+                array_pop(list);
+            args[0] = items;
+            return 1;
+        }
+
+        int nat_nlargest(VM *vm, Value *args, int nargs) { return first_sorted(vm, args, nargs, "nlargest", true); }
+        int nat_nsmallest(VM *vm, Value *args, int nargs) { return first_sorted(vm, args, nargs, "nsmallest", false); }
+
         const NativeReg heapq_functions[] = {
             {"heappush", nat_heappush, 2},
             {"heappop", nat_heappop, 1},
             {"heapify", nat_heapify, 1},
             {"heapreplace", nat_heapreplace, 2},
             {"heappushpop", nat_heappushpop, 2},
+            {"nlargest", nat_nlargest, -1, ZEN_NATIVE_MAX(3)},
+            {"nsmallest", nat_nsmallest, -1, ZEN_NATIVE_MAX(3)},
         };
     } /* namespace */
 
     const NativeLib zen_lib_heapq = {
         "heapq",
         heapq_functions,
-        5,
+        (int)(sizeof(heapq_functions) / sizeof(heapq_functions[0])),
         nullptr,
         0,
         nullptr,

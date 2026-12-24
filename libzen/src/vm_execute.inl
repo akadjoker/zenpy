@@ -2984,7 +2984,7 @@
             R[a] = val_obj((Obj *)cl);
             if (nuv > 0)
             {
-                cl->upvalues = (ObjUpvalue **)zen_alloc_now(&gc_, nuv * sizeof(ObjUpvalue *));
+                cl->upvalues = (ObjUpvalue **)zen_alloc_owned(&gc_, &cl->obj, nuv * sizeof(ObjUpvalue *));
                 for (int j = 0; j < nuv; j++)
                     cl->upvalues[j] = nullptr;
                 cl->upvalue_count = nuv;
@@ -4078,7 +4078,7 @@
                     gc_pause(&gc_);
                     if (inst->fields_inline)
                     {
-                        Value *detached = (Value *)zen_alloc(&gc_, sizeof(Value) * new_n);
+                        Value *detached = (Value *)zen_alloc_owned(&gc_, &inst->obj, sizeof(Value) * new_n);
                         if (old_n > 0 && inst->fields) /* memcpy(dst, nullptr, 0) is UB */
                             memcpy(detached, inst->fields, sizeof(Value) * old_n);
                         inst->fields = detached;

@@ -86,11 +86,19 @@ namespace zen
     /* API de memória — substitui new/delete/malloc/free */
     void *zen_alloc(GC *gc, size_t size);
     void *zen_alloc_now(GC *gc, size_t size); /* alloc sem trigger GC (para objetos temporários durante construção) */
+    void *zen_alloc_owned(GC *gc, Obj *owner, size_t size); /* zen_alloc_now for a buffer the owner frees: see obj_owns */
     void *zen_realloc(GC *gc, void *ptr, size_t old_size, size_t new_size);
     void zen_free(GC *gc, void *ptr, size_t size);
 
     /* A new GC object in the object pages, header set (colour born_val), the rest not initialised. Never collects. */
     Obj *gc_new_obj(GC *gc, size_t size, ObjType type);
+    /* o now owns something outside its block (a buffer, an intern table entry): the sweep must visit it when it dies.
+    ** For the types that do not always do: see gc_new_obj. */
+    inline void obj_owns(Obj *o)
+    {
+        if (o->flags & OBJ_FLAG_PAGED)
+            obj_page_set(obj_page_of(o)->owns, o);
+    }
     /* Calls fn on every object in the heap. */
     void gc_for_each_obj(GC *gc, void (*fn)(Obj *, void *), void *ud);
 

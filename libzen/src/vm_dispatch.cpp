@@ -1848,7 +1848,7 @@ namespace zen
         gc_pause(&gc_);
         if (inst->fields_inline)
         {
-            Value *detached = (Value *)zen_alloc(&gc_, sizeof(Value) * new_n);
+            Value *detached = (Value *)zen_alloc_owned(&gc_, &inst->obj, sizeof(Value) * new_n);
             if (old_n > 0 && inst->fields) /* memcpy(dst, nullptr, 0) is UB */
                 memcpy(detached, inst->fields, sizeof(Value) * old_n);
             inst->fields = detached;

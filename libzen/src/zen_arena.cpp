@@ -3,6 +3,9 @@
 #include <cstring>
 #include <cassert>
 #include <cstdio>
+#ifdef _WIN32
+#include <malloc.h>
+#endif
 
 namespace zen
 {
@@ -31,6 +34,29 @@ int Arena::s_block_sizes[kArenaNumBuckets] = {
 };
 uint8_t Arena::s_size_to_bucket[kArenaMaxBlockSize + 1];
 bool Arena::s_lookup_initialized = false;
+uint64_t Arena::s_block_starts[kArenaNumBuckets][kObjPageWords];
+
+/* Memory aligned to kObjPageSize (Zenc's alignedBlock). */
+static char *aligned_pages(size_t bytes)
+{
+    void *p = nullptr;
+#ifdef _WIN32
+    p = _aligned_malloc(bytes, kObjPageSize);
+#else
+    if (posix_memalign(&p, kObjPageSize, bytes) != 0)
+        p = nullptr;
+#endif
+    return (char *)checked(p, bytes);
+}
+
+static void aligned_pages_free(char *p)
+{
+#ifdef _WIN32
+    _aligned_free(p);
+#else
+    free(p);
+#endif
+}
 
 void arena_init(Arena *a)
 {
@@ -48,8 +74,12 @@ void arena_init(Arena *a)
     a->pages = nullptr;
     a->page_count = 0;
     a->page_capacity = 0;
-    for (int i = 0; i < kArenaNumBuckets; i++)
-        a->obj_free[i] = nullptr;
+    memset(a->bins, 0, sizeof(a->bins));
+    a->regions = nullptr;
+    a->region_count = 0;
+    a->region_capacity = 0;
+    a->region_hint = 0;
+    a->region_bytes = 0;
     a->big = nullptr;
 
     /* One table for every Arena in the process: built once, thread-safely, on the first one. */
@@ -67,6 +97,13 @@ void arena_init(Arena *a)
                 Arena::s_size_to_bucket[i] = (uint8_t)j;
             }
         }
+        for (int b = 1; b < kArenaNumBuckets; b++)
+        {
+            const int size = Arena::s_block_sizes[b];
+            assert(size % (1 << kObjGranuleShift) == 0);
+            for (int at = kObjPageHeader; at + size <= kObjPageSize; at += size)
+                Arena::s_block_starts[b][at >> kObjWordSpanShift] |= 1ull << ((at >> kObjGranuleShift) & 63);
+        }
         Arena::s_lookup_initialized = true;
         return true;
     }();
@@ -81,14 +118,13 @@ void arena_destroy(Arena *a)
     a->chunks = nullptr;
     a->chunk_count = 0;
     a->chunk_capacity = 0;
-    for (int i = 0; i < a->page_count; i++)
-        free(a->pages[i].base);
+    arena_obj_free_pages(a);
+    free(a->regions);
+    a->regions = nullptr;
+    a->region_capacity = 0;
     free(a->pages);
     a->pages = nullptr;
-    a->page_count = 0;
     a->page_capacity = 0;
-    for (int i = 0; i < kArenaNumBuckets; i++)
-        a->obj_free[i] = nullptr;
     while (a->big)
     {
         BigObj *next = a->big->next;
@@ -99,66 +135,147 @@ void arena_destroy(Arena *a)
 
 size_t arena_obj_block_size(size_t size)
 {
-    return size > (size_t)kArenaMaxBlockSize ? size : (size_t)Arena::s_block_sizes[Arena::s_size_to_bucket[size]];
+    if (size > (size_t)kArenaMaxBlockSize)
+        return size;
+    const int index = Arena::s_size_to_bucket[size];
+    return (size_t)Arena::s_block_sizes[index + (index == 0)];
+}
+
+/* The first regions are small, so that a small heap stays small (Zenc's takePageMemory). */
+static ObjRegion *obj_region_new(Arena *a)
+{
+    int n = a->page_count / 4;
+    n = n < 4 ? 4 : n > kObjRegionPages ? kObjRegionPages : n;
+    if (a->region_count == a->region_capacity)
+    {
+        const int cap = a->region_capacity ? a->region_capacity * 2 : 16;
+        a->regions = (ObjRegion **)checked(realloc(a->regions, sizeof(ObjRegion *) * cap), sizeof(ObjRegion *) * cap);
+        a->region_capacity = cap;
+    }
+    ObjRegion *r = (ObjRegion *)checked(malloc(sizeof(ObjRegion)), sizeof(ObjRegion));
+    r->mem = aligned_pages((size_t)n * kObjPageSize);
+    r->pages = n;
+    r->free_pages = (1u << n) - 1;
+    a->regions[a->region_count++] = r;
+    a->region_bytes += (size_t)n * kObjPageSize;
+    a->bytes_reserved += (size_t)n * kObjPageSize;
+    return r;
+}
+
+static void obj_region_free(Arena *a, ObjRegion *r)
+{
+    const size_t bytes = (size_t)r->pages * kObjPageSize;
+    a->region_bytes -= bytes;
+    a->bytes_reserved -= bytes;
+    ZEN_UNPOISON(r->mem, bytes);
+    aligned_pages_free(r->mem);
+    free(r);
+}
+
+void arena_obj_free_pages(Arena *a)
+{
+    for (int i = 0; i < a->region_count; i++)
+        obj_region_free(a, a->regions[i]);
+    a->region_count = 0;
+    a->region_hint = 0;
+    a->page_count = 0;
+    memset(a->bins, 0, sizeof(a->bins));
+}
+
+static ObjPage *obj_page_new(Arena *a, int index)
+{
+    while (a->region_hint < a->region_count && a->regions[a->region_hint]->free_pages == 0)
+        a->region_hint++;
+    ObjRegion *r = a->region_hint < a->region_count ? a->regions[a->region_hint] : obj_region_new(a);
+    if (a->page_count == a->page_capacity)
+    {
+        const int cap = a->page_capacity ? a->page_capacity * 2 : 64;
+        a->pages = (ObjPage **)checked(realloc(a->pages, sizeof(ObjPage *) * cap), sizeof(ObjPage *) * cap);
+        a->page_capacity = cap;
+    }
+    ObjPage *pg = (ObjPage *)(r->mem + (size_t)ctz64(r->free_pages) * kObjPageSize);
+    r->free_pages &= r->free_pages - 1;
+    a->pages[a->page_count++] = pg;
+    memset(pg, 0, sizeof(ObjPage));
+    pg->region = r;
+    pg->block_size = Arena::s_block_sizes[index];
+    pg->bucket = index;
+    ZEN_POISON((char *)pg + kObjPageHeader, kObjPageSize - kObjPageHeader);
+    return pg;
+}
+
+void arena_obj_page_release(Arena *a, ObjPage *pg)
+{
+    pg->region->free_pages |= 1u << (((char *)pg - pg->region->mem) / kObjPageSize);
+    a->region_hint = 0;
+}
+
+void arena_obj_trim(Arena *a, size_t keep)
+{
+    for (int i = a->region_count - 1; i >= 0 && a->region_bytes > keep; i--)
+    {
+        ObjRegion *r = a->regions[i];
+        if (r->free_pages != (1u << r->pages) - 1 || a->region_bytes - (size_t)r->pages * kObjPageSize < keep)
+            continue;
+        obj_region_free(a, r);
+        a->regions[i] = a->regions[--a->region_count];
+        a->region_hint = 0;
+    }
 }
 
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noinline))
 #endif
-static void *obj_page_new(Arena *a, int index, size_t size)
+void arena_obj_refill(Arena *a, int index)
 {
-    if (a->page_count == a->page_capacity)
+    ObjBin &b = a->bins[index];
+    const uint64_t *starts = Arena::s_block_starts[index];
+    for (;;)
     {
-        const int cap = a->page_capacity ? a->page_capacity * 2 : 64;
-        a->pages = (ObjPage *)checked(realloc(a->pages, sizeof(ObjPage) * cap), sizeof(ObjPage) * cap);
-        a->page_capacity = cap;
+        ObjPage *pg = b.page;
+        if (pg)
+            while (++b.word < kObjPageWords)
+            {
+                const uint64_t bits = starts[b.word] & ~pg->alloc[b.word];
+                if (bits)
+                {
+                    pg->alloc[b.word] |= bits;
+                    b.at = (char *)pg + ((size_t)b.word << kObjWordSpanShift);
+                    b.free = bits;
+                    return;
+                }
+            }
+        pg = b.partial;
+        if (pg)
+            b.partial = pg->next;
+        else
+            pg = obj_page_new(a, index);
+        b.page = pg;
+        b.word = -1;
     }
-    const int block_size = Arena::s_block_sizes[index];
-    char *base = (char *)checked(malloc(kArenaChunkSize), kArenaChunkSize);
-    ObjPage *pg = &a->pages[a->page_count++];
-    pg->base = base;
-    pg->block_size = block_size;
-    pg->bucket = index;
-    a->bytes_reserved += kArenaChunkSize;
-
-    const int n = kArenaChunkSize / block_size;
-    for (int i = 0; i < n; i++)
-    {
-        char *b = base + block_size * i;
-        b[1] = (char)kArenaFreeColor;
-        arena_set_link(obj_block_link(b), i + 1 < n ? (void *)(base + block_size * (i + 1)) : a->obj_free[index]);
-    }
-    a->obj_free[index] = arena_link(obj_block_link(base));
-    ZEN_POISON(base, kArenaChunkSize);
-    ZEN_UNPOISON(base, size);
-    (void)size;
-    return base;
 }
 
-void *arena_alloc_obj(Arena *a, size_t size, size_t *taken)
+void arena_obj_close_bins(Arena *a)
 {
-    if (size > (size_t)kArenaMaxBlockSize)
+    for (int i = 0; i < kArenaNumBuckets; i++)
     {
-        BigObj *h = (BigObj *)checked(malloc(sizeof(BigObj) + size), sizeof(BigObj) + size);
-        h->next = a->big;
-        h->size = size;
-        a->big = h;
-        a->bytes_allocated += size;
-        *taken = size;
-        return h + 1;
+        ObjBin &b = a->bins[i];
+        if (b.free)
+            b.page->alloc[b.word] &= ~b.free;
+        b.free = 0;
+        b.page = nullptr;
+        b.partial = nullptr;
     }
-    const int index = Arena::s_size_to_bucket[size];
-    const int block_size = Arena::s_block_sizes[index];
-    a->bytes_allocated += block_size;
-    *taken = (size_t)block_size;
-    void *b = a->obj_free[index];
-    if (b)
-    {
-        a->obj_free[index] = arena_link(obj_block_link(b));
-        ZEN_UNPOISON(b, size);
-        return b;
-    }
-    return obj_page_new(a, index, size);
+}
+
+void *arena_alloc_big_obj(Arena *a, size_t size)
+{
+    BigObj *h = (BigObj *)checked(malloc(sizeof(BigObj) + size), sizeof(BigObj) + size);
+    h->next = a->big;
+    h->size = size;
+    a->big = h;
+    a->bytes_allocated += size;
+    return h + 1;
 }
 
 void *arena_alloc(Arena *a, size_t size)

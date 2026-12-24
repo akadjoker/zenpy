@@ -805,7 +805,7 @@
                 continue;
             }
             if (op == OP_LOADI || op == OP_LOADK || op == OP_MOVE ||
-                ((op == OP_SHL || op == OP_SUBI || op == OP_ADDI) && b != at && c != at))
+                ((op == OP_SHL || op == OP_POW || op == OP_SUBI || op == OP_ADDI) && b != at && c != at))
             {
                 if (op == OP_LOADI)
                     k = ZEN_SBX(w);
@@ -819,6 +819,17 @@
                     if (!read(c, &l) || l < 0 || l > 62 || from > (INT64_MAX >> l) || from < 0)
                         break;
                     k = from << l;
+                }
+                else if (op == OP_POW)
+                {
+                    const int64_t from = k;
+                    if (!read(c, &l) || l < 0 || l > 62)
+                        break;
+                    k = 1;
+                    while (l > 0 && !mul_overflow_i64(k, from, &k))
+                        l--;
+                    if (l > 0)
+                        break;
                 }
                 else if (op == OP_ADDI || op == OP_SUBI)
                     k = (int64_t)(op == OP_ADDI ? (uint64_t)k + (uint64_t)(int64_t)(int8_t)c : (uint64_t)k - (uint64_t)(int64_t)(int8_t)c);

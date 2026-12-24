@@ -104,8 +104,24 @@ O `zlib` inteiro tem 3 349 bytes, contra 5 415 antes de haver `decompress`, por 
 - `edge_base64*` e `edge_datetime`: a nuvem tem o Python 3.12.16, mais rígido; no `base64` o 3.12.3 daqui responde como o zen.
 - Os oito `*.first.py` também não dão igual; são do lado da VM e do compilador.
 
+## MSVC e wasm (noite de 24/12)
+
+Corrida `51678593353` (trabalhos `msvc` e `web` do `cloud_check.sh`): passam 379 de 380 e 378 de 379; falha só o 258, da VM, já
+corrigido em `2a0cacc`.
+
+- Ficheiros em Windows: abertos com `FILE_SHARE_DELETE`, porque um registo antigo da VM pode manter vivo um `File` já largado e então uma
+  recolha não chega. `remove`, `rename`, `replace` e `rmdir` recolhem uma vez e tentam de novo. Diferença para o CPython: remover um
+  ficheiro ainda aberto funciona em vez de dar `PermissionError`.
+- Fins de linha: a conversão é feita no `File` e o ficheiro abre sempre em binário. O modo de texto da biblioteca C erra o `tell()` com `\n`
+  simples e para num Ctrl-Z.
+- `localtime`, `gmtime` e `mktime` fora de 1970 a 3000: usam o ano igual do ciclo de 400 anos. O CPython em Windows dá erro.
+- O 205 e o 307 mudaram só onde o CPython em Windows também dá outro número (tamanho e posição com `\r\n`).
+- wasm: os erros de compilação vão para `console.error`, e é daí que o teste os lê; a musl aceita qualquer locale e mantém o ponto.
+
 ## Limites conhecidos
 
+- Fora de Windows, `read()` em modo de texto deixa `\r\n` como está, e `readline()` converte; o CPython converte nos dois.
+- O `open` recolhe quando faltam descritores mesmo dentro de `map` ou `sort`, onde `collect()` espera (`VM::collect_from_script`): por rever.
 - Em wasm a guarda da recursão vê a pilha do programa, não a do próprio node.
 - O `deque` aparece como `deque` na lista, mas o que se importa é `_collections` (e `from collections import deque`).
 - O `regex.hpp` original, em `containers`, tem o mesmo erro do `long` em 32 bits. Não lhe mexi.

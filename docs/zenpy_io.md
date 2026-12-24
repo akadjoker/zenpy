@@ -36,9 +36,12 @@ Constructor: `File(path[, mode])` → File instance
 | `write` | 1 | Write string, return bytes written. |
 | `writelines` | 1 | Write each string of an iterable, with nothing between them. |
 | `writebytes` | 1 | Write buffer, return bytes written. |
-| `seek` | -1 | Move file pointer. |
+| `flush` | 0 | Write what is buffered. |
+| `seek` | -1 | Move file pointer; returns the new position. |
 | `tell` | 0 | Get current file position. |
 | `close` | 0 | Close file (auto-closes on GC). |
+
+`f.closed` says whether it is. A file is iterable: `for line in f` gives each line with its `"\n"`.
 
 ---
 

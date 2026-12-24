@@ -110,7 +110,6 @@ def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after i
   `__truediv__` (or `__div__`), `__floordiv__`, `__mod__` and `__pow__`; there is no `__rtruediv__`, `__rfloordiv__`
   or `__rpow__`.
 - `del d[k]` of a missing key is a `KeyError` and `xs.index(v)` of a missing value a `ValueError`, in both modes.
-  `list.index` takes only the value, without `start`/`end`: search a slice, `xs[i:].index(v) + i`.
 - `*`/`**` unpacking goes into call arguments and assignment targets only: `[0, *xs]`, `(a, *b)`, `{*s}` and
   `{**d, 'k': 1}` are compile errors that say so (`[0] + list(xs)`; `m = dict(d); m.update({'k': 1})`).
 - A statement ends at the end of its line, at `;`, or at the end of its block: `x = 1 2` or `retrun x` are errors.
@@ -140,11 +139,15 @@ sign, `#`, `0`, width, `,` and `_`, precision, types `b c d e E f F g G n o s x 
 - `module.attr = v` on an imported `.py` module works as in Python: the module's own functions see the new value
   (`m.SCALE = 5`, `m.helper = other`), and `m.counter` reads what the module's functions changed with `global counter`.
   A new attribute (`m.extra = 1`) can be read as `m.extra` but is not a name the module's code can use.
-- `os.path` exists (`exists`, `isfile`, `isdir`, `join`, `basename`, `dirname`, `splitext`, and `ext`, `stem`, `isabs`,
-  `norm` of the `path` module); `import os.path`, `import os.path as p` and `from os.path import join` work. `splitext`
-  returns a list `[root, ext]` (a tuple in Python).
+- `os.path` has `exists`, `isfile`, `isdir`, `join`, `basename`, `dirname`, `split`, `splitext`, `abspath`, `realpath` (links
+  are not followed), `normpath`, `isabs`, `expanduser`, `getsize`, and `ext`, `stem`, `norm` of the `path` module;
+  `import os.path`, `import os.path as p` and `from os.path import join` work. `split` and `splitext` return a list (a tuple
+  in Python). A `\` separates folders on every system, and results are joined with `/`.
+- `os.environ` is a plain dict made when `os` is imported: writing to it does not change the environment. `os.remove` also
+  removes an empty folder. A folder that exists already is an `OSError` with CPython's text (there is no `FileExistsError`).
 - `random`, `heapq`, and the rest of Python's `math` (see their pages).
-- `sys` has `argv`, `stdout`, `stderr` and `exit` ([zenpy_sys.md](zenpy_sys.md)). A host such as the animator has it only if it
+- `sys` has `argv`, `stdin`, `stdout`, `stderr`, `exit`, `platform`, `maxsize`, `version`, `version_info` (a list) and
+  `byteorder` ([zenpy_sys.md](zenpy_sys.md)). A host such as the animator has it only if it
   registers it.
 - `print(..., file=obj)` calls `obj.write(text)` once for each value, separator and end, on a file, `sys.stderr` or any
   object with a `write` method; `file=None` is the standard output. `flush=` does not exist: `print` to the standard output
@@ -171,7 +174,10 @@ shows the file, the line, the function, the line of source and a caret under the
   Widths count characters, as in Python: `"%6s"`, `"%.2s"`, `ljust`/`rjust`/`center`/`zfill`, `format()` and f-strings.
   `"%c" % 233` is the character `é` (UTF-8). `title()` does not start a new word after an accented letter
   (`"ação".title()` is `Ação`), but it does not uppercase one (`"órgão".title()` is `órgão`).
-  `str.encode`/`bytes.decode` do not exist, and `startswith`/`endswith` take no start/end (`s[i:].startswith(p)`).
+  There is no `bytes`: `s.encode()` and `s.decode()` give the string itself (`utf-8` and `ascii` only). `casefold()` is
+  `lower()`; the `is...()` tests take any character outside ASCII for a letter.
+- `s.startswith(...)` and `s.endswith(...)` take a string or a tuple of them, with start and end. A tuple is a list here, so a
+  real list is accepted as well: `s.startswith(["a", "b"])` answers as for the tuple, where CPython raises `TypeError`.
 - Integer overflow is not uniform. `*` past 64 bits is an `OverflowError` (`2**40 * 2**40`), as are `//` (`-2**63 // -1`), `divmod`,
   `math.prod`, `int("9" * 40)` and `1 << 64`. `+`, `-`, unary `-` and `sum()` still wrap around silently: testing them
   too made the benchmarks 1% slower on average and tight counting loops 4%. `**` and `2 ** 63 - 1` become floats (an `OverflowError` past the double range). An integer literal past
@@ -188,7 +194,6 @@ shows the file, the line, the function, the line of source and a caret under the
 
   With `h` below 2**32 and a multiplier below 2**31 the product always fits. A mask after the product does not help
   when the product itself is past 64 bits: `(h * 1000003) % (1 << 61)` needs `h` below 2**43.
-- `sum()` of floats is plain addition (`sum([0.1] * 10)` is `0.9999999999999999`).
 - `math.dist` and `math.hypot` can differ from CPython in the last digit: CPython rounds the norm correctly, zen sums
   scaled squares (`dist`) or uses the C library's `hypot`.
 - In `obj.missing_name(f())` the argument `f()` runs before the `AttributeError` (CPython looks the method up first):
@@ -202,23 +207,17 @@ shows the file, the line, the function, the line of source and a caret under the
 - `**` past 64 bits becomes a float, and a float result past the double range (`10.0 ** 400`, `10 ** 400`,
   `math.exp(1000)`, `math.pow`, `sinh`, `cosh`, `exp2`, `expm1`) is an `OverflowError`, as in CPython.
 - Not there, each with a clear error: decorators on methods other than `@staticmethod` and `@classmethod` (`@property`,
-  your own: use a plain method; decorators on functions and on classes work), `yield from` (yield each item in a loop), `filter(None, xs)` (use
-  `[x for x in xs if x]`), `str.lower` and other methods taken from `str`/`list`/`dict`/`int`/`float` as functions
-  (`key=lambda s: s.lower()`), `startswith`/`endswith` with a tuple (test each one), `xs.extend(range(...))` (extend
-  takes a list or a string: `xs.extend(list(r))`), `os.getenv(name, default)` (`os.getenv(name)` returns `None`
-  when unset: `os.getenv(name) or default`).
-- Missing (an `AttributeError` or a `ValueError` says so): `int.bit_length()`, `str.expandtabs()`,
-  `str.isidentifier()`, `str.istitle()`, `dict.popitem()`, a `*` width or precision in `%` formatting (`"%*d"`; build the format
-  string or use `str.format`), `set.update`/`pop`/`intersection_update`/`difference_update` (`s = s | t`),
-  `frozenset`, `dict.fromkeys`, `str.format_map`/`casefold`/`removeprefix`/`translate`/`maketrans`;
-  `issubset`/`issuperset`/`isdisjoint` take a set, not a list.
-  Nor `vars(obj)` (use `dir(obj)` and `getattr`), `id(x)` (use `a is b`; a dict takes any object as a key) or `map` with two
-  iterables (`[f(a, b) for a, b in zip(xs, ys)]`). `d1 | d2` and `d1 |= d2` on dicts are a `TypeError`: use
-  `m = dict(d1); m.update(d2)`.
-  Nor `os.environ` (`os.getenv(name) or default`), `os.path.getsize` (read the file and take `len`), `object()` (a
-  sentinel can be a list of its own, `_MISSING = ["<missing>"]`, tested with `is`) or `Cls.__mro__`.
-- `sum()` adds numbers and lists only: a list of objects with `__add__`/`__radd__` is a `TypeError` (add them with `+`
-  in a loop).
+  your own: use a plain method; decorators on functions and on classes work), `yield from` (yield each item in a loop), `str.lower` and other methods taken from `str`/`list`/`dict`/`int`/`float` as a value
+  (`key=lambda s: s.lower()`; the call `str.lower(s)` works).
+- Missing (an `AttributeError`, a `NameError` or a `ValueError` says so): a `*` width or precision in `%` formatting (`"%*d"`;
+  build the format string or use `str.format`), `frozenset`, `Cls.__mro__`. `d1 | d2` and `d1 |= d2` on dicts are a
+  `TypeError`: use `m = dict(d1); m.update(d2)`.
+- `vars(obj)` is a new dict: writing to it does not change `obj`, and an attribute whose value is still the one the class
+  body gave is not in it. `vars()` without an object is a `TypeError`.
+- `id(x)` is the address of an object; for an int, a float, a bool and `None`, which have none, a number made from the value.
+- `map` and `filter` used as a value give a list, made when they are called: an endless generator as the only iterable does
+  not end.
+- `set.pop()` takes some item, not the one CPython takes. `random.choice` and the others take a `range` too.
 - Assigning to a slice (`xs[1:3] = ys`, `xs[:n] += ys`) and `del xs[i:j]` are compile errors: build a new list
   (`xs = xs[:i] + new + xs[j:]`) or use `pop()`.
 - `obj.__class__` is a compile error: use `type(obj)` (`type(obj).__name__` for the name).
@@ -226,8 +225,6 @@ shows the file, the line, the function, the line of source and a caret under the
   test it after.
 - `match`, `enum`, `const`, `record`, `using` and `print` are keywords: they cannot be names (a method `match`, a
   parameter `record`, `log = print`). The compile error says which word it is.
-- An open file is not iterable: `for line in f` is a `TypeError` that points to `f.readlines()` or
-  `f.read().splitlines()`.
 - The fill character of `center`, `ljust` and `rjust` must be one byte: `"ab".center(6, "é")` is a `TypeError`.
 - A method alias in a class body (`surface = area`) is a compile error: define `surface` as a method that calls
   `self.area()`.
@@ -237,8 +234,6 @@ shows the file, the line, the function, the line of source and a caret under the
   `TypeError`, as in Python (it used to print 0).
 - Outside strict mode `+` of a string and something else converts the other side (`"a" + None` is `"anil"`,
   `1 + "a"` is `"1a"`, `"a" + obj` uses `__str__`); with no string on either side it is a `TypeError`; with `set_strict` (`zen --strict`) it is the `TypeError` Python gives.
-- `os.path.join`, `basename` and `dirname` are those of the `path` module (`zenpy_path.md`): empty parts and
-  trailing slashes are removed, and a name with no directory has `"."` as its `dirname`.
 - A `for` over a dict that gains keys goes through the keys it had at the start and then raises `RuntimeError`
   (Python raises on the next step). A set raises only when its table has to grow; until then the walk may visit the
   new items, and it ends. `clear()` keeps the table's memory.
@@ -332,7 +327,6 @@ shows the file, the line, the function, the line of source and a caret under the
 - `hash(n)` of an int is `n` and `hash(obj)` is what `obj.__hash__()` returns, as in Python, so an instance that
   equals `2` and hashes as `hash(2)` finds the key `2` of a dict or set, and the other way round. CPython turns
   `hash(-1)` into `-2` (and reduces ints past 2**61); Zen does not. `hash` of a string or tuple is Zen's own number.
-- `abs(obj)` does not call `__abs__` (a `TypeError` says so): call the method, `obj.__abs__()`.
 - `type(x)` of a value that is not an instance is the type name as a string (`type([1]) == "list"`).
   A range prints as `range(0, 5)`, `type(range(5)).__name__` is `"range"` and `isinstance(r, range)` works.
 - `dir(x)` lists the names the script gave (no dunders) and works only for modules, classes and instances.

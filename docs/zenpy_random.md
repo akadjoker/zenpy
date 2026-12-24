@@ -40,9 +40,9 @@ threads never share one.
 | `randrange(stop)`, `randrange(start, stop, step=1)` | integers only |
 | `randint(a, b)` | both ends included |
 | `uniform(a, b)` | |
-| `choice(seq)` | a list or a string |
+| `choice(seq)` | a list, a string, a range, or an object with `__len__` and `__getitem__` |
 | `shuffle(x)` | a list, in place |
-| `sample(population, k)` | a list or a string |
+| `sample(population, k)` | as `choice`; a set or a dict is a `TypeError` |
 | `choices(population, weights=None, *, cum_weights=None, k=1)` | |
 | `gauss(mu=0.0, sigma=1.0)`, `normalvariate(mu, sigma)` | |
 | `triangular(low=0.0, high=1.0, mode=None)`, `expovariate(lambd=1.0)` | |

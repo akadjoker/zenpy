@@ -9,7 +9,11 @@ The part of Python's `sys` that a script run from the command line needs.
 | `sys.argv` | list of strings: the script as it was given, then its arguments (`["-e"]` for `zen -e`) |
 | `sys.stdout` | `write(str)` and `flush()`: where `print` writes |
 | `sys.stderr` | `write(str)` and `flush()`: where error messages go |
+| `sys.stdin` | `read()`, `readline()`, `readlines()` and `for line in sys.stdin` |
 | `sys.exit([code])` | raises `SystemExit(code)` |
+| `sys.platform` | `"linux"`, `"darwin"`, `"win32"`... |
+| `sys.maxsize`, `sys.byteorder` | `2**63 - 1`, `"little"` or `"big"` |
+| `sys.version`, `sys.version_info` | the Python it follows: `"3.12.0 (zenpy)"`, `[3, 12, 0]` |
 
 ```python
 import sys
@@ -28,7 +32,7 @@ integer is itself, anything else is written to stderr and is status 1. `os.exit(
 
 ## Differences from Python
 
-- Only the names above: no `stdin` (use `input()`), `path`, `modules`, `platform`, `maxsize`, `version`, `getsizeof` or
+- Only the names above: no `path`, `modules`, `getsizeof` or
   `getrecursionlimit`. Each is an `AttributeError`.
 - `write` returns the length in bytes, as `len` counts it.
 - `print` always goes to the real standard output: putting another object in `sys.stdout` does not redirect it. Use

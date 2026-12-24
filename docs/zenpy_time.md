@@ -1,6 +1,6 @@
 # Zen Time Library Reference
 
-**Complete reference for time measurement and delays with 4 functions.**
+**Complete reference for time measurement and delays.**
 
 Import with: `import time`
 
@@ -16,6 +16,17 @@ Wall clock and monotonic time measurement, plus sleep/delay functionality. Micro
 | `monotonic` | 0 | Get monotonic time (never goes backwards). |
 | `perf_counter` | 0 | Alias for `monotonic()` (performance counter). |
 | `sleep` | 1 | Sleep for N seconds (float ok). |
+| `process_time` | 0 | CPU time of the process. |
+| `time_ns`, `monotonic_ns`, `perf_counter_ns` | 0 | The same clocks as an int of nanoseconds. |
+| `localtime([secs])` | -1 | `struct_time` in local time (now without an argument). |
+| `gmtime([secs])` | -1 | `struct_time` in UTC. |
+| `mktime(t)` | 1 | Seconds since the epoch of a local `struct_time` or a tuple of 9 numbers. |
+| `strftime(format[, t])` | -1 | Text of `t` (the local time now without it). |
+| `asctime([t])`, `ctime([secs])` | -1 | `Thu Dec 24 20:26:00 2026`. |
+
+A `struct_time` has `tm_year`, `tm_mon`, `tm_mday`, `tm_hour`, `tm_min`, `tm_sec`, `tm_wday` (Monday is 0), `tm_yday`,
+`tm_isdst`, `tm_zone` and `tm_gmtoff`; `t[0]` to `t[8]` and `len(t)` work. The names of `strftime` are the English ones,
+whatever the locale of the machine. There is no `strptime`.
 
 ---
 

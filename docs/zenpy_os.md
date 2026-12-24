@@ -1,6 +1,6 @@
 # Zen OS Library Reference
 
-**Complete reference for operating system interaction with 10 functions.**
+**Complete reference for operating system interaction.**
 
 Import with: `import os`
 
@@ -15,10 +15,15 @@ File system and process control operations. Provides directory navigation, file 
 | `getcwd` | 0 | Get current working directory. |
 | `chdir` | 1 | Change current working directory. |
 | `listdir` | 1 | List files in directory. |
-| `mkdir` | 1 | Create directory. |
+| `mkdir` | -1 | Create directory. |
+| `makedirs(path, exist_ok=False)` | -1 | Create a directory and the missing ones above it. |
+| `rmdir` | 1 | Remove an empty directory. |
 | `remove` | 1 | Delete file or empty directory. |
-| `rename` | 2 | Rename or move file. |
-| `getenv` | 1 | Get environment variable. |
+| `unlink` | 1 | The same as `remove`. |
+| `rename`, `replace` | 2 | Rename or move file. |
+| `getenv(name, default=None)` | -1 | Get environment variable. |
+| `environ` | | Dict of the environment when `os` was imported. |
+| `name`, `sep`, `linesep`, `pathsep`, `curdir` | | Strings, as in Python. |
 | `exit` | -1 | Terminate process with code. |
 | `isdir` | 1 | Check if path is directory. |
 | `isfile` | 1 | Check if path is regular file. |

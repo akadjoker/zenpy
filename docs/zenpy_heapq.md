@@ -11,6 +11,8 @@ A priority queue kept in a plain list, as Python's `heapq`: the smallest item is
 | `heapify(x)` | turn the list `x` into a heap, in place |
 | `heapreplace(heap, item)` | pop the smallest, then push `item` (one sift); `IndexError` when empty |
 | `heappushpop(heap, item)` | push `item`, then pop the smallest (one sift) |
+| `nlargest(n, iterable, key=None)` | list of the `n` largest items, largest first |
+| `nsmallest(n, iterable, key=None)` | list of the `n` smallest items, smallest first |
 
 The sift order is CPython's (`_siftdown` / `_siftup` of `Lib/heapq.py`), so the list holds its items in the same
 places as in CPython. Items compare with `<` as the operators do: numbers, strings, tuples (lists) item by item, and
@@ -18,7 +20,7 @@ instances through `__lt__`. A pair `(priority, counter, item)` keeps equal prior
 comparing the items. A `__lt__` that changes the size of the heap is a `RuntimeError`. The first argument must be a
 list (`TypeError` otherwise).
 
-Not there: `merge`, `nlargest`, `nsmallest` (sort the list, `sorted(xs)[:n]`), and the `key` / `reverse` arguments of
+Not there: `merge`, and the `key` / `reverse` arguments of
 Python 3.13 (push `-priority` for a max-heap).
 
 ```python

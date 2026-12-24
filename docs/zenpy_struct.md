@@ -36,6 +36,9 @@ n    = struct.calcsize("iif")               # → 12
 | `Q` | uint64 | 8 | Unsigned 64-bit integer |
 | `f` | float32 | 4 | 32-bit float |
 | `d` | float64 | 8 | 64-bit float |
+| `?` | bool | 1 | `True` or `False` |
+| `l`, `L` | long | 4 or 8 | 4 bytes after `<`, `>`, `!` or `=`; the size of a C long without a prefix |
+| `10s` | str | the count | One string: cut to the count, or zeros after it |
 | `x` | pad | 1 | Pad byte (pack: writes 0, unpack: skips) |
 
 ### Byte Order Prefixes

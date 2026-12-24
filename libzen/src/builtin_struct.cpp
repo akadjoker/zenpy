@@ -13,6 +13,8 @@
 **   b/B = int8/uint8     h/H = int16/uint16
 **   i/I = int32/uint32   q/Q = int64/uint64
 **   f   = float32        d   = float64
+**   l/L = as in C without a prefix, 4 bytes with one
+**   ?   = bool           10s = a string of 10 bytes, zeros after it
 **   x   = pad byte (pack: writes 0, unpack: skips)
 **   < > = little/big endian (default: native/little)
 ** ========================================================= */
@@ -70,6 +72,7 @@ namespace zen
     {
         bool native_big = is_big_endian();
         bool target_big = native_big; /* default = native */
+        const bool standard = *fmt && strchr("<>!=", *fmt);
         const char *p = fmt;
 
         /* Optional byte-order prefix */
@@ -92,7 +95,7 @@ namespace zen
             while (*p >= '0' && *p <= '9')
             {
                 repeat = repeat * 10 + (*p - '0');
-                if (repeat > kMaxFmtEntries)
+                if (repeat > 1 << 24)
                     return -1; /* the int overflowed on 999999999999i */
                 ++p;
             }
@@ -101,10 +104,19 @@ namespace zen
             char c = *p++;
             if (!c) break;
 
+            if (c == 'l' || c == 'L')
+                c = standard || sizeof(long) == 4 ? (c == 'l' ? 'i' : 'I') : (c == 'l' ? 'q' : 'Q');
+            if (c == 's') /* the count is its length: one value */
+            {
+                if (count >= kMaxFmtEntries) return -1;
+                out[count++] = {c, repeat};
+                continue;
+            }
+
             int elem_size;
             switch (c)
             {
-            case 'b': case 'B': case 'x': elem_size = 1; break;
+            case 'b': case 'B': case 'x': case '?': elem_size = 1; break;
             case 'h': case 'H':           elem_size = 2; break;
             case 'i': case 'I': case 'f': elem_size = 4; break;
             case 'q': case 'Q': case 'd': elem_size = 8; break;
@@ -124,10 +136,11 @@ namespace zen
 
     static int fmt_total_size(const FmtEntry *entries, int count)
     {
-        int total = 0;
+        /* 128 entries of 2**24 bytes at most: 2**31 is one too many */
+        int64_t total = 0;
         for (int i = 0; i < count; i++)
             total += entries[i].size;
-        return total;
+        return total > 0x7FFFFFFF ? 0x7FFFFFFF : (int)total;
     }
 
     /* Count value entries (excludes 'x' pad bytes) */
@@ -153,6 +166,17 @@ namespace zen
 
         switch (e.code)
         {
+        case '?':
+            *dst = is_truthy(val);
+            break;
+        case 's':
+        {
+            if (!is_string(val)) { vm->runtime_error("TypeError: struct.pack: expected str for 's'"); return false; }
+            const int n = as_string(val)->length < e.size ? as_string(val)->length : e.size;
+            memcpy(dst, as_string(val)->chars, (size_t)n);
+            memset(dst + n, 0, (size_t)(e.size - n));
+            break;
+        }
         case 'b':
         {
             if (!is_int(val)) { vm->runtime_error("struct.pack: expected int for 'b'"); return false; }
@@ -245,9 +269,11 @@ namespace zen
     }
 
     /* ---- unpack a single value from buf at offset ---- */
-    static Value unpack_one(const uint8_t *buf, int offset,
+    static Value unpack_one(VM *vm, const uint8_t *buf, int offset,
                             const FmtEntry &e, bool need_swap)
     {
+        if (e.code == 's')
+            return val_obj((Obj *)create_string(&vm->get_gc(), (const char *)buf + offset, e.size));
         uint8_t tmp[8];
         memcpy(tmp, buf + offset, (size_t)e.size);
 
@@ -260,6 +286,7 @@ namespace zen
 
         switch (e.code)
         {
+        case '?': return val_bool(tmp[0] != 0);
         case 'b': { int8_t v;  memcpy(&v, tmp, 1); return val_int(v); }
         case 'B': { uint8_t v; memcpy(&v, tmp, 1); return val_int(v); }
         case 'h': { int16_t v; memcpy(&v, tmp, 2); return val_int(v); }
@@ -354,7 +381,7 @@ namespace zen
         {
             if (entries[i].code != 'x')
             {
-                Value v = unpack_one(buf->data, offset, entries[i], need_swap);
+                Value v = unpack_one(vm, buf->data, offset, entries[i], need_swap);
                 array_push(gc, result, v);
             }
             offset += entries[i].size;
@@ -479,7 +506,7 @@ namespace zen
         {
             if (entries[i].code != 'x')
             {
-                Value v = unpack_one(buf->data, offset, entries[i], need_swap);
+                Value v = unpack_one(vm, buf->data, offset, entries[i], need_swap);
                 array_push(gc, result, v);
             }
             offset += entries[i].size;

@@ -413,6 +413,7 @@ namespace zen
         COLD_MATCH_REST,  /* R[A] = a copy of the dict R[B] */
         COLD_MATCH_CLASS, /* R[A] = isinstance(R[B], R[A]) */
         COLD_MATCH_ATTR,  /* R[A], R[A+1] = what the class R[A] calls R[A+1] (a name, or a position) in R[B], was it there */
+        COLD_CLASS_SHARE, /* the class variable R[B] (a name) of the class R[A] belongs to the class: ObjClass::shared */
         COLD_COUNT
     };
 

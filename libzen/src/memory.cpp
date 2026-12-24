@@ -438,6 +438,32 @@ namespace zen
         return arr;
     }
 
+    bool class_shared_get(const ObjClass *k, const ObjString *name, Value *out)
+    {
+        bool found = false;
+        for (; k && name && !found; k = k->parent)
+            if (k->shared)
+            {
+                const Value v = map_get(k->shared, val_obj((Obj *)name), &found);
+                if (found)
+                    *out = v;
+            }
+        return found;
+    }
+
+    Value instance_field_of_class(const ObjInstance *inst, int32_t fi)
+    {
+        const ObjClass *k = inst->klass;
+        /* None is a value the class may have given: only "no value" (unset or missing) is undefined */
+        const Value d = fi < k->num_field_defaults ? k->field_defaults[fi] : val_missing_field();
+        if (!is_unset_default(d) && !is_missing_field(d))
+            return d;
+        Value v;
+        if (fi < k->num_fields && class_shared_get(k, k->field_names[fi], &v))
+            return v;
+        return fi < inst->num_fields ? val_missing_field() : fi < k->num_field_defaults ? d : val_nil_bare();
+    }
+
     ObjArray *new_tuple(GC *gc, int32_t n)
     {
         ObjArray *arr = new_array_inline(gc, n > 0 ? n : 0);
@@ -1863,6 +1889,7 @@ namespace zen
         cls->vtable_size = 0;
         cls->vtable_used = nullptr;
         cls->doc = nullptr;
+        cls->shared = nullptr;
         cls->vtable_used_count = 0;
         cls->vtable_used_cap = 0;
         for (int i = 0; i < kOperatorSlotCount; i++)
@@ -2183,6 +2210,7 @@ namespace zen
             gc_mark_obj(gc, (Obj *)cls->name);
             gc_mark_obj(gc, (Obj *)cls->parent);
             if (cls->doc) gc_mark_obj(gc, (Obj *)cls->doc);
+            if (cls->shared) gc_mark_obj(gc, (Obj *)cls->shared);
             if (cls->methods) gc_mark_obj(gc, (Obj *)cls->methods);
             /* Field names are interned strings compared by pointer in
             ** OP_GETFIELD/OP_SETFIELD. A class built from C++ (ClassBuilder)

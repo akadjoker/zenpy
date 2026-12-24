@@ -301,11 +301,12 @@ shows the file, the line, the function, the line of source and a caret under the
   (`f = Unit.make`). They take a line of their own right above the `def`, one per method; a special method
   (`__init__`, `__add__`, ...) cannot be one.
 - `inst[k] = v` calls `__setitem__`; without one it is Python's `TypeError: 'X' object does not support item assignment`.
-- **A class variable cannot be written through its class.** It is the value each new instance's field starts with,
-  so `Enemy.speed = 2` would not reach the instances that already exist, nor a subclass's. `Enemy.speed = v` and
-  `Enemy.speed += v` are a compile error; `cls.speed = v`, `type(self).speed *= 2` and `setattr(Enemy, "speed", v)`
-  raise `AttributeError` when they run. Keep a shared setting in a module variable or a config object. Reading
-  `Enemy.speed` and redefining `speed` in a subclass work as in Python.
+- **A class variable is one variable, shared by the class and its instances, when the file of the class writes it through
+  the class**: `Enemy.count += 1`, `cls.count = 0`, `type(self).count += 1`, `setattr(Enemy, "count", 0)`, or through a name
+  assigned from `type(...)`. The compiler reads the file for these. Any other class variable is the value each new
+  instance's field starts with, which costs nothing and reads the same; writing one through the class from another file, or
+  through a name the compiler does not know to be a class, raises `AttributeError: cannot assign 'Enemy.speed': ...`.
+  A new name (`Enemy.extra = 1`) can be added from anywhere, but not a function: the methods of a finished class are fixed.
 - **An instance attribute never hides a method.** `self.shoot = f`, `p.shoot = f` or `setattr(p, "shoot", f)`, where
   `shoot` is a method of the class or of a parent, raises `AttributeError: 'P.shoot' is a method; zenpy instance
   attributes cannot hide methods` (Python would make `p.shoot()` call `f`). The compiler reports it when it sees both;

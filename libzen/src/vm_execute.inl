@@ -2695,7 +2695,9 @@
                     R[ZEN_A(i)] = R[next_default - 1];
                     NEXT();
                 }
-                RT_ERROR("next() on an exhausted generator");
+                SAVE_IP();
+                raise_stop_iteration(val_nil());
+                ERROR_EXIT();
             }
             if (target->state == FIBER_RUNNING)
             {
@@ -2746,7 +2748,9 @@
                     R[ZEN_A(i)] = R[next_default - 1];
                     NEXT();
                 }
-                RT_ERROR("next() on an exhausted generator");
+                SAVE_IP();
+                raise_stop_iteration(target->transfer_value);
+                ERROR_EXIT();
             }
             R[ZEN_A(i)] = target->transfer_value;
             NEXT();
@@ -3688,6 +3692,8 @@
                         goto getfield_done;
                     }
                 }
+                if (class_shared_get(klass, name, &R[ZEN_A(i)]))
+                    goto getfield_done;
                 RT_ERROR("AttributeError: '%s' object has no attribute '%s'", klass->name->chars, name->chars);
             }
             if (is_vec(receiver))
@@ -3798,7 +3804,9 @@
             if (is_class(receiver))
             {
                 ObjClass *klass = as_class(receiver);
-                /* `Cls.field = v` (and `cls.field += v`) is refused: the class variable is only the value each
+                if (class_set_shared(klass, name, val))
+                    NEXT();
+                /* Written from a file that is not the class's own: the class variable is only the value each
                 ** new instance starts with, so the existing ones would keep the old value. */
                 for (int32_t fi = 0; fi < klass->num_fields; fi++)
                 {

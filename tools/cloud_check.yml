@@ -44,7 +44,7 @@ jobs:
           echo "== natural scripts, unchanged"
           cd tests/manual/natural2
           for f in *.first.py; do
-            if timeout 20 python3 -B "$f" > /tmp/e 2>&1; timeout 20 "$z" "$f" > /tmp/g 2>&1; cmp -s /tmp/e /tmp/g; then echo "SAME $f"; else echo "DIFF $f"; diff /tmp/e /tmp/g | head -6; fi
+            if timeout 20 python3 -B "$f" > /tmp/e 2>&1; timeout 20 "$z" "$f" > /tmp/g 2>&1; cmp -s /tmp/e /tmp/g; then echo "SAME $f"; else echo "DIFF $f"; diff /tmp/e /tmp/g | head -30; fi
           done
 
   sanitizers:

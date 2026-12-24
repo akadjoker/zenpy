@@ -693,6 +693,10 @@ namespace zen
         int32_t vtable_used_cap;
         int32_t *vtable_used;
         ObjString *doc; /* the string the class body begins with, or null */
+        /* Class variables the script writes through the class (`Enemy.count += 1`), name -> value, or null. An instance
+        ** has no value of its own for them until it is given one, so its read misses and ends here: every other class
+        ** variable stays the starting value of a field, and pays nothing for these. */
+        ObjMap *shared;
     };
 
     struct ObjInstance
@@ -713,21 +717,18 @@ namespace zen
         bool borrowed;
     };
 
+    /* The class variable `name` kept by k itself or by the nearest parent that has it (ObjClass::shared). */
+    bool class_shared_get(const ObjClass *k, const ObjString *name, Value *out);
+    /* The rest of instance_field: the instance has no value of its own. */
+    Value instance_field_of_class(const ObjInstance *inst, int32_t fi);
+
     /* What `inst.field_names[fi]` reads: the instance's value, else the class's. A field added
     ** to one instance at run time is undefined (is_missing_field) for the others. */
     inline Value instance_field(const ObjInstance *inst, int32_t fi)
     {
-        const ObjClass *k = inst->klass;
-        if (fi < inst->num_fields)
-        {
-            if (!is_missing_field(inst->fields[fi]))
-                return inst->fields[fi];
-            /* undefined on this instance (added to another, or deleted): the class's own value if it has one */
-            /* None is a value the class may have given: only "no value" (unset or missing) is undefined */
-            const Value d = fi < k->num_field_defaults ? k->field_defaults[fi] : val_missing_field();
-            return is_unset_default(d) || is_missing_field(d) ? val_missing_field() : d;
-        }
-        return fi < k->num_field_defaults ? k->field_defaults[fi] : val_nil_bare();
+        if (fi < inst->num_fields && !is_missing_field(inst->fields[fi]))
+            return inst->fields[fi];
+        return instance_field_of_class(inst, fi);
     }
 
     /* The native property `name` of `k` or of an ancestor, or NULL. */

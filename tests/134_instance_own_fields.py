@@ -56,8 +56,8 @@ check(missing(hide), True)  # zenpy: an instance attribute cannot hide a method 
 check((x.hello(), new.hello(), old.hello()), ("hello", "hello", "hello"))
 check(missing(lambda: x.nothing()), True)
 
-check(missing(lambda: setattr(C, "z", "shared")), True)  # zenpy: a class variable is not written through its class
-check((x.z, new.z), (5, 101))
+setattr(C, "z", "shared")
+check((x.z, new.z, old.z), (5, 101, "shared"))
 
 class D(C):
     pass

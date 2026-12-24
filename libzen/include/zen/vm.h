@@ -401,6 +401,10 @@ namespace zen
         void add_module_source(const char *name, const char *source);
         /* The same from `length` bytes; a NUL byte among them fails the import. */
         void add_module_source(const char *name, const char *source, size_t length);
+        /* The modules in zenpy that come with libzen (zen_script_libs), or a table of the host's own; it stays the
+        ** caller's. They are looked for last, after files and add_module_source. Errors name them "<zen>/<name>.py". */
+        void set_script_libs(const ScriptLib *table) { script_libs_ = table; }
+        const ScriptLib *find_script_lib(const char *name) const;
         char *read_file(const char *path, const char *relative_to, long *out_size,
                         char *resolved_path = nullptr, int resolved_max = 0);
 
@@ -687,6 +691,7 @@ namespace zen
         MemModule *mem_modules_ = nullptr;
         int num_mem_modules_ = 0;
         int mem_modules_capacity_ = 0;
+        const ScriptLib *script_libs_ = nullptr;
 
         /* Platform I/O callbacks */
         ZenCallbacks callbacks_;

@@ -2,6 +2,7 @@
 #define ZEN_MODULE_H
 
 #include "value.h"
+#include <cstddef>
 
 namespace zen
 {
@@ -54,6 +55,19 @@ namespace zen
         int num_constants;
         NativeLibInitFn init_fn;     /* optional — register structs/classes here */
     };
+
+    /* A module written in zenpy that travels inside the program: its text, not copied. */
+    struct ScriptLib
+    {
+        const char *name;
+        const char *source; /* null: a module this build left out, so that its import can say so */
+        size_t length;      /* the text needs no '\0' at the end */
+    };
+
+    /* The ones of libzen/stdlib that are on in this build (functools, collections, ...: libzen/modules.cmake), ending
+    ** with a null name. vm.set_script_libs(zen_script_libs) lets scripts import them; until one is imported they cost
+    ** nothing. A host that does not name this table does not link it. */
+    extern const ScriptLib zen_script_libs[];
 
     /* Builtin library openers */
     extern const NativeLib zen_lib_base;  /* always open — no import needed */

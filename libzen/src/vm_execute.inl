@@ -6389,7 +6389,8 @@
                     import_error_reported_ = false;
                     RT_ERROR("ImportError: cannot import module '%s' (its own error is shown above)", mod_name->chars);
                 }
-                RT_ERROR("ModuleNotFoundError: No module named '%s'", mod_name->chars);
+                RT_ERROR("ModuleNotFoundError: No module named '%s'%s", mod_name->chars,
+                         find_script_lib(mod_name->chars) ? " (left out of this build)" : "");
             }
 
             /* Build ObjMap: name_string → Value(native) */

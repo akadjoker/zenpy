@@ -4,6 +4,11 @@ All notable changes to Zen are documented in this file.
 
 ## Unreleased
 
+- Modules written in zenpy are inside the binary, with no file on disk: `bisect`, `collections`, `copy`, `csv`,
+  `datetime`, `functools`, `itertools`, `logging`, `operator`, `statistics`, `string`, `textwrap`. A host turns them on
+  with `vm.set_script_libs(zen_script_libs)`. `tests/341_script_modules.py`.
+- Build profiles: `-DZEN_MODULES_PROFILE=small|standard|full`, an option for every module (also `xml`), `zen --modules`,
+  and `No module named 'x' (left out of this build)`.
 - **Breaking for hosts:** `ZenIO::seek` takes and returns `int64_t`, not `long` (32 bits on Windows and in wasm: `seek` and
   `tell` past 2 GB were cut). A host with its own `seek` changes the two types. `tests/340_file_past_2gb.py`.
 - Windows: a path is UTF-8 in `open`, `os` and `import` (names with accents failed), and the console shows UTF-8.

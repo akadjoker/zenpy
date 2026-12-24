@@ -4,6 +4,7 @@
 **   ./zen              → REPL (interactive)
 **   ./zen file.zen     → compile and run file
 **   ./zen -e "code"    → compile and run inline code
+**   ./zen --modules    → list the modules inside this binary
 */
 
 #include "vm.h"
@@ -99,62 +100,81 @@ static bool g_check_only = false; /* --check: compile, report errors, do not run
 static const char *g_search_paths[16];
 static int g_num_search_paths = 0;
 
+/* The native modules of this build (-DZEN_MODULE_<NAME>=OFF leaves one out: it has no zen_lib_<name> to link).
+** Those written in zenpy are in zen_script_libs. */
+static const NativeLib *const g_native_libs[] = {
+#ifndef ZEN_NO_MODULE_MATH
+    &zen_lib_math,
+#endif
+#ifndef ZEN_NO_MODULE_RANDOM
+    &zen_lib_random,
+#endif
+#ifndef ZEN_NO_MODULE_TIME
+    &zen_lib_time,
+#endif
+#ifndef ZEN_NO_MODULE_HEAPQ
+    &zen_lib_heapq,
+#endif
+#ifndef ZEN_NO_MODULE_STRUCT
+    &zen_lib_struct,
+#endif
+#ifndef ZEN_NO_MODULE_NUMPY
+    &zen_lib_numpy,
+#endif
+#ifndef ZEN_NO_MODULE_IO
+    &zen_lib_io,
+#endif
+#ifndef ZEN_NO_MODULE_OS
+    &zen_lib_os,
+#endif
+#ifndef ZEN_NO_MODULE_PATH
+    &zen_lib_path,
+#endif
+#ifndef ZEN_NO_MODULE_SYS
+    &zen_lib_sys,
+#endif
+#ifndef ZEN_NO_MODULE_JSON
+    &zen_lib_json,
+#endif
+#ifndef ZEN_NO_MODULE_XML
+    &zen_lib_xml,
+#endif
+#ifndef ZEN_NO_MODULE_NET
+    &zen_lib_net,
+#endif
+#ifndef ZEN_NO_MODULE_HTTP
+    &zen_lib_http,
+#endif
+#ifndef ZEN_NO_MODULE_IMAGE
+    &zen_lib_image,
+#endif
+#if !defined(ZEN_NO_MODULE_SUBPROCESS) && !defined(__EMSCRIPTEN__)
+    &zen_lib_subprocess,
+#endif
+    nullptr,
+};
+
 static void register_default_libs(VM &vm)
 {
     vm.open_lib_globals(&zen_lib_base); /* always available */
-
-    /* Core modules — available via 'import <name>'. A module the build
-    ** left out (-DZEN_MODULE_<NAME>=OFF) has no zen_lib_<name> to link. */
-#ifndef ZEN_NO_MODULE_MATH
-    vm.register_lib(&zen_lib_math);
-#endif
-#ifndef ZEN_NO_MODULE_RANDOM
-    vm.register_lib(&zen_lib_random);
-#endif
-#ifndef ZEN_NO_MODULE_TIME
-    vm.register_lib(&zen_lib_time);
-#endif
-#ifndef ZEN_NO_MODULE_HEAPQ
-    vm.register_lib(&zen_lib_heapq);
-#endif
-#ifndef ZEN_NO_MODULE_STRUCT
-    vm.register_lib(&zen_lib_struct);
-#endif
-#ifndef ZEN_NO_MODULE_NUMPY
-    vm.register_lib(&zen_lib_numpy);
-#endif
-#ifndef ZEN_NO_MODULE_IO
-    vm.register_lib(&zen_lib_io);
-#endif
-#ifndef ZEN_NO_MODULE_OS
-    vm.register_lib(&zen_lib_os);
-#endif
-#ifndef ZEN_NO_MODULE_PATH
-    vm.register_lib(&zen_lib_path);
-#endif
-#ifndef ZEN_NO_MODULE_SYS
-    vm.register_lib(&zen_lib_sys);
-#endif
+    for (const NativeLib *const *lib = g_native_libs; *lib; lib++)
+        vm.register_lib(*lib);
+    vm.set_script_libs(zen_script_libs);
     vm.set_exit_handling(true);
-#ifndef ZEN_NO_MODULE_JSON
-    vm.register_lib(&zen_lib_json);
-    vm.register_lib(&zen_lib_xml);
-#endif
-#ifndef ZEN_NO_MODULE_NET
-    vm.register_lib(&zen_lib_net);
-#endif
-#ifndef ZEN_NO_MODULE_HTTP
-    vm.register_lib(&zen_lib_http);
-#endif
-#ifdef ZEN_MODULE_IMAGE
-    vm.register_lib(&zen_lib_image);
-#endif
-#if !defined(ZEN_NO_MODULE_SUBPROCESS) && !defined(__EMSCRIPTEN__)
-    vm.register_lib(&zen_lib_subprocess);
-#endif
 
     for (int i = 0; i < g_num_search_paths; i++)
         vm.add_search_path(g_search_paths[i]);
+}
+
+/* --modules: what `import` finds with no file on disk */
+static int list_modules()
+{
+    for (const NativeLib *const *lib = g_native_libs; *lib; lib++)
+        printf("%-12s native\n", (*lib)->name);
+    for (const ScriptLib *lib = zen_script_libs; lib->name; lib++)
+        if (lib->source)
+            printf("%-12s zenpy, %d bytes\n", lib->name, (int)lib->length);
+    return 0;
 }
 
 static void install_args(VM &vm, int script_argc, char **script_argv)
@@ -372,6 +392,10 @@ int main(int argc, char **argv)
         else if (strcmp(argv[i], "--check") == 0)
         {
             g_check_only = true;
+        }
+        else if (strcmp(argv[i], "--modules") == 0)
+        {
+            return list_modules();
         }
         else if (strcmp(argv[i], "--strict") == 0)
         {

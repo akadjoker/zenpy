@@ -3004,6 +3004,14 @@ namespace zen
         num_mem_modules_++;
     }
 
+    const ScriptLib *VM::find_script_lib(const char *name) const
+    {
+        for (const ScriptLib *lib = script_libs_; lib && lib->name; lib++)
+            if (strcmp(lib->name, name) == 0)
+                return lib;
+        return nullptr;
+    }
+
     /* Try to open and read a file via I/O callbacks. Returns malloc'd buffer or nullptr. */
     char *VM::try_read_cb(const char *path, long *out_size)
     {
@@ -3549,8 +3557,17 @@ namespace zen
                     break;
                 }
         }
-        if (!source)
-            return nullptr;
+        const char *text = source;
+        if (!text)
+        {
+            const ScriptLib *lib = find_script_lib(mod_name);
+            if (!lib || !lib->source)
+                return nullptr;
+            text = lib->source;
+            src_size = (long)lib->length;
+            /* not a path: what it imports is not looked for, or refused as a wrong name, beside the program */
+            snprintf(resolved, sizeof(resolved), "<zen>/%s.py", mod_name);
+        }
 
         /* Save global count BEFORE compilation (compile creates global slots).
         ** Also snapshot values of ALL existing globals so we can detect which ones
@@ -3560,7 +3577,7 @@ namespace zen
         /* Compile the module source */
         Compiler compiler;
         compiler.set_module_namespace(true);
-        ObjFunc *mod_func = compiler.compile_unkept(&gc_, this, source, resolved, (size_t)src_size);
+        ObjFunc *mod_func = compiler.compile_unkept(&gc_, this, text, resolved, (size_t)src_size);
         free(source);
 
         if (!mod_func)

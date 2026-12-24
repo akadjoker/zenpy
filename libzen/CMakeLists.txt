@@ -36,32 +36,44 @@ endif()
 file(GLOB CORE_SRCS CONFIGURE_DEPENDS src/*.cpp)
 
 # --- Optional modules ---
-# Each of these is one self-contained builtin_<name>.cpp exporting one
-# zen_lib_<name>. Nothing in the VM refers to them — imports resolve through the
-# runtime registry, so a module that was never compiled is simply one the host
-# cannot register. Turning one off is how a host trims what it does not ship,
-# without maintaining its own copy of this source list:
+# modules.cmake has the list, the profiles and the ZEN_MODULE_<NAME> options.
+# Turning one off is how a host trims what it does not ship, without
+# maintaining its own copy of this source list:
 #
 #   cmake -DZEN_MODULE_NUMPY=OFF ...
-#
-# `base` is not here: it is opened as globals, not imported.
-set(ZEN_OPTIONAL_MODULES math random time heapq struct numpy io os path sys json net http subprocess)
-foreach(mod IN LISTS ZEN_OPTIONAL_MODULES)
+include(modules.cmake)
+foreach(mod IN LISTS ZEN_NATIVE_MODULES)
     string(TOUPPER ${mod} MOD)
-    option(ZEN_MODULE_${MOD} "Build the ${mod} module" ON)
     if(NOT ZEN_MODULE_${MOD})
         list(REMOVE_ITEM CORE_SRCS ${CMAKE_CURRENT_SOURCE_DIR}/src/builtin_${mod}.cpp)
         list(APPEND ZEN_DEFINITIONS ZEN_NO_MODULE_${MOD})
     endif()
 endforeach()
 
-# --- image: off by default, it needs zen_plataform ---
+# --- Modules written in zenpy, as text inside the library ---
+string(REPLACE ";" "," modules_on "${ZEN_SCRIPT_MODULES_ON}")
+string(REPLACE ";" "," modules_off "${ZEN_MODULES_OFF}")
+set(ZEN_MODULE_LISTS ${CMAKE_CURRENT_BINARY_DIR}/script_modules.txt)
+file(GENERATE OUTPUT ${ZEN_MODULE_LISTS} CONTENT "on=${modules_on}\noff=${modules_off}\n") # written only when it changes
+set(ZEN_MODULE_TEXTS ${ZEN_SCRIPT_MODULES_ON})
+list(TRANSFORM ZEN_MODULE_TEXTS PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/stdlib/)
+list(TRANSFORM ZEN_MODULE_TEXTS APPEND .py)
+set(ZEN_SCRIPT_MODULES_CPP ${CMAKE_CURRENT_BINARY_DIR}/script_modules.cpp)
+add_custom_command(OUTPUT ${ZEN_SCRIPT_MODULES_CPP}
+    COMMAND ${CMAKE_COMMAND} -DOUT=${ZEN_SCRIPT_MODULES_CPP} -DDIR=${CMAKE_CURRENT_SOURCE_DIR}/stdlib
+            -DLISTS=${ZEN_MODULE_LISTS} -P ${CMAKE_CURRENT_SOURCE_DIR}/embed_modules.cmake
+    DEPENDS ${ZEN_MODULE_TEXTS} ${ZEN_MODULE_LISTS} embed_modules.cmake
+    COMMENT "Script modules into script_modules.cpp"
+    VERBATIM)
+add_custom_target(zen_script_modules DEPENDS ${ZEN_SCRIPT_MODULES_CPP}) # one writer for zen_static and zen_debug
+list(APPEND CORE_SRCS ${ZEN_SCRIPT_MODULES_CPP})
+
+# --- image: only in the full profile, it needs zen_plataform ---
 # builtin_image.cpp draws, loads, edits and saves PNG/BMP images over the
 # Framebuffer of zen_plataform (platform.h), with no window: libzen links its
 # platform_image library. A host that has added zen_plataform already has the
 # target (the static `platform` links the same one); otherwise it is configured
 # from ZEN_PLATFORM_DIR with PLATFORM_IMAGE_ONLY (no X11, Wayland or GL).
-option(ZEN_MODULE_IMAGE "Build the image module (needs zen_plataform)" OFF)
 set(ZEN_PLATFORM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../zen_plataform" CACHE PATH "zen_plataform source directory, for the image module")
 if(ZEN_MODULE_IMAGE)
     if(NOT TARGET platform_image)
@@ -73,8 +85,6 @@ if(ZEN_MODULE_IMAGE)
     endif()
     list(APPEND ZEN_VENDOR_LIBS platform_image)
     list(APPEND ZEN_DEFINITIONS ZEN_MODULE_IMAGE)
-else()
-    list(REMOVE_ITEM CORE_SRCS ${CMAKE_CURRENT_SOURCE_DIR}/src/builtin_image.cpp)
 endif()
 
 # The subprocess module is two backends behind process.h: without it neither is built.
@@ -85,6 +95,7 @@ endif()
 
 # --- libzen (static library) ---
 add_library(zen_static STATIC ${CORE_SRCS})
+add_dependencies(zen_static zen_script_modules)
 target_include_directories(zen_static PUBLIC include include/zen PRIVATE src ${ZEN_CT_INCLUDES} ${ZEN_VENDOR_INCLUDES})
 target_link_libraries(zen_static PUBLIC ${ZEN_VENDOR_LIBS} ${CMAKE_DL_LIBS})
 if(WIN32)
@@ -122,6 +133,7 @@ endif()
 option(ZEN_BUILD_DEBUG_LIBRARY "Also build zen_debug, libzen with the debug hook" OFF)
 if(ZEN_BUILD_DEBUG_LIBRARY)
     add_library(zen_debug STATIC ${CORE_SRCS})
+    add_dependencies(zen_debug zen_script_modules)
     target_include_directories(zen_debug PUBLIC include include/zen PRIVATE src ${ZEN_CT_INCLUDES} ${ZEN_VENDOR_INCLUDES})
     target_link_libraries(zen_debug PUBLIC ${ZEN_VENDOR_LIBS} ${CMAKE_DL_LIBS})
     if(WIN32)

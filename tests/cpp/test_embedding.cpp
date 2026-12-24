@@ -3654,6 +3654,55 @@ static void test_add_module_source()
         TEST("a runtime error says zmem_g.py, line 3");
         CHECK(g_mem_err.find("zmem_g.py\", line 3") != std::string::npos, g_mem_err.c_str());
     }
+    {
+        const char text[] = "VAL = 5\ndef twice():\n    return VAL * 2\ndef bad():\n    return 1 / 0\n(((";
+        const ScriptLib table[] = {
+            {"zlib_a", text, sizeof text - 4}, /* the text ends before the "(((" */
+            {"zlib_out", nullptr, 0},
+            {nullptr, nullptr, 0},
+        };
+        VM vm;
+        vm.set_script_libs(table);
+        TEST("import finds a module of the host's ScriptLib table");
+        run_source(vm, "import zlib_a\nv = zlib_a.VAL\nw = zlib_a.twice()\n", mainp.c_str());
+        CHECK(!vm.had_error() && global_int(vm, "v") == 5 && global_int(vm, "w") == 10, "expected 5 and 10");
+
+        ZenCallbacks cb = vm.callbacks();
+        cb.print_err = mem_err_cb;
+        vm.set_callbacks(cb);
+        g_mem_err.clear();
+        run_source(vm, "zlib_a.bad()\n", mainp.c_str());
+        TEST("an error in it says <zen>/zlib_a.py, line 5");
+        CHECK(g_mem_err.find("<zen>/zlib_a.py\", line 5") != std::string::npos, g_mem_err.c_str());
+        vm.clear_error();
+
+        g_mem_err.clear();
+        run_source(vm, "import zlib_out\n", mainp.c_str());
+        TEST("a module left out of the build says so");
+        CHECK(g_mem_err.find("No module named 'zlib_out' (left out of this build)") != std::string::npos, g_mem_err.c_str());
+        vm.clear_error();
+
+        const std::string file = dir + "/zlib_a.py";
+        write_text(file, "VAL = 6\n");
+        VM other;
+        other.set_script_libs(table);
+        TEST("a file beside the program wins over the table");
+        run_source(other, "import zlib_a\nv = zlib_a.VAL\n", mainp.c_str());
+        CHECK(!other.had_error() && global_int(other, "v") == 6, "expected the file's 6");
+        remove(file.c_str());
+    }
+    {
+        VM vm;
+        vm.open_lib_globals(&zen_lib_base);
+        vm.set_script_libs(zen_script_libs);
+        const ScriptLib *lib = vm.find_script_lib("functools");
+        if (lib && lib->source)
+        {
+            TEST("zen_script_libs: functools with no file on disk");
+            run_source(vm, "from functools import reduce\nv = reduce(lambda a, b: a + b, [1, 2, 3])\n", mainp.c_str());
+            CHECK(!vm.had_error() && global_int(vm, "v") == 6, "expected 6");
+        }
+    }
     test_remove_dir(dir);
 }
 

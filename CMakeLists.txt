@@ -43,7 +43,15 @@ add_subdirectory(libzen)
 add_subdirectory(cli)
 
 # --- Tests (C++ embedding tests) ---
-add_subdirectory(tests/cpp)
+# They use most of the native modules, so the small profile goes without them.
+if(ZEN_MODULES_PROFILE STREQUAL "small")
+    option(ZEN_BUILD_TESTS "Build the C++ tests" OFF)
+else()
+    option(ZEN_BUILD_TESTS "Build the C++ tests" ON)
+endif()
+if(ZEN_BUILD_TESTS)
+    add_subdirectory(tests/cpp)
+endif()
 
 # --- zwv plugin: `import zwv`, zenWebView over its C API (libzwv.so) ---
 # -DZEN_PLUGIN_ZWV=ON -DZWV_DIR=<zenWebView checkout> -DZWV_LIBRARY=<its build>/libzwv.so

@@ -38,6 +38,26 @@ Optional, off by default (`-DZEN_MODULE_IMAGE=ON`, needs zen_plataform):
 
 ---
 
+### Which modules a build has
+
+`zen --modules` lists the ones inside the binary. A build chooses a profile and changes single modules:
+
+```bash
+cmake -B build -DZEN_MODULES_PROFILE=small       # the language and its builtin functions, nothing to import
+cmake -B build                                   # standard: every module above
+cmake -B build -DZEN_MODULES_PROFILE=full        # and image
+cmake -B build -DZEN_MODULE_NET=OFF -DZEN_MODULE_HTTP=OFF
+```
+
+The list, with the profile of each module and what it imports, is `libzen/modules.cmake`. The import of a module that was
+left out is a `ModuleNotFoundError` that says so.
+
+The modules written in zenpy itself (`libzen/stdlib/*.py`) are kept as text in the binary: nothing is read from the disk,
+the first `import` compiles them, and a file of that name beside the program is used instead, as in Python. In an error
+they are `<zen>/name.py`. A host gives them to its scripts with `vm.set_script_libs(zen_script_libs)`.
+
+---
+
 ## A module the host registers
 
 - [**subprocess**](zenpy_subprocess.md): `run`, `Popen`, pipes, timeouts, Linux and Windows. Only the `zen` command line registers it.

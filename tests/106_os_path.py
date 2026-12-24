@@ -23,7 +23,7 @@ assert os.path.join("a/", "b") == "a/b"
 assert os.path.join("a", "/abs") == "/abs"
 assert os.path.basename("/x/y/c.png") == "c.png"
 assert os.path.dirname("/x/y/c.png") == "/x/y"
-assert os.path.dirname("c.png") == "."
+assert os.path.dirname("c.png") == ""
 assert os.path.splitext("/x/y/c.png") == ["/x/y/c", ".png"]
 r, e = os.path.splitext("pack/art.tar.gz")
 assert r == "pack/art.tar" and e == ".gz"

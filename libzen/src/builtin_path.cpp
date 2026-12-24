@@ -1,7 +1,8 @@
 /* =========================================================
 ** builtin_path.cpp — path module for Zen
 **
-** Pure string manipulation (no I/O). Separators default to '/'.
+** Pure string manipulation (no I/O). Separators default to '/'. os.path has these functions too, and Python's own
+** versions of some of them (zen_os_path_functions).
 **
 **   import path
 **   path.join("a", "b", "c")   → "a/b/c"
@@ -16,6 +17,10 @@
 #include "module.h"
 #include "vm.h"
 #include "memory.h"
+#include "text_internal.h"
+#include "platform_file.h"
+#include <ct/string.hpp>
+#include <ct/vector.hpp>
 #include <cstring>
 #include <cstdlib>
 
@@ -25,33 +30,42 @@ namespace zen
 
     static inline bool is_sep(char c) { return c == '/' || c == '\\'; }
 
-    /* path.join(a, b, ...) → string — variadic */
+    static bool path_argument(VM *vm, const char *who, Value *args, int nargs)
+    {
+        if (nargs >= 1 && is_string(args[0]))
+            return true;
+        if (nargs < 1)
+            vm->runtime_error("TypeError: %s() missing 1 required positional argument", who);
+        else
+            vm->runtime_error("TypeError: %s: expected str, bytes or os.PathLike object, not %s", who, zen_type_name(args[0]));
+        return false;
+    }
+
+    static int give_path(VM *vm, Value *args, const ct::String &p)
+    {
+        args[0] = val_obj((Obj *)vm->make_string(p.c_str(), (int)p.size()));
+        return 1;
+    }
+
+    /* path.join(a, b, ...) → string — variadic; an empty last part leaves a separator at the end, as in Python */
     static int nat_join(VM *vm, Value *args, int nargs)
     {
-        if (nargs < 1) { args[0] = val_obj((Obj *)vm->make_string("", 0)); return 1; }
-        /* build into a temp buffer */
-        char buf[4096];
-        int pos = 0;
+        ct::String out;
         for (int i = 0; i < nargs; i++)
         {
-            if (!is_string(args[i])) { vm->runtime_error("path.join: all args must be strings"); return -1; }
-            const char *s = as_cstring(args[i]);
-            int len = as_string(args[i])->length;
-            if (len == 0) continue;
-            /* if this part is absolute, reset */
-            if (is_sep(s[0]) && i > 0)
-                pos = 0;
-            /* add separator if needed */
-            if (pos > 0 && !is_sep(buf[pos - 1]))
-                buf[pos++] = '/';
-            if (pos + len >= (int)sizeof(buf) - 1)
-            { vm->runtime_error("path.join: result too long"); return -1; }
-            memcpy(buf + pos, s, (size_t)len);
-            pos += len;
+            if (!is_string(args[i]))
+            {
+                vm->runtime_error("TypeError: join() argument must be str, bytes, or os.PathLike object, not '%s'", zen_type_name(args[i]));
+                return -1;
+            }
+            const ObjString *part = as_string(args[i]);
+            if (part->length > 0 && is_sep(part->chars[0]))
+                out.clear();
+            else if (!out.empty() && !is_sep(out[out.size() - 1]))
+                out += '/';
+            out.append(part->chars, (size_t)part->length);
         }
-        buf[pos] = '\0';
-        args[0] = val_obj((Obj *)vm->make_string(buf, pos));
-        return 1;
+        return give_path(vm, args, out);
     }
 
     /* path.dirname(p) → string */
@@ -165,66 +179,168 @@ namespace zen
         return 1;
     }
 
-    /* path.norm(p) → string — collapse . and .. and double seps */
+    /* `.` and `..` taken out, separators single and '/' */
+    static ct::String normalized(const char *src, size_t len)
+    {
+        const bool absolute = len > 0 && is_sep(src[0]);
+        ct::String out;
+        if (absolute)
+            out += '/';
+        const size_t root = out.size();
+        ct::Vector<size_t> starts; /* where each kept part begins in out: `..` drops the last one */
+        size_t ups = 0;            /* the parts that are `..` themselves, all of them first */
+        for (size_t i = 0; i < len;)
+        {
+            size_t end = i;
+            while (end < len && !is_sep(src[end]))
+                end++;
+            const size_t n = end - i;
+            const bool up = n == 2 && src[i] == '.' && src[i + 1] == '.';
+            if (up && starts.size() > ups)
+            {
+                out.resize(starts.back());
+                starts.pop_back();
+            }
+            else if (n > 0 && !(n == 1 && src[i] == '.') && !(up && absolute))
+            {
+                starts.push_back(out.size());
+                if (out.size() > root)
+                    out += '/';
+                out.append(src + i, n);
+                ups += up;
+            }
+            i = end + 1;
+        }
+        if (out.empty())
+            out += '.';
+        return out;
+    }
+
+    /* path.norm(p), os.path.normpath(p) */
     static int nat_norm(VM *vm, Value *args, int nargs)
     {
-        if (nargs != 1 || !is_string(args[0]))
-        { vm->runtime_error("path.norm: expected string"); return -1; }
-        const char *src = as_cstring(args[0]);
-        int slen = as_string(args[0])->length;
-        if (slen == 0) { args[0] = val_obj((Obj *)vm->make_string(".", 1)); return 1; }
+        if (!path_argument(vm, "normpath", args, nargs))
+            return -1;
+        return give_path(vm, args, normalized(as_cstring(args[0]), (size_t)as_string(args[0])->length));
+    }
 
-        bool absolute = is_sep(src[0]);
+    /* ---- os.path only ---- */
 
-        /* split into parts */
-        const char *parts[256];
-        int plens[256];
-        int nparts = 0;
+    /* Where the last part begins, and where the folder before it ends (os.path.split) */
+    static int last_part(const ObjString *p, int *folder_end)
+    {
+        int at = p->length;
+        while (at > 0 && !is_sep(p->chars[at - 1]))
+            at--;
+        int end = at;
+        while (end > 0 && is_sep(p->chars[end - 1]))
+            end--;
+        *folder_end = end > 0 ? end : at; /* "/a" -> "/" */
+        return at;
+    }
 
-        const char *p = src;
-        const char *end = src + slen;
-        while (p < end)
-        {
-            while (p < end && is_sep(*p)) p++;
-            if (p >= end) break;
-            const char *seg = p;
-            while (p < end && !is_sep(*p)) p++;
-            int seglen = (int)(p - seg);
-            if (seglen == 1 && seg[0] == '.') continue;
-            if (seglen == 2 && seg[0] == '.' && seg[1] == '.')
-            {
-                if (nparts > 0 && !(plens[nparts-1] == 2 && parts[nparts-1][0] == '.' && parts[nparts-1][1] == '.'))
-                    nparts--;
-                else if (!absolute)
-                {
-                    parts[nparts] = seg;
-                    plens[nparts] = seglen;
-                    nparts++;
-                }
-                continue;
-            }
-            if (nparts < 256)
-            {
-                parts[nparts] = seg;
-                plens[nparts] = seglen;
-                nparts++;
-            }
-        }
-
-        char buf[4096];
-        int pos = 0;
-        if (absolute) buf[pos++] = '/';
-        for (int i = 0; i < nparts; i++)
-        {
-            if (i > 0) buf[pos++] = '/';
-            memcpy(buf + pos, parts[i], (size_t)plens[i]);
-            pos += plens[i];
-        }
-        if (pos == 0) { buf[pos++] = '.'; }
-        buf[pos] = '\0';
-        args[0] = val_obj((Obj *)vm->make_string(buf, pos));
+    /* os.path.dirname("c.png") is "", and os.path.basename("a/b/") too; path.dirname and path.basename give "." and "b" */
+    static int os_path_dirname(VM *vm, Value *args, int nargs)
+    {
+        if (!path_argument(vm, "dirname", args, nargs))
+            return -1;
+        int end;
+        last_part(as_string(args[0]), &end);
+        args[0] = val_obj((Obj *)vm->make_string(as_cstring(args[0]), end));
         return 1;
     }
+
+    static int os_path_basename(VM *vm, Value *args, int nargs)
+    {
+        if (!path_argument(vm, "basename", args, nargs))
+            return -1;
+        int end;
+        const ObjString *p = as_string(args[0]);
+        const int at = last_part(p, &end);
+        args[0] = val_obj((Obj *)vm->make_string(p->chars + at, p->length - at));
+        return 1;
+    }
+
+    static int os_path_split(VM *vm, Value *args, int nargs)
+    {
+        if (!path_argument(vm, "split", args, nargs))
+            return -1;
+        int end;
+        const ObjString *p = as_string(args[0]);
+        const int at = last_part(p, &end);
+        GC *gc = &vm->get_gc();
+        ObjArray *pair = new_array_inline(gc, 2);
+        array_push(gc, pair, val_obj((Obj *)vm->make_string(p->chars, end)));
+        array_push(gc, pair, val_obj((Obj *)vm->make_string(p->chars + at, p->length - at)));
+        args[0] = val_obj((Obj *)pair);
+        return 1;
+    }
+
+    static int os_path_isabs(VM *vm, Value *args, int nargs)
+    {
+        if (!path_argument(vm, "isabs", args, nargs))
+            return -1;
+        const char *p = as_cstring(args[0]);
+#if defined(_WIN32)
+        if (p[0] && p[1] == ':')
+            p += 2;
+#endif
+        args[0] = val_bool(is_sep(p[0]));
+        return 1;
+    }
+
+    static int os_path_abspath(VM *vm, Value *args, int nargs)
+    {
+        if (!path_argument(vm, "abspath", args, nargs))
+            return -1;
+        Value absolute[2] = {args[0], val_nil()};
+        os_path_isabs(vm, absolute, 1);
+        ct::String full;
+        if (!absolute[0].as.boolean)
+        {
+            char cwd[4096];
+            if (!platform_getcwd(cwd, sizeof cwd))
+            {
+                vm->runtime_error("OSError: abspath: the current folder is not known");
+                return -1;
+            }
+            full += cwd;
+            full += '/';
+        }
+        full.append(as_cstring(args[0]), (size_t)as_string(args[0])->length);
+        return give_path(vm, args, normalized(full.c_str(), full.size()));
+    }
+
+    /* "~" and "~/x": the user's folder; "~name" stays as it is */
+    static int os_path_expanduser(VM *vm, Value *args, int nargs)
+    {
+        if (!path_argument(vm, "expanduser", args, nargs))
+            return -1;
+        const ObjString *p = as_string(args[0]);
+        const char *home = getenv("HOME");
+        if (!home || !*home)
+            home = getenv("USERPROFILE");
+        if (!home || !*home || p->length == 0 || p->chars[0] != '~' || (p->length > 1 && !is_sep(p->chars[1])))
+            return 1;
+        ct::String out;
+        out += home;
+        if (p->length > 1 && is_sep(out[out.size() - 1]))
+            out.pop_back();
+        out.append(p->chars + 1, (size_t)(p->length - 1));
+        return give_path(vm, args, out);
+    }
+
+    const NativeReg zen_os_path_functions[] = {
+        {"dirname", os_path_dirname, 1},
+        {"basename", os_path_basename, 1},
+        {"split", os_path_split, 1},
+        {"isabs", os_path_isabs, 1},
+        {"abspath", os_path_abspath, 1},
+        {"realpath", os_path_abspath, 1}, /* links are not followed */
+        {"normpath", nat_norm, 1},
+        {"expanduser", os_path_expanduser, 1},
+        {nullptr, nullptr, 0},
+    };
 
     /* ---- registration ---- */
 

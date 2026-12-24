@@ -1772,7 +1772,7 @@
             }
             NEXT();
         }
-        CASE(OP_LT_OBJ) /* never emitted; a loaded .zbc may still carry it */
+        CASE(OP_LT_OBJ)
         CASE(OP_LT)
         {
             uint32_t i = *ip;
@@ -1784,7 +1784,7 @@
             else
             {
                 SAVE_IP();
-                const int held = zen_order(this, vb, vc, false);
+                const int held = zen_order(this, vb, vc, false, ZEN_OP(i) != OP_LT);
                 if (held < 0)
                     ERROR_EXIT();
                 LOAD_STATE();
@@ -1792,7 +1792,7 @@
             }
             NEXT();
         }
-        CASE(OP_LE_OBJ) /* never emitted; a loaded .zbc may still carry it */
+        CASE(OP_LE_OBJ)
         CASE(OP_LE)
         {
             uint32_t i = *ip;
@@ -1804,7 +1804,7 @@
             else
             {
                 SAVE_IP();
-                const int held = zen_order(this, vb, vc, true);
+                const int held = zen_order(this, vb, vc, true, ZEN_OP(i) != OP_LE);
                 if (held < 0)
                     ERROR_EXIT();
                 LOAD_STATE();
@@ -4164,7 +4164,9 @@
             {
                 if (!is_int(key))
                 {
-                    RT_ERROR("buffer index must be integer");
+                    if (key.type != VAL_BOOL)
+                        RT_ERROR("buffer index must be integer");
+                    key = val_int(key.as.boolean);
                 }
                 ObjBuffer *buf = as_buffer(container);
                 int64_t idx = key.as.integer;
@@ -4185,13 +4187,18 @@
             {
                 if (!is_int(key))
                 {
-                    SAVE_IP();
-                    const int sliced = get_by_slice(container, key, &R[ZEN_A(i)]);
-                    if (sliced < 0)
-                        ERROR_EXIT();
-                    if (sliced > 0)
-                        NEXT();
-                    RT_ERROR("string indices must be integers, not '%s'", zen_type_name_of(key));
+                    if (key.type == VAL_BOOL)
+                        key = val_int(key.as.boolean);
+                    else
+                    {
+                        SAVE_IP();
+                        const int sliced = get_by_slice(container, key, &R[ZEN_A(i)]);
+                        if (sliced < 0)
+                            ERROR_EXIT();
+                        if (sliced > 0)
+                            NEXT();
+                        RT_ERROR("string indices must be integers, not '%s'", zen_type_name_of(key));
+                    }
                 }
                 ObjString *s = as_string(container);
                 int64_t idx = key.as.integer;
@@ -4207,7 +4214,18 @@
             {
                 if (!is_int(key))
                 {
-                    RT_ERROR("range index must be integer");
+                    if (key.type == VAL_BOOL)
+                        key = val_int(key.as.boolean);
+                    else
+                    {
+                        SAVE_IP();
+                        const int sliced = get_by_slice(container, key, &R[ZEN_A(i)]);
+                        if (sliced < 0)
+                            ERROR_EXIT();
+                        if (sliced > 0)
+                            NEXT();
+                        RT_ERROR("TypeError: range indices must be integers or slices, not %s", zen_type_name_of(key));
+                    }
                 }
                 ObjRange *r = as_range(container);
                 const uint64_t n = range_count(r);
@@ -4335,7 +4353,9 @@
             {
                 if (!is_int(key))
                 {
-                    RT_ERROR("list indices must be integers or slices, not %s", zen_type_name_of(key));
+                    if (key.type != VAL_BOOL)
+                        RT_ERROR("list indices must be integers or slices, not %s", zen_type_name_of(key));
+                    key = val_int(key.as.boolean);
                 }
                 int64_t idx = key.as.integer;
                 ObjArray *arr = as_array(container);
@@ -4361,7 +4381,9 @@
             {
                 if (!is_int(key))
                 {
-                    RT_ERROR("buffer index must be integer");
+                    if (key.type != VAL_BOOL)
+                        RT_ERROR("buffer index must be integer");
+                    key = val_int(key.as.boolean);
                 }
                 ObjBuffer *buf = as_buffer(container);
                 int64_t idx = key.as.integer;
@@ -4479,7 +4501,9 @@
             {
                 if (!is_int(key))
                 {
-                    RT_ERROR("list indices must be integers or slices, not %s", zen_type_name_of(key));
+                    if (key.type != VAL_BOOL)
+                        RT_ERROR("list indices must be integers or slices, not %s", zen_type_name_of(key));
+                    key = val_int(key.as.boolean);
                 }
                 ObjArray *arr = as_array(container);
                 int64_t idx = key.as.integer;
@@ -6039,7 +6063,7 @@
                 ++ip;
                 at_jump_offset = true;
                 SAVE_IP();
-                const int held = zen_order(this, vb, vc, false);
+                const int held = zen_order(this, vb, vc, false, ZEN_A(i) != 0);
                 if (held < 0)
                     ERROR_EXIT();
                 LOAD_STATE();
@@ -6114,7 +6138,7 @@
                 ++ip;
                 at_jump_offset = true;
                 SAVE_IP();
-                const int held = zen_order(this, vb, vc, true);
+                const int held = zen_order(this, vb, vc, true, ZEN_A(i) != 0);
                 if (held < 0)
                     ERROR_EXIT();
                 LOAD_STATE();
@@ -6149,7 +6173,7 @@
                 ++ip;                                                                        \
                 at_jump_offset = true;                                                       \
                 SAVE_IP();                                                                   \
-                const int held = zen_order(this, vb, vc, (LE));                              \
+                const int held = zen_order(this, vb, vc, (LE), (IMM_LEFT));                  \
                 if (held < 0)                                                                \
                     ERROR_EXIT();                                                            \
                 LOAD_STATE();                                                                \
@@ -6184,7 +6208,7 @@
                 ++ip;                                                                            \
                 at_jump_offset = true;                                                           \
                 SAVE_IP();                                                                       \
-                const int held = zen_order(this, vb, vc, (LE));                                  \
+                const int held = zen_order(this, vb, vc, (LE), (K_LEFT));                        \
                 if (held < 0)                                                                    \
                     ERROR_EXIT();                                                                \
                 LOAD_STATE();                                                                    \

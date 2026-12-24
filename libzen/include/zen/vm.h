@@ -1005,7 +1005,8 @@ namespace zen
     /* format_spec.cpp: "{}".format(...) — the template, the positional arguments, the keyword map or null */
     Value zen_str_format(VM *vm, ObjString *tmpl, Value *args, int nargs, ObjMap *kw);
     /* vm_dispatch.cpp: a < b (<= with or_equal) as the operators give it; -1 with the error set */
-    int zen_order(VM *vm, Value a, Value b, bool or_equal);
+    /* greater: the source says `b > a` (or `b >= a`), which __gt__ and the text of an error follow. */
+    int zen_order(VM *vm, Value a, Value b, bool or_equal, bool greater = false);
 
     /* builtin_base.cpp: unpack an iterable into count slots (star = index of the starred target or -1); false with the error set */
     bool zen_unpack_values(VM *vm, Value seq, Value *dst, int count, int star);

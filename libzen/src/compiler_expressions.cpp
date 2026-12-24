@@ -1380,13 +1380,13 @@ namespace zen
             state_->emitter.emit_abc(OP_LT, reg, lhs, rhs, line);
             break;
         case TOK_GT:
-            state_->emitter.emit_abc(OP_LT, reg, rhs, lhs, line);
+            state_->emitter.emit_abc(OP_LT_OBJ, reg, rhs, lhs, line);
             break;
         case TOK_LTEQ:
             state_->emitter.emit_abc(OP_LE, reg, lhs, rhs, line);
             break;
         case TOK_GTEQ:
-            state_->emitter.emit_abc(OP_LE, reg, rhs, lhs, line);
+            state_->emitter.emit_abc(OP_LE_OBJ, reg, rhs, lhs, line);
             break;
         case TOK_IS:
         case TOK_IN:

@@ -537,16 +537,16 @@ namespace zen
 
     /* --- Fused compare+jump (2-word superinstructions) --- */
 
-    int Emitter::emit_lt_jmpifnot(int b, int c, int line)
+    int Emitter::emit_lt_jmpifnot(int b, int c, int line, bool greater)
     {
-        last_op_start_ = emit(ZEN_ENCODE(OP_LTJMPIFNOT, 0, b, c), line);
+        last_op_start_ = emit(ZEN_ENCODE(OP_LTJMPIFNOT, greater ? 1 : 0, b, c), line);
         /* Second word: sBx placeholder (to be patched) */
         return emit(ZEN_ENCODE_SBX(OP_JMP, 0, 0), line); /* offset of the sBx word */
     }
 
-    int Emitter::emit_le_jmpifnot(int b, int c, int line)
+    int Emitter::emit_le_jmpifnot(int b, int c, int line, bool greater)
     {
-        last_op_start_ = emit(ZEN_ENCODE(OP_LEJMPIFNOT, 0, b, c), line);
+        last_op_start_ = emit(ZEN_ENCODE(OP_LEJMPIFNOT, greater ? 1 : 0, b, c), line);
         return emit(ZEN_ENCODE_SBX(OP_JMP, 0, 0), line);
     }
 

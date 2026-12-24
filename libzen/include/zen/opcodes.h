@@ -52,8 +52,8 @@ namespace zen
         OP_MOD_OBJ, /* never emitted; runs as OP_MOD (kept for numbering) */
         OP_NEG_OBJ, /* never emitted; runs as OP_NEG (kept for numbering) */
         OP_EQ_OBJ,  /* never emitted; runs as OP_EQ (kept for numbering) */
-        OP_LT_OBJ,  /* never emitted; runs as OP_LT (kept for numbering) */
-        OP_LE_OBJ,  /* never emitted; runs as OP_LE (kept for numbering) */
+        OP_LT_OBJ,  /* `c > b`: runs as OP_LT, and says > in an error */
+        OP_LE_OBJ,  /* `c >= b`: runs as OP_LE, and says >= in an error */
 
         /* --- Aritmética imediata (superinstruções) --- */
         OP_ADDI, /* R[A] = R[B] + (signed)C                 */

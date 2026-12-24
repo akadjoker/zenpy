@@ -1275,7 +1275,7 @@ namespace zen
         return false;
     }
 
-    int zen_order(VM *vm, Value a, Value b, bool or_equal)
+    int zen_order(VM *vm, Value a, Value b, bool or_equal, bool greater)
     {
         /* Lists are ordered by their first different pair: a loop, not recursion. */
         for (int depth = 0; depth < 1000; depth++)
@@ -1332,11 +1332,18 @@ namespace zen
             if (is_instance(a) || is_instance(b))
             {
                 Value result;
-                if (try_binary_operator(vm, a, b, or_equal ? VM::SLOT_LE : VM::SLOT_LT,
-                                        or_equal ? VM::SLOT_GE : VM::SLOT_GT, &result))
+                const int less = or_equal ? VM::SLOT_LE : VM::SLOT_LT, more = or_equal ? VM::SLOT_GE : VM::SLOT_GT;
+                if (greater ? try_binary_operator(vm, b, a, more, less, &result)
+                            : try_binary_operator(vm, a, b, less, more, &result))
                     return vm->had_error() ? -1 : (int)is_truthy_full(result);
             }
-            const char *op = or_equal ? "<=" : "<";
+            const char *op = greater ? (or_equal ? ">=" : ">") : or_equal ? "<=" : "<";
+            if (greater)
+            {
+                const Value left = b;
+                b = a;
+                a = left;
+            }
             if (is_vec(a) || is_vec(b))
                 vm->runtime_error("unsupported operand type(s) for %s: '%s' and '%s'", op,
                                   zen_type_name_of(a), zen_type_name_of(b));

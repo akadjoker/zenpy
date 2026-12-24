@@ -65,6 +65,10 @@ namespace zen
         kStatementAssign /* `=` and `+=` and friends */
     };
 
+    /* `a > b` is `b < a` in the bytecode, under an opcode of its own. */
+    inline bool is_greater_opcode(OpCode op) { return op == OP_LT_OBJ || op == OP_LE_OBJ; }
+    inline OpCode order_opcode(OpCode op) { return op == OP_LT_OBJ ? OP_LT : op == OP_LE_OBJ ? OP_LE : op; }
+
     static const char *const kNoAssignHere = "'=' cannot assign here (use '==' to compare).";
 
     /* Maximum constants/locals/upvalues per function */

@@ -759,7 +759,7 @@ namespace zen
         case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: case OP_IDIV: case OP_MOD: case OP_POW:
         case OP_ADDI: case OP_SUBI: case OP_NEG:
         case OP_BAND: case OP_BOR: case OP_BXOR: case OP_BNOT: case OP_SHL: case OP_SHR:
-        case OP_EQ: case OP_LT: case OP_LE: case OP_NOT:
+        case OP_EQ: case OP_LT: case OP_LE: case OP_LT_OBJ: case OP_LE_OBJ: case OP_NOT:
         case OP_GETFIELD_IDX: case OP_GETINDEX: case OP_BUILDSTR: case OP_LEN:
             break;
         default:
@@ -850,13 +850,14 @@ namespace zen
         const Instruction c1 = e.instruction_at(first);
         const Instruction jmp = e.instruction_at(first + 1);
         const Instruction c2 = e.instruction_at(last);
-        const OpCode o1 = (OpCode)ZEN_OP(c1);
-        const OpCode o2 = (OpCode)ZEN_OP(c2);
+        const bool greater1 = is_greater_opcode((OpCode)ZEN_OP(c1)), greater2 = is_greater_opcode((OpCode)ZEN_OP(c2));
+        const OpCode o1 = order_opcode((OpCode)ZEN_OP(c1));
+        const OpCode o2 = order_opcode((OpCode)ZEN_OP(c2));
         if ((o1 != OP_LT && o1 != OP_LE && o1 != OP_EQ) || (o2 != OP_LT && o2 != OP_LE && o2 != OP_EQ) ||
             ZEN_A(c1) != reg || ZEN_A(c2) != reg || ZEN_OP(jmp) != OP_JMPIFNOT || ZEN_A(jmp) != reg)
             return false;
         const OpCode f1 = o1 == OP_EQ ? OP_EQJMPIFNOT : o1 == OP_LE ? OP_LEJMPIFNOT : OP_LTJMPIFNOT;
-        e.rewrite_word_at(first, ZEN_ENCODE(f1, 0, ZEN_B(c1), ZEN_C(c1)));
+        e.rewrite_word_at(first, ZEN_ENCODE(f1, greater1 ? 1 : 0, ZEN_B(c1), ZEN_C(c1)));
         e.rewrite_word_at(first + 1, ZEN_ENCODE_SBX(OP_JMP, 0, 0));
         const int line2 = e.line_at(last);
         e.shrink_to(last);
@@ -864,7 +865,8 @@ namespace zen
         if (o2 == OP_EQ)
             second = e.emit_cmpi_jmpifnot(OP_EQJMPIFNOT, ZEN_B(c2), ZEN_C(c2), line2);
         else
-            second = o2 == OP_LE ? e.emit_le_jmpifnot(ZEN_B(c2), ZEN_C(c2), line2) : e.emit_lt_jmpifnot(ZEN_B(c2), ZEN_C(c2), line2);
+            second = o2 == OP_LE ? e.emit_le_jmpifnot(ZEN_B(c2), ZEN_C(c2), line2, greater2)
+                                 : e.emit_lt_jmpifnot(ZEN_B(c2), ZEN_C(c2), line2, greater2);
         jumps[n].offset = first + 1;
         jumps[n].fused = true;
         n++;
@@ -1024,7 +1026,8 @@ namespace zen
         if (off >= 0 && e.last_op_start() == off)
         {
             Instruction cmp = e.instruction_at(off);
-            OpCode cop = (OpCode)ZEN_OP(cmp);
+            const bool greater = is_greater_opcode((OpCode)ZEN_OP(cmp));
+            OpCode cop = order_opcode((OpCode)ZEN_OP(cmp));
             if (ZEN_A(cmp) == cond && (cop == OP_LT || cop == OP_LE || cop == OP_EQ) &&
                 !is_local_reg(cond) && cmp_chain_end_ != e.current_offset())
             {
@@ -1038,7 +1041,7 @@ namespace zen
                 fused = true;
                 if (cop == OP_EQ)
                     return e.emit_cmpi_jmpifnot(OP_EQJMPIFNOT, b, c, line);
-                return cop == OP_LE ? e.emit_le_jmpifnot(b, c, line) : e.emit_lt_jmpifnot(b, c, line);
+                return cop == OP_LE ? e.emit_le_jmpifnot(b, c, line, greater) : e.emit_lt_jmpifnot(b, c, line, greater);
             }
         }
         return e.emit_jump(OP_JMPIFNOT, cond, previous_.line);

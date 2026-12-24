@@ -78,8 +78,9 @@ namespace zen
         int emit_loop(int loop_start, int a, int line); /* jump para trás */
 
         /* --- Fused compare+jump (2-word superinstructions) --- */
-        int emit_lt_jmpifnot(int b, int c, int line); /* retorna offset do sBx word */
-        int emit_le_jmpifnot(int b, int c, int line);
+        /* greater: the source has the operands the other way round (`c > b`); only an error looks at it */
+        int emit_lt_jmpifnot(int b, int c, int line, bool greater = false); /* retorna offset do sBx word */
+        int emit_le_jmpifnot(int b, int c, int line, bool greater = false);
         /* OP_LTIJMPIFNOT..OP_GEIJMPIFNOT: R[b] against the 8-bit literal imm */
         int emit_cmpi_jmpifnot(OpCode op, int b, int imm, int line);
         void patch_fused_jump(int sbx_offset); /* patch the sBx word */

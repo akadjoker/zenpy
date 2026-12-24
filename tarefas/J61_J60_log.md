@@ -18,10 +18,16 @@ biblioteca correram no CPython 3.12 e, quando dava, no zen antigo (`zen.09a5547`
 | `a490589` | `check_syntax.sh` com `TARGET=mingw` ou `wasm` | |
 | `4742bd5` | `datetime` e `logging` em hora local | precisa do `time.localtime` da J62 (a cópia de trabalho tem-no) |
 | `8553543` | `re` no build; `regex.hpp` com `long long` no `unroll` | ligação; `re.match` espera pela palavra `match` do compilador |
+| `0b3379c` | `test_platform.h` sem `process.h` | |
 | `19ff0c5` `41294b9` `a85e922` `d380710` `599c2b3` `78900c4` | seis opções de tamanho e memória, todas OFF | tudo: ver em baixo |
 
 Comparado com o CPython: `fnmatch` 400 000 casos e `glob` 56 438 padrões sem diferenças; hora local em 6 fusos com
 mudanças de hora, 25 200 linhas iguais fora o `fold` (não existe) e o texto de erros com valores absurdos.
+
+Verificação de sintaxe: passam todos os C++ destes commits em Linux, incluindo o `script_modules.cpp` gerado. Com mingw passam
+`platform_file`, `c_number`, `stack_bounds`, `cli/main`, `test_embedding`, `re`, `hashlib`, `copy`, `deque`, `time`, `path` e `os`; em
+wasm os três primeiros e `re`. Os ramos das seis opções em `vm.cpp` não foram verificados ligados. Os CMakeLists correram só com as
+funções de alvos simuladas, com as opções OFF e ON.
 
 ## Amanhã, por esta ordem
 
@@ -56,4 +62,5 @@ As frames de fiber crescerem mesmo a pedido obriga a mexer no intérprete; `ZEN_
 - Em wasm a guarda da recursão vê a pilha do programa, não a do próprio node.
 - O `deque` aparece como `deque` na lista, mas o que se importa é `_collections` (e `from collections import deque`).
 - O `regex.hpp` original, em `containers`, tem o mesmo erro do `long` em 32 bits. Não lhe mexi.
+- `docs/zenpy_re.md` ainda diz que `re.match` não compila: tirar o parágrafo quando o compilador aceitar o nome.
 - J61, ponto 5 (`elif` no topo do ficheiro) é do compilador. Não lhe mexi.

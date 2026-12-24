@@ -1,0 +1,30 @@
+/* What a plugin (zen_plugin.h) may call in the zen executable, for -DZEN_EXPORT_LIST=ON: the VM and the functions of the
+   public headers. The compiler, the disassembler and the modules stay out. */
+{
+    extern "C++"
+    {
+        zen::VM::*;
+        zen::array_*;
+        zen::buffer_*;
+        zen::char_string*;
+        zen::class_*;
+        zen::create_string*;
+        zen::destroy_instance*;
+        zen::find_interned*;
+        zen::float_floordiv*;
+        zen::format_*;
+        zen::gc_*;
+        zen::instance_*;
+        zen::intern_string*;
+        zen::map_*;
+        zen::new_*;
+        zen::objects_equal*;
+        zen::print_value*;
+        zen::println_value*;
+        zen::set_*;
+        zen::string_*;
+        zen::value_*;
+        zen::values_*;
+        zen::zen_*;
+    };
+};

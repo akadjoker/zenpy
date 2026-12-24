@@ -130,6 +130,11 @@ if(ZEN_NO_UNWIND AND NOT MSVC)
     target_compile_options(zen_static PRIVATE ${ZEN_UNWIND_FLAGS})
 endif()
 
+option(ZEN_EXPORT_LIST "zen exports only cli/exports.txt to plugins, and drops the code nothing uses (Linux, BSD, Android)" OFF)
+if(ZEN_EXPORT_LIST AND UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
+    target_compile_options(zen_static PRIVATE -ffunction-sections -fdata-sections)
+endif()
+
 # tests/fuzz forces a GC cycle on every allocation via ZEN_DEBUG_STRESS_GC —
 # but that macro is checked inside memory.cpp, which is compiled here, not in
 # fuzz_zen's own translation unit. Propagate it so stress mode actually takes

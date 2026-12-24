@@ -127,16 +127,15 @@ jobs:
           - { leg: 01-standard, flags: "" }
           - { leg: 02-small, flags: "-DZEN_MODULES_PROFILE=small" }
           - { leg: 03-full, flags: "-DZEN_MODULES_PROFILE=full" }
-          - { leg: 10-no-unwind, flags: "-DZEN_NO_UNWIND=ON" }
-          - { leg: 11-no-libstdcxx, flags: "-DZEN_NO_UNWIND=ON -DZEN_NO_LIBSTDCXX=ON" }
-          - { leg: 12-export-list, flags: "-DZEN_EXPORT_LIST=ON" }
-          - { leg: 13-small-fibers, flags: "-DZEN_SMALL_FIBERS=ON" }
-          - { leg: 14-gc-skip-main, flags: "-DZEN_GC_SKIP_MAIN_FIBER=ON" }
-          - { leg: 15-strip, flags: "-DZEN_STRIP=ON" }
-          - { leg: 20-rest-O2, flags: "-DZEN_REST_OPT=-O2" }
-          - { leg: 21-rest-Os, flags: "-DZEN_REST_OPT=-Os" }
-          - { leg: 30-together, flags: "-DZEN_REST_OPT=-Os -DZEN_NO_UNWIND=ON -DZEN_EXPORT_LIST=ON -DZEN_SMALL_FIBERS=ON -DZEN_GC_SKIP_MAIN_FIBER=ON" }
-          - { leg: 31-together-small, flags: "-DZEN_MODULES_PROFILE=small -DZEN_REST_OPT=-Os -DZEN_NO_UNWIND=ON -DZEN_EXPORT_LIST=ON -DZEN_SMALL_FIBERS=ON -DZEN_GC_SKIP_MAIN_FIBER=ON" }
+          - { leg: 10-unwind, flags: "-DZEN_NO_UNWIND=OFF" }
+          - { leg: 11-export-all, flags: "-DZEN_EXPORT_LIST=OFF" }
+          - { leg: 12-cold-fast, flags: "-DZEN_COLD_SMALL=OFF" }
+          - { leg: 13-not-packed, flags: "-DZEN_PACK_MODULES=OFF" }
+          - { leg: 14-no-libstdcxx, flags: "-DZEN_NO_LIBSTDCXX=ON" }
+          - { leg: 15-gc-skip-main, flags: "-DZEN_GC_SKIP_MAIN_FIBER=ON" }
+          - { leg: 16-small-fibers, flags: "-DZEN_SMALL_FIBERS=ON" }
+          - { leg: 20-gcc, flags: "-DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++" }
+          - { leg: 30-none, flags: "-DZEN_NO_UNWIND=OFF -DZEN_EXPORT_LIST=OFF -DZEN_COLD_SMALL=OFF -DZEN_PACK_MODULES=OFF" }
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }

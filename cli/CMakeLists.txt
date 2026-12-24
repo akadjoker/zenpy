@@ -36,7 +36,7 @@ if(ZEN_NO_LIBSTDCXX)
         message(FATAL_ERROR "ZEN_NO_LIBSTDCXX: this compiler does not take -nostdlib++ (gcc 13, any clang)")
     endif()
     target_sources(zen PRIVATE cxx_runtime.cpp)
-    target_link_options(zen PRIVATE -nostdlib++)
+    target_link_options(zen PRIVATE -nostdlib++ -static-libgcc)
     target_link_libraries(zen m) # the C++ driver added it with libstdc++
 endif()
 

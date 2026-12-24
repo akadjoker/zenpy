@@ -12,6 +12,12 @@ set(ZEN_DEFINITIONS "")
 # Route print() and runtime errors through a host-supplied writer instead of
 # stdout — see include/zen/zen_host_output.h. Off by default: no indirection,
 # no behaviour change for the CLI.
+# ON for the Release zen of this repository, OFF inside a host: what only a program that has all its code here can decide.
+set(ZEN_OWN_RELEASE OFF)
+if(CMAKE_BUILD_TYPE STREQUAL "Release" AND EXISTS "${CMAKE_SOURCE_DIR}/libzen/modules.cmake")
+    set(ZEN_OWN_RELEASE ON)
+endif()
+
 option(ZEN_HOST_OUTPUT "Route script output through a host writer hook" OFF)
 if(ZEN_HOST_OUTPUT)
     list(APPEND ZEN_DEFINITIONS ZEN_HOST_OUTPUT)
@@ -58,10 +64,11 @@ file(GENERATE OUTPUT ${ZEN_MODULE_LISTS} CONTENT "on=${modules_on}\noff=${module
 set(ZEN_MODULE_TEXTS ${ZEN_SCRIPT_MODULES_ON})
 list(TRANSFORM ZEN_MODULE_TEXTS PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/stdlib/)
 list(TRANSFORM ZEN_MODULE_TEXTS APPEND .py)
+option(ZEN_PACK_MODULES "Keep them packed: 41 KB and not 166; an import unpacks its module" ON)
 set(ZEN_SCRIPT_MODULES_CPP ${CMAKE_CURRENT_BINARY_DIR}/script_modules.cpp)
 add_custom_command(OUTPUT ${ZEN_SCRIPT_MODULES_CPP}
     COMMAND ${CMAKE_COMMAND} -DOUT=${ZEN_SCRIPT_MODULES_CPP} -DDIR=${CMAKE_CURRENT_SOURCE_DIR}/stdlib
-            -DLISTS=${ZEN_MODULE_LISTS} -P ${CMAKE_CURRENT_SOURCE_DIR}/embed_modules.cmake
+            -DLISTS=${ZEN_MODULE_LISTS} -DPACKED=${ZEN_PACK_MODULES} -P ${CMAKE_CURRENT_SOURCE_DIR}/embed_modules.cmake
     DEPENDS ${ZEN_MODULE_TEXTS} ${ZEN_MODULE_LISTS} embed_modules.cmake
     COMMENT "Script modules into script_modules.cpp"
     VERBATIM)
@@ -119,7 +126,7 @@ set_target_properties(zen_static PROPERTIES OUTPUT_NAME zen POSITION_INDEPENDENT
 
 # Nothing in the VM throws and it has no virtual functions. A host whose native throws through a script call needs the
 # tables and keeps this OFF. Windows walks its stacks with them, so there they stay.
-option(ZEN_NO_UNWIND "Build the VM and zen without exceptions, RTTI and unwind tables" OFF)
+option(ZEN_NO_UNWIND "Build the VM and zen without exceptions, RTTI and unwind tables" ${ZEN_OWN_RELEASE})
 set(ZEN_UNWIND_FLAGS "" CACHE INTERNAL "What ZEN_NO_UNWIND adds, for the cli too")
 if(ZEN_NO_UNWIND AND NOT MSVC)
     set(flags -fno-exceptions -fno-rtti)
@@ -130,18 +137,18 @@ if(ZEN_NO_UNWIND AND NOT MSVC)
     target_compile_options(zen_static PRIVATE ${ZEN_UNWIND_FLAGS})
 endif()
 
-option(ZEN_EXPORT_LIST "zen exports only cli/exports.txt to plugins, and drops the code nothing uses (Linux, BSD, Android)" OFF)
+option(ZEN_EXPORT_LIST "zen exports only cli/exports.txt to plugins, and drops the code nothing uses (Linux, BSD, Android)" ${ZEN_OWN_RELEASE})
 if(ZEN_EXPORT_LIST AND UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
     target_compile_options(zen_static PRIVATE -ffunction-sections -fdata-sections)
 endif()
 
-# --- Size of the code that is not the interpreter ---
-# The files below run on every instruction or allocation of a script and stay at -O3; ZEN_REST_OPT is the level of all others.
-set(ZEN_REST_OPT "" CACHE STRING "Release: optimisation level of the files outside the interpreter (-Os, -O2); empty: -O3 as the rest")
-if(ZEN_REST_OPT AND NOT MSVC AND CMAKE_BUILD_TYPE STREQUAL "Release")
-    set(rest ${CORE_SRCS})
-    list(FILTER rest EXCLUDE REGEX "/(vm|vm_dispatch|memory|zen_arena|native_keywords|builtin_base|builtin_methods|builtin_numpy)\\.cpp$")
-    set_property(SOURCE ${rest} APPEND PROPERTY COMPILE_OPTIONS ${ZEN_REST_OPT})
+# --- Size of the code that runs once ---
+# The compiler, the bytecode files and what waits for the system: -Os takes a third of them, and no loop of a script is there.
+option(ZEN_COLD_SMALL "Release: the files that no script loops in are built for size (-Os)" ON)
+if(ZEN_COLD_SMALL AND NOT MSVC AND CMAKE_BUILD_TYPE STREQUAL "Release")
+    set(cold ${CORE_SRCS})
+    list(FILTER cold INCLUDE REGEX "/(compiler|compiler_expressions|compiler_statements|emitter|lexer|bytecode|debug|zen_script_info|platform_file|inflate|process_posix|process_win32|builtin_(http|net|os|path|subprocess|sys|time|xml))\\.cpp$")
+    set_property(SOURCE ${cold} APPEND PROPERTY COMPILE_OPTIONS -Os)
 endif()
 
 # tests/fuzz forces a GC cycle on every allocation via ZEN_DEBUG_STRESS_GC —

@@ -9,7 +9,7 @@ and the tests.
 
 ---
 
-## Core Modules (14)
+## Core Modules (31)
 
 Always available in the `zen` binary.
 
@@ -27,6 +27,23 @@ Always available in the `zen` binary.
 | [**os**](zenpy_os.md) | Operating system interface | 10 functions + patterns |
 | [**sys**](zenpy_sys.md) | Arguments, stdout and stderr, exit status | 1 function + `argv`, `stdout`, `stderr` |
 | [**numpy**](zenpy_numpy.md) | Numerical computing | 40 functions + patterns |
+| [**xml**](zenpy_xml.md) | XML parsing and writing | |
+| [**collections**](zenpy_collections.md) | Python's `Counter`, `defaultdict`, `OrderedDict`, `namedtuple`, `ChainMap` | 5 classes |
+| [**deque**](zenpy_deque.md) | `from collections import deque`: a list with two ends | 1 class |
+| [**itertools**](zenpy_itertools.md) | Python's `itertools`, lazy | |
+| [**functools**](zenpy_functools.md) | `reduce`, `partial`, `cmp_to_key`, `lru_cache`, `cache` | |
+| [**operator**](zenpy_operator.md) | The operators as functions, `itemgetter`, `attrgetter` | |
+| [**copy**](zenpy_copy.md) | `copy` and `deepcopy` | 2 functions |
+| [**bisect**](zenpy_bisect.md) | Search and insert in a sorted list | |
+| [**string**](zenpy_string.md) | Python's constants, `Template`, `capwords` | |
+| [**textwrap**](zenpy_textwrap.md) | `wrap`, `fill`, `dedent`, `indent`, `shorten` | |
+| [**datetime**](zenpy_datetime.md) | Dates, times and intervals | |
+| [**csv**](zenpy_csv.md) | Reading and writing CSV | |
+| [**statistics**](zenpy_statistics.md) | Mean, median, deviation, quantiles | |
+| [**logging**](zenpy_logging.md) | Python's `logging`: loggers, handlers, formats | |
+| [**base64**](zenpy_base64.md) | Base64, base32 and base16 | |
+| [**hashlib**](zenpy_hashlib.md) | `md5`, `sha1`, `sha256`, `sha512` | |
+| [**zlib**](zenpy_zlib.md) | `crc32` and `adler32` (no compression) | 2 functions |
 | [**http**](zenpy_http.md) | HTTP client operations | 5 functions + patterns |
 | [**net**](zenpy_net.md) | Network sockets & UDP | 13 functions + patterns |
 
@@ -179,4 +196,4 @@ Every row below is built and checked by CI on each push
 
 ---
 
-**Total Coverage:** 11 core modules
+**Total Coverage:** 31 modules

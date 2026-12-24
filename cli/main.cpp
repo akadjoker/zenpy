@@ -145,6 +145,21 @@ static const NativeLib *const g_native_libs[] = {
 #ifndef ZEN_NO_MODULE_HTTP
     &zen_lib_http,
 #endif
+#ifndef ZEN_NO_MODULE_COPY
+    &zen_lib_copy,
+#endif
+#ifndef ZEN_NO_MODULE_DEQUE
+    &zen_lib_deque,
+#endif
+#ifndef ZEN_NO_MODULE_BASE64
+    &zen_lib_base64,
+#endif
+#ifndef ZEN_NO_MODULE_HASHLIB
+    &zen_lib_hashlib,
+#endif
+#ifndef ZEN_NO_MODULE_ZLIB
+    &zen_lib_zlib,
+#endif
 #ifndef ZEN_NO_MODULE_IMAGE
     &zen_lib_image,
 #endif

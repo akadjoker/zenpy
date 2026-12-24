@@ -1,5 +1,10 @@
-# collections: Counter, defaultdict, OrderedDict, namedtuple, ChainMap. No deque here.
+# collections: Counter, defaultdict, OrderedDict, namedtuple, ChainMap, and the deque of the native module _collections.
 # They are classes over a dict, not dict subclasses: see docs/zenpy_collections.md.
+
+try:
+    from _collections import deque
+except ImportError:  # a host that did not register it
+    pass
 
 _missing = ["<missing>"]
 

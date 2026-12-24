@@ -4,9 +4,11 @@ All notable changes to Zen are documented in this file.
 
 ## Unreleased
 
-- Modules written in zenpy are inside the binary, with no file on disk: `bisect`, `collections`, `copy`, `csv`,
+- Modules written in zenpy are inside the binary, with no file on disk: `bisect`, `collections`, `csv`,
   `datetime`, `functools`, `itertools`, `logging`, `operator`, `statistics`, `string`, `textwrap`. A host turns them on
   with `vm.set_script_libs(zen_script_libs)`. `tests/341_script_modules.py`.
+- New native modules: `copy` (`copy`, `deepcopy`), `collections.deque`, `base64`, `hashlib` (`md5`, `sha1`, `sha256`,
+  `sha512`), `zlib` (`crc32`, `adler32`).
 - Build profiles: `-DZEN_MODULES_PROFILE=small|standard|full`, an option for every module (also `xml`), `zen --modules`,
   and `No module named 'x' (left out of this build)`.
 - **Breaking for hosts:** `ZenIO::seek` takes and returns `int64_t`, not `long` (32 bits on Windows and in wasm: `seek` and

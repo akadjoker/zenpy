@@ -211,8 +211,7 @@ shows the file, the line, the function, the line of source and a caret under the
   `str.isidentifier()`, `str.istitle()`, `dict.popitem()`, a `*` width or precision in `%` formatting (`"%*d"`; build the format
   string or use `str.format`), `set.update`/`pop`/`intersection_update`/`difference_update` (`s = s | t`),
   `frozenset`, `dict.fromkeys`, `str.format_map`/`casefold`/`removeprefix`/`translate`/`maketrans`;
-  `issubset`/`issuperset`/`isdisjoint` take a set, not a list. There is no `sys` module: read settings with `os.getenv`.
-  Nor `collections`: for `defaultdict`/`Counter` write `d[k] = d.get(k, 0) + 1` or `d.setdefault(k, []).append(v)`.
+  `issubset`/`issuperset`/`isdisjoint` take a set, not a list.
   Nor `vars(obj)` (use `dir(obj)` and `getattr`), `id(x)` (use `a is b`; a dict takes any object as a key) or `map` with two
   iterables (`[f(a, b) for a, b in zip(xs, ys)]`). `d1 | d2` and `d1 |= d2` on dicts are a `TypeError`: use
   `m = dict(d1); m.update(d2)`.

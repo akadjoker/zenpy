@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Runs every program here under python3 (real standard library) and under zen (the modules
-# of libzen/stdlib copied beside the script) and prints SAME or DIFF.
+# Runs every program here under python3 (real standard library) and under zen (the modules inside the binary) and
+# prints SAME or DIFF.
 #   tests/manual/modapps/run.sh [zen binary]
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
-zen="${1:-$root/build-release/bin/zen.45e63c1}"
+zen="${1:-$root/build-release/bin/zen}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/py" "$work/zen"
 cp "$here"/*.py "$work/py/"
-cp "$here"/*.py "$root"/libzen/stdlib/*.py "$work/zen/"
+cp "$here"/*.py "$work/zen/"
 ulimit -v 4000000
 failed=0
 for f in "$work"/py/*.py; do

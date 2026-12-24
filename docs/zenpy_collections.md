@@ -1,6 +1,6 @@
 # Zen `collections` Library Reference
 
-Import with: `from collections import Counter, defaultdict, OrderedDict, namedtuple, ChainMap`
+Import with: `from collections import Counter, defaultdict, OrderedDict, namedtuple, ChainMap, deque`
 
 Written in zen (`libzen/stdlib/collections.py`).
 
@@ -10,6 +10,7 @@ Written in zen (`libzen/stdlib/collections.py`).
 | `defaultdict(factory, dict or pairs, **kw)` | a missing key read with `d[k]` is made by `factory()` |
 | `OrderedDict(dict or pairs, **kw)` | `move_to_end`, `popitem(last=True)`, order-sensitive `==` |
 | `namedtuple(typename, field_names, rename=False, defaults=None)` | `p.x`, `p[0]`, `a, b = p`, `_fields`, `_field_defaults`, `_make`, `_replace`, `_asdict` |
+| `deque(iterable=(), maxlen=None)` | a list with two ends: [its own page](zenpy_deque.md) |
 | `ChainMap(*maps)` | `maps`, `new_child`, `get`, `keys`, `values`, `items`, `pop`, `clear`, `copy` |
 
 The four dict-like classes have `d[k]`, `d[k] = v`, `k in d`, `len(d)`, `for k in d`, `get`, `keys`, `values`,
@@ -47,5 +48,5 @@ A zen class cannot extend `dict`. So, for these objects:
 - `type(p).__name__` is `"NamedTuple"`, not the name given; the printed form has the right name.
 - No `count` and `index` methods, so fields may have those names. `module=` is ignored.
 
-Not implemented: `deque` (to be written in C++), `UserDict`, `UserList`, `UserString`, `Counter.fromkeys`,
+Not implemented: `UserDict`, `UserList`, `UserString`, `Counter.fromkeys`,
 `ChainMap.parents` and `popitem`, `__missing__` in subclasses.

@@ -40,10 +40,14 @@ zen_module(net         native standard)
 zen_module(http        native standard)
 zen_module(subprocess  native standard)
 zen_module(image       native full)
+zen_module(copy        native standard)
+zen_module(deque       native standard) # import _collections: the deque of collections
+zen_module(base64      native standard)
+zen_module(hashlib     native standard)
+zen_module(zlib        native standard) # only the checksums
 
 zen_module(bisect      script standard)
-zen_module(collections script standard)
-zen_module(copy        script standard)
+zen_module(collections script standard deque)
 zen_module(csv         script standard)
 zen_module(datetime    script standard math time)
 zen_module(functools   script standard)

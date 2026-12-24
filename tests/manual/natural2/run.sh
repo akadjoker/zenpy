@@ -1,15 +1,13 @@
 #!/bin/bash
 # SAME/DIFF of the final versions (NAME.py) between python3 and zen.
-# usage: run.sh [zen-binary]   (default: build-release/bin/zen.45e63c1)
+# usage: run.sh [zen-binary]   (default: build-release/bin/zen)
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
-ZEN=$(realpath "${1:-$ROOT/build-release/bin/zen.45e63c1}")
+ZEN=$(realpath "${1:-$ROOT/build-release/bin/zen}")
 W="$HERE/.run"
 rm -rf "$W"
 mkdir -p "$W/py" "$W/zen"
 trap 'rm -rf "$W"' EXIT
-# copies of the zen modules live only in the zen folder, so python3 never sees them
-cp "$ROOT"/libzen/stdlib/*.py "$W/zen/"
 ulimit -v 4000000
 ulimit -c 0
 fail=0

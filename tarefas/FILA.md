@@ -40,26 +40,10 @@ a) medir alocar / `__init__` / marcar / varrer em `J59_bench/objs.py`, softbody 
 b) marcas e varrimento por bits; c) alocação por bits e varrimento preguiçoso. Commit só do que der ganho.
 Se (b) ou (c) não derem ganho: desfazer, escrever os números e seguir. Extra pequeno: `& | ^` com constante, se medir ganho.
 
-### T3. J62 (`J62_lacunas_linguagem.md`), Opus nos bugs, Sonnet na biblioteca
-a0) **primeiro de tudo:** um `return` dentro de `__init__` faz o construtor devolver `None` (também no build de 24/12 17:38);
-instância com `__hash__`/`__eq__` não encontra chaves `str` nem lista (`{"s": 1}.get(N("s"))`); `del obj[k]` não chama
-`__delitem__`; `obj[1:2]` não chama `__getitem__`; `dict(obj)` parte strings de 2 letras em pares; `File.flush()`.
-**crash:** `collect()` dentro de uma função passada a `map` liberta a lista em construção (binário antigo também); classe definida num
-método de uma classe com campos destrói os campos da de fora; `def f(a, b=2, *r)` chamada por uma nativa exige o `b`;
-`Signal.emit` com ouvinte nativo estraga o argumento dos seguintes; `make_instance` com mais de 16 argumentos (lido, não corrido).
-a) bugs: `+=` sem `global`, `zip(it, it)`, `str(e)` sem `super()`, `True & True`, `class C(object)`, `in` gerador, ternário em várias
-linhas, `elif` 249 no topo; argumentos por nome a uma função decorada seguem a assinatura errada (`f(a=1)` chega ao decorador como
-`[1] {}`); `map`/`filter` sobre um gerador sem fim (no mínimo documentar); `StopIteration` que sai de um gerador.
-b) compilador: `*a` em literais, `else` em ciclos, `yield from`, `yield a, b`, `t = 1, 2`, `...`, `__file__`, `typing`/`__future__`
-ignorados, `class C[T]` e alias de tipo, parâmetros só por nome, gerador como valor, `del`/atribuição a fatia.
-   **Primeiro estes cinco, pedidos pela sessão Animator** (2026-12-24, uso real; objetivo: um modelo escrever o script à primeira):
-   `f(*a, 3)` e `f(*a, *b)`; `class K(mod.Base)`; `[*a, 3]` e `{**d, "y": 2}`; `g = (x for x in xs)`; `mod._private()`.
-   **E da sessão cocoshape:** `__call__` numa instância (`d(1, 2)`, valores por omissão e nomes, herdado, como `key=`, guardada num
-   atributo ou lista), só no ramo de falha do `OP_CALL`, sem custo para as outras chamadas; `f(1, *q, 4)`, `f(*q, 5, e=7)`.
-   Avisar o Animator e o cocoshape do commit quando estiverem feitos.
-c) biblioteca: `set.update/pop`, `removeprefix/suffix`, `casefold`, `startswith` com tuplo e início, `popitem`, `fromkeys`,
-`bit_length`, `id`, `vars`, `map` com vários, `filter(None)`, `dict | dict`, `sys.maxsize/platform`, `for line in f`.
-d) estudo com medição, sem adotar sozinho se custar: bit de tuplo (`(1, 2)` escrito como tuplo); `@property` no ramo de falha.
+### T3. J62 (`J62_lacunas_linguagem.md`), Opus
+Lotes A, B, C e D por esta ordem, como lá está escrito; commit e push por lote. Medida: quantos `tests/manual/natural2/*.first.py`
+correm sem mexer (hoje 0 de 8). Avisar o Animator e o cocoshape do commit do lote B (pediram `f(*a, 3)`, `class K(mod.Base)`,
+literais com `*`/`**`, geradores como valor, `mod._private()`, `__call__`).
 No fim: TheAlgorithms uma vez (`tests/manual/thealgorithms/run.py --stubs`, ~15 min, de noite) e comparar SAME com 542.
 
 ### T4. J61 (`J61_portabilidade_tamanho.md`), Opus na portabilidade, Sonnet no CI
@@ -89,5 +73,6 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
   enquanto corre e não copia instâncias; refazer em C++ (tabela por endereço, sem tocar na origem) antes de embutir.
 - [x] T5e/f em parte: `csv`, `datetime`, `logging`, `collections` (sem `deque`) escritos, 17 programas iguais ao CPython. Por fazer
   em C++: hora local em `time` (`localtime`, `strftime`) para `datetime.now()`; `deque`; rever `collections` depois do `__delitem__`.
-- [ ] T6 adiantada: caça a bugs com scripts naturais em `tests/manual/natural2/`, sem builds (Sonnet), 17:55
+- [x] T6 em parte: caça a bugs feita, `J63_caca_natural.md`: 0 de 8 scripts naturais correm à primeira; a J62 foi reescrita com isso
+- [ ] T5d adiantada: módulo `re` em C++ fora da árvore de build (`libzen/modules_new/`), desde as 18:40
 - [ ] T3  - [ ] T4  - [ ] T5  - [ ] T6

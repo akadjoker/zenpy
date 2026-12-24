@@ -1,12 +1,46 @@
-# J62: bugs e lacunas da linguagem   (depois da J59; fonte: `J57_lacunas_python.md`, casos em `tests/manual/gaps/`)
+# J62: um script escrito à primeira tem de correr   (depois da J59)
 
-Já entregues ao passo D da J55: hash de objetos, `max/min` com chave nativa, decorador de classe, `is`/`in` encadeados, fuga de
-`kwargs` para a chave nativa.
+**Medida do sucesso:** `tests/manual/natural2/*.first.py` são 8 scripts escritos em Python normal, sem adaptar nada. Hoje correm
+0 de 8 sem mexer. O alvo é subir este número sem custo no caminho quente. Fontes: `J57`, `J60_log.md`, `J63_caca_natural.md` e casos
+das sessões Animator e cocoshape. Tudo isto se confirma primeiro no binário atual.
 
-**Bugs a corrigir:** `total += 5` sem `global` altera o global; `list(zip(it, it))` vazio; `str(e)` vazio sem `super().__init__`;
-`True & True` dá 1; `class C(object)`; `1 in gerador`; ternário em várias linhas dentro de parênteses; `elif` 249 no topo (J61).
-**Só documentar:** local atribuída num só ramo dá `None` (corrigir pesa no caminho quente); `keys()/values()/items()` são cópias.
-**Lacunas sem custo na VM, por esta ordem:** `*a` em literais; `else` em ciclos; `yield from` sem `send`; `yield a, b`; métodos em
-falta (`set.update/pop`, `removeprefix`, `startswith` com tuplo e início, `popitem`, `fromkeys`, `bit_length`); `__file__`,
-`sys.maxsize`, `sys.platform`; `typing`, `__future__`, `class C[T]` aceites e ignorados (liga com a J60).
-**A estudar com medição:** um bit no cabeçalho da lista para um tuplo se escrever `(1, 2)`: é a diferença mais vista nos programas.
+## Lote A: crashes e valores errados
+1. `return` em `__init__` faz o construtor devolver `None`.
+2. `collect()` dentro de uma função passada a `map` liberta a lista em construção (crash).
+3. Classe definida num método de uma classe com campos destrói os campos da de fora.
+4. `set.add`, `xs.insert`, `xs.reverse` e outros métodos que mudam o objeto devolvem `None`, como no CPython (rever todos).
+5. `n += 1` numa função sem `global`/`nonlocal` altera o nome de fora: `UnboundLocalError` ou erro de compilação claro.
+6. `[a for a, b in [[1, 2, 3]]]` aceita itens a mais: `ValueError`, como no `for`.
+7. `dict(obj)`: `"ab"` partido em pares; com `keys()` + `__getitem__` não acaba.
+8. Instância com `__hash__`/`__eq__` não encontra chaves `str` nem lista.
+9. `del obj[k]` chama `__delitem__`; `obj[1:2]` chama `__getitem__`.
+10. `list(zip(it, it))` vazio; `zip` com um gerador sem fim aborta; `str(e)` sem `super().__init__`; `True & True`.
+11. `f(a=1)` a uma função decorada segue a assinatura errada; `def f(a, b=2, *r)` chamada por uma nativa; `Signal.emit` com ouvinte
+    nativo; `make_instance` com mais de 16 argumentos (lido, não corrido); `StopIteration` que sai de um gerador.
+
+## Lote B: sintaxe e protocolos (por frequência)
+1. **`@property`, `@x.setter` e decorador próprio em método:** só no ramo em que o campo não existe; se custar no caminho dos
+   campos ou dos métodos, parar e medir outra forma.
+2. **Gerador em qualquer sítio:** `g = (x for x in xs)`, `next((x for ...), None)`, com outros argumentos.
+3. `yield a, b`; `yield from`; `t = 1, 2`.
+4. `f(*a, 3)`, `f(*a, *b)`, `f(1, *q, 4)`, `[*a, 3]`, `{*s}`, `{**d, "y": 2}`.
+5. `__call__` em instâncias (valores por omissão, nomes, herdado, `key=`, atributo, lista), no ramo de falha do `OP_CALL`.
+6. `class K(mod.Base)`; `class C(object)`; `mod._private()`; parâmetros só por nome depois de `*args`.
+7. `del xs[a:b]` e `xs[a:b] = ys`; `else` em ciclos; ternário em várias linhas; `...`; `class C[T]` e alias de tipo.
+8. `match`, `record`, `const`, `using`, `enum` como nomes quando o contexto não é o da palavra-chave.
+9. `iter`, `next`, `str.lower` como valores; `__int__`, `__float__`, `__round__`; `1 in gerador`; `__file__`.
+
+## Lote C: biblioteca (C++ existente)
+`set.update/pop`, `removeprefix/suffix`, `casefold`, `startswith` com tuplo e início, `popitem`, `dict.fromkeys`, `bit_length`, `id`,
+`vars`, `map` com vários, `filter(None)`, `dict | dict`, `sys.maxsize/platform`, `for line in f`, `File.flush`, `heapq.nlargest/nsmallest`,
+`random.sample/choice` sobre `range`, `time.localtime/strftime`.
+
+## Lote D: mensagens
+As da secção (c) do `J63` (`>=` que diz `'<='`, `@`, `None.x = 1`, `dict.fromkeys`, nomes internos na lista de um módulo...).
+
+## Só medir e propor, não adotar (decisão do utilizador)
+Tuplo escrito como tuplo; `d[k]` em falta ser `KeyError` por omissão (hoje só com `--strict`; muda scripts que existem); variável de
+classe partilhada.
+
+## Método
+Um lote de cada vez, um build por lote (dois se houver falhas). No fim de cada lote: quantas `*.first.py` correm sem mexer.

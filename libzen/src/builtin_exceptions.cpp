@@ -78,8 +78,34 @@ namespace zen
             ObjInstance *self = self_of(args);
             if (self->num_fields <= kFieldArgs)
                 return 0;
+            if (is_array(self->fields[kFieldArgs])) /* exc_ctor packed the same ones already */
+            {
+                ObjArray *list = as_array(self->fields[kFieldArgs]);
+                int same = 0;
+                while (same < nargs && same < arr_count(list) && list->data[same].type == args[same].type &&
+                       list->data[same].as.integer == args[same].as.integer)
+                    same++;
+                if (same == nargs && nargs == arr_count(list))
+                    return 0;
+            }
             self->fields[kFieldArgs] = pack_args(vm, args, nargs);
             return 0;
+        }
+
+        /* BaseException.__new__: a script class whose __init__ never calls super().__init__ still has args and str(e).
+        ** The VM runs it with the new instance in the register before the arguments; a call from C++ has them
+        ** elsewhere, and there the class's __init__ is all that runs. */
+        void *exc_ctor(VM *vm, int nargs, Value *args)
+        {
+            const ObjFiber *fiber = vm->current_fiber();
+            const uintptr_t at = (uintptr_t)args;
+            if (!fiber || at <= (uintptr_t)fiber->stack || at >= (uintptr_t)fiber->stack_end ||
+                !vm->is_exception_instance(args[-1]))
+                return nullptr;
+            ObjInstance *self = self_of(args);
+            if (self->num_fields > kFieldArgs && is_nil(self->fields[kFieldArgs]))
+                self->fields[kFieldArgs] = pack_args(vm, args, nargs);
+            return nullptr;
         }
 
         void args_text(VM *vm, ObjInstance *self, ct::String &out, bool key_repr)
@@ -383,7 +409,7 @@ namespace zen
                 b.parent(kSpecs[spec.parent].name);
             b.field("args").field("__traceback__");
             if (spec.kind == EXC_BASE)
-                b.method("__init__", exc_init, -1).method("__str__", exc_str, 1).method("__repr__", exc_repr, 1);
+                b.ctor(exc_ctor).method("__init__", exc_init, -1).method("__str__", exc_str, 1).method("__repr__", exc_repr, 1);
             else if (spec.kind == EXC_KEY)
                 b.method("__str__", key_error_str, 1);
             else if (spec.kind == EXC_SYSTEM_EXIT)
@@ -638,7 +664,11 @@ namespace zen
         }
         ObjInstance *inst = as_instance(value);
         if (!reraise && inst->num_fields > kFieldTrace)
+        {
+            if (is_nil(inst->fields[kFieldArgs]))
+                inst->fields[kFieldArgs] = pack_args(this, nullptr, 0);
             inst->fields[kFieldTrace] = trace_capture(this);
+        }
         had_error_ = true;
         if (handler_in_reach())
         {

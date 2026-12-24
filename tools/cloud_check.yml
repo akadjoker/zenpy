@@ -199,6 +199,9 @@ jobs:
             i=$(valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null /tmp/out/zen-$n $f 2>&1 | sed -n 's/.*I *refs: *//p' | tr -d ,)
             echo "$n $b $i" | tee -a /tmp/out/count-$n
           done
+          echo "== where an empty script spends them"
+          : > /tmp/empty.py; valgrind --tool=callgrind --callgrind-out-file=/tmp/cg.txt /tmp/out/zen-$n /tmp/empty.py 2>&1 | tail -1
+          callgrind_annotate --inclusive=yes /tmp/cg.txt | head -90 | cut -c1-150 | tee /tmp/out/empty-$n
       - run: echo "name=points-$(ls /tmp/out | sed -n 's/^name-//p')" >> "$GITHUB_OUTPUT"
         id: out
       - uses: actions/upload-artifact@v4

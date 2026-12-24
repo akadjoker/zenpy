@@ -69,11 +69,21 @@ a) infraestrutura (perfis, `xml` com opção, módulos na linguagem embutidos), 
 Dois programas reais novos em Python natural (ferramenta de linha de comandos com ficheiros; simulação com muitos objetos) contra o
 CPython; corrigir o que aparecer. Depois, perfil dos 3 programas pesados e atacar o maior custo sem JIT.
 
+## Decisões delegadas (utilizador, 24/12 22h30: «continua até às 7, não me perguntes nada, no fim só um resumo, decides tu por mim, avisas-me»)
+Decide o chefe, com números, e anota aqui para o resumo. Cada uma num commit próprio, para se poder voltar atrás.
+- `re` fica no perfil normal (+103 KB): muitos scripts usam-no.
+- `readlines()` guarda o `\n`, como o CPython; antes, procurar quem conta com o contrário nos scripts dos projetos e avisar.
+- `ZEN_NO_LIBSTDCXX` nos releases: só se passar com um plugin verdadeiro; senão fica desligado.
+- Tuplo escrito como tuplo, `d[k]` em falta com `KeyError`, variável de classe partilhada: medir o custo e correr os scripts dos projetos
+  (`replay_scripts.py`). Adotar se o caminho quente não pagar e nenhum script partir; senão fica como está e diz-se porquê.
+- `main`: juntar só se os testes, ASAN, recolha forçada, velocidade e o CI de todas as plataformas estiverem verdes e os scripts dos projetos
+  derem igual. Guardar o antigo em `main-antes-2026-12-25`. Se algo falhar, não se junta. Sem force, sem tags e sem release público.
+
 ## Amanhã (testar tudo, antes de juntar em `main`)
 `./run_tests.sh` completo; `--stress-gc`; ASAN; a lista de velocidade inteira contra `zen.45e63c1`; TheAlgorithms (`run.py --stubs`,
 comparar SAME com 542); `tests/apps`, `modapps`, `natural2`; os scripts do animator e do coco (`replay_scripts.py`).
 
-## Às 07:30
+## Às 07:00
 Parar de lançar trabalho, deixar a árvore limpa ou descrita, tudo com push. Resumo curto para o utilizador: feito, números antes e
 depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
 

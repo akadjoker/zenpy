@@ -76,6 +76,19 @@ The modules written in zenpy itself (`libzen/stdlib/*.py`) are kept packed in th
 the first `import` compiles them, and a file of that name beside the program is used instead, as in Python. In an error
 they are `<zen>/name.py`. A host gives them to its scripts with `vm.set_script_libs(zen_script_libs)`.
 
+### Options for size and start-up
+
+| Option | Default | What it does |
+|--------|---------|--------------|
+| `ZEN_PACK_MODULES` | ON | the modules written in zenpy are kept packed; an import unpacks its own |
+| `ZEN_COLD_SMALL` | ON | Release: the compiler and the modules that wait for the system are built with `-Os`, the interpreter keeps `-O3` |
+| `ZEN_NO_UNWIND` | ON for this repository's Release `zen`, OFF in a host | no exceptions, RTTI and unwind tables. A native that throws a C++ exception through a script call needs it OFF |
+| `ZEN_EXPORT_LIST` | the same | plugins see only the functions in `cli/exports.txt` |
+| `ZEN_NO_LIBSTDCXX` | OFF | `zen` needs only the C library (gcc 13 or clang, with `ZEN_NO_UNWIND`) |
+| `ZEN_STRIP` | OFF | Release: no symbol table |
+| `ZEN_SMALL_FIBERS` | OFF | a coroutine takes as many call frames as its stack can hold |
+| `ZEN_GC_SKIP_MAIN_FIBER` | OFF | the first collection does not count the stack of the main program |
+
 ---
 
 ## A module the host registers

@@ -127,6 +127,8 @@ namespace zen
         gc->extra_mark = nullptr;
         gc->extra_mark_ud = nullptr;
         memset(gc->char_strings, 0, sizeof(gc->char_strings));
+        gc->func_attrs = nullptr;
+        gc->func_attrs_count = gc->func_attrs_capacity = gc->func_attrs_free = 0;
 
         /* Pool allocator */
         arena_init(&gc->arena);
@@ -365,6 +367,36 @@ namespace zen
     ** Criação de objectos compostos
     ** ========================================================= */
 
+    ObjMap *func_attrs(GC *gc, ObjClosure *cl, bool create)
+    {
+        if (cl->obj.flags & OBJ_FLAG_ATTRS)
+            return gc->func_attrs[cl->attrs].map;
+        if (!create)
+            return nullptr;
+        gc_pause(gc);
+        ObjMap *map = new_map(gc);
+        int32_t at = gc->func_attrs_free - 1;
+        if (at >= 0)
+            gc->func_attrs_free = gc->func_attrs[at].next_free;
+        else
+        {
+            if (gc->func_attrs_count == gc->func_attrs_capacity)
+            {
+                const int32_t now = gc->func_attrs_capacity ? gc->func_attrs_capacity * 2 : 8;
+                const size_t bytes = sizeof(GC::FuncAttrs) * (size_t)now;
+                gc->func_attrs = (GC::FuncAttrs *)checked(realloc(gc->func_attrs, bytes), bytes);
+                gc->func_attrs_capacity = now;
+            }
+            at = gc->func_attrs_count++;
+        }
+        gc->func_attrs[at] = {map, 0};
+        cl->attrs = at;
+        cl->obj.flags |= OBJ_FLAG_ATTRS;
+        obj_owns(&cl->obj);
+        gc_resume(gc);
+        return map;
+    }
+
     ObjFunc *new_func(GC *gc)
     {
         ObjFunc *fn = (ObjFunc *)alloc_obj(gc, sizeof(ObjFunc), OBJ_FUNC);
@@ -378,6 +410,7 @@ namespace zen
         fn->upvalue_count = 0;
         fn->default_count = 0;
         fn->method_kind = 0;
+        fn->doc = 0;
         fn->code = nullptr;
         fn->lines = nullptr;
         fn->constants = nullptr;
@@ -2261,6 +2294,8 @@ namespace zen
             gc_mark_obj(gc, (Obj *)cl->func);
             for (int i = 0; i < cl->upvalue_count; i++)
                 gc_mark_obj(gc, (Obj *)cl->upvalues[i]);
+            if (cl->obj.flags & OBJ_FLAG_ATTRS)
+                gc_mark_obj(gc, (Obj *)gc->func_attrs[cl->attrs].map);
             break;
         }
 
@@ -2485,6 +2520,11 @@ namespace zen
             ObjClosure *cl = (ObjClosure *)obj;
             if (cl->upvalues)
                 zen_free(gc, cl->upvalues, sizeof(ObjUpvalue *) * cl->upvalue_count);
+            if (cl->obj.flags & OBJ_FLAG_ATTRS)
+            {
+                gc->func_attrs[cl->attrs] = {nullptr, gc->func_attrs_free};
+                gc->func_attrs_free = cl->attrs + 1;
+            }
             break;
         }
         case OBJ_UPVALUE:
@@ -2521,7 +2561,7 @@ namespace zen
             return inst->fields && !inst->fields_inline;
         }
         case OBJ_CLOSURE:
-            return ((const ObjClosure *)o)->upvalues != nullptr;
+            return ((const ObjClosure *)o)->upvalues != nullptr || (o->flags & OBJ_FLAG_ATTRS);
         case OBJ_ARRAY:
         {
             const ObjArray *arr = (const ObjArray *)o;

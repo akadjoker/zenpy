@@ -4,6 +4,7 @@
 ** The fields are the annotated names of the class body; those of a base come from its class statement in the same file.
 ** Writes __init__, __repr__, __eq__, the four of order=True, __hash__, and _dc_fields for the functions of dataclasses.py.
 ** A frozen field x lives in _frozen_x behind a property without a real setter.
+** The comparisons of @functools.total_ordering are written in the same way.
 ** ========================================================= */
 
 #include "dataclass_source.h"
@@ -39,6 +40,7 @@ namespace zen
             Span indent; /* of its body */
             const char *header = nullptr, *body = nullptr;
             bool made = false, one_line = false, entered = false;
+            bool total_ordering = false; /* functools.total_ordering */
             bool init = true, repr = true, eq = true, order = false, frozen = false, unsafe_hash = false, kw_only = false;
 
             bool has(const char *method) const
@@ -121,15 +123,17 @@ namespace zen
             size_t skip_brackets(size_t i) const; /* past the bracket that closes the one at i */
             size_t item_end(size_t i) const;      /* the comma, the bracket or the end of the statement after it */
             bool named(size_t i, const char *word) const { return type(i) == TOK_IDENTIFIER && span(toks_[i]).is(word); }
-            size_t callee(size_t i, const char *word) const; /* `word` or `dataclasses.word` at i: the token after it, or i */
+            /* `word` or `module.word` at i: the token after it, or i */
+            size_t callee(size_t i, const char *word, const char *module = "dataclasses") const;
 
             size_t decorator(size_t at, Class &c);
-            size_t class_header(size_t at, bool decorated, const Class &asked, const char *decorator_begin, const char *decorator_end);
+            size_t class_header(size_t at, bool decorated, const Class &asked, Span decorator, Span ordering);
             size_t field(size_t at, Class &c);
             void field_call(size_t open, Field &f);
             void skip_to(const char *to, int before);
             void close(Class &c, const char *end);
             void methods(Class &c);
+            void ordering(const Class &c);
             void def(const Class &c, const char *head);
             void param(const Class &c, const Field &f);
             void slot(const Class &c, const Field &f, const char *object);
@@ -168,9 +172,9 @@ namespace zen
             return i;
         }
 
-        size_t Writer::callee(size_t i, const char *word) const
+        size_t Writer::callee(size_t i, const char *word, const char *module) const
         {
-            if (named(i, "dataclasses") && type(i + 1) == TOK_DOT && named(i + 2, word))
+            if (named(i, module) && type(i + 1) == TOK_DOT && named(i + 2, word))
                 return i + 3;
             return named(i, word) ? i + 1 : i;
         }
@@ -208,8 +212,7 @@ namespace zen
             return i + 1;
         }
 
-        size_t Writer::class_header(size_t at, bool decorated, const Class &asked, const char *decorator_begin,
-                                    const char *decorator_end)
+        size_t Writer::class_header(size_t at, bool decorated, const Class &asked, Span decorator, Span ordering)
         {
             Class c = asked;
             c.made = decorated;
@@ -247,11 +250,20 @@ namespace zen
             }
             while (!ends(i) && type(i) != TOK_COLON)
                 i++;
-            if (decorated && !unknown_base) /* dataclass() looks at a base of another file when it runs */
+            /* the decorator lines leave; dataclass() stays to look at a base of another file when it runs */
+            Span gone[2] = {ordering, decorated && !unknown_base ? decorator : Span()};
+            if (!gone[1].empty() && gone[1].begin < gone[0].begin)
             {
-                copy_to(decorator_begin);
-                done_ = decorator_end;
+                const Span first = gone[1];
+                gone[1] = gone[0];
+                gone[0] = first;
             }
+            for (const Span &line : gone)
+                if (!line.empty())
+                {
+                    copy_to(line.begin);
+                    done_ = line.end;
+                }
             i++;
             c.one_line = type(i) != TOK_NEWLINE;
             c.body = i < toks_.size() ? toks_[i].start : c.header;
@@ -414,6 +426,32 @@ namespace zen
             if (c.one_line)
                 out_ += "    ";
             out_ += head;
+        }
+
+        /* The comparisons the class does not have, from the one it has: `@total_ordering` in CPython's order. */
+        void Writer::ordering(const Class &c)
+        {
+            static const char *const names[4] = {"__lt__", "__le__", "__gt__", "__ge__"};
+            static const char *const made[4][4] = {
+                {"", "op or self == other", "not op and self != other", "not op"},
+                {"op and self != other", "", "not op", "not op or self == other"},
+                {"not op and self != other", "not op", "", "op or self == other"},
+                {"not op", "not op or self == other", "op and self != other", ""}};
+            int root = 0;
+            while (root < 4 && !c.has(names[root]))
+                root++;
+            for (int k = 0; root < 4 && k < 4; k++)
+            {
+                if (c.has(names[k]))
+                    continue;
+                def(c, "def ");
+                out_ += names[k];
+                out_ += "(self, other): op = self.";
+                out_ += names[root];
+                out_ += "(other); return op if op is NotImplemented else ";
+                out_ += made[root][k];
+                out_ += '\n';
+            }
         }
 
         void Writer::methods(Class &c)
@@ -598,7 +636,7 @@ namespace zen
         /* The class ends where its last statement does. */
         void Writer::close(Class &c, const char *end)
         {
-            if (c.made)
+            if (c.made || c.total_ordering)
             {
                 if (c.one_line) /* class Empty: pass */
                 {
@@ -610,7 +648,10 @@ namespace zen
                 const char *const at = line_end(end);
                 copy_to(at);
                 out_ += '\n';
-                methods(c);
+                if (c.made)
+                    methods(c);
+                if (c.total_ordering)
+                    ordering(c);
                 put_line_number(line_at(at) + 1);
             }
             closed_.push_back(c);
@@ -633,7 +674,7 @@ namespace zen
             int depth = 0;
             bool start = true, decorated = false, any = false;
             Class asked;
-            const char *decorator_begin = nullptr, *decorator_end = nullptr;
+            Span decorated_by, ordered_by;
             const char *last = source_; /* the end of the last real token */
             for (size_t i = 0; i < toks_.size() && !error_;)
             {
@@ -697,21 +738,27 @@ namespace zen
                         decorated = any = true;
                         asked = Class();
                         decorator(after, asked);
-                        decorator_begin = t.start;
-                        decorator_end = line_end(span(toks_[end - 1]).end);
-                        if (line_at(decorator_begin) != line_at(decorator_end))
+                        decorated_by = {t.start, line_end(span(toks_[end - 1]).end)};
+                        if (line_at(decorated_by.begin) != line_at(decorated_by.end))
                         {
                             fail(i, "Write the options of @dataclass(...) on one line.");
                             break;
                         }
                     }
+                    else if (after == i + 1 && end > i + 1 && callee(i + 1, "total_ordering", "functools") == end)
+                    {
+                        any = true;
+                        ordered_by = {t.start, line_end(span(toks_[end - 1]).end)};
+                    }
                     next = end;
                 }
                 else if (start && t.type == TOK_CLASS && type(i + 1) == TOK_IDENTIFIER)
                 {
-                    next = class_header(i, decorated, asked, decorator_begin, decorator_end);
+                    asked.total_ordering = !ordered_by.empty();
+                    next = class_header(i, decorated, asked, decorated_by, ordered_by);
                     open_.back().depth = depth;
                     decorated = false;
+                    ordered_by = Span();
                     asked = Class();
                 }
                 else if (start && (t.type == TOK_DEF || t.type == TOK_ASYNC))
@@ -745,7 +792,7 @@ namespace zen
     const char *expand_dataclasses(const char *source, const char *filename, ct::String &out, Token *where)
     {
         out.clear();
-        if (!source || !strstr(source, "dataclasses") || !strstr(source, "@"))
+        if (!source || !strstr(source, "@") || (!strstr(source, "dataclasses") && !strstr(source, "total_ordering")))
             return nullptr;
         Writer writer(source, out);
         return writer.run(filename, where);

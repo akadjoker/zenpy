@@ -273,6 +273,8 @@ namespace zen
     int VM::bind_method_keywords(Value receiver, const char *mname, Value *args, int *nargs_io, ObjMap *kw,
                                  const Value *stack_end)
     {
+        if (is_closure(receiver)) /* f.name(k=v): relay_function_call hands the map on */
+            return 2;
         char qname[96];
         const char *prefix = builtin_type_prefix(receiver);
         const size_t pl = strlen(prefix), ml = strlen(mname);

@@ -567,7 +567,9 @@ namespace
             if (!write_string(w, fn->param_names[i], stats, err, err_len))
                 return false;
         }
-        if (!w.write_u8((fn->has_kwargs ? 1 : 0) | (fn->calls_super_init ? 2 : 0)))
+        if (!w.write_u8((fn->has_kwargs ? 1 : 0) | (fn->calls_super_init ? 2 : 0) | (fn->doc && !strip_debug ? 4 : 0)))
+            return false;
+        if (fn->doc && !strip_debug && !w.write_i32(fn->doc))
             return false;
 
         /* minor 12: the try statements' handler table. */
@@ -1261,6 +1263,11 @@ namespace
             }
             fn->has_kwargs = (kw_flag & 1) != 0;
             fn->calls_super_init = (kw_flag & 2) != 0;
+            if ((kw_flag & 4) && (!r.read_i32(&fn->doc) || fn->doc < 1 || fn->doc > fn->const_count))
+            {
+                set_error(err, err_len, "invalid docstring");
+                return nullptr;
+            }
         }
 
         if (minor >= 12)

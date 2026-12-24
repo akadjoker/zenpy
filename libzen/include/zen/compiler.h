@@ -213,6 +213,8 @@ namespace zen
         int local_count;
         int scope_depth;
         LocVarRecord *locvar_records = nullptr;
+        bool reads_doc = false; /* the next block is the body of the function */
+        int doc = 0;            /* ObjFunc::doc */
         int locvar_record_count = 0;
         int locvar_record_capacity = 0;
 
@@ -517,6 +519,9 @@ namespace zen
         void pass_statement();
         void assert_statement();
         void del_statement();
+        void del_target();
+        bool write_through_dict(int obj, int reg);
+        bool del_name();
         const char *del_stop_at_ = nullptr; /* `del a.b` / `del a[k]`: the parse of `a` stops at this `.` or `[` */
         void print_statement();
         bool print_statement_ahead();

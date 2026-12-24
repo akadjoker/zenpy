@@ -45,7 +45,7 @@ raise                                   # inside an except clause: the same exce
 - A file or directory that cannot be opened is the class Python picks (`FileNotFoundError`, `FileExistsError`,
   `IsADirectoryError`, `NotADirectoryError`, `PermissionError`, else `OSError`), with its text: `[Errno 2] No such file or
   directory: 'x'`. A closed file is a `RuntimeError`, not a `ValueError`.
-- Not there: `except*`, exception chaining (`raise ... from` evaluates the cause and drops it),
+- Not there: `except*`, `__context__` (always `None`; `raise ... from` sets `__cause__`, which an uncaught error does not print),
   `return a, b` inside a `try` that has a `finally` (return a list).
 
 ## Functions and calls

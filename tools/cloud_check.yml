@@ -9,7 +9,7 @@ on:
         description: commit to measure against
         required: true
       only:
-        description: one job (tests, sanitizers, gc-stress, measure) or all
+        description: one job (tests, sanitizers, gc-stress, measure, size) or all
         default: all
 
 concurrency:
@@ -113,3 +113,52 @@ jobs:
           for p in objs strings_many bigheap; do for b in zen.base zen.new; do
             /usr/bin/time -f "$p $b %U+%S s %M KB %R faults" ./$b tarefas/J59_bench/$p.py > /dev/null
           done; done
+
+  # What the binary weighs, profile by profile and option by option, and what starting it costs. The table is in the job "size-table".
+  size:
+    if: inputs.only == 'size'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { leg: 00-base, flags: "" }
+          - { leg: 01-standard, flags: "" }
+          - { leg: 02-small, flags: "-DZEN_MODULES_PROFILE=small" }
+          - { leg: 03-full, flags: "-DZEN_MODULES_PROFILE=full" }
+          - { leg: 10-no-unwind, flags: "-DZEN_NO_UNWIND=ON" }
+          - { leg: 11-no-libstdcxx, flags: "-DZEN_NO_UNWIND=ON -DZEN_NO_LIBSTDCXX=ON" }
+          - { leg: 12-export-list, flags: "-DZEN_EXPORT_LIST=ON" }
+          - { leg: 13-small-fibers, flags: "-DZEN_SMALL_FIBERS=ON" }
+          - { leg: 14-gc-skip-main, flags: "-DZEN_GC_SKIP_MAIN_FIBER=ON" }
+          - { leg: 15-strip, flags: "-DZEN_STRIP=ON" }
+          - { leg: 20-rest-O2, flags: "-DZEN_REST_OPT=-O2" }
+          - { leg: 21-rest-Os, flags: "-DZEN_REST_OPT=-Os" }
+          - { leg: 30-together, flags: "-DZEN_REST_OPT=-Os -DZEN_NO_UNWIND=ON -DZEN_EXPORT_LIST=ON -DZEN_SMALL_FIBERS=ON -DZEN_GC_SKIP_MAIN_FIBER=ON" }
+          - { leg: 31-together-small, flags: "-DZEN_MODULES_PROFILE=small -DZEN_REST_OPT=-Os -DZEN_NO_UNWIND=ON -DZEN_EXPORT_LIST=ON -DZEN_SMALL_FIBERS=ON -DZEN_GC_SKIP_MAIN_FIBER=ON" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build valgrind
+      - run: git clone -q --depth 1 https://github.com/akadjoker/zen_plataform ../../zen_plataform
+        if: matrix.leg == '03-full'
+      - name: Build
+        run: |
+          cp tools/size_report.py /tmp/
+          if [ ${{ matrix.leg }} = 00-base ]; then git checkout -qf ${{ inputs.base }}; fi
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DZEN_PLATFORM_DIR=$PWD/../../zen_plataform ${{ matrix.flags }} > /dev/null
+          cmake --build build --target zen
+      - run: python3 /tmp/size_report.py ${{ matrix.leg }} bin/zen build
+      - uses: actions/upload-artifact@v4
+        with: { name: "size-${{ matrix.leg }}", path: "size-*.json", retention-days: 5 }
+
+  size-table:
+    if: always() && inputs.only == 'size'
+    needs: size
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: legs, merge-multiple: true }
+      - run: python3 tools/size_report.py --table legs/size-*.json

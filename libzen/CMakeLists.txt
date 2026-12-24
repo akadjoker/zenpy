@@ -135,6 +135,15 @@ if(ZEN_EXPORT_LIST AND UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
     target_compile_options(zen_static PRIVATE -ffunction-sections -fdata-sections)
 endif()
 
+# --- Size of the code that is not the interpreter ---
+# The files below run on every instruction or allocation of a script and stay at -O3; ZEN_REST_OPT is the level of all others.
+set(ZEN_REST_OPT "" CACHE STRING "Release: optimisation level of the files outside the interpreter (-Os, -O2); empty: -O3 as the rest")
+if(ZEN_REST_OPT AND NOT MSVC AND CMAKE_BUILD_TYPE STREQUAL "Release")
+    set(rest ${CORE_SRCS})
+    list(FILTER rest EXCLUDE REGEX "/(vm|vm_dispatch|memory|zen_arena|native_keywords|builtin_base|builtin_methods|builtin_numpy)\\.cpp$")
+    set_property(SOURCE ${rest} APPEND PROPERTY COMPILE_OPTIONS ${ZEN_REST_OPT})
+endif()
+
 # tests/fuzz forces a GC cycle on every allocation via ZEN_DEBUG_STRESS_GC —
 # but that macro is checked inside memory.cpp, which is compiled here, not in
 # fuzz_zen's own translation unit. Propagate it so stress mode actually takes

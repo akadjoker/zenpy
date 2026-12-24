@@ -507,6 +507,15 @@ namespace zen
             int used_mode; /* 0 unset, 1 automatic, 2 manual */
         };
 
+        /* The number of a field or an index; one too long for any list is INT32_MAX. */
+        int field_number(const char *digits, int len)
+        {
+            int64_t n = 0;
+            for (int k = 0; k < len && n < INT32_MAX; k++)
+                n = n * 10 + (digits[k] - '0');
+            return n < INT32_MAX ? (int)n : INT32_MAX;
+        }
+
         bool lookup_field(FormatArgs &fa, const char *name, int len, Value *out)
         {
             VM *vm = fa.vm;
@@ -544,9 +553,7 @@ namespace zen
                     return false;
                 }
                 fa.used_mode = 2;
-                i = 0;
-                for (int k = 0; k < head_len; k++)
-                    i = i * 10 + (name[k] - '0');
+                i = field_number(name, head_len);
                 if (i >= fa.nargs)
                 {
                     vm->runtime_error("IndexError: Replacement index %d out of range for positional args tuple", i);
@@ -576,27 +583,13 @@ namespace zen
                     while (p < end && *p != '.' && *p != '[')
                         p++;
                     const int alen = (int)(p - a);
-                    bool ok = false;
-                    if (is_instance(cur))
-                    {
-                        ObjInstance *inst = as_instance(cur);
-                        for (int f = 0; f < inst->klass->num_fields && f < inst->num_fields; f++)
-                        {
-                            ObjString *fn = inst->klass->field_names[f];
-                            if (fn && fn->length == alen && memcmp(fn->chars, a, (size_t)alen) == 0 &&
-                                !is_missing_field(inst->fields[f]))
-                            {
-                                cur = inst->fields[f];
-                                ok = true;
-                                break;
-                            }
-                        }
-                    }
-                    if (!ok)
-                    {
+                    Value v;
+                    const int found = vm->instance_attr(cur, vm->make_string(a, alen), &v); /* a property runs its getter */
+                    if (found == 0)
                         vm->runtime_error("AttributeError: '%s' object has no attribute '%.*s'", type_name_of(cur), alen, a);
+                    if (found <= 0)
                         return false;
-                    }
+                    cur = v;
                 }
                 else if (*p == '[')
                 {
@@ -605,17 +598,19 @@ namespace zen
                     while (p < end && *p != ']')
                         p++;
                     const int klen = (int)(p - a);
-                    if (p < end)
-                        p++;
+                    if (p == end)
+                    {
+                        vm->runtime_error("ValueError: expected '}' before end of string");
+                        return false;
+                    }
+                    p++;
                     bool numeric = klen > 0;
                     for (int k = 0; k < klen; k++)
                         if (a[k] < '0' || a[k] > '9')
                             numeric = false;
                     if (is_array(cur) && numeric)
                     {
-                        int idx = 0;
-                        for (int k = 0; k < klen; k++)
-                            idx = idx * 10 + (a[k] - '0');
+                        const int idx = field_number(a, klen);
                         if (idx >= arr_count(as_array(cur)))
                         {
                             vm->runtime_error("IndexError: list index out of range");

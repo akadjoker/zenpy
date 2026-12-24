@@ -260,6 +260,21 @@
         return vm->had_error() ? -1 : 0;
     }
 
+    static int late_property(VM *vm, Value *args, int nargs)
+    {
+        if (nargs != 1 || !vm->is_callable(args[0]))
+        {
+            vm->runtime_error("TypeError: property() takes one function here: write @property and @name.setter in the class");
+            return -1;
+        }
+        GC *gc = &vm->get_gc();
+        gc_pause(gc);
+        const Value getter = val_obj((Obj *)new_bound_method(gc, val_ptr((void *)&kFreeMethodTag[0]), args[0]));
+        args[0] = val_obj((Obj *)new_bound_method(gc, val_ptr((void *)&kFreeMethodTag[3]), getter));
+        gc_resume(gc);
+        return 1;
+    }
+
     /* A native method put in a class by hand: interning a selector for it would move the slots a .zbc file numbers. */
     static void add_hidden_method(VM *vm, ObjClass *k, const char *name, NativeFn fn, int arity)
     {
@@ -312,7 +327,7 @@
         if (!strcmp(name, "NotImplemented"))
             return singleton(&not_implemented_, "NotImplementedType", not_implemented_str);
         static const struct { const char *name; NativeFn fn; } kNatives[kLateNatives] = {
-            {"iter", late_iter}, {"next", late_next}, {"print", late_print}};
+            {"iter", late_iter}, {"next", late_next}, {"print", late_print}, {"property", late_property}};
         for (int i = 0; i < kLateNatives; i++)
         {
             if (strcmp(name, kNatives[i].name) != 0)
@@ -536,7 +551,7 @@
         Value out;
         const int done = is_fiber(receiver) ? generator_method(as_fiber(receiver), name, slot + 1, nargs, &out)
                                             : zen_extra_method(this, receiver, name, slot + 1, nargs, &out);
-        if (done == 0)
+        if (done == 0 && !is_closure(receiver)) /* a function may hold it: relay_function_call */
             runtime_error("AttributeError: '%s' object has no attribute '%s'", zen_type_name(receiver), name);
         if (done <= 0)
             return false;
@@ -926,7 +941,7 @@
 
     /* ---- callables that are not functions ---- */
 
-    const char kFreeMethodTag[3] = {0, 0, 0};
+    const char kFreeMethodTag[4] = {0, 0, 0, 0};
 
     /* The class builds its instances with a native __init__ or, without any __init__, a native constructor: both read
     ** their keyword arguments themselves. */
@@ -1119,6 +1134,24 @@
         relay_nargs_ = encode_call(slot + 1, nargs, kw);
         relay_nresults_ = nresults;
         return true;
+    }
+
+    bool VM::relay_function_call(ObjString *name, Value *slot, int a, int nargs, int nresults, ObjMap *kw)
+    {
+        Value held;
+        if (!function_attr(slot[0], name, &held))
+            runtime_error("AttributeError: 'function' object has no attribute '%s'", name->chars);
+        else if (!is_callable(held))
+            runtime_error("TypeError: '%s' object is not callable", zen_type_name(held));
+        else
+        {
+            slot[0] = held;
+            relay_a_ = a;
+            relay_nargs_ = encode_call(slot + 1, nargs, kw);
+            relay_nresults_ = nresults;
+            return true;
+        }
+        return false;
     }
 
     bool VM::is_callable(Value v)
@@ -1807,6 +1840,8 @@
         case COLD_FREE_METHOD:
         case COLD_FREE_STATIC:
         case COLD_FREE_CLASSMETHOD:
+            if (is_property_value(*b))
+                return true;
             if (!is_callable(*b) && !is_instance(*b))
             {
                 runtime_error("TypeError: a method decorator must return a callable, not %s", zen_type_name(*b));

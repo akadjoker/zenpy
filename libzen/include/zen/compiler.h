@@ -213,6 +213,8 @@ namespace zen
         int local_count;
         int scope_depth;
         LocVarRecord *locvar_records = nullptr;
+        bool reads_doc = false; /* the next block is the body of the function */
+        int doc = 0;            /* ObjFunc::doc */
         int locvar_record_count = 0;
         int locvar_record_capacity = 0;
 

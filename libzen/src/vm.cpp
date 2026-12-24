@@ -222,6 +222,7 @@ namespace zen
         /* Free gray list */
         if (gc_.gray_list)
             free(gc_.gray_list);
+        free(gc_.func_attrs);
         /* Free intern table (allocated with calloc, not arena) */
         if (gc_.strings)
         {
@@ -2710,6 +2711,8 @@ namespace zen
 
     bool VM::builtin_method_value(Value receiver, ObjString *name, Value *out)
     {
+        if (function_attr(receiver, name, out))
+            return true;
         if (is_vec(receiver) || is_instance(receiver) || !builtin_type_has_method(receiver, name->chars))
             return false;
         /* the name keeps its own selector: another's would send the call to a method that is not this one */

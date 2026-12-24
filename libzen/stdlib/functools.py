@@ -1,4 +1,6 @@
-# functools: reduce, partial, cmp_to_key, lru_cache, cache. See docs/zenpy_functools.md.
+# functools: reduce, partial, wraps, cmp_to_key, lru_cache, cache, cached_property, singledispatch, total_ordering.
+# See docs/zenpy_functools.md.
+from collections import namedtuple
 
 _missing = ["<missing>"]
 
@@ -75,6 +77,29 @@ def cmp_to_key(mycmp):
     return key
 
 
+WRAPPER_ASSIGNMENTS = ("__name__", "__qualname__", "__doc__")
+WRAPPER_UPDATES = ("__dict__",)
+
+
+def update_wrapper(wrapper, wrapped, assigned=WRAPPER_ASSIGNMENTS, updated=WRAPPER_UPDATES):
+    for name in assigned:
+        if hasattr(wrapped, name):
+            setattr(wrapper, name, getattr(wrapped, name))
+    for name in updated:
+        getattr(wrapper, name).update(getattr(wrapped, name, {}))
+    wrapper.__wrapped__ = wrapped
+    return wrapper
+
+
+def wraps(wrapped, assigned=WRAPPER_ASSIGNMENTS, updated=WRAPPER_UPDATES):
+    def decorate(wrapper):
+        return update_wrapper(wrapper, wrapped, assigned, updated)
+    return decorate
+
+
+_CacheInfo = namedtuple("CacheInfo", ["hits", "misses", "maxsize", "currsize"])
+
+
 def _check_hashable(values):
     # zen would hash a dict or a set by identity and cache a stale result
     for v in values:
@@ -100,15 +125,34 @@ def _make_key(args, kw, typed):
 
 
 def _cached(func, maxsize, typed):
-    if maxsize == 0:
-        def uncached(*args, **kw):
-            _check_hashable(args)
-            return func(*args, **kw)
-        return uncached
-
+    hits = misses = 0
     store = {}
 
+    def cache_info():
+        return _CacheInfo(hits, misses, maxsize, len(store))
+
+    def cache_clear():
+        nonlocal hits, misses
+        hits = misses = 0
+        store.clear()
+
+    def finish(wrapper):
+        update_wrapper(wrapper, func)
+        wrapper.cache_info = cache_info
+        wrapper.cache_clear = cache_clear
+        wrapper.cache_parameters = lambda: {"maxsize": maxsize, "typed": typed}
+        return wrapper
+
+    if maxsize == 0:
+        def uncached(*args, **kw):
+            nonlocal misses
+            _check_hashable(args)
+            misses += 1
+            return func(*args, **kw)
+        return finish(uncached)
+
     def cached(*args, **kw):
+        nonlocal hits, misses
         if kw or typed:
             key = _make_key(args, kw, typed)
         elif len(args) == 1:
@@ -123,7 +167,9 @@ def _cached(func, maxsize, typed):
             if maxsize is not None:
                 del store[key]
                 store[key] = value      # now the most recently used
+            hits += 1
             return value
+        misses += 1
         if kw:
             _check_hashable(args)
             _check_hashable(list(kw.values()))
@@ -136,7 +182,7 @@ def _cached(func, maxsize, typed):
             del store[next(iter(store))]
         store[key] = value
         return value
-    return cached
+    return finish(cached)
 
 
 def lru_cache(maxsize=128, typed=False):
@@ -155,3 +201,47 @@ def lru_cache(maxsize=128, typed=False):
 
 def cache(user_function):
     return _cached(user_function, None, False)
+
+
+def cached_property(func):
+    slot = "_cached_" + func.__name__
+
+    def read(self):
+        if not hasattr(self, slot):
+            setattr(self, slot, func(self))
+        return getattr(self, slot)
+    return property(read)
+
+
+def singledispatch(func):
+    table = {}
+
+    def dispatch(cls):
+        kinds = getattr(cls, "__mro__", None) or [cls]
+        for kind in kinds:
+            if kind in table:
+                return table[kind]
+        if cls == "bool" and "int" in table:
+            return table["int"]
+        return func
+
+    def register(cls, implementation=None):
+        if implementation is None:
+            return lambda f: register(cls, f)
+        # type(1) is the name "int", and so is the key of the function int
+        table[cls if hasattr(cls, "__mro__") else cls.__name__] = implementation
+        return implementation
+
+    def wrapper(*args, **kw):
+        if not args:
+            raise TypeError(f"{func.__name__} requires at least 1 positional argument")
+        return dispatch(type(args[0]))(*args, **kw)
+
+    update_wrapper(wrapper, func)
+    wrapper.register = register
+    wrapper.dispatch = lambda cls: dispatch(cls if hasattr(cls, "__mro__") else cls.__name__)
+    return wrapper
+
+
+def total_ordering(cls):
+    raise TypeError("the compiler writes these methods: put @total_ordering or @functools.total_ordering above the class")

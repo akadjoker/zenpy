@@ -8,6 +8,7 @@
 #define OBJ_FLAG_RELEASE_DONE 2 /* fiber: its stack and frames are freed as soon as it finishes (generators) */
 #define OBJ_FLAG_ABSTRACT 8 /* function: abc.abstractmethod marked it */
 #define OBJ_FLAG_TUPLE 16 /* list: written as a tuple in the script (or what a library gives as one): how it prints, its type */
+#define OBJ_FLAG_ATTRS 32 /* closure: it has attributes of its own (f.calls = 0), see ObjClosure::attrs */
 #define OBJ_FLAG_PAGED 4 /* lives in an ObjPage, whose bitmaps speak for it (not: big, persistent) */
 
 namespace zen
@@ -196,6 +197,7 @@ namespace zen
         /* 0 = plain method, 1 = @staticmethod, 2 = @classmethod. Set when the class is built (__method_kind__),
         ** not saved in the bytecode. Only Cls.m(...) reads it: there the class goes in R0 instead of args[0]. */
         uint8_t method_kind;
+        int32_t doc; /* the constant of the docstring plus one, 0 = none */
         ObjString **param_names; /* names of the positional params (not self, *args or the keyword dict): what keyword arguments are matched to */
         int32_t param_name_count;
         ExcHandler *handlers; /* innermost first */
@@ -284,6 +286,7 @@ namespace zen
         ObjFunc *func;         /* a função subjacente */
         ObjUpvalue **upvalues; /* array de ponteiros (tamanho = upvalue_count) */
         int32_t upvalue_count; /* quantos upvalues capturados */
+        int32_t attrs;         /* only with OBJ_FLAG_ATTRS: its place in GC::func_attrs. Few functions have any */
     };
 
     inline bool is_closure(Value v) { return is_obj_type(v, OBJ_CLOSURE); }
@@ -313,13 +316,19 @@ namespace zen
     /* What a decorator left as a method of a script class: a callable that takes the receiver as its first argument, or
     ** nothing (@staticmethod) or the class (@classmethod). It sits in the class as a bound method whose receiver is a
     ** pointer into this tag, which is no closure, so the call paths of plain methods never look at it. */
-    extern const char kFreeMethodTag[3];
+    extern const char kFreeMethodTag[4];
     inline bool is_free_method(Value v)
     {
         if (!is_bound_method(v) || as_bound_method(v)->receiver.type != VAL_PTR)
             return false;
         const char *p = (const char *)as_bound_method(v)->receiver.as.pointer;
         return p == &kFreeMethodTag[0] || p == &kFreeMethodTag[1] || p == &kFreeMethodTag[2];
+    }
+    /* What property(f) gives: a decorator that returns one makes its method a property (functools.cached_property). */
+    inline bool is_property_value(Value v)
+    {
+        return is_bound_method(v) && as_bound_method(v)->receiver.type == VAL_PTR &&
+               (const char *)as_bound_method(v)->receiver.as.pointer == &kFreeMethodTag[3];
     }
     /* 0 plain, 1 static, 2 class: the numbers of ObjFunc::method_kind */
     inline int free_method_kind(Value v)

@@ -3771,7 +3771,7 @@
             {
                 /* type(x).__name__ (a string), f.__name__, Cls.__name__ */
                 if (is_string(receiver)) { R[ZEN_A(i)] = receiver; goto getfield_done; }
-                ObjString *nm = is_closure(receiver) ? as_closure(receiver)->func->name
+                ObjString *nm = is_closure(receiver) && !(receiver.as.obj->flags & OBJ_FLAG_ATTRS) ? as_closure(receiver)->func->name
                               : is_native(receiver) ? as_native(receiver)->name
                               : is_class(receiver) ? as_class(receiver)->name : nullptr;
                 if (nm) { R[ZEN_A(i)] = val_obj((Obj *)nm); goto getfield_done; }
@@ -3843,6 +3843,11 @@
                 /* Setting a method on a class object */
                 if (klass->sealed)
                     RT_ERROR("class '%s' is closed; methods and class attributes cannot be added or changed at runtime", klass->name->chars);
+                if (is_property_value(val))
+                {
+                    set_script_property(&gc_, klass, name, as_bound_method(val)->method, false);
+                    goto setfield_done;
+                }
                 map_set(&gc_, klass->methods, val_obj((Obj *)name), val);
                 /* Fill operator_slots for dunder methods (__add__, __eq__, etc.) */
                 {
@@ -3976,6 +3981,8 @@
                 map_set(&gc_, mod, val_obj((Obj *)name), val);
                 goto setfield_done;
             }
+            if (function_set_attr(receiver, name, val))
+                goto setfield_done;
             RT_ERROR("AttributeError: '%s' object has no attribute '%s'", zen_type_name_of(receiver), name->chars);
         setfield_done:
             NEXT();

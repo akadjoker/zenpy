@@ -1083,6 +1083,7 @@ namespace zen
         emit_parameters(params, previous_.line);
 
         /* Body: colon + indented block */
+        state_->reads_doc = true;
         colon_block();
 
         /* Implicit return None */
@@ -1093,6 +1094,7 @@ namespace zen
         ObjFunc *fn = state_->emitter.end(state_->max_reg);
         fn->is_generator = state_->is_generator;
         fn->calls_super_init = state_->calls_super_init;
+        fn->doc = state_->doc;
         fn->generic_arity = generic_count;
         store_parameters(fn, params);
 
@@ -1714,6 +1716,7 @@ namespace zen
                 }
 
                 /* Body */
+                state_->reads_doc = true;
                 colon_block();
 
                 /* Implicit return None (or self for __init__) */
@@ -1731,6 +1734,7 @@ namespace zen
                 ObjFunc *fn = state_->emitter.end(state_->max_reg);
                 fn->is_generator = state_->is_generator;
                 fn->calls_super_init = state_->calls_super_init;
+                fn->doc = state_->doc;
                 fn->generic_arity = generic_count;
                 const Token receiver = state_->locals[0].name;
                 store_parameters(fn, params, wrapped && !no_receiver ? &receiver : nullptr);
@@ -5618,6 +5622,8 @@ namespace zen
     void Compiler::colon_block()
     {
         consume(TOK_COLON, "Expected ':' before block.");
+        const bool body = state_->reads_doc;
+        state_->reads_doc = false;
 
         /* Single-line block: `if cond: stmt` or `if cond: stmt; stmt2` */
         if (!check(TOK_NEWLINE) && !check(TOK_EOF))
@@ -5632,6 +5638,8 @@ namespace zen
 
         consume(TOK_NEWLINE, "Expected newline after ':'.");
         consume(TOK_INDENT, "Expected indented block.");
+        if (body && check(TOK_STRING) && peek_token().type == TOK_NEWLINE)
+            state_->doc = string_token_constant(current_) + 1;
 
         begin_scope();
 

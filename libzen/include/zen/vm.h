@@ -729,8 +729,8 @@ namespace zen
         void mark_late_builtins();
         ObjClass *slice_class_ = nullptr, *object_class_ = nullptr;
         Value ellipsis_ = val_nil(), not_implemented_ = val_nil();
-        static const int kLateNatives = 3;
-        Value late_natives_[kLateNatives] = {val_nil(), val_nil(), val_nil()}; /* iter, next, print */
+        static const int kLateNatives = 4;
+        Value late_natives_[kLateNatives] = {val_nil(), val_nil(), val_nil(), val_nil()}; /* iter, next, print, property */
         bool fatal_error_ = false; /* the error in flight cannot be caught (instruction budget, stop request) */
         bool handler_in_reach();
         bool unwind_to_handler(ObjFiber *fiber);
@@ -965,6 +965,11 @@ namespace zen
         int instance_attr(Value receiver, ObjString *name, Value *out);
         int class_attr(ObjClass *klass, ObjString *name, Value *out);
         int class_own_attr(ObjClass *klass, const ObjString *name, Value *out);
+        /* What a script function (or a method read as a value) has: what the script gave it, __name__, __doc__. */
+        bool function_attr(Value f, const ObjString *name, Value *out);
+        bool function_set_attr(Value f, ObjString *name, Value val);
+        /* f.name(...) on a function that holds something callable there */
+        ZEN_FAILURE bool relay_function_call(ObjString *name, Value *slot, int a, int nargs, int nresults, ObjMap *kw);
         /* `Cls.name = val`. False: a class variable that is only the starting value of a field, or a method. */
         bool class_set_shared(ObjClass *klass, ObjString *name, Value val);
         bool instance_has_attr(Value receiver, ObjString *name);

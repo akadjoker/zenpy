@@ -68,6 +68,11 @@ namespace zen
         ** marked as roots by every collection. */
         ObjString *char_strings[256];
 
+        /* The attributes of functions, by ObjClosure::attrs. An empty place holds the next one plus one. */
+        struct FuncAttrs { ObjMap *map; int32_t next_free; };
+        FuncAttrs *func_attrs;
+        int32_t func_attrs_count, func_attrs_capacity, func_attrs_free;
+
         /* Pool allocator for small objects */
         Arena arena;
 
@@ -99,6 +104,8 @@ namespace zen
         if (o->flags & OBJ_FLAG_PAGED)
             obj_page_set(obj_page_of(o)->owns, o);
     }
+    /* The attributes of a function; made when create is set, else null without any. */
+    ObjMap *func_attrs(GC *gc, ObjClosure *cl, bool create);
     /* Calls fn on every object in the heap. */
     void gc_for_each_obj(GC *gc, void (*fn)(Obj *, void *), void *ud);
 

@@ -9,7 +9,7 @@ on:
         description: commit to measure against
         required: true
       only:
-        description: one job (tests, sanitizers, gc-stress, measure, size) or all
+        description: jobs (tests, sanitizers, gc-stress, measure, size), one or several with commas, or all but size
         default: all
 
 concurrency:
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   tests:
-    if: inputs.only == 'all' || inputs.only == 'tests'
+    if: inputs.only == 'all' || contains(inputs.only, 'tests')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -45,7 +45,7 @@ jobs:
           done
 
   sanitizers:
-    if: inputs.only == 'all' || inputs.only == 'sanitizers'
+    if: inputs.only == 'all' || contains(inputs.only, 'sanitizers')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env: { ASAN_OPTIONS: "halt_on_error=1:detect_leaks=0", UBSAN_OPTIONS: "halt_on_error=1" }
@@ -60,7 +60,7 @@ jobs:
 
   # Every allocation collects: memory that nothing holds shows here.
   gc-stress:
-    if: inputs.only == 'all' || inputs.only == 'gc-stress'
+    if: inputs.only == 'all' || contains(inputs.only, 'gc-stress')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -82,7 +82,7 @@ jobs:
           echo "ran $ran"; exit $bad
 
   measure:
-    if: inputs.only == 'all' || inputs.only == 'measure'
+    if: inputs.only == 'all' || contains(inputs.only, 'measure')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -91,18 +91,20 @@ jobs:
       - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build valgrind time
       - name: Build both
         run: |
-          one() { cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ > /dev/null && cmake --build build --target zen; }
+          # base = the commit itself: the same code with the size options off, to see what they cost in speed
+          same=; if [ "$(git rev-parse HEAD^)" = "$(git rev-parse ${{ inputs.base }})" ]; then same="-DZEN_NO_UNWIND=OFF -DZEN_EXPORT_LIST=OFF -DZEN_COLD_SMALL=OFF"; fi
+          one() { cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ "$@" > /dev/null && cmake --build build --target zen; }
           cp -r tarefas/J53_bench tarefas/J59_bench bench tests /tmp/
           set -e
           one; strip -o /tmp/new.stripped bin/zen; cp bin/zen /tmp/zen.new
-          git checkout -qf ${{ inputs.base }}; rm -rf build bin; one; strip -o /tmp/base.stripped bin/zen; cp bin/zen /tmp/zen.base
+          git checkout -qf ${{ inputs.base }}; rm -rf build bin; one $same; strip -o /tmp/base.stripped bin/zen; cp bin/zen /tmp/zen.base
           git checkout -qf ${{ github.sha }}
           ls -l /tmp/base.stripped /tmp/new.stripped; size /tmp/zen.base /tmp/zen.new
       - name: Instructions and time
         run: |
           cp /tmp/zen.base /tmp/zen.new .
           python3 tarefas/J53_bench/measure.py 5 zen.base zen.new -- $(cat tarefas/J53_bench/gate_list.txt) \
-            $(ls tarefas/J59_bench/{objs,strings_many,bigheap}.py) | tee /tmp/m.txt
+            $(ls tarefas/J59_bench/{objs,strings_many,bigheap}.py tarefas/J61_bench/*.py) | tee /tmp/m.txt
           python3 - <<'P'
           import re
           v = [float(x) for x in re.findall(r"zen\.new.*?\(([+-][\d.]+)%\)", open("/tmp/m.txt").read())]
@@ -116,7 +118,7 @@ jobs:
 
   # What the binary weighs, profile by profile and option by option, and what starting it costs. The table is in the job "size-table".
   size:
-    if: inputs.only == 'size'
+    if: contains(inputs.only, 'size')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -153,7 +155,7 @@ jobs:
         with: { name: "size-${{ matrix.leg }}", path: "size-*.json", retention-days: 5 }
 
   size-table:
-    if: always() && inputs.only == 'size'
+    if: always() && contains(inputs.only, 'size')
     needs: size
     runs-on: ubuntu-latest
     steps:

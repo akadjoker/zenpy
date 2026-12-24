@@ -42,7 +42,8 @@ Se (b) ou (c) não derem ganho: desfazer, escrever os números e seguir. Extra p
 
 ### T3. J62 (`J62_lacunas_linguagem.md`), Opus nos bugs, Sonnet na biblioteca
 a) bugs: `+=` sem `global`, `zip(it, it)`, `str(e)` sem `super()`, `True & True`, `class C(object)`, `in` gerador, ternário em várias
-linhas, `elif` 249 no topo.
+linhas, `elif` 249 no topo; argumentos por nome a uma função decorada seguem a assinatura errada (`f(a=1)` chega ao decorador como
+`[1] {}`); `map`/`filter` sobre um gerador sem fim (no mínimo documentar); `StopIteration` que sai de um gerador.
 b) compilador: `*a` em literais, `else` em ciclos, `yield from`, `yield a, b`, `t = 1, 2`, `...`, `__file__`, `typing`/`__future__`
 ignorados, `class C[T]` e alias de tipo, parâmetros só por nome, gerador como valor, `del`/atribuição a fatia.
 c) biblioteca: `set.update/pop`, `removeprefix/suffix`, `casefold`, `startswith` com tuplo e início, `popitem`, `fromkeys`,
@@ -70,5 +71,7 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
 
 ## Estado
 - [ ] T1 a decorrer (agente da VM); código A-D escrito às 16:10, à espera de vez para compilar
-- [ ] T5b adiantada em paralelo, sem builds: módulos em `libzen/stdlib/*.py` (Sonnet), 16:40
+- [x] T5b escrita e revista: `string`, `operator`, `functools`, `itertools`, `bisect`, `textwrap`, `statistics` (11 programas iguais ao
+  CPython, `tests/manual/modapps/run.sh`). Falta embutir (T5a). O `copy.py` é provisório: o `deepcopy` marca as listas de origem
+  enquanto corre e não copia instâncias; refazer em C++ (tabela por endereço, sem tocar na origem) antes de embutir.
 - [ ] T2  - [ ] T3  - [ ] T4  - [ ] T5  - [ ] T6

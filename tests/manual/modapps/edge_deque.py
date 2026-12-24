@@ -1,6 +1,7 @@
 from collections import deque
 
-PY = hasattr("", "encode")
+import sys
+PY = hasattr(sys, "getrefcount")
 
 
 def clean():

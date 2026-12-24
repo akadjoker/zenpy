@@ -94,5 +94,16 @@
             }
             else
             {
-                RT_ERROR("AttributeError: '%s' object has no attribute '%s'", zen_type_name_of(receiver), mname);
+                /* int, float, range and the types themselves (str.lower(s)); the tables above jump here for a name they
+                ** do not have and for the forms outside their fast case (builtin_methods.cpp) */
+            op_invoke_extra:
+                SAVE_IP();
+                Value extra;
+                const int done = zen_extra_method(this, receiver, mname, args, arg_count, &extra);
+                if (done < 0)
+                    ERROR_EXIT();
+                if (done == 0)
+                    RT_ERROR("AttributeError: '%s' object has no attribute '%s'", zen_type_name_of(receiver), mname);
+                LOAD_STATE();
+                R[base] = extra;
             }

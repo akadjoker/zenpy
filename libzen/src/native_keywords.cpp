@@ -26,6 +26,7 @@ namespace zen
 
         const KwSpec kSpecs[] = {
             {"int", "x,base=10"},
+            {"print", "*sep,end,file,flush"},
             {"round", "number,ndigits=None"},
             {"sum", "iterable,start=0"},
             {"str", "object"},
@@ -36,7 +37,12 @@ namespace zen
             {"max", "*key,default"},
             {"enumerate", "*start"},
             {"zip", "*strict"},
+            {"getenv", "key,default=None"},
+            {"makedirs", "name,exist_ok=False"},
+            {"nlargest", "n,iterable,key=None"},
+            {"nsmallest", "n,iterable,key=None"},
             {"str.splitlines", "keepends=False"},
+            {"str.expandtabs", "tabsize=8"},
             {"str.replace", "old,new,count=-1"},
             {"str.encode", "encoding='utf-8',errors~"},
             {"list.sort", "*key,reverse"},

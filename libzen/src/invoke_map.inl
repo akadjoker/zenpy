@@ -124,19 +124,15 @@ case MAP_DUMP:
     /* ---- Python dict methods ---- */
     case MAP_UPDATE:
     {
-        if (arg_count > 1 || (arg_count == 1 && !is_map(args[0])) || (arg_count == 0 && !kwmap))
-            RT_ERROR("update() expects a dict");
+        if (arg_count > 1)
+            RT_ERROR("TypeError: update expected at most 1 argument, got %d", arg_count);
         gc_pause(&gc_);
-        for (int part = 0; part < 2; part++)
-        {
-            ObjMap *src = part == 0 ? (arg_count == 1 ? as_map(args[0]) : nullptr) : kwmap; /* update(d, a=1) */
-            if (!src)
-                continue;
-            for (int32_t mi = 0; mi < src->capacity; mi++)
-                if (src->nodes[mi].hash != 0xFFFFFFFFu)
-                    map_set(&gc_, map, src->nodes[mi].key, src->nodes[mi].value);
-        }
+        const bool filled = (arg_count == 0 || zen_map_fill(this, map, args[0])) &&
+                            (!kwmap || zen_map_fill(this, map, val_obj((Obj *)kwmap))); /* update(d, a=1) */
         gc_resume(&gc_);
+        if (!filled)
+            ERROR_EXIT();
+        LOAD_STATE();
         R[base] = val_nil();
         break;
     }
@@ -248,7 +244,7 @@ default:
             module_missing_attr_text(map, mname, text, (int)sizeof(text));
             RT_ERROR("%s", text);
         }
-        RT_ERROR("'dict' object has no attribute '%s'", mname);
+        goto op_invoke_extra;
     }
     RT_ERROR("'%s' object is not callable", zen_type_name_of(callable));
 }

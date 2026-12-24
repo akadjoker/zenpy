@@ -50,10 +50,8 @@ case STR_SUB:
 case STR_FIND:
 {
     /* str.find(needle[, start]) → index or -1 */
-    if ((unsigned)(arg_count - 1) > 1u || !is_string(args[0]))
-    {
-        RT_ERROR("find() expects (sub[, start])");
-    }
+    if ((unsigned)(arg_count - 1) > 1u || !is_string(args[0]) || (arg_count == 2 && !is_int(args[1])))
+        goto op_invoke_extra;
     ObjString *needle = as_string(args[0]);
     int start_at = (arg_count >= 2 && is_int(args[1])) ? (int)args[1].as.integer : 0;
     if (start_at < 0) start_at += str->length;
@@ -235,12 +233,8 @@ case STR_REPLACE:
 case STR_STARTS_WITH:
 case STR_STARTSWITH:
 {
-    if (arg_count != 1 || !is_string(args[0]))
-    {
-        if (arg_count == 1 && is_array(args[0]))
-            RT_ERROR("TypeError: startswith() takes one string, not a tuple of them; test each with 'or' or any(s.startswith(p) for p in ps)");
-        RT_ERROR("TypeError: startswith() takes one string argument (no start/end)");
-    }
+    if (arg_count != 1 || !is_string(args[0])) /* a tuple, start and end */
+        goto op_invoke_extra;
     ObjString *prefix = as_string(args[0]);
     bool match = (prefix->length <= str->length) &&
                  (memcmp(str->chars, prefix->chars, prefix->length) == 0);
@@ -250,12 +244,8 @@ case STR_STARTSWITH:
 case STR_ENDS_WITH:
 case STR_ENDSWITH:
 {
-    if (arg_count != 1 || !is_string(args[0]))
-    {
-        if (arg_count == 1 && is_array(args[0]))
-            RT_ERROR("TypeError: endswith() takes one string, not a tuple of them; test each with 'or' or any(s.endswith(p) for p in ps)");
-        RT_ERROR("TypeError: endswith() takes one string argument (no start/end)");
-    }
+    if (arg_count != 1 || !is_string(args[0])) /* a tuple, start and end */
+        goto op_invoke_extra;
     ObjString *suffix = as_string(args[0]);
     bool match = (suffix->length <= str->length) &&
                  (memcmp(str->chars + str->length - suffix->length, suffix->chars, suffix->length) == 0);
@@ -331,16 +321,9 @@ case STR_REPEAT:
 case STR_COUNT:
 {
     /* str.count(needle) → number of non-overlapping occurrences */
-    if (arg_count != 1 || !is_string(args[0]))
-    {
-        RT_ERROR("count() expects a string");
-    }
+    if (arg_count != 1 || !is_string(args[0]) || as_string(args[0])->length == 0)
+        goto op_invoke_extra;
     ObjString *needle = as_string(args[0]);
-    if (needle->length == 0)
-    {
-        R[base] = val_int(str->length + 1);
-        break;
-    }
     int32_t cnt = 0;
     const char *sp = str->chars;
     const char *ep = str->chars + str->length;
@@ -553,30 +536,7 @@ case STR_ISLOWER:
 case STR_INDEX:
 case STR_RFIND:
 case STR_RINDEX:
-{
-    if (arg_count != 1 || !is_string(args[0]))
-        RT_ERROR("%s() expects one string argument", mname);
-    ObjString *needle = as_string(args[0]);
-    bool from_right = mname[0] == 'r';
-    int pos = -1;
-    if (needle->length <= str->length)
-    {
-        if (from_right)
-        {
-            for (int k = str->length - needle->length; k >= 0; k--)
-                if (memcmp(str->chars + k, needle->chars, (size_t)needle->length) == 0) { pos = k; break; }
-        }
-        else
-        {
-            const char *found = needle->length == 0 ? str->chars : find_sep(str->chars, str->length, needle->chars, needle->length);
-            pos = found ? (int)(found - str->chars) : -1;
-        }
-    }
-    if (pos < 0 && (vm_method == STR_INDEX || vm_method == STR_RINDEX))
-        RT_ERROR("substring not found");
-    R[base] = val_int(pos);
-    break;
-}
+    goto op_invoke_extra;
 case STR_CENTER:
 case STR_LJUST:
 case STR_RJUST:
@@ -682,7 +642,5 @@ case STR_FORMAT:
     break;
 }
 default:
-{
-    RT_ERROR("'str' object has no attribute '%s'", mname);
-}
+    goto op_invoke_extra;
 }

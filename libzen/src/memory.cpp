@@ -2542,7 +2542,7 @@ namespace zen
     ** so the next allocations are sequential. No memory goes back before every dead object is finalized: a destructor
     ** may read the class of its object, dead in the same sweep. A destructor may also allocate: the bins are closed
     ** since the collection began (arena_obj_close_bins), so it gets new pages, after the first npages. */
-    static void gc_sweep(GC *gc, int npages)
+    static size_t gc_sweep(GC *gc, int npages)
     {
         Arena *a = &gc->arena;
         ObjPage *head[kArenaNumBuckets] = {};
@@ -2656,10 +2656,7 @@ namespace zen
         }
         a->bytes_allocated -= freed;
         gc->bytes_allocated -= freed;
-        /* The memory the objects will fill again before the next collection stays: giving it back would only cost the
-        ** page faults to take it again. */
-        const size_t keep = (size_t)((double)live_bytes * (double)gc->grow_factor);
-        arena_obj_trim(a, keep > gc->min_threshold ? keep : gc->min_threshold);
+        return live_bytes;
     }
 
     /* gc_sweep_all — free ALL objects unconditionally (used in VM destructor) */
@@ -2710,7 +2707,7 @@ namespace zen
 #endif
 
         /* Sweep dead objects */
-        gc_sweep(gc, npages);
+        const size_t live_bytes = gc_sweep(gc, npages);
 
         /* Epoch flip: survivors and what was born during this cycle (black_val) read
         ** as white next cycle. Equivalent to repainting every object white, in O(1). */
@@ -2729,6 +2726,10 @@ namespace zen
             next = gc->min_threshold;
         while (next <= gc->bytes_allocated)
             next *= 2;
+        /* The pages that objects can fill before the next collection stay (an eighth more, for what the page headers and
+        ** half-used pages take): giving them back would only cost the page faults to take them again. */
+        const size_t room = live_bytes + (next - gc->bytes_allocated);
+        arena_obj_trim(&gc->arena, room + room / 8);
         if (gc->limit)
         {
             /* A collection runs when the heap reaches the limit; if what survives it is over the limit,

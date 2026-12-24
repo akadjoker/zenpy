@@ -1587,7 +1587,8 @@ namespace ct
                 {
                     int before = pc();
                     std::size_t reps_before = prog_.reps.size();
-                    long copies = max < 0 ? (min > 1 ? min : 1) : max;
+                    /* zen: 64 bits also where long has 32 (Windows, wasm), or the two products below wrap */
+                    long long copies = max < 0 ? (min > 1 ? min : 1) : max;
                     const int known = sizes_[static_cast<std::size_t>(child)];
                     if (known >= 0 && copies * known > kMaxUnroll)
                         return false;

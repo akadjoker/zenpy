@@ -93,6 +93,7 @@ namespace zen
     extern const NativeLib zen_lib_base64; /* import base64 */
     extern const NativeLib zen_lib_hashlib; /* import hashlib */
     extern const NativeLib zen_lib_zlib;   /* import zlib: crc32 and adler32 */
+    extern const NativeLib zen_lib_re;     /* import re */
     /* import subprocess: not registered by the VM or the CLI's defaults; a host that wants a script to start
     ** programs calls register_lib(&zen_lib_subprocess). Only the CLI does it. */
     extern const NativeLib zen_lib_subprocess;

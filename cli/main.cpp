@@ -160,6 +160,9 @@ static const NativeLib *const g_native_libs[] = {
 #ifndef ZEN_NO_MODULE_ZLIB
     &zen_lib_zlib,
 #endif
+#ifndef ZEN_NO_MODULE_RE
+    &zen_lib_re,
+#endif
 #ifndef ZEN_NO_MODULE_IMAGE
     &zen_lib_image,
 #endif

@@ -9,6 +9,7 @@ All notable changes to Zen are documented in this file.
   with `vm.set_script_libs(zen_script_libs)`. `tests/341_script_modules.py`.
 - New native modules: `copy` (`copy`, `deepcopy`), `collections.deque`, `base64`, `hashlib` (`md5`, `sha1`, `sha256`,
   `sha512`), `zlib` (`crc32`, `adler32`).
+- New module `re`, with CPython's own rules and messages for a wrong pattern. `docs/zenpy_re.md`, `tests/345_re.py`.
 - New modules `glob` and `fnmatch`. `tests/343_glob_fnmatch.py`.
 - `datetime.now()`, `today()`, `fromtimestamp(t)`, `timestamp()` and `astimezone()` in local time, and `%(asctime)s` in
   `logging`: they raised `NotImplementedError`. `tests/344_local_time.py`.

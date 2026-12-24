@@ -2727,7 +2727,7 @@ namespace zen
             return 1;
         }
 
-        int iter_self(VM *, Value *args, int)
+        int give_self(VM *, Value *args, int)
         {
             args[0] = args[-1];
             return 1;
@@ -3068,6 +3068,8 @@ namespace zen
                     .method("subn", pattern_subn, -1, ZEN_NATIVE_GC_SAFE)
                     .method("__str__", pattern_str, 1)
                     .method("__repr__", pattern_str, 1)
+                    .method("__copy__", give_self, 1)
+                    .method("__deepcopy__", give_self, 2)
                     .property("pattern", pattern_get_pattern)
                     .property("flags", pattern_get_flags)
                     .property("groups", pattern_get_groups)
@@ -3090,6 +3092,8 @@ namespace zen
                     .method("__getitem__", match_getitem, 2)
                     .method("__str__", match_str, 1)
                     .method("__repr__", match_str, 1)
+                    .method("__copy__", give_self, 1)
+                    .method("__deepcopy__", give_self, 2)
                     .property("re", match_get_re)
                     .property("string", match_get_string)
                     .property("pos", match_get_pos)
@@ -3104,7 +3108,7 @@ namespace zen
                     .field("__string")
                     .dtor(iter_dtor)
                     .constructable(false)
-                    .method("__iter__", iter_self, 1)
+                    .method("__iter__", give_self, 1)
                     .method("__next__", iter_next, 1);
                 array_set(gc, state, ST_ITERATOR, val_obj((Obj *)b.end(false)));
             }

@@ -9,7 +9,7 @@ and the tests.
 
 ---
 
-## Core Modules (33)
+## Core Modules (34)
 
 Always available in the `zen` binary.
 
@@ -21,6 +21,7 @@ Always available in the `zen` binary.
 | [**heapq**](zenpy_heapq.md) | Python's `heapq`: a priority queue in a list | 5 functions |
 | [**struct**](zenpy_struct.md) | Binary packing/unpacking | 5 functions |
 | [**json**](zenpy_json.md) | JSON parsing and serialization | 6 functions + patterns |
+| [**re**](zenpy_re.md) | Regular expressions with Python's syntax | 11 functions + 2 classes |
 | [**time**](zenpy_time.md) | Timing, delays, performance | 4 functions + patterns |
 | [**io**](zenpy_io.md) | File and stream I/O | 8 functions + 1 class |
 | [**path**](zenpy_path.md) | Path manipulation | 7 functions + patterns |

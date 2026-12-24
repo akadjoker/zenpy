@@ -45,6 +45,7 @@ zen_module(deque       native standard) # import _collections: the deque of coll
 zen_module(base64      native standard)
 zen_module(hashlib     native standard)
 zen_module(zlib        native standard) # only the checksums
+zen_module(re          native standard)
 
 zen_module(bisect      script standard)
 zen_module(collections script standard deque)

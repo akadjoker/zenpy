@@ -18,6 +18,11 @@ if(NOT WIN32 AND NOT EMSCRIPTEN AND NOT ANDROID)
     target_link_options(zen PRIVATE -rdynamic)
 endif()
 
+option(ZEN_STRIP "Release: zen without its symbol table" OFF)
+if(ZEN_STRIP AND NOT MSVC AND NOT APPLE AND NOT EMSCRIPTEN)
+    target_link_options(zen PRIVATE $<$<CONFIG:Release>:-s>)
+endif()
+
 if(WIN32)
     # Windows defaults to a 1 MiB thread stack; Linux/macOS default to 8 MiB.
     # VM::execute() recurses into itself on each nested fiber resume (see

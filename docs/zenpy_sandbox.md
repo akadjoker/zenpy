@@ -84,7 +84,6 @@ vm.set_strict(true);          // open, io, os are still there
 | Script | Default | With `set_strict(true)` (or `set_sandbox(true)`) |
 |--------|---------|---------------------------------------------------|
 | `print(naoexiste)` | `None` | `NameError: name 'naoexiste' is not defined` |
-| `d['b']` for a missing key | `None` | `KeyError: 'b'` (`d.get('b')` still gives `None`) |
 | `a, b = [1, 2, 3]` | `ValueError: too many values to unpack` always (since the `OP_UNPACK` change; it never needed a switch) | the same |
 | `1 + 'a'`, `'a' + 1`, `s + 1` | the string `1a` | `TypeError: unsupported operand type(s) for +: 'int' and 'str'` / `can only concatenate str (not "int") to str` |
 | `obj + 'a'` (an instance without `__add__`) | the text of `obj` joined with `a` | `TypeError: unsupported operand type(s) for +` |

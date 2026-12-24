@@ -110,7 +110,7 @@ def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after i
 - `/ // % **`, `+`, `-` and unary minus on operands they do not take are a `TypeError`. A class can define
   the operator methods, their reflected (`__radd__`, `__rpow__`...) and in-place (`__iadd__`...) forms, `__matmul__`,
   `__invert__`, `__int__`, `__float__` and `__round__`.
-- `del d[k]` of a missing key is a `KeyError` and `xs.index(v)` of a missing value a `ValueError`, in both modes.
+- `d[k]` and `del d[k]` of a missing key are a `KeyError` (use `d.get(k)` for `None`) and `xs.index(v)` of a missing value a `ValueError`.
 - `*` and `**` unpack in calls, assignment targets and literals: `[0, *xs]`, `(a, *b)`, `{*s}`, `{**d, 'k': 1}`.
 - A statement ends at the end of its line, at `;`, or at the end of its block: `x = 1 2` or `retrun x` are errors.
   A decorator takes a line of its own.
@@ -287,9 +287,7 @@ shows the file, the line, the function, the line of source and a caret under the
   anything else on the right (`t += u`, `t += (x,) * n`) it extends in place: another name for the same tuple sees
   it, and a default `acc=()` keeps what earlier calls added. Write `t = t + u` for a new one.
 - Integers are 64 bits: no big integers.
-- `d[k]` of a missing key is `None`, not a `KeyError` (`d.get(k)` is the same), unless the host turned on `set_strict`
-  (the animator does: there it is a `KeyError`, an undefined name is a `NameError` and `1 + 'a'` a `TypeError`; see
-  `zenpy_sandbox.md`).
+- Without `set_strict` (`zen --strict`; the animator turns it on) `1 + 'a'` concatenates; see `zenpy_sandbox.md`.
 - A `for` variable keeps its last value after the loop, as in Python (after a loop that did not run it is not defined).
   A function that sets the variable of a top-level loop with `global` (`global i; i = 9`) is seen by the loop's body, and
   by the code after it, when the `def` comes before the loop in the file. It is not seen when the loop is inside a function

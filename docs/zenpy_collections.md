@@ -42,7 +42,7 @@ A zen class cannot extend `dict`. So, for these objects:
 - It is a class, not a tuple: `isinstance(p, tuple)` is `False`, `json.dumps(p)` is a `TypeError`, a slice `p[1:]`
   does not work (`list(p)[1:]`), and `"%s" % p` prints `p` where Python raises.
 - **As a dict key or set member it matches another namedtuple with the same values, not a tuple written in the code**:
-  after `seen = {Point(1, 2): "a"}`, `seen[(1, 2)]` is `None` (and `KeyError` in strict mode), and the other way
+  after `seen = {Point(1, 2): "a"}`, `seen[(1, 2)]` is a `KeyError`, and the other way
   round. Keep one kind of key in a dict. `p == (1, 2)` is `True`.
 - A field can be assigned (`p.x = 5` is not an error). Do not do it.
 - `type(p).__name__` is `"NamedTuple"`, not the name given; the printed form has the right name.

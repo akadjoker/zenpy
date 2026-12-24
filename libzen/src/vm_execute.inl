@@ -4102,15 +4102,10 @@
                 SAVE_IP();
                 R[ZEN_A(i)] = map_get(as_map(container), key, &found);
                 ZEN_KEY_CHECK();
-                if (!found)
+                if (__builtin_expect(!found, 0))
                 {
-                    if (__builtin_expect(strict(), 0))
-                    {
-                        SAVE_IP();
-                        raise_key_error(key);
-                        ERROR_EXIT();
-                    }
-                    R[ZEN_A(i)] = val_nil_bare();
+                    raise_key_error(key);
+                    ERROR_EXIT();
                 }
             }
             else if (is_buffer(container))

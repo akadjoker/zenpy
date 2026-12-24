@@ -185,7 +185,7 @@ namespace zen
         bool sandbox() const { return sandbox_; }
         /* Turns silent mistakes into errors without taking any name away (so a host that registers
         ** `io`, `os` or `open` can still use it): a global never defined (`print(typo)`) is a NameError,
-        ** a missing key in `d[k]` is a KeyError (`d.get(k)` still gives nil), `a, b = [1, 2, 3]` is a
+        ** `a, b = [1, 2, 3]` is a
         ** ValueError, and `1 + 'a'` / `'a' + 1` is a TypeError instead of a concatenation. Applies to
         ** scripts compiled after the call. set_sandbox(true) turns it on as well. Off by default. */
         void set_strict(bool on);

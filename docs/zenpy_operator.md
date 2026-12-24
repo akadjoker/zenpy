@@ -13,7 +13,7 @@ Written in zen (`libzen/stdlib/operator.py`).
 | in place | `iadd isub imul itruediv ifloordiv imod iconcat` (use the returned value) |
 | getters | `itemgetter(*keys)`, `attrgetter(*names)` (dotted names work), `methodcaller(name, *args, **kw)` |
 
-`getitem` and `itemgetter` raise `KeyError` for a missing dict key, although `d[k]` in zen reads `None`.
+`getitem` and `itemgetter` raise `KeyError` for a missing dict key, as `d[k]` does.
 
 Differences:
 

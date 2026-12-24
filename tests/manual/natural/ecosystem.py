@@ -605,9 +605,9 @@ class World:
         h = 0
         for a in sorted(self.animals, key=lambda a: a.aid):
             for part in (a.aid, a.pos[0], a.pos[1], a.energy, a.age):
-                h = (h * 1000003 + part) % (1 << 61)
+                h = (h * 1000003 + part) % 2147483647
         for (x, y), g in sorted(self.grass.items()):
-            h = (h * 31 + x * 7 + y * 13 + g) % (1 << 61)
+            h = (h * 31 + x * 7 + y * 13 + g) % 2147483647
         return h
 
     def render(self):

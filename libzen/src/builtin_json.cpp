@@ -1196,11 +1196,17 @@ namespace zen
         {nullptr, nullptr, 0}
     };
 
+    /* json.loads raises ValueError; the name Python code catches is that same class */
+    static void json_lib_init(VM *vm)
+    {
+        vm->module_define("JSONDecodeError", val_obj((Obj *)vm->exception_class(VM::EXC_VALUE)));
+    }
+
     extern const NativeLib zen_lib_json = {
         "json",
         json_functions,
         6,
-        nullptr, 0, nullptr
+        nullptr, 0, json_lib_init
     };
 
 } /* namespace zen */

@@ -1,0 +1,134 @@
+ 07:05:11 up 35 min,  1 user,  load average: 5,04, 5,71, 5,05
+tarefas/J53_bench/mul.py
+   zen.j53base  insn     4562630979            cpu 0.320 s
+   zen.j53v1    insn     4722632529 (+3.51%)   cpu 0.324 s (+1.2%)
+   zen.j53v2    insn     4762632991 (+4.38%)   cpu 0.322 s (+0.4%)
+tarefas/J53_bench/add.py
+   zen.j53base  insn     7362715305            cpu 0.510 s
+   zen.j53v1    insn     7362715311 (+0.00%)   cpu 0.512 s (+0.3%)
+   zen.j53v2    insn     7802719591 (+5.98%)   cpu 0.525 s (+2.9%)
+tarefas/J53_bench/lcg.py
+   zen.j53base  insn     5338150521            cpu 0.433 s
+   zen.j53v1    insn     5386750581 (+0.91%)   cpu 0.442 s (+2.1%)
+   zen.j53v2    insn     5435450535 (+1.82%)   cpu 0.439 s (+1.3%)
+bench/py/alloc.py
+   zen.j53base  insn     4150778367            cpu 0.640 s
+   zen.j53v1    insn     4150778332 (-0.00%)   cpu 0.682 s (+6.5%)
+   zen.j53v2    insn     4167651618 (+0.41%)   cpu 0.704 s (+9.9%)
+bench/py/calls.py
+   zen.j53base  insn     6307744298            cpu 0.518 s
+   zen.j53v1    insn     6307744217 (-0.00%)   cpu 0.527 s (+1.7%)
+   zen.j53v2    insn     6373293069 (+1.04%)   cpu 0.506 s (-2.2%)
+bench/py/closures.py
+   zen.j53base  insn     3718861439            cpu 0.334 s
+   zen.j53v1    insn     3720861531 (+0.05%)   cpu 0.347 s (+3.8%)
+   zen.j53v2    insn     3742862459 (+0.65%)   cpu 0.345 s (+3.3%)
+bench/py/game_frame.py
+   zen.j53base  insn     7256106038            cpu 0.907 s
+   zen.j53v1    insn     7256357304 (+0.00%)   cpu 0.880 s (-3.0%)
+   zen.j53v2    insn     7256619574 (+0.01%)   cpu 0.896 s (-1.3%)
+bench/py/loops.py
+   zen.j53base  insn     6462519500            cpu 0.933 s
+   zen.j53v1    insn     6502519577 (+0.62%)   cpu 0.912 s (-2.2%)
+   zen.j53v2    insn     6582519543 (+1.86%)   cpu 0.874 s (-6.3%)
+bench/py/objects.py
+   zen.j53base  insn     4099684737            cpu 0.458 s
+   zen.j53v1    insn     4099688776 (+0.00%)   cpu 0.472 s (+3.2%)
+   zen.j53v2    insn     4123805682 (+0.59%)   cpu 0.481 s (+5.0%)
+bench/py/pack_field.py
+   zen.j53base  insn     6017092725            cpu 0.693 s
+   zen.j53v1    insn     6027269675 (+0.17%)   cpu 0.773 s (+11.6%)
+   zen.j53v2    insn     6053959128 (+0.61%)   cpu 0.894 s (+29.0%)
+bench/py/pack_tiles.py
+   zen.j53base  insn     4943685610            cpu 0.723 s
+   zen.j53v1    insn     4963961636 (+0.41%)   cpu 0.688 s (-4.8%)
+   zen.j53v2    insn     4973587170 (+0.60%)   cpu 0.675 s (-6.6%)
+bench/py/strings.py
+   zen.j53base  insn     2913873191            cpu 0.539 s
+   zen.j53v1    insn     2911468735 (-0.08%)   cpu 0.598 s (+11.1%)
+   zen.j53v2    insn     2913811491 (-0.00%)   cpu 0.563 s (+4.5%)
+bench/py/tables.py
+   zen.j53base  insn     3146122145            cpu 0.674 s
+   zen.j53v1    insn     3151874024 (+0.18%)   cpu 0.638 s (-5.3%)
+   zen.j53v2    insn     3161522920 (+0.49%)   cpu 0.656 s (-2.7%)
+tests/manual/cross_lang_bench/zen/fib.py
+   zen.j53base  insn     1393549512            cpu 0.161 s
+   zen.j53v1    insn     1393555480 (+0.00%)   cpu 0.155 s (-3.6%) OUTPUT-DIFFERS rc=0
+   zen.j53v2    insn     1408979333 (+1.11%)   cpu 0.167 s (+3.5%) OUTPUT-DIFFERS rc=0
+tests/manual/cross_lang_bench/zen/for_loop.py
+   zen.j53base  insn      997527031            cpu 0.098 s
+   zen.j53v1    insn      997530065 (+0.00%)   cpu 0.094 s (-3.5%) OUTPUT-DIFFERS rc=0
+   zen.j53v2    insn     1017527076 (+2.00%)   cpu 0.098 s (+0.1%) OUTPUT-DIFFERS rc=0
+tests/manual/cross_lang_bench/zen/for_loop_local.py
+   zen.j53base  insn      497555127            cpu 0.049 s
+   zen.j53v1    insn      497552161 (-0.00%)   cpu 0.052 s (+4.9%) OUTPUT-DIFFERS rc=0
+   zen.j53v2    insn      517552162 (+4.02%)   cpu 0.047 s (-3.6%) OUTPUT-DIFFERS rc=0
+tests/manual/cross_lang_bench/zen/method_call.py
+   zen.j53base  insn     1174304835            cpu 0.139 s
+   zen.j53v1    insn     1174304523 (-0.00%)   cpu 0.144 s (+3.5%) OUTPUT-DIFFERS rc=0
+   zen.j53v2    insn     1176704605 (+0.20%)   cpu 0.152 s (+9.7%) OUTPUT-DIFFERS rc=0
+tests/manual/cross_lang_bench/zen/binary_trees.py
+   zen.j53base  insn     1453167945            cpu 0.336 s
+   zen.j53v1    insn     1453165182 (-0.00%)   cpu 0.359 s (+6.9%) OUTPUT-DIFFERS rc=0
+   zen.j53v2    insn     1459761502 (+0.45%)   cpu 0.312 s (-7.1%) OUTPUT-DIFFERS rc=0
+tests/manual/microbench/call_base.py
+   zen.j53base  insn      287521775            cpu 0.039 s
+   zen.j53v1    insn      287524612 (+0.00%)   cpu 0.038 s (-3.2%) OUTPUT-DIFFERS rc=0
+   zen.j53v2    insn      297524656 (+3.48%)   cpu 0.040 s (+2.5%) OUTPUT-DIFFERS rc=0
+tests/manual/microbench/call_f0.py
+   zen.j53base  insn     1332549492            cpu 0.156 s
+   zen.j53v1    insn     1332546620 (-0.00%)   cpu 0.152 s (-2.5%) OUTPUT-DIFFERS rc=0
+   zen.j53v2    insn     1342546329 (+0.75%)   cpu 0.154 s (-1.4%) OUTPUT-DIFFERS rc=0
+tests/manual/microbench/call_f3.py
+   zen.j53base  insn     1532579327            cpu 0.167 s
+   zen.j53v1    insn     1532578729 (-0.00%)   cpu 0.183 s (+9.7%) OUTPUT-DIFFERS rc=0
+   zen.j53v2    insn     1542576245 (+0.65%)   cpu 0.188 s (+12.6%) OUTPUT-DIFFERS rc=0
+tests/manual/microbench/call_fbig.py
+   zen.j53base  insn     1677736582            cpu 0.192 s
+   zen.j53v1    insn     1677737078 (+0.00%)   cpu 0.190 s (-1.0%) OUTPUT-DIFFERS rc=0
+   zen.j53v2    insn     1687737080 (+0.60%)   cpu 0.191 s (-0.5%) OUTPUT-DIFFERS rc=0
+tests/manual/microbench/call_m_typed.py
+   zen.j53base  insn     1242616200            cpu 0.150 s
+   zen.j53v1    insn     1242619042 (+0.00%)   cpu 0.148 s (-1.2%) OUTPUT-DIFFERS rc=0
+   zen.j53v2    insn     1252616160 (+0.80%)   cpu 0.157 s (+4.4%) OUTPUT-DIFFERS rc=0
+tests/manual/microbench/call_m_dyn.py
+   zen.j53base  insn     1657637780            cpu 0.169 s
+   zen.j53v1    insn     1657637790 (+0.00%)   cpu 0.168 s (-0.5%) OUTPUT-DIFFERS rc=0
+   zen.j53v2    insn     1667637716 (+0.60%)   cpu 0.163 s (-3.7%) OUTPUT-DIFFERS rc=0
+tests/manual/microbench/call_m_void.py
+   zen.j53base  insn     1502632987            cpu 0.170 s
+   zen.j53v1    insn     1502632477 (-0.00%)   cpu 0.187 s (+10.0%) OUTPUT-DIFFERS rc=0
+   zen.j53v2    insn     1522632930 (+1.33%)   cpu 0.167 s (-1.9%) OUTPUT-DIFFERS rc=0
+tests/manual/microbench/typedparam.py
+   zen.j53base  insn      627738733            cpu 0.065 s
+   zen.j53v1    insn      627738434 (-0.00%)   cpu 0.073 s (+11.9%) OUTPUT-DIFFERS rc=0
+   zen.j53v2    insn      639735468 (+1.91%)   cpu 0.070 s (+6.7%) OUTPUT-DIFFERS rc=0
+tests/manual/microbench/selffield.py
+   zen.j53base  insn      937669954            cpu 0.087 s
+   zen.j53v1    insn      937672774 (+0.00%)   cpu 0.083 s (-4.4%) OUTPUT-DIFFERS rc=0
+   zen.j53v2    insn      967672576 (+3.20%)   cpu 0.090 s (+3.8%) OUTPUT-DIFFERS rc=0
+tests/manual/microbench/foreach.py
+   zen.j53base  insn      711775224            cpu 0.070 s
+   zen.j53v1    insn      711781194 (+0.00%)   cpu 0.067 s (-4.1%) OUTPUT-DIFFERS rc=0
+   zen.j53v2    insn      715786714 (+0.56%)   cpu 0.067 s (-3.8%) OUTPUT-DIFFERS rc=0
+tests/manual/microbench/foreach_dict.py
+   zen.j53base  insn     1907728916            cpu 0.180 s
+   zen.j53v1    insn     1907728927 (+0.00%)   cpu 0.173 s (-4.1%)
+   zen.j53v2    insn     1947708947 (+2.10%)   cpu 0.168 s (-6.7%)
+tests/manual/microbench/forrange.py
+   zen.j53base  insn      312543852            cpu 0.040 s
+   zen.j53v1    insn      312543358 (-0.00%)   cpu 0.040 s (-0.2%) OUTPUT-DIFFERS rc=0
+   zen.j53v2    insn      322543749 (+3.20%)   cpu 0.042 s (+3.2%) OUTPUT-DIFFERS rc=0
+tests/manual/microbench/forrange_empty.py
+   zen.j53base  insn      602512761            cpu 0.102 s
+   zen.j53v1    insn      602513271 (+0.00%)   cpu 0.102 s (-0.2%) OUTPUT-DIFFERS rc=0
+   zen.j53v2    insn      602508822 (-0.00%)   cpu 0.100 s (-1.3%) OUTPUT-DIFFERS rc=0
+tests/manual/microbench/vec_math.py
+   zen.j53base  insn     1702668206            cpu 0.218 s
+   zen.j53v1    insn     1702671349 (+0.00%)   cpu 0.198 s (-9.1%) OUTPUT-DIFFERS rc=0
+   zen.j53v2    insn     1702671613 (+0.00%)   cpu 0.199 s (-8.6%) OUTPUT-DIFFERS rc=0
+tests/manual/microbench/vec_math_class.py
+   zen.j53base  insn    14475827477            cpu 1.397 s
+   zen.j53v1    insn    14475822449 (-0.00%)   cpu 1.489 s (+6.6%) OUTPUT-DIFFERS rc=0
+   zen.j53v2    insn    14480818238 (+0.03%)   cpu 1.469 s (+5.2%) OUTPUT-DIFFERS rc=0
+ 07:25:02 up 55 min,  1 user,  load average: 9,91, 13,20, 10,94

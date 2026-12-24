@@ -69,7 +69,9 @@ def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after i
   when the `def` runs, as in Python; `lambda x, i=i: ...` in a loop keeps each `i`.
 - `*args` now works in `__init__`, and a class's methods inherit the operator methods
   (`__str__`, `__add__`, ...) of the class they extend.
-- Not there: a required keyword-only parameter after one with a default.
+- Not there: a required keyword-only parameter after one with a default, and any named parameter after `*args`
+  (`def f(*words, sep="-")` is a compile error): put it before (`def f(sep, *words)`) or take it from `**kw`
+  (`sep = kw.get("sep", "-")`).
 - A `def` takes as many parameters and default values as it can have locals (200); a second `*name` is a
   `SyntaxError`. At most 32 defaults that are not literals, and 16 defaults in a `lambda`: more is a compile error.
 - The first parameter of a method is the receiver, whatever it is called: `def __init__(s): s.x = 1`,
@@ -78,6 +80,10 @@ def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after i
   now takes `w` as the object: write `def area(self, w, h)`. The receiver takes no default and no `*`.
 - `self` is only the receiver of a method: a function outside a class or a lambda cannot have a parameter called
   `self` (a compile error says so; call it `obj`).
+- In a class body a name the body already defined wins over a local or a global of that name, as in Python: after
+  `SIZE = 8`, `CELLS = SIZE * SIZE` is 64 and `def f(self, k=SIZE)` takes 8, whatever the global `SIZE` is. A method,
+  a `lambda` and a comprehension (but for its first iterable) do not see the names of the class.
+- A class is a function for a native too: `map(P, xs)`, `sorted(xs, key=P)`, `map(ValueError, texts)`.
 - A class has one parent: `class C(A, B)` (mixins) is a compile error that says there is no multiple inheritance.
   A class is closed once it is defined: `A.method = f` is `RuntimeError: class 'A' is closed`, and an instance is
   not callable (`__call__` is not there: `'V' object is not callable`); give the class a method and call it.
@@ -112,7 +118,7 @@ def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after i
 - `=`, `+=` and friends are statements: `if x = 5:`, `y = (x = 7)` or `y = x += 1` are errors. `x = y = 0` works,
   also with attributes and indices (they are assigned right to left, CPython does left to right).
 - A tuple on the right of `=` takes parentheses: `t = (1, 2)`. `t = 1, 2` is a compile error that says so.
-  `a, b = 1, 2` and `return a, b` work.
+  `a, b = 1, 2` and `return a, b` work. `yield a, b` is the same error: write `yield (a, b)`.
 - There is no `var`: `var x = 1`, which compiled by accident, is an error.
 - The `{}` of an f-string holds one expression and nothing after it; a bare tuple (`f"{a, b}"`) is not there.
 - A source file with a NUL byte does not compile. Embedding: give `Compiler::compile` and `VM::add_module_source`
@@ -143,6 +149,10 @@ sign, `#`, `0`, width, `,` and `_`, precision, types `b c d e E f F g G n o s x 
 - `print(..., file=obj)` calls `obj.write(text)` once for each value, separator and end, on a file, `sys.stderr` or any
   object with a `write` method; `file=None` is the standard output. `flush=` does not exist: `print` to the standard output
   flushes at each newline, and `sys.stdout.flush()` does it after `end=""`.
+- A native module wins over a `.py` file of its name, so a file beside the program called `path.py`, `json.py`,
+  `random.py`... would be ignored. `import path` with such a file there is a compile error that names the file: rename
+  it.
+- `json.JSONDecodeError` is `ValueError` itself (no `msg`, `pos`, `lineno`).
 - A name a module does not have is `AttributeError`-style: `module 'math' has no attribute 'nope'`, for a read and for a
   call. `import nothere` says `ModuleNotFoundError: No module named 'nothere'` on the line of the import.
 - `__name__` is `"__main__"` in the script that runs and the module's name in an imported one.
@@ -162,9 +172,22 @@ shows the file, the line, the function, the line of source and a caret under the
   `"%c" % 233` is the character `é` (UTF-8). `title()` does not start a new word after an accented letter
   (`"ação".title()` is `Ação`), but it does not uppercase one (`"órgão".title()` is `órgão`).
   `str.encode`/`bytes.decode` do not exist, and `startswith`/`endswith` take no start/end (`s[i:].startswith(p)`).
-- Integer overflow is not uniform: `+`, `-` and `*` wrap around silently, `**` and `2 ** 63 - 1` become floats (an `OverflowError` past the double range), `//`
-  (`-2**63 // -1`), `divmod`, `abs(-2**63)`, `int("9" * 40)` and `1 << 64` raise `OverflowError`. An integer literal past
+- Integer overflow is not uniform. `*` past 64 bits is an `OverflowError` (`2**40 * 2**40`), as are `//` (`-2**63 // -1`), `divmod`,
+  `math.prod`, `int("9" * 40)` and `1 << 64`. `+`, `-`, unary `-` and `sum()` still wrap around silently: testing them
+  too made the benchmarks 1% slower on average and tight counting loops 4%. `**` and `2 ** 63 - 1` become floats (an `OverflowError` past the double range). An integer literal past
   64 bits is a compile error ("Integer literal too large"); `-9223372036854775808` is fine.
+- A hash or a random generator that counted on `*` wrapping around must keep its numbers small. Cut before the product, and
+  use a multiplier that fits in 64 bits with the mask:
+
+  ```python
+  h = 2166136261                                # FNV-1a, 32 bits: the same value as in CPython
+  for c in text:
+      h = ((h ^ ord(c)) * 16777619) & 0xFFFFFFFF
+  seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+  ```
+
+  With `h` below 2**32 and a multiplier below 2**31 the product always fits. A mask after the product does not help
+  when the product itself is past 64 bits: `(h * 1000003) % (1 << 61)` needs `h` below 2**43.
 - `sum()` of floats is plain addition (`sum([0.1] * 10)` is `0.9999999999999999`).
 - `math.dist` and `math.hypot` can differ from CPython in the last digit: CPython rounds the norm correctly, zen sums
   scaled squares (`dist`) or uses the C library's `hypot`.
@@ -179,7 +202,7 @@ shows the file, the line, the function, the line of source and a caret under the
 - `**` past 64 bits becomes a float, and a float result past the double range (`10.0 ** 400`, `10 ** 400`,
   `math.exp(1000)`, `math.pow`, `sinh`, `cosh`, `exp2`, `expm1`) is an `OverflowError`, as in CPython.
 - Not there, each with a clear error: decorators on methods other than `@staticmethod` and `@classmethod` (`@property`,
-  your own: use a plain method; decorators on module-level functions work), `yield from` (yield each item in a loop), `filter(None, xs)` (use
+  your own: use a plain method; decorators on functions and on classes work), `yield from` (yield each item in a loop), `filter(None, xs)` (use
   `[x for x in xs if x]`), `str.lower` and other methods taken from `str`/`list`/`dict`/`int`/`float` as functions
   (`key=lambda s: s.lower()`), `startswith`/`endswith` with a tuple (test each one), `xs.extend(range(...))` (extend
   takes a list or a string: `xs.extend(list(r))`), `os.getenv(name, default)` (`os.getenv(name)` returns `None`
@@ -190,6 +213,9 @@ shows the file, the line, the function, the line of source and a caret under the
   `frozenset`, `dict.fromkeys`, `str.format_map`/`casefold`/`removeprefix`/`translate`/`maketrans`;
   `issubset`/`issuperset`/`isdisjoint` take a set, not a list. There is no `sys` module: read settings with `os.getenv`.
   Nor `collections`: for `defaultdict`/`Counter` write `d[k] = d.get(k, 0) + 1` or `d.setdefault(k, []).append(v)`.
+  Nor `vars(obj)` (use `dir(obj)` and `getattr`), `id(x)` (use `a is b`; a dict takes any object as a key) or `map` with two
+  iterables (`[f(a, b) for a, b in zip(xs, ys)]`). `d1 | d2` and `d1 |= d2` on dicts are a `TypeError`: use
+  `m = dict(d1); m.update(d2)`.
   Nor `os.environ` (`os.getenv(name) or default`), `os.path.getsize` (read the file and take `len`), `object()` (a
   sentinel can be a list of its own, `_MISSING = ["<missing>"]`, tested with `is`) or `Cls.__mro__`.
 - `sum()` adds numbers and lists only: a list of objects with `__add__`/`__radd__` is a `TypeError` (add them with `+`
@@ -211,7 +237,7 @@ shows the file, the line, the function, the line of source and a caret under the
 - `%d`/`%i`/`%u` of something that is not a number, `%x`/`%o` of a float and `%f`/`%e`/`%g` of a non-number are a
   `TypeError`, as in Python (it used to print 0).
 - Outside strict mode `+` of a string and something else converts the other side (`"a" + None` is `"anil"`,
-  `1 + "a"` is `"1a"`); with `set_strict` (`zen --strict`) it is the `TypeError` Python gives.
+  `1 + "a"` is `"1a"`, `"a" + obj` uses `__str__`); with no string on either side it is a `TypeError`; with `set_strict` (`zen --strict`) it is the `TypeError` Python gives.
 - `os.path.join`, `basename` and `dirname` are those of the `path` module (`zenpy_path.md`): empty parts and
   trailing slashes are removed, and a name with no directory has `"."` as its `dirname`.
 - A `for` over a dict that gains keys goes through the keys it had at the start and then raises `RuntimeError`
@@ -247,7 +273,8 @@ shows the file, the line, the function, the line of source and a caret under the
   64 deep. Past that it is a compile error.
 - A subclass of `random.Random` is seeded from the arguments of the constructor, whether or not its `__init__`
   passes them on.
-- `File.readlines()` returns the lines without their line breaks.
+- `File.readlines()` returns the lines without their line breaks; `readline()` keeps the `"\n"`, as in Python, and
+  counts `size` in bytes.
 - A module is a dict: `math["pi"]` reads the name, where Python raises `TypeError`.
 - A bare name on a line of a class body (`class C:` then `n`) declares a field that starts as `None` (Python: `NameError`).
 - The register limit is 250 per function. A function that needs more is `Too many registers needed in function 'f'
@@ -301,6 +328,8 @@ shows the file, the line, the function, the line of source and a caret under the
   it is an instance at all (`TypeError: A.set() needs an instance of A as self, got B`): the method reads its fields by
   the class's slots. A value that is not an instance can still be passed, as for a class used as a namespace of functions.
 - A dict can be a dict key or set member, by identity (Python rejects it).
+- An instance whose class has `__eq__` and no `__hash__` can be a key too (Python rejects it). All of them share one
+  bucket, so a big set of them is slow: give the class a `__hash__`.
 - `hash(n)` of an int is `n` and `hash(obj)` is what `obj.__hash__()` returns, as in Python, so an instance that
   equals `2` and hashes as `hash(2)` finds the key `2` of a dict or set, and the other way round. CPython turns
   `hash(-1)` into `-2` (and reduces ints past 2**61); Zen does not. `hash` of a string or tuple is Zen's own number.

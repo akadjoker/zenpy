@@ -175,7 +175,12 @@ namespace zen
         if (!path_argument(vm, "rename", args, nargs) || !path_argument(vm, "rename", args + 1, nargs - 1))
             return -1;
         errno = 0;
-        return platform_rename(as_cstring(args[0]), as_cstring(args[1])) ? 0 : os_error(vm, as_cstring(args[0]));
+        if (platform_rename(as_cstring(args[0]), as_cstring(args[1])))
+            return 0;
+        const int code = errno;
+        vm->runtime_error("%s: [Errno %d] %s: '%s' -> '%s'", zen_os_error_class(code), code, strerror(code),
+                          as_cstring(args[0]), as_cstring(args[1]));
+        return -1;
     }
 
     /* getenv(name, default=None) → string or the default */

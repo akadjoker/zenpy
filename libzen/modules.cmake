@@ -41,6 +41,7 @@ zen_module(http        native standard)
 zen_module(subprocess  native standard)
 zen_module(image       native full)
 zen_module(copy        native standard)
+zen_module(errno       native standard)
 zen_module(deque       native standard) # import _collections: the deque of collections
 zen_module(base64      native standard)
 zen_module(hashlib     native standard)

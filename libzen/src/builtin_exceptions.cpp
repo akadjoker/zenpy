@@ -98,6 +98,103 @@ namespace zen
             return 0;
         }
 
+        /* OSError(errno, strerror, filename): args keeps the first two, and the class is the one of the number, as in
+        ** CPython. The two file names have fields of their own. */
+        const int kFieldFilename = 2, kFieldFilename2 = 3;
+
+        VM::ExcKind os_kind(int64_t code)
+        {
+            switch (code)
+            {
+            case ENOENT: return VM::EXC_FILE_NOT_FOUND;
+            case EACCES: case EPERM: return VM::EXC_PERMISSION;
+            case EEXIST: return VM::EXC_FILE_EXISTS;
+            case EISDIR: return VM::EXC_IS_A_DIRECTORY;
+            case ENOTDIR: return VM::EXC_NOT_A_DIRECTORY;
+            case ETIMEDOUT: return VM::EXC_TIMEOUT;
+            default: return VM::EXC_OS;
+            }
+        }
+
+        int os_init(VM *vm, Value *args, int nargs)
+        {
+            ObjInstance *self = self_of(args);
+            if (self->num_fields <= kFieldFilename2 || nargs < 2 || nargs > 5)
+                return exc_init(vm, args, nargs);
+            self->fields[kFieldArgs] = pack_args(vm, args, 2);
+            if (nargs > 2)
+                self->fields[kFieldFilename] = args[2];
+            if (nargs > 4)
+                self->fields[kFieldFilename2] = args[4];
+            if (is_int(args[0]) && self->klass == vm->exception_class(VM::EXC_OS))
+                self->klass = vm->exception_class(os_kind(args[0].as.integer)); /* the same fields */
+            return 0;
+        }
+
+        ObjArray *os_args(const ObjInstance *self)
+        {
+            const Value args = self->num_fields > kFieldFilename2 ? self->fields[kFieldArgs] : val_nil();
+            return is_array(args) && arr_count(as_array(args)) >= 2 ? as_array(args) : nullptr;
+        }
+
+        int os_errno(VM *, Value *args, int)
+        {
+            const ObjArray *pair = os_args(self_of(args));
+            args[0] = pair ? pair->data[0] : val_nil();
+            return 1;
+        }
+
+        int os_strerror(VM *, Value *args, int)
+        {
+            const ObjArray *pair = os_args(self_of(args));
+            args[0] = pair ? pair->data[1] : val_nil();
+            return 1;
+        }
+
+        int exc_str(VM *vm, Value *args, int);
+
+        int os_str(VM *vm, Value *args, int nargs)
+        {
+            const ObjInstance *self = self_of(args);
+            const ObjArray *pair = os_args(self);
+            if (!pair)
+                return exc_str(vm, args, nargs);
+            ct::String out = "[Errno ";
+            zen_append_value(vm, out, pair->data[0], false);
+            out += "] ";
+            zen_append_value(vm, out, pair->data[1], false);
+            for (int at : {kFieldFilename, kFieldFilename2})
+                if (!is_nil(self->fields[at]))
+                {
+                    out += at == kFieldFilename ? ": " : " -> ";
+                    zen_append_value(vm, out, self->fields[at], true);
+                }
+            args[0] = val_obj((Obj *)vm->make_string(out.c_str(), (int)out.size()));
+            return 1;
+        }
+
+        /* The error of open() or os.*, whose text is "[Errno 2] No such file: 'a'" or "...: 'a' -> 'b'": its parts. */
+        void os_parts(VM *vm, ObjInstance *exc, const char *text)
+        {
+            int code = 0, used = 0;
+            if (exc->num_fields <= kFieldFilename2 || sscanf(text, "[Errno %d] %n", &code, &used) != 1 || used == 0)
+                return;
+            const char *reason = text + used, *end = reason + strlen(reason);
+            const char *name = strstr(reason, ": '");
+            const char *reason_end = name && end[-1] == '\'' && end - name > 3 ? name : end;
+            Value parts[2] = {val_int(code), val_obj((Obj *)vm->make_string(reason, (int)(reason_end - reason)))};
+            if (reason_end != end)
+            {
+                name += 3;
+                const char *second = strstr(name, "' -> '");
+                const char *name_end = second ? second : end - 1;
+                exc->fields[kFieldFilename] = val_obj((Obj *)vm->make_string(name, (int)(name_end - name)));
+                if (second && end - 1 >= second + 6)
+                    exc->fields[kFieldFilename2] = val_obj((Obj *)vm->make_string(second + 6, (int)(end - 1 - second - 6)));
+            }
+            exc->fields[kFieldArgs] = pack_args(vm, parts, 2);
+        }
+
         /* BaseException.__new__: a script class whose __init__ never calls super().__init__ still has args and str(e).
         ** The VM runs it with the new instance in the register before the arguments; a call from C++ has them
         ** elsewhere, and there the class's __init__ is all that runs. */
@@ -416,6 +513,9 @@ namespace zen
                 b.method("__str__", key_error_str, 1);
             else if (spec.kind == EXC_SYSTEM_EXIT)
                 b.property("code", system_exit_code);
+            else if (spec.kind == EXC_OS)
+                b.field("filename").field("filename2").method("__init__", os_init, -1).method("__str__", os_str, 1)
+                    .property("errno", os_errno).property("strerror", os_strerror);
             exception_classes_[spec.kind] = b.end();
         }
         def_native("__exc_match__", nat_exc_match, 2);
@@ -729,6 +829,12 @@ namespace zen
                 ObjInstance *inst = as_instance(exc);
                 if (inst->num_fields > kFieldTrace)
                     inst->fields[kFieldTrace] = trace_capture(this);
+                if (text[0] == '[')
+                {
+                    gc_pause(&gc_);
+                    os_parts(this, inst, text);
+                    gc_resume(&gc_);
+                }
                 pending_exception_ = exc;
                 return;
             }

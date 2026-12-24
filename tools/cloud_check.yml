@@ -151,6 +151,9 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DZEN_PLATFORM_DIR=$PWD/../../zen_plataform ${{ matrix.flags }} > /dev/null
           cmake --build build --target zen
       - run: python3 /tmp/size_report.py ${{ matrix.leg }} bin/zen build
+      - name: The tests with an option that is off
+        if: matrix.leg >= '14' && matrix.leg < '17'
+        run: cmake --build build && mkdir -p build-release && ln -sfn "$PWD/bin" build-release/bin && ZEN_BIN="$PWD/bin" bash ./run_tests.sh
       - uses: actions/upload-artifact@v4
         with: { name: "size-${{ matrix.leg }}", path: "size-*.json", retention-days: 5 }
 

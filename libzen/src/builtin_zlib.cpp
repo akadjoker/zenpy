@@ -5,6 +5,7 @@
 */
 #include "module.h"
 #include "vm.h"
+#include "bytecode.h"
 #include "native_args.h"
 #include "inflate.h"
 #include <cstdio>
@@ -14,40 +15,8 @@ namespace zen
 {
     namespace
     {
-        /* CRC-32 four bytes at a time: table[k][b] is the CRC of byte b with k zero bytes after it. Made by the
-        ** compiler, so there is nothing to start and nothing threads share. */
-        struct CrcTable
-        {
-            uint32_t t[4][256];
-            constexpr CrcTable() : t()
-            {
-                for (uint32_t i = 0; i < 256; i++)
-                {
-                    uint32_t c = i;
-                    for (int k = 0; k < 8; k++)
-                        c = c & 1 ? (c >> 1) ^ 0xEDB88320u : c >> 1;
-                    t[0][i] = c;
-                }
-                for (uint32_t i = 0; i < 256; i++)
-                    for (int k = 1; k < 4; k++)
-                        t[k][i] = (t[k - 1][i] >> 8) ^ t[0][t[k - 1][i] & 0xFF];
-            }
-        };
-        constexpr CrcTable kCrc;
-
-        uint32_t crc32(uint32_t crc, const uint8_t *p, size_t n)
-        {
-            crc = ~crc;
-            for (; n >= 4; n -= 4, p += 4)
-            {
-                /* the bytes one by one: right on any byte order and any address */
-                crc ^= (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
-                crc = kCrc.t[3][crc & 0xFF] ^ kCrc.t[2][(crc >> 8) & 0xFF] ^ kCrc.t[1][(crc >> 16) & 0xFF] ^ kCrc.t[0][crc >> 24];
-            }
-            for (; n; n--)
-                crc = (crc >> 8) ^ kCrc.t[0][(crc ^ *p++) & 0xFF];
-            return ~crc;
-        }
+        /* The one that checks bytecode files: a table for two. */
+        uint32_t crc32(uint32_t crc, const uint8_t *p, size_t n) { return bytecode_crc32(p, n, crc); }
 
         uint32_t adler32(uint32_t adler, const uint8_t *p, size_t n)
         {
@@ -106,36 +75,15 @@ namespace zen
         const char kStateName[] = "__zen_zlib_state";
         thread_local int state_hint = -1;
 
-        void zlib_init(VM *vm)
-        {
-            ObjArray *state = native_state(vm, kStateName, 1, state_hint);
-            if (!state)
-            {
-                GC *gc = &vm->get_gc();
-                gc_pause(gc);
-                VM::ClassBuilder b = vm->def_class("error");
-                b.parent("Exception").field("args").field("__traceback__");
-                state = new_array_inline(gc, 1);
-                array_push(gc, state, val_obj((Obj *)b.end(false)));
-                vm->def_global(kStateName, val_obj((Obj *)state));
-                gc_resume(gc);
-            }
-            vm->module_define("error", state->data[0]);
-        }
+        void zlib_init(VM *vm) { vm->module_define("error", native_error_class(vm, kStateName, "error", state_hint)); }
 
         int fail(VM *vm, const char *wrong)
         {
-            ObjArray *state = native_state(vm, kStateName, 1, state_hint);
-            if (!state)
-            {
-                vm->runtime_error("RuntimeError: the state of the zlib module is gone");
-                return -1;
-            }
             char text[128];
             snprintf(text, sizeof text, "Error %d while decompressing data: %s", wrong == kInflateShort ? -5 : -3, wrong);
             GC *gc = &vm->get_gc();
             gc_pause(gc);
-            ObjInstance *e = new_instance(gc, as_class(state->data[0]));
+            ObjInstance *e = new_instance(gc, as_class(native_error_class(vm, kStateName, "error", state_hint)));
             ObjArray *args = new_array_inline(gc, 1);
             array_push(gc, args, val_obj((Obj *)vm->make_string(text)));
             e->fields[0] = val_obj((Obj *)args);

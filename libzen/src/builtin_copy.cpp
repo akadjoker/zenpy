@@ -944,20 +944,9 @@ namespace zen
 
         void copy_init(VM *vm)
         {
-            ObjArray *state = native_state(vm, kErrorName, 1, state_hint);
-            if (!state)
-            {
-                GC *gc = &vm->get_gc();
-                gc_pause(gc);
-                VM::ClassBuilder b = vm->def_class("Error");
-                b.parent("Exception").field("args").field("__traceback__");
-                state = new_array_inline(gc, 1);
-                array_push(gc, state, val_obj((Obj *)b.end(false)));
-                vm->def_global(kErrorName, val_obj((Obj *)state));
-                gc_resume(gc);
-            }
-            vm->module_define("Error", state->data[0]);
-            vm->module_define("error", state->data[0]);
+            const Value error = native_error_class(vm, kErrorName, "Error", state_hint);
+            vm->module_define("Error", error);
+            vm->module_define("error", error);
         }
 
         const NativeReg copy_functions[] = {

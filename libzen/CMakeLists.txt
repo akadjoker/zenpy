@@ -147,7 +147,7 @@ endif()
 option(ZEN_COLD_SMALL "Release: the files that no script loops in are built for size (-Os)" ON)
 if(ZEN_COLD_SMALL AND NOT MSVC AND CMAKE_BUILD_TYPE STREQUAL "Release")
     set(cold ${CORE_SRCS})
-    list(FILTER cold INCLUDE REGEX "/(compiler|compiler_expressions|compiler_statements|emitter|lexer|bytecode|debug|zen_script_info|platform_file|inflate|process_posix|process_win32|builtin_(http|net|os|path|subprocess|sys|time|xml))\\.cpp$")
+    list(FILTER cold INCLUDE REGEX "/(compiler|compiler_expressions|compiler_statements|emitter|lexer|bytecode|debug|zen_script_info|platform_file|inflate|native_args|process_posix|process_win32|builtin_(http|net|os|path|subprocess|sys|time|xml|zlib))\\.cpp$")
     set_property(SOURCE ${cold} APPEND PROPERTY COMPILE_OPTIONS -Os)
 endif()
 

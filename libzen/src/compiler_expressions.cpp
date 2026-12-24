@@ -2045,7 +2045,7 @@ namespace zen
                 {
                     /* at the call, naming the function and the parameter the keywords jumped over */
                     char text[256];
-                    snprintf(text, sizeof(text), "%.*s%s%.*s(): falta o argumento '%.*s' (sem valor por omissão)",
+                    snprintf(text, sizeof(text), "TypeError: %.*s%s%.*s() missing 1 required positional argument: '%.*s'",
                              sig->owner ? (int)sig->owner_len : 0, sig->owner ? sig->owner : "", sig->owner ? "." : "",
                              (int)sig->name_len, sig->name, (int)p.name_len, p.name);
                     error_at(open_paren, text);

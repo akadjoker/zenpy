@@ -1,4 +1,4 @@
-# expect: [line 8] Error at '(': f(): falta o argumento 'b' (sem valor por omissão)
+# expect: [line 8] Error at '(': TypeError: f() missing 1 required positional argument: 'b'
 def f(a, b, c=1):
     return a + b + c
 

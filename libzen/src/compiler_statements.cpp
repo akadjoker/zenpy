@@ -2194,6 +2194,18 @@ namespace zen
 
         consume(TOK_IMPORT, "Expected 'import' after module name.");
 
+        if (strcmp(mod_path, "__future__") == 0) /* what it turns on is how zenpy is */
+        {
+            while (!check(TOK_NEWLINE) && !check(TOK_EOF) && !check(TOK_DEDENT) && !check(TOK_SEMICOLON) && !check(TOK_ERROR))
+                advance();
+            return;
+        }
+        if (strcmp(mod_path, "collections.abc") == 0) /* names for annotations: the module typing has them all */
+        {
+            strcpy(mod_path, "typing");
+            mlen = 6;
+        }
+
         /* from <module> import *  (native modules/plugins only) */
         if (match(TOK_STAR))
         {
@@ -2231,8 +2243,11 @@ namespace zen
         emit_import(mod_reg, mod_path, mlen, line);
         const bool script_module = !vm_->find_lib(mod_path);
 
-        /* Loop over comma-separated names */
+        /* Loop over comma-separated names, which may stand between brackets, over several lines */
+        const bool bracketed = match(TOK_LPAREN);
         do {
+            if (bracketed && check(TOK_RPAREN))
+                break; /* the comma after the last name */
             consume(TOK_IDENTIFIER, "Expected identifier after 'import'.");
             Token field_name = previous_;
 
@@ -2260,6 +2275,8 @@ namespace zen
             free_reg(dest);
 
         } while (match(TOK_COMMA));
+        if (bracketed)
+            consume(TOK_RPAREN, "Expected ')' after the names to import.");
 
         free_reg(mod_reg);
     }

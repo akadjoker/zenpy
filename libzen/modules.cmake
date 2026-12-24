@@ -47,6 +47,7 @@ zen_module(hashlib     native standard)
 zen_module(zlib        native standard) # only the checksums
 zen_module(re          native standard)
 
+zen_module(abc         script standard)
 zen_module(bisect      script standard)
 zen_module(collections script standard deque)
 zen_module(csv         script standard)
@@ -60,6 +61,7 @@ zen_module(operator    script standard)
 zen_module(statistics  script standard math)
 zen_module(string      script standard)
 zen_module(textwrap    script standard)
+zen_module(typing      script standard)
 
 # --- What this build has ---
 # small: only the language and its builtin functions. standard: all that needs nothing from outside. full: image too.

@@ -7,13 +7,14 @@ def check(got, want):
     if got != want:
         raise Exception("got " + repr(got) + ", want " + repr(want))
 
-check(len(open("/proc/self/status").read()) > 20, True)
-check(len(open("/proc/self/status").readlines()) > 3, True)
-check(len(io.read("/proc/self/status")) > 20, True)
-check(len(io.readlines("/proc/self/status")) > 3, True)
-check(len(io.readbytes("/proc/self/status")) > 20, True)
+if os.path.exists("/proc/self/status"):  # Linux
+    check(len(open("/proc/self/status").read()) > 20, True)
+    check(len(open("/proc/self/status").readlines()) > 3, True)
+    check(len(io.read("/proc/self/status")) > 20, True)
+    check(len(io.readlines("/proc/self/status")) > 3, True)
+    check(len(io.readbytes("/proc/self/status")) > 20, True)
 
-name = "/tmp/zen_test_205_read_to_end.txt"
+name = "_zen_test_205.txt"  # beside the test run: Windows has no /tmp
 f = open(name, "w")
 f.write("abcdef\nline2\n")
 f.close()

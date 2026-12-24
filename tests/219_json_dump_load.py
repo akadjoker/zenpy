@@ -3,7 +3,7 @@
 import json
 import os
 
-path = os.path.join(os.getenv("TMPDIR") or "/tmp", "zen_test_219.json")
+path = "_zen_test_219.json"  # beside the test run: Windows has no /tmp
 data = {"name": "lvl", "pos": [1.5, -2], "tags": ["a", "b"], "n": None, "ok": True}
 with open(path, "w") as f:
     json.dump(data, f)

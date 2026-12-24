@@ -1,6 +1,9 @@
 # A name a nested function assigns itself (plain, tuple/unpack, augmented, for target,
 # with-as, except-as, import) is that function's own local: the enclosing function, which
 # only assigns the same name afterwards, is not told about it.
+import os
+nothing = "/dev/null" if os.path.exists("/dev/null") else "NUL"
+
 def outer(t):
     def alpha(im):
         low, mid, high, most = 0, 0, 0, 0
@@ -19,7 +22,7 @@ def outer(t):
             raise ValueError("x")
         except ValueError as err:
             msg = str(err)
-        with open("/dev/null") as fh:
+        with open(nothing) as fh:
             pass
         import math as mm
         return total, msg, mm.floor(2.5)

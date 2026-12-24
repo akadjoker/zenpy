@@ -21,9 +21,9 @@
 #include "memory.h"
 #include "bytecode.h"
 #include "zen_bind.hpp"
+#include "test_platform.h"
 
 #include <cstdio>
-#include <unistd.h>
 #include <cstdlib>
 #include <cstring>
 #include <utility>
@@ -3474,15 +3474,15 @@ static int64_t global_int(VM &vm, const char *name)
 static void test_forget_script_modules()
 {
     printf("\n--- Reloading imported .py modules ---\n");
-    char dir[] = "/tmp/zen_reload_XXXXXX";
-    if (!mkdtemp(dir))
+    const std::string dir = test_make_dir("zen_reload");
+    if (dir.empty())
     {
         TEST("temporary directory");
-        FAIL("mkdtemp failed");
+        FAIL("could not make a folder");
         return;
     }
-    const std::string mod = std::string(dir) + "/zreload_mod.py";
-    const std::string mainp = std::string(dir) + "/main.py";
+    const std::string mod = dir + "/zreload_mod.py";
+    const std::string mainp = dir + "/main.py";
     const char *main_src = "import zreload_mod\n"
                            "import math\n"
                            "v = zreload_mod.ANKLE\n"
@@ -3513,7 +3513,7 @@ static void test_forget_script_modules()
     vm.forget_script_modules();
     CHECK(vm.forget_script_modules() == 0, "expected 0");
     remove(mod.c_str());
-    rmdir(dir);
+    test_remove_dir(dir);
 }
 
 static std::string g_mem_err;
@@ -3559,14 +3559,14 @@ static void test_source_with_length()
 static void test_add_module_source()
 {
     printf("\n--- Modules kept in memory ---\n");
-    char dir[] = "/tmp/zen_mem_XXXXXX";
-    if (!mkdtemp(dir))
+    const std::string dir = test_make_dir("zen_mem");
+    if (dir.empty())
     {
         TEST("temporary directory");
-        FAIL("mkdtemp failed");
+        FAIL("could not make a folder");
         return;
     }
-    const std::string mainp = std::string(dir) + "/main.py";
+    const std::string mainp = dir + "/main.py";
 
     {
         VM vm;
@@ -3577,17 +3577,17 @@ static void test_add_module_source()
     }
     {
         VM vm;
-        vm.add_search_path(dir);
+        vm.add_search_path(dir.c_str());
         vm.add_module_source("zmem_b", "VAL = 1\n");
         TEST("without a file, memory is used");
         run_source(vm, "import zmem_b\nv = zmem_b.VAL\n", mainp.c_str());
         CHECK(!vm.had_error() && global_int(vm, "v") == 1, "expected 1");
     }
     {
-        const std::string file = std::string(dir) + "/zmem_c.py";
+        const std::string file = dir + "/zmem_c.py";
         write_text(file, "VAL = 2\n");
         VM vm;
-        vm.add_search_path(dir);
+        vm.add_search_path(dir.c_str());
         vm.add_module_source("zmem_c", "VAL = 1\n");
         TEST("a file in a folder wins over memory");
         run_source(vm, "import zmem_c\nv = zmem_c.VAL\n", mainp.c_str());
@@ -3620,16 +3620,16 @@ static void test_add_module_source()
         /* compile errors go to the host's error stream (stderr here), as a file module's do */
         VM vm;
         vm.add_module_source("zmem_f", "x = 1\ny = (\n");
-        const std::string errfile = std::string(dir) + "/err.txt";
+        const std::string errfile = dir + "/err.txt";
         fflush(stderr);
-        const int saved = dup(2);
+        const int saved = test_dup(2);
         FILE *ef = fopen(errfile.c_str(), "w");
-        dup2(fileno(ef), 2);
+        test_dup2(test_fileno(ef), 2);
         fclose(ef);
         run_source(vm, "import zmem_f\n", mainp.c_str());
         fflush(stderr);
-        dup2(saved, 2);
-        close(saved);
+        test_dup2(saved, 2);
+        test_close(saved);
         std::string text;
         FILE *rf = fopen(errfile.c_str(), "r");
         char buf[512];
@@ -3653,7 +3653,7 @@ static void test_add_module_source()
         TEST("a runtime error says zmem_g.py, line 3");
         CHECK(g_mem_err.find("zmem_g.py\", line 3") != std::string::npos, g_mem_err.c_str());
     }
-    rmdir(dir);
+    test_remove_dir(dir);
 }
 
 /* ---- set_strict: the silent mistakes become errors, no name is taken away ---- */
@@ -3851,6 +3851,7 @@ static void test_sleep_stop()
 {
     printf("\n--- time.sleep and request_stop ---\n");
     using Clock = std::chrono::steady_clock;
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__) /* std::thread aborts in a wasm build without threads */
     {
         VM vm;
         vm.open_lib_globals(&zen_lib_base);
@@ -3875,6 +3876,7 @@ static void test_sleep_stop()
         const double again = std::chrono::duration<double>(Clock::now() - t1).count();
         CHECK(!vm.had_error() && global_int(vm, "slept") == 2 && again >= 0.045, "expected a normal 50 ms sleep");
     }
+#endif
     {
         VM vm; /* no stop requests enabled: the sleep is the whole time */
         vm.open_lib_globals(&zen_lib_base);

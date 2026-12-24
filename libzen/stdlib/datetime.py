@@ -1,5 +1,5 @@
 # datetime: date, time, datetime, timedelta and timezone. See docs/zenpy_datetime.md.
-# There is no way to ask for the local time zone, so what needs it raises NotImplementedError.
+# The local time zone comes from time.localtime().
 
 import math
 import time as _clock
@@ -8,7 +8,7 @@ MINYEAR = 1
 MAXYEAR = 9999
 
 _KEEP = ["<keep>"]
-_NO_LOCAL = "zen cannot read the local time zone: give a time zone, as in datetime.now(timezone.utc)"
+_EPOCH_ORDINAL = 719163  # 1970-01-01
 
 _MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
            "October", "November", "December"]
@@ -877,11 +877,12 @@ class date:
 
     @classmethod
     def today(cls):
-        raise NotImplementedError(_NO_LOCAL)
+        return cls.fromtimestamp(_clock.time())
 
     @classmethod
     def fromtimestamp(cls, timestamp):
-        raise NotImplementedError(_NO_LOCAL)
+        v = _local_moment(math.floor(timestamp) if isinstance(timestamp, float) else timestamp)
+        return cls(v[0], v[1], v[2])
 
     def toordinal(self):
         return _ymd2ord(self.year, self.month, self.day)
@@ -1347,6 +1348,77 @@ def _strptime(data_string, format):
     return [year, month, day, hour, minute, second, fraction, zone]
 
 
+# ---------------------------------------------------------------- moments: seconds since 1970, in UTC
+
+# A timestamp as [whole seconds, microseconds], rounded half to even like CPython.
+def _split_timestamp(t):
+    if isinstance(t, float):
+        if math.isnan(t):
+            raise ValueError("Invalid value NaN (not a number)")
+        if not (t < 300000000000.0 and t > -70000000000.0):
+            raise ValueError("year is out of range")
+        pair = math.modf(t)
+        us = round(pair[0] * 1000000.0)
+        seconds = int(pair[1])
+        if us >= 1000000:
+            seconds += 1
+            us -= 1000000
+        elif us < 0:
+            seconds -= 1
+            us += 1000000
+        return [seconds, us]
+    if isinstance(t, int):
+        return [t, 0]
+    raise TypeError("'" + _type_name(t) + "' object cannot be interpreted as an integer")
+
+
+# [year, month, day, hour, minute, second]
+def _moment(seconds):
+    ordinal = _EPOCH_ORDINAL + seconds // 86400
+    if ordinal < 1 or ordinal > _MAX_ORDINAL:
+        raise ValueError("year " + str(_ord2ymd(ordinal)[0]) + " is out of range")
+    v = _ord2ymd(ordinal)
+    s = seconds % 86400
+    return [v[0], v[1], v[2], s // 3600, s // 60 % 60, s % 60]
+
+
+def _local_offset(seconds):
+    return _clock.localtime(seconds).tm_gmtoff
+
+
+def _local_moment(timestamp):
+    seconds = _split_timestamp(timestamp)[0]
+    _moment(seconds)  # a year out of range is this ValueError, not an error of the system
+    return _moment(seconds + _local_offset(seconds))
+
+
+# The moment when the clocks here show `shown` (the same count, but of local time). When the clocks go back an hour is
+# shown twice: the first one, or the last with `later`. When they go forward an hour is never shown: moved by the change.
+# The search is the one of CPython, whose `fold` is `later`.
+def _local_to_utc(shown, later):
+    a = _local_offset(shown)
+    first = shown - a
+    b = _local_offset(first)
+    if b == a:
+        b = _local_offset(first + (86400 if later else -86400))
+        if a == b:
+            return first
+        shows_first = True
+    else:
+        shows_first = False
+    second = shown - b
+    if _local_offset(second) == b:
+        return second
+    if shows_first:
+        return first
+    return min(first, second) if later else max(first, second)
+
+
+def _local_zone(seconds):
+    t = _clock.localtime(seconds)
+    return timezone(timedelta(0, t.tm_gmtoff), t.tm_zone)
+
+
 # ---------------------------------------------------------------- datetime
 
 class datetime(date):
@@ -1364,13 +1436,11 @@ class datetime(date):
 
     @classmethod
     def now(cls, tz=None):
-        if tz is None:
-            raise NotImplementedError(_NO_LOCAL)
         return cls.fromtimestamp(_clock.time(), tz)
 
     @classmethod
     def today(cls):
-        raise NotImplementedError(_NO_LOCAL)
+        return cls.fromtimestamp(_clock.time())
 
     @classmethod
     def utcnow(cls):
@@ -1378,36 +1448,16 @@ class datetime(date):
 
     @classmethod
     def utcfromtimestamp(cls, t):
-        if isinstance(t, float):
-            if math.isnan(t):
-                raise ValueError("Invalid value NaN (not a number)")
-            if not (t < 300000000000.0 and t > -70000000000.0):
-                raise ValueError("year is out of range")
-            pair = math.modf(t)
-            us = round(pair[0] * 1000000.0)
-            seconds = int(pair[1])
-            if us >= 1000000:
-                seconds += 1
-                us -= 1000000
-            elif us < 0:
-                seconds -= 1
-                us += 1000000
-        elif isinstance(t, int):
-            seconds = t
-            us = 0
-        else:
-            raise TypeError("'" + _type_name(t) + "' object cannot be interpreted as an integer")
-        ordinal = 719163 + seconds // 86400
-        if ordinal < 1 or ordinal > _MAX_ORDINAL:
-            raise ValueError("year " + str(_ord2ymd(ordinal)[0]) + " is out of range")
-        v = _ord2ymd(ordinal)
-        s = seconds % 86400
-        return cls(v[0], v[1], v[2], s // 3600, s // 60 % 60, s % 60, us)
+        parts = _split_timestamp(t)
+        v = _moment(parts[0])
+        return cls(v[0], v[1], v[2], v[3], v[4], v[5], parts[1])
 
     @classmethod
     def fromtimestamp(cls, timestamp, tz=None):
         if tz is None:
-            raise NotImplementedError(_NO_LOCAL)
+            parts = _split_timestamp(timestamp)
+            v = _local_moment(parts[0])
+            return cls(v[0], v[1], v[2], v[3], v[4], v[5], parts[1])
         offset = tz.utcoffset(None)
         moment = cls.utcfromtimestamp(timestamp)
         return (moment + offset).replace(tzinfo=tz)
@@ -1487,17 +1537,31 @@ class datetime(date):
             span = span - offset
         return span
 
+    # whole seconds since 1970, of the clock this datetime shows
+    def _shown(self):
+        return ((self.toordinal() - _EPOCH_ORDINAL) * 86400 + self.hour * 3600 + self.minute * 60
+                + self.second)
+
     def timestamp(self):
         if self.tzinfo is None:
-            raise NotImplementedError(_NO_LOCAL)
-        return (self._since() - timedelta(719163)).total_seconds()
+            return _local_to_utc(self._shown(), False) + self.microsecond / 1e6
+        return (self._since() - timedelta(_EPOCH_ORDINAL)).total_seconds()
 
     def astimezone(self, tz=None):
-        if tz is None or self.tzinfo is None:
-            raise NotImplementedError(_NO_LOCAL)
-        if tz is self.tzinfo:
+        if tz is not None and not isinstance(tz, tzinfo):
+            raise TypeError("tzinfo argument must be None or of a tzinfo subclass, not type '"
+                            + _type_name(tz) + "'")
+        if tz is not None and tz is self.tzinfo:
             return self
-        utc = self - self.utcoffset()
+        offset = self.utcoffset()
+        if offset is None:
+            shown = self._shown()
+            # in the hour that is never shown CPython takes the zone of before the change
+            at = min(_local_to_utc(shown, False), _local_to_utc(shown, True))
+            offset = timedelta(0, _local_offset(at))
+        utc = self - offset
+        if tz is None:
+            tz = _local_zone(utc._shown())
         return (utc + tz.utcoffset(None)).replace(tzinfo=tz)
 
     def isoformat(self, sep="T", timespec="auto"):

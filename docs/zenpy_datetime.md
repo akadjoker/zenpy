@@ -4,17 +4,11 @@ Import with: `import datetime` or `from datetime import date, datetime, timedelt
 
 Written in zen (`libzen/stdlib/datetime.py`). The calendar arithmetic is integer only.
 
-## No local time zone
+## Local time
 
-Zen has no way to ask the system for the local time zone. Everything that needs it raises `NotImplementedError`
-instead of taking UTC for it:
-
-- `date.today()`, `datetime.today()`, `datetime.now()` without a zone
-- `date.fromtimestamp(t)`, `datetime.fromtimestamp(t)` without a zone
-- `timestamp()` of a naive datetime, `astimezone()` of a naive one or without a zone
-
-Give a zone, or ask for UTC by name: `datetime.now(timezone.utc)`, `datetime.utcnow()`,
-`datetime.fromtimestamp(t, timezone(timedelta(hours=1)))`.
+`now()`, `today()` and `fromtimestamp(t)` without a zone give the local time of the system, from `time.localtime`.
+`timestamp()` of a datetime without a zone reads it as local time, and `astimezone()` gives the local zone as a fixed
+offset, as in Python.
 
 ## What is there
 
@@ -50,6 +44,8 @@ Arithmetic (`+ - * / // %`), comparisons, `==` and use as a dict key or set memb
 - `date.fromisoformat` refuses text after a `YYYYMMDD` date; CPython 3.12 ignores two characters of it
   (`"2024010199"`).
 - A week date in year 0 is "Invalid isoformat string" (CPython 3.12 says "month must be in 1..12").
+- There is no `fold`: the hour that is shown twice when the clocks go back is always the first one.
+- A timestamp out of range is a `ValueError` or an `OverflowError` whose text may differ.
 
 Not implemented: `timetuple`, `utctimetuple`, `fold`, `zoneinfo`.
 

@@ -14,8 +14,11 @@ Written in zen (`libzen/stdlib/logging.py`).
 | `Formatter(fmt, datefmt, style, validate, defaults)` | `%` style |
 | `getLevelName`, `addLevelName`, `disable`, `shutdown`, the level numbers | |
 
-Fields of a format: `name`, `levelname`, `levelno`, `message`, `msg`, `created`, `msecs`, `asctime` (see below) and
+Fields of a format: `name`, `levelname`, `levelno`, `message`, `msg`, `created`, `msecs`, `asctime` and
 those given with `extra=`.
+
+`asctime` is local time; `Formatter.converter = time.gmtime` makes it UTC. `datefmt`, `default_time_format` and
+`default_msec_format` work as in Python.
 
 ```python
 import logging
@@ -27,9 +30,6 @@ log.info("%d rows", 120)
 
 ## Differences from Python
 
-- **`%(asctime)s` needs the local time zone, which zen cannot read**: formatting it raises `NotImplementedError`.
-  Leave it out, or define `formatTime` in a subclass of `Formatter` (`from logging import Formatter`: zen does not
-  take a dotted name as a base class).
 - No `%(pathname)s`, `filename`, `module`, `lineno`, `funcName`, `relativeCreated`, `thread`, `process` and their
   names: a format with one of them is a `ValueError`.
 - **No tracebacks.** `exception()` logs the message only. With `exc_info=e` (the exception itself) a second line has

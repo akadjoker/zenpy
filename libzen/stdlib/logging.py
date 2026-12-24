@@ -96,6 +96,10 @@ def _field_names(fmt):
 
 
 class Formatter:
+    converter = time.localtime
+    default_time_format = "%Y-%m-%d %H:%M:%S"
+    default_msec_format = "%s,%03d"
+
     def __init__(self, fmt=None, datefmt=None, style="%", validate=True, defaults=None):
         if style != "%":
             if style == "{" or style == "$":
@@ -119,8 +123,13 @@ class Formatter:
         return "asctime" in self._names
 
     def formatTime(self, rec, datefmt=None):
-        raise NotImplementedError("zen cannot read the local time zone, so it has no %(asctime)s:"
-                                  " leave it out or define formatTime() in a Formatter subclass")
+        moment = self.converter(rec.created)
+        if datefmt:
+            return time.strftime(datefmt, moment)
+        out = time.strftime(self.default_time_format, moment)
+        if self.default_msec_format:
+            out = self.default_msec_format % (out, rec.msecs)
+        return out
 
     def formatException(self, exc_info):
         text = str(exc_info)

@@ -337,8 +337,10 @@ namespace zen
             *ended = false;
             if (had_error_)
             {
+                const Value exc = pending_exception_;
                 if (take_exception(stop, VM::EXC_STOP_ITERATION))
                 {
+                    iteration_end_ = exc;
                     close_upvalues(fiber, base);
                     fiber->frame_count = frames;
                     fiber->stack_top = base;

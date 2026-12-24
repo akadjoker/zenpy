@@ -614,6 +614,18 @@ namespace zen
         gc_resume(&gc_);
     }
 
+    void VM::raise_iteration_end(Value it, Value returned)
+    {
+        if (is_instance(it) && as_instance(it)->klass != iterator_class_)
+        {
+            gc_pause(&gc_); /* nothing else holds it until it is raised */
+            raise_value(iteration_end_, false);
+            gc_resume(&gc_);
+        }
+        else
+            raise_stop_iteration(returned);
+    }
+
     void VM::raise_key_error(Value key)
     {
         gc_pause(&gc_);

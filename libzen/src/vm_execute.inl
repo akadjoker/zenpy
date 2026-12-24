@@ -2678,7 +2678,9 @@
                     const int next_default = ZEN_C(i);
                     if (next_default == 0)
                     {
-                        RT_ERROR("StopIteration: ");
+                        SAVE_IP();
+                        raise_iteration_end(it, val_nil());
+                        ERROR_EXIT();
                     }
                     R[ZEN_A(i)] = R[next_default - 1];
                     NEXT();

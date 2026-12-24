@@ -47,6 +47,10 @@ class Count:
 
 assert stop(next, Count()) == ("over", ("over",), "over") and list(Count()) == []
 try:
+    next(Count())
+except StopIteration as e:
+    assert e.value == "over" and next(Count(), 5) == 5
+try:
     assert False
 except AssertionError as e:
     assert e.args == () and str(e) == ""

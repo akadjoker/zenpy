@@ -545,6 +545,8 @@ namespace zen
         /* KeyError with the key itself as its argument, so str(e) is repr(key). */
         ZEN_FAILURE void raise_key_error(Value key);
         ZEN_FAILURE void raise_stop_iteration(Value returned); /* e.value: what the generator returned */
+        /* next(it) after iter_step gave 0: the StopIteration a __next__ raised, or a new one with `returned` */
+        ZEN_FAILURE void raise_iteration_end(Value it, Value returned);
 
     private:
 /*
@@ -677,6 +679,7 @@ namespace zen
         /* An exception in flight: raised, and a handler somewhere will take it. Nil
         ** otherwise. When no handler exists the error is printed at once, as always. */
         Value pending_exception_ = val_nil();
+        Value iteration_end_ = val_nil(); /* what the last __next__ ended with: read at once by raise_iteration_end, not a root */
         ObjClass *exception_classes_[EXC_COUNT] = {};
         ObjClass *iterator_class_ = nullptr; /* fields: the iterable, the position (see iter_step) */
         /* While a script method runs for the iteration protocol, an exception it

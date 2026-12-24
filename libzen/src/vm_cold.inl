@@ -206,7 +206,7 @@
         {
             if (nargs < 2)
             {
-                vm->raise_stop_iteration(ending ? ending->transfer_value : val_nil());
+                vm->raise_iteration_end(it, ending ? ending->transfer_value : val_nil());
                 return -1;
             }
             item = args[1];

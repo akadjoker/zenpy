@@ -5,12 +5,12 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <string>
 
 #if defined(_WIN32)
 #include <direct.h>
 #include <io.h>
-#include <process.h>
 #define test_dup _dup
 #define test_dup2 _dup2
 #define test_close _close
@@ -30,7 +30,7 @@ inline std::string test_make_dir(const char *prefix)
     const char *base = getenv("TEMP");
     for (int i = 0; i < 1000; i++)
     {
-        const std::string dir = std::string(base ? base : ".") + "/" + prefix + "_" + std::to_string(_getpid()) + "_" +
+        const std::string dir = std::string(base ? base : ".") + "/" + prefix + "_" + std::to_string((long long)time(nullptr)) + "_" +
                                 std::to_string(i);
         if (_mkdir(dir.c_str()) == 0)
             return dir;

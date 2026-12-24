@@ -30,9 +30,11 @@ Constructor: `File(path[, mode])` → File instance
 | Method | Arity | Description |
 |--------|-------|-------------|
 | `read` | -1 | Read N bytes (or rest of file). |
+| `readline` | -1 | Read one line with its `"\n"` (or at most N bytes); `""` at the end of the file. |
 | `readlines` | 0 | Read remaining lines as array. |
 | `readbytes` | -1 | Read N bytes as Uint8Array (or rest). |
 | `write` | 1 | Write string, return bytes written. |
+| `writelines` | 1 | Write each string of an iterable, with nothing between them. |
 | `writebytes` | 1 | Write buffer, return bytes written. |
 | `seek` | -1 | Move file pointer. |
 | `tell` | 0 | Get current file position. |

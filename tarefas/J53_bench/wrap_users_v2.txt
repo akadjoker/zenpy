@@ -1,0 +1,40 @@
+DIFF      tests/crazy/generated/globals_65536.py  rc 0->124
+DIFF      tests/crazy/generated/int_op_add.py  rc 0->0
+DIFF      tests/crazy/generated/int_op_mul.py  rc 0->0
+DIFF      tests/crazy/generated/int_op_sub.py  rc 0->0
+DIFF      tests/crazy/str_format_precision_huge.py  rc 0->124
+OVERFLOW  tests/diff/01_numbers.py  rc 0->1  [zen runtime error] OverflowError: 1099511627776 * 1099511627776 does not fit in a 64-bit integer
+OVERFLOW  tests/diff/10_misc_semantics.py  rc 0->1  [zen runtime error] OverflowError: 1000000000000000000 * 10 does not fit in a 64-bit integer
+DIFF      tests/manual/algo_bench/py/gamebench.py  rc 0->0
+DIFF      tests/manual/algo_bench/py/hanoi.py  rc 0->0
+DIFF      tests/manual/algo_bench/py/pathfind.py  rc 0->0
+DIFF      tests/manual/algo_bench/py/spatial.py  rc 0->0
+DIFF      tests/manual/algo_bench/zen_typed/gamebench.py  rc 0->0
+DIFF      tests/manual/algo_bench/zen_typed/hanoi.py  rc 0->0
+DIFF      tests/manual/algo_bench/zen_typed/pathfind.py  rc 0->0
+DIFF      tests/manual/algo_bench/zen_typed/spatial.py  rc 0->0
+DIFF      tests/manual/cross_lang_bench/python/binary_trees.py  rc 0->0
+DIFF      tests/manual/cross_lang_bench/python/fib.py  rc 0->0
+DIFF      tests/manual/cross_lang_bench/python/for_loop.py  rc 0->0
+DIFF      tests/manual/cross_lang_bench/python/method_call.py  rc 0->0
+DIFF      tests/manual/cross_lang_bench/zen/binary_trees.py  rc 0->0
+DIFF      tests/manual/cross_lang_bench/zen/fib.py  rc 0->0
+DIFF      tests/manual/cross_lang_bench/zen/for_loop.py  rc 0->0
+DIFF      tests/manual/cross_lang_bench/zen/for_loop_local.py  rc 0->0
+DIFF      tests/manual/cross_lang_bench/zen/method_call.py  rc 0->0
+DIFF      tests/manual/microbench/call_base.py  rc 0->0
+DIFF      tests/manual/microbench/call_f0.py  rc 0->0
+DIFF      tests/manual/microbench/call_f3.py  rc 0->0
+DIFF      tests/manual/microbench/call_fbig.py  rc 0->0
+DIFF      tests/manual/microbench/call_m_dyn.py  rc 0->0
+DIFF      tests/manual/microbench/call_m_typed.py  rc 0->0
+DIFF      tests/manual/microbench/call_m_void.py  rc 0->0
+DIFF      tests/manual/microbench/foreach.py  rc 0->0
+DIFF      tests/manual/microbench/forrange.py  rc 0->0
+DIFF      tests/manual/microbench/forrange_empty.py  rc 0->0
+DIFF      tests/manual/microbench/selffield.py  rc 0->0
+DIFF      tests/manual/microbench/typedparam.py  rc 0->0
+DIFF      tests/manual/microbench/vec_math.py  rc 0->0
+DIFF      tests/manual/microbench/vec_math_class.py  rc 0->0
+OVERFLOW  tests/manual/natural/ecosystem.py  rc 0->1  [zen runtime error] OverflowError: 71000448000726 * 1000003 does not fit in a 64-bit integer
+checked 894 programs

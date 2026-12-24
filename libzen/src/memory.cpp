@@ -924,6 +924,26 @@ namespace zen
     static uint32_t array_key_hash(ObjArray *arr, int depth);
     static bool array_key_equal(ObjArray *a, ObjArray *b, int depth);
 
+    /* The key hash of an object that is not a string. */
+    static ZEN_NOINLINE uint32_t object_key_hash(Obj *o)
+    {
+        if (o->type == OBJ_ARRAY)
+            return array_key_hash((ObjArray *)o, 0); /* a list key is a tuple: by value */
+        if (o->type == OBJ_INSTANCE)
+        {
+            const Value *slots = ((ObjInstance *)o)->klass->operator_slots;
+            if (!is_nil(slots[kSlotHash]))
+                return instance_key_hash((ObjInstance *)o); /* the class has __hash__ */
+            if (!is_nil(slots[kSlotEq]))
+                return 0; /* two of them can be equal, and nothing says what they share: one bucket, __eq__ decides */
+        }
+        /* Equal only to itself, and the collector never moves it: its address. The low bits of the hash pick the
+        ** bucket, so they come from the high half of the product, folded: the addresses are evenly spaced, and one
+        ** multiplication alone leaves long chains past 100 000 objects. */
+        const uint64_t p = (uint64_t)((uintptr_t)o >> 4) * 0x9E3779B97F4A7C15ull;
+        return (uint32_t)((p >> 32) ^ (p >> 44));
+    }
+
     static inline uint32_t hash_value(Value v)
     {
         uint32_t h;
@@ -960,14 +980,14 @@ namespace zen
                 break;
             }
             case VAL_OBJ:
-                h = v.as.obj->hash;
-                if (__builtin_expect(h == 0 && v.as.obj->type == OBJ_STRING, 0))
-                    h = string_hash_slow((ObjString *)v.as.obj);
-                else if (__builtin_expect(v.as.obj->type == OBJ_ARRAY, 0))
-                    h = array_key_hash((ObjArray *)v.as.obj, 0); /* a list key is a tuple: by value */
-                else if (__builtin_expect(v.as.obj->type == OBJ_INSTANCE, 0) &&
-                         !is_nil(((ObjInstance *)v.as.obj)->klass->operator_slots[kSlotHash]))
-                    h = instance_key_hash((ObjInstance *)v.as.obj); /* the class has __hash__ */
+                if (__builtin_expect(v.as.obj->type == OBJ_STRING, 1))
+                {
+                    h = v.as.obj->hash;
+                    if (__builtin_expect(h == 0, 0))
+                        h = string_hash_slow((ObjString *)v.as.obj);
+                }
+                else
+                    h = object_key_hash(v.as.obj);
                 break;
             case VAL_VEC2:
             case VAL_VEC3:

@@ -313,7 +313,7 @@ case STR_REPEAT:
     }
     /* n was cut to 32 bits and the length could wrap: a short buffer, then n copies into it */
     int64_t new_len;
-    if (__builtin_mul_overflow((int64_t)str->length, n, &new_len) || new_len > 0x7FFFFFFF)
+    if (mul_overflow_i64((int64_t)str->length, n, &new_len) || new_len > 0x7FFFFFFF)
     {
         RT_ERROR("MemoryError: string repetition too large");
     }

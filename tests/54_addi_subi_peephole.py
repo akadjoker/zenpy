@@ -61,14 +61,22 @@ assert (vec - 1).v == -5
 assert (vec + 1).v == (vec + one).v
 assert (vec - 1).v == (vec - one).v
 
-# --- instance WITHOUT __add__: OP_ADD stringifies both sides and concatenates ---
+# --- instance WITHOUT __add__: a TypeError, as OP_ADD's ---
 class Plain:
     def __str__(self):
         return "plain"
 
 p = Plain()
-assert p + 1 == "plain1"
-assert p + 1 == p + one
+def folded():
+    return p + 1
+def general():
+    return p + one
+for f in (folded, general):
+    try:
+        f()
+        assert False
+    except TypeError:
+        pass
 
 # --- nested / chained: only the innermost literal folds, result unchanged ---
 x = 10

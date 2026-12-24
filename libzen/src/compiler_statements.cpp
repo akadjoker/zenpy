@@ -130,9 +130,12 @@ namespace zen
             if (match(TOK_DEF))
                 fun_declaration();
             else if (match(TOK_CLASS))
-                class_declaration();
+                decorated_class();
             else
+            {
+                pending_decorator_count_ = 0;
                 error("Expected 'def' or 'class' after decorator.");
+            }
         }
         else if (check(TOK_IMPORT))
         {
@@ -545,6 +548,7 @@ namespace zen
         hidden.length = name_len;
 
         /* Evaluate in the function that holds the def, not in the one being built. */
+        const OtherFunction other(*this);
         CompilerState *child = state_;
         state_ = child->parent;
         int outer_reg = -1;
@@ -722,8 +726,42 @@ namespace zen
         }
     }
 
+    /* The class after its decorators: `C = d1(d2(C))` once the class is made. The decorators are taken off the pending
+    ** list first, or the first def inside the class (or after it) would get them. */
+    void Compiler::decorated_class()
+    {
+        const Token name = current_;
+        const int count = pending_decorator_count_;
+        int regs[kMaxDecorators];
+        for (int i = 0; i < count; i++)
+            regs[i] = pending_decorator_regs_[i];
+        pending_decorator_count_ = 0;
+        class_declaration();
+        if (had_error_ || count == 0)
+            return;
+        const int gidx = find_or_add_global(name.start, name.length);
+        /* The registers are in a row, so each result is already where the next call reads its argument. */
+        const int arg = alloc_reg();
+        state_->emitter.emit_abx(OP_GETGLOBAL, arg, gidx, name.line);
+        free_reg(arg);
+        for (int i = count - 1; i >= 0; i--)
+        {
+            state_->emitter.emit_abc(OP_CALL, regs[i], 1, 1, name.line);
+            if (i > 0)
+                free_reg(regs[i]);
+        }
+        state_->emitter.emit_abx(OP_SETGLOBAL, regs[0], gidx, name.line);
+        free_reg(regs[0]);
+    }
+
     void Compiler::fun_declaration(bool force_async)
     {
+        /* This def's own decorators: a def inside its body must not take them. */
+        const int decorator_count = pending_decorator_count_;
+        int decorator_regs[kMaxDecorators];
+        for (int i = 0; i < decorator_count; i++)
+            decorator_regs[i] = pending_decorator_regs_[i];
+        pending_decorator_count_ = 0;
         if (function_nesting_too_deep())
             return;
         consume(TOK_IDENTIFIER, "Expected function name.");
@@ -789,6 +827,7 @@ namespace zen
             }
         }
 
+        const OtherFunction other(*this);
         CompilerState *enclosing = state_;
         state_ = &fn_state;
 
@@ -858,9 +897,9 @@ namespace zen
             state_->emitter.emit_abx(OP_CLOSURE, reg, ki, name.line);
 
             /* Apply decorators (innermost first, i.e. reverse order) */
-            for (int di = pending_decorator_count_ - 1; di >= 0; di--)
+            for (int di = decorator_count - 1; di >= 0; di--)
             {
-                int dec_reg = pending_decorator_regs_[di];
+                int dec_reg = decorator_regs[di];
                 /* reg = dec_reg(reg): CALL dec_reg, reg, 1 result */
                 /* Shift fn to dec_reg+1 so CALL base=dec_reg, args=[fn] */
                 int tmp = alloc_reg();
@@ -871,7 +910,6 @@ namespace zen
                 free_reg(tmp);
                 free_reg(dec_reg);
             }
-            pending_decorator_count_ = 0;
         }
         else
         {
@@ -881,9 +919,9 @@ namespace zen
             state_->emitter.emit_abx(OP_CLOSURE, reg, ki, name.line);
 
             /* Apply decorators (innermost first, i.e. reverse order) */
-            for (int di = pending_decorator_count_ - 1; di >= 0; di--)
+            for (int di = decorator_count - 1; di >= 0; di--)
             {
-                int dec_reg = pending_decorator_regs_[di];
+                int dec_reg = decorator_regs[di];
                 /* OP_CALL: base=dec_reg, arg in dec_reg+1 */
                 emit_move(dec_reg + 1, reg);
                 state_->emitter.emit_abc(OP_CALL, dec_reg, 1, 1, name.line);
@@ -891,7 +929,6 @@ namespace zen
                 emit_move(reg, dec_reg);
                 free_reg(dec_reg);
             }
-            pending_decorator_count_ = 0;
 
             if (state_->parent != nullptr)
                 note_global_written_in_function(gidx);
@@ -934,7 +971,7 @@ namespace zen
             parent_name_tok = previous_;
             parent_reg = alloc_reg();
             named_variable(parent_name_tok, parent_reg, kNoAssign);
-            if (check(TOK_COMMA))
+            if (match(TOK_COMMA) && !check(TOK_RPAREN))
                 error_at_current("A class has one parent class: there is no multiple inheritance (mixins); "
                                  "chain them (class B(A), class C(B)) or keep the helper as a field.");
             consume(TOK_RPAREN, "Expected ')' after parent class.");
@@ -976,6 +1013,14 @@ namespace zen
         bool prev_has_parent = class_has_parent_;
         Token prev_class = current_class_;
         Token prev_parent = current_class_parent_;
+        CompilerState *const prev_body_state = class_body_state_;
+        const int prev_body_reg = class_body_reg_;
+        const char *const prev_body_done = class_body_done_;
+        const bool prev_names_hidden = class_names_hidden_;
+        class_body_state_ = state_;
+        class_body_reg_ = class_reg;
+        class_body_done_ = name.start;
+        class_names_hidden_ = false;
         in_class_ = true;
         current_class_ = name;
         class_has_parent_ = (parent_reg >= 0);
@@ -1101,6 +1146,7 @@ namespace zen
                 fn_state.fn_name = fn_name;
                 fn_state.start_line = method_name.line;
 
+                const OtherFunction other(*this);
                 CompilerState *enclosing = state_;
                 state_ = &fn_state;
 
@@ -1247,6 +1293,7 @@ namespace zen
                     free_reg(fn_r);
                 }
                 free_reg(method_reg);
+                class_body_done_ = previous_.start;
 
                 end_statement();
             }
@@ -1326,11 +1373,11 @@ namespace zen
                         previous_ = before_prev;
                     }
                     if (!literal && check(TOK_IDENTIFIER) && class_has_method(current_) &&
-                        find_global_slot(current_.start, current_.length) < 0)
+                        peek_token().type != TOK_LPAREN && /* a call keeps its result, not the method */
+                        (class_body_method(current_) || find_global_slot(current_.start, current_.length) < 0))
                     {
-                        /* `surface = area`: the body runs before the methods are bound, so the name is not defined
-                        ** there; say what is wrong instead of a NameError at load. A global of that name is what
-                        ** Python reads for an inherited method's name, so that case is left alone. */
+                        /* `surface = area`: say what is wrong. A global of that name is what Python reads for a method
+                        ** that is inherited or comes further down, so that case is left alone. */
                         char msg[400];
                         snprintf(msg, sizeof msg,
                                  "'%.*s = %.*s' is not supported: a class variable cannot hold a method; define "
@@ -1536,6 +1583,10 @@ namespace zen
         save_class_fields(name);
 
         /* Restore previous class context */
+        class_body_state_ = prev_body_state;
+        class_body_reg_ = prev_body_reg;
+        class_body_done_ = prev_body_done;
+        class_names_hidden_ = prev_names_hidden;
         class_layout_open_ = prev_layout_open;
         class_vm_root_ = prev_vm_root;
         in_class_ = prev_in_class;
@@ -1699,6 +1750,24 @@ namespace zen
         return true;
     }
 
+    /* A native module wins over a file of its name, which would be ignored without a word: refuse the import and say
+    ** which file to rename. Looked for beside the importing file, when it is compiled: no cost when it runs. */
+    void Compiler::refuse_shadowed_module(const char *name)
+    {
+        if (!vm_->find_lib(name) || !current_file_ || current_file_[0] == '<')
+            return;
+        const char *slash = strrchr(current_file_, '/');
+        const int dir = slash ? (int)(slash - current_file_) + 1 : 0;
+        char file[1024];
+        const int n = snprintf(file, sizeof(file), "%.*s%s.py", dir, current_file_, name);
+        const ZenCallbacks &cb = vm_->callbacks();
+        if (n < 0 || n >= (int)sizeof(file) || !cb.io.exists(file, cb.userdata))
+            return;
+        char text[1200];
+        snprintf(text, sizeof(text), "'%s' is a native module, so the file '%s' would be ignored: rename the file.", name, file);
+        error(text);
+    }
+
     /* R[reg] = the module `path`.  `os.path` is a part of the os module, not a module of its own:
     ** it is read from the os map. */
     void Compiler::emit_import(int reg, const char *path, int len, int line)
@@ -1706,6 +1775,7 @@ namespace zen
         const bool os_path = len == 7 && memcmp(path, "os.path", 7) == 0;
         const char *name = os_path ? "os" : path;
         const int name_len = os_path ? 2 : len;
+        refuse_shadowed_module(os_path ? "os" : path);
         ObjString *mod_str = intern_string(gc_, name, name_len, hash_string(name, name_len));
         state_->emitter.emit_abx(OP_IMPORT, reg, state_->emitter.add_constant(val_obj((Obj *)mod_str)), line);
         if (os_path)
@@ -1812,6 +1882,7 @@ namespace zen
         /* from <module> import *  (native modules/plugins only) */
         if (match(TOK_STAR))
         {
+            refuse_shadowed_module(mod_path);
             const NativeLib *lib = vm_->find_lib(mod_path);
             if (!lib)
                 lib = vm_->try_load_plugin(mod_path);

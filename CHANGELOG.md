@@ -4,6 +4,26 @@ All notable changes to Zen are documented in this file.
 
 ## Unreleased
 
+- **Breaking:** `*` of two ints past 64 bits raises `OverflowError`; it wrapped around without a word. `+` and `-` still
+  wrap. A hash that counted on it: `docs/zenpy_python_compat.md`. `tests/233_mul_overflow.py`.
+- **Breaking:** in a class body a name the body already defined wins over a global or a local of that name, also in the
+  defaults of the methods (`SIZE = 8` then `CELLS = SIZE * SIZE` read the global `SIZE`). `tests/232_class_body_names.py`.
+- A class passed to a native is callable: `map(P, xs)`, `sorted(xs, key=P)`, `map(ValueError, texts)`.
+- `+` with an object that has no `__add__` is a `TypeError` when no side is a string (it gave a string, and `xs += obj`
+  lost the list). `int` works as a value (`map(int, xs)`, `key=int`). `File.readline`, `File.writelines`,
+  `json.JSONDecodeError`, `class C(Base,):`. `tests/231_dungeon_small_bugs.py`.
+- **Breaking:** importing a native module (`import path`) when a `path.py` is beside the program is a compile error that
+  says to rename the file; the file was ignored.
+- The line of a traceback is the line that failed: it was the line of the instruction before it.
+- Objects without `__hash__` (instances, functions, classes) spread over a dict or a set: they all hashed to 0, so 20 000
+  of them in a set took over a second. An instance with `__eq__` and no `__hash__` still goes through `__eq__`.
+- **Breaking:** `is`, `is not`, `in` and `not in` chain like `<` and `==`: `a in b in c` is `a in b and b in c`, with `b`
+  read once (it was `(a in b) in c`).
+- Decorators work on a class; one was ignored and given to the next `def`. A `def` inside a decorated `def` no longer
+  gets the decorators of the outer one.
+- `max(-3, 2, key=abs)` gives `-3`: with a native as `key=`, `min` and `max` could give the key of the first item. A
+  native called by a key function no longer sees the outer call's keywords (`sorted(xs, key=max, reverse=True)`).
+  `tests/234_five_small_bugs.py`.
 - New module `sys`: `argv`, `stdout`, `stderr` and `exit` (`docs/zenpy_sys.md`). The `zen` binary registers it; a host
   that wants it calls `register_lib(&zen_lib_sys)`. `tests/229_sys.py`.
 - An uncaught `SystemExit` ends `zen` with its code and no traceback, as in CPython; `e.code` exists. A host chooses with

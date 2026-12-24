@@ -230,7 +230,7 @@ namespace zen
             char *raw = fd ? file_bytes(vm, fd, "readlines", nullptr, &n) : nullptr;
             if (!raw)
                 return -1;
-            zen_lines(vm, raw, n, !fd->binary, &args[0]);
+            zen_lines(vm, raw, n, fd->ends == ENDS_JOINED, &args[0]);
             free(raw);
             return 1;
         }

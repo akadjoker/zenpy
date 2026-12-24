@@ -158,11 +158,60 @@ static void test_local_scope()
           "c or d seen before they hold a value");
 }
 
+/* =========================================================
+** A frame that is making a call is on the line of the call, not
+** on the one after; and a local changed from the hook
+** ========================================================= */
+struct CallerRecord
+{
+    int caller_line = -1;
+    bool changed = false, refused = false;
+};
+
+static void caller_hook(VM *vm, void *user)
+{
+    CallerRecord *record = (CallerRecord *)user;
+    if (vm->debug_frame_line(0) != 2 || record->caller_line >= 0)
+        return;
+    record->caller_line = vm->debug_frame_line(1);
+    for (int i = 0; i < vm->debug_local_count(1); i++)
+        if (std::strcmp(vm->debug_local_name(1, i), "a") == 0)
+            record->changed = vm->debug_set_local(1, i, val_int(40));
+    record->refused = !vm->debug_set_local(1, 99, val_int(1)) && !vm->debug_set_local(9, 0, val_int(1));
+}
+
+static void test_calling_frame()
+{
+    printf("\n--- A frame that is making a call ---\n");
+    const char *source = "def twice(x):\n"        /* 1 */
+                         "    return x * 2\n"     /* 2 */
+                         "def run():\n"           /* 3 */
+                         "    a = 1\n"            /* 4 */
+                         "    b = twice(a)\n"     /* 5 */
+                         "    return a + b\n"     /* 6 */
+                         "result = run()\n";      /* 7 */
+    VM vm;
+    CallerRecord record;
+    vm.set_debug_hook(&caller_hook, &record);
+    const bool ran = run_source(vm, source, "caller.zen");
+    vm.set_debug_hook(nullptr, nullptr);
+
+    TEST("the caller is on the line of its call");
+    CHECK(ran && record.caller_line == 5, "line of the calling frame");
+
+    TEST("debug_set_local changes the caller's variable");
+    CHECK(record.changed && vm.get_global("result").as.integer == 42, "a was not changed");
+
+    TEST("debug_set_local refuses what is not there");
+    CHECK(record.refused, "accepted a missing local or frame");
+}
+
 int main()
 {
     printf("=== Zen Debug Hook Tests ===\n");
     test_debug_hook();
     test_local_scope();
+    test_calling_frame();
     printf("\nResults: %d passed, %d failed\n", g_tests_passed, g_tests_failed);
     return g_tests_failed == 0 ? 0 : 1;
 }

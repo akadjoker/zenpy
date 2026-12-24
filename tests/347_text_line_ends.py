@@ -1,0 +1,108 @@
+# Text files: "\n" in the script whatever the disk has; positions from tell() go back to the same place, also in Windows,
+# where a text file has "\r\n" on the disk. A file the script dropped can be removed and replaced at once.
+import os
+
+path = "_zen_test_347.txt"
+other = "_zen_test_347_b.txt"
+
+
+def check(got, want):
+    if got != want:
+        raise AssertionError("got " + repr(got) + ", want " + repr(want))
+
+
+def raw(data):
+    with open(path, "wb") as f:
+        f.write(data.encode())
+
+
+end = len(os.linesep)
+text = "one\n\ntwo\nthree\n" * 50 + "last"
+with open(path, "w") as f:
+    check(f.write(text), len(text))
+    check(f.tell(), len(text) + text.count("\n") * (end - 1))
+with open(path, "a") as f:
+    f.writelines(["\n", "a\nb", "\n"])
+text += "\na\nb\n"
+check(os.path.getsize(path), len(text) + text.count("\n") * (end - 1))
+
+for size in (1, 2, 3, 4, 5, 7, 64, 100000):
+    with open(path) as f:
+        parts = []
+        while True:
+            part = f.read(size)
+            if not part:
+                break
+            parts.append(part)
+        check("".join(parts), text)
+        for part in parts[:-1]:
+            check(len(part), size)
+with open(path) as f:
+    check("".join([line for line in f]), text)
+
+# every position tell() gives
+with open(path) as f:
+    left = text
+    while left:
+        here = f.tell()
+        check(f.read(), left)
+        f.seek(here)
+        check(f.read(1), left[0])
+        left = left[1:]
+
+# the ends the other systems write
+for data in ("a\nbc\n\nd", "a\r\nbc\r\n\r\nd"):
+    raw(data)
+    with open(path) as f:
+        check([line for line in f], ["a\n", "bc\n", "\n", "d"])
+    with open(path) as f:
+        f.readline()
+        here = f.tell()
+        check(here, data.index("b"))
+        check(f.readline(), "bc\n")
+        f.seek(here)
+        check(f.readline(), "bc\n")
+raw("a\nb\x1ac\n")  # a Ctrl-Z ends nothing
+with open(path) as f:
+    check(f.read(), "a\nb\x1ac\n")
+with open(path, "rb") as f:
+    check(f.read(), "a\nb\x1ac\n".encode())
+
+# read and write in one file
+with open(path, "w+") as f:
+    f.write("x\ny\n")
+    f.seek(0)
+    check(f.read(), "x\ny\n")
+
+
+# files nobody closed
+def fill(name, data):
+    with open(name, "w") as f:
+        f.write(data)
+
+
+for i in range(20):
+    assert callable(open(path).read)
+os.remove(path)
+assert not os.path.exists(path)
+fill(path, "new\n")
+fill(other, "old\n")
+check(open(other).read(), "old\n")
+os.replace(path, other)
+check(open(other).read(), "new\n")
+os.rename(other, path)
+try:
+    os.rename(other, path)
+except FileNotFoundError:
+    print("no such file")
+os.remove(path)
+os.mkdir("_zen_test_347_d")
+fill("_zen_test_347_d/f", "1")
+try:
+    os.rmdir("_zen_test_347_d")
+    raise AssertionError("a folder with a file went")
+except OSError as e:
+    print(type(e).__name__)
+os.remove("_zen_test_347_d/f")
+os.rmdir("_zen_test_347_d")
+print("ok")

@@ -23,8 +23,9 @@ with open(path) as f:
     print(repr(header), rest, list(f))
 with open(path) as f:
     print(f.readline() + "|", sorted(f), max(open(path), key=len))
-    f.seek(4)
-    print(f.tell(), f.read(3))
+    second = 3 + len(os.linesep)  # Windows has "\r\n" on the disk, and positions count it
+    f.seek(second)
+    print(f.tell() == second, f.read(3))
 with io.open(path, encoding="utf-8") as f:
     print(sum(1 for line in f), "two\n" in open(path).read())
 with open(path) as f:

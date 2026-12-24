@@ -242,6 +242,7 @@ namespace zen
         {
             ClassBuilder(VM *vm, const char *name);
             ClassBuilder &parent(const char *parent_name);
+            ClassBuilder &parent(ObjClass *klass) { klass_->parent = klass; return *this; }
             ClassBuilder &field(const char *name);
             ClassBuilder &method(const char *name, NativeFn fn, int arity, int flags = 0); /* flags: ZEN_NATIVE_GC_SAFE */
             /* entity.get_component<Transform>(): a native method taking
@@ -563,6 +564,8 @@ namespace zen
         void raise_value(Value value, bool reraise);
         /* KeyError with the key itself as its argument, so str(e) is repr(key). */
         ZEN_FAILURE void raise_key_error(Value key);
+        ZEN_FAILURE void raise_argument_count(const ObjFunc *fn, int nargs); /* more or fewer than its parameters */
+        ZEN_FAILURE void raise_missing_arguments(const ObjFunc *fn, ObjString *const *names, int count);
         ZEN_FAILURE void raise_stop_iteration(Value returned); /* e.value: what the generator returned */
         /* next(it) after iter_step gave 0: the StopIteration a __next__ raised, or a new one with `returned` */
         ZEN_FAILURE void raise_iteration_end(Value it, Value returned);
@@ -729,8 +732,12 @@ namespace zen
         void mark_late_builtins();
         ObjClass *slice_class_ = nullptr, *object_class_ = nullptr;
         Value ellipsis_ = val_nil(), not_implemented_ = val_nil();
-        static const int kLateNatives = 3;
-        Value late_natives_[kLateNatives] = {val_nil(), val_nil(), val_nil()}; /* iter, next, print */
+        static const int kLateNatives = 6; /* iter, next, print, property, exit, quit */
+        Value late_natives_[kLateNatives] = {val_nil(), val_nil(), val_nil(), val_nil(), val_nil(), val_nil()};
+        static const int kLateExceptions = 30;
+        ObjClass *late_exceptions_[kLateExceptions] = {}; /* the classes of CPython that the VM never raises */
+        ObjClass *late_exception(const char *name);
+        void exception_defaults(ObjClass *klass);
         bool fatal_error_ = false; /* the error in flight cannot be caught (instruction budget, stop request) */
         bool handler_in_reach();
         bool unwind_to_handler(ObjFiber *fiber);
@@ -965,6 +972,13 @@ namespace zen
         int instance_attr(Value receiver, ObjString *name, Value *out);
         int class_attr(ObjClass *klass, ObjString *name, Value *out);
         int class_own_attr(ObjClass *klass, const ObjString *name, Value *out);
+        /* What every instance has: __dict__ (a copy), __class__, __doc__. 0: not one of them. */
+        int instance_own_attr(Value receiver, const ObjString *name, Value *out);
+        /* What a script function (or a method read as a value) has: what the script gave it, __name__, __doc__. */
+        bool function_attr(Value f, const ObjString *name, Value *out);
+        bool function_set_attr(Value f, ObjString *name, Value val);
+        /* f.name(...) on a function that holds something callable there */
+        ZEN_FAILURE bool relay_function_call(ObjString *name, Value *slot, int a, int nargs, int nresults, ObjMap *kw);
         /* `Cls.name = val`. False: a class variable that is only the starting value of a field, or a method. */
         bool class_set_shared(ObjClass *klass, ObjString *name, Value val);
         bool instance_has_attr(Value receiver, ObjString *name);

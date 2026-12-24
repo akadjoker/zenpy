@@ -2035,7 +2035,7 @@ namespace zen
         /* The builtin names that take their slot only when a program reads them. */
         if (vm_ && is_undefined_global(vm_->get_global(gidx)) && !is_module_var(name.start, name.length))
         {
-            char text[16];
+            char text[32];
             const int len = name.length < (int)sizeof text ? name.length : 0;
             memcpy(text, name.start, (size_t)len);
             text[len] = '\0';

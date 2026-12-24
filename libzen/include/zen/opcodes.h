@@ -414,6 +414,9 @@ namespace zen
         COLD_MATCH_CLASS, /* R[A] = isinstance(R[B], R[A]) */
         COLD_MATCH_ATTR,  /* R[A], R[A+1] = what the class R[A] calls R[A+1] (a name, or a position) in R[B], was it there */
         COLD_CLASS_SHARE, /* the class variable R[B] (a name) of the class R[A] belongs to the class: ObjClass::shared */
+        COLD_VARS_UPDATE, /* R[A].__dict__.update(R[B]) */
+        COLD_VARS_SET,    /* R[A].__dict__[R[B]] = R[B+1] */
+        COLD_CAUSE,       /* R[A].__cause__ = R[B], for `raise R[A] from R[B]` */
         COLD_COUNT
     };
 

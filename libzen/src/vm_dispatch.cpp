@@ -1743,7 +1743,7 @@ namespace zen
         if (is_class(receiver))
             return class_attr(as_class(receiver), name, out);
         if (!is_instance(receiver))
-            return 0;
+            return function_attr(receiver, name, out);
         name = interned_name(&gc_, name);
         if (!name)
             return 0;
@@ -1780,7 +1780,31 @@ namespace zen
                 return 0;
             return 1;
         }
-        return class_shared_get(klass, name, out);
+        return class_shared_get(klass, name, out) || instance_own_attr(receiver, name, out);
+    }
+
+    ZEN_FAILURE int VM::instance_own_attr(Value receiver, const ObjString *name, Value *out)
+    {
+        ObjClass *klass = as_instance(receiver)->klass;
+        if (name->chars[0] != '_' || name->length < 5)
+            return 0;
+        for (ObjClass *k = klass; k && name->chars[1] != '_'; k = k->parent) /* _Cls__x: here self.__x is called __x */
+        {
+            const int n = k->name->length + 1;
+            if (name->length > n + 2 && !memcmp(name->chars + 1, k->name->chars, (size_t)n - 1) && !memcmp(name->chars + n, "__", 2))
+                return instance_attr(receiver, make_string(name->chars + n), out);
+        }
+        if (!strcmp(name->chars, "__dict__"))
+            return zen_vars(this, receiver, out);
+        if (!strcmp(name->chars, "__class__"))
+            *out = val_obj((Obj *)klass);
+        else if (!strcmp(name->chars, "__doc__"))
+            *out = klass->doc ? val_obj((Obj *)klass->doc) : val_nil();
+        else if ((!strcmp(name->chars, "__cause__") || !strcmp(name->chars, "__context__")) && is_exception_instance(receiver))
+            *out = val_nil();
+        else
+            return 0;
+        return 1;
     }
 
     /* What every class has beside __name__: __doc__, __bases__, __mro__, __qualname__. 0: not one of them. */
@@ -1810,6 +1834,56 @@ namespace zen
         else
             return class_shared_get(klass, name, out);
         return 1;
+    }
+
+    ZEN_FAILURE bool VM::function_attr(Value f, const ObjString *name, Value *out)
+    {
+        if (is_bound_method(f))
+        {
+            const ObjBoundMethod *bm = as_bound_method(f);
+            Value method = bm->method;
+            if (is_class(bm->receiver) && is_closure(method)) /* Cls.m: a function that calls the method of that name */
+                find_method_in_chain(as_class(bm->receiver), as_closure(method)->func->name, &method);
+            f = method;
+        }
+        if (!is_closure(f))
+            return false;
+        ObjClosure *cl = as_closure(f);
+        if (const ObjMap *attrs = func_attrs(&gc_, cl, false))
+        {
+            bool found;
+            *out = map_get((ObjMap *)attrs, val_obj((Obj *)name), &found);
+            if (found)
+                return true;
+        }
+        const auto is = [name](const char *s) { return strcmp(name->chars, s) == 0; };
+        const ObjFunc *fn = cl->func;
+        if (is("__doc__"))
+            *out = fn->doc > 0 && fn->doc <= fn->const_count ? fn->constants[fn->doc - 1] : val_nil();
+        else if (is("__name__") && fn->name)
+        {
+            const char *dot = strrchr(fn->name->chars, '.'); /* a method is called Cls.m */
+            *out = dot ? val_obj((Obj *)make_string(dot + 1)) : val_obj((Obj *)fn->name);
+        }
+        else if (is("__qualname__") && fn->name)
+            *out = val_obj((Obj *)fn->name);
+        else if (is("__dict__"))
+            *out = val_obj((Obj *)func_attrs(&gc_, cl, true));
+        else
+            return false;
+        return true;
+    }
+
+    ZEN_FAILURE bool VM::function_set_attr(Value f, ObjString *name, Value val)
+    {
+        if (!is_closure(f))
+            return false;
+        if (is_string(val))
+            val.as.obj->flags |= OBJ_FLAG_SHARED;
+        gc_pause(&gc_);
+        map_set(&gc_, func_attrs(&gc_, as_closure(f), true), val_obj((Obj *)name), val);
+        gc_resume(&gc_);
+        return true;
     }
 
     bool VM::class_set_shared(ObjClass *klass, ObjString *name, Value val)
@@ -1878,7 +1952,10 @@ namespace zen
             return instance_attr(receiver, name, &unused) == 1;
         }
         if (!is_instance(receiver))
-            return false;
+        {
+            Value unused;
+            return function_attr(receiver, name, &unused);
+        }
         name = interned_name(&gc_, name);
         if (!name)
             return false;
@@ -1930,6 +2007,21 @@ namespace zen
             inst->fields[fi] = val_missing_field();
             return 1;
         }
+        const NativeProperty *prop = name ? class_find_property(klass, name) : nullptr;
+        if (prop && prop->getter && prop->getter->type != OBJ_NATIVE)
+        {
+            /* `@name.deleter` is kept as a method under a name no script can write */
+            char hidden[300];
+            const int len = snprintf(hidden, sizeof(hidden), "%s.deleter", name->chars);
+            Value method;
+            if (len >= (int)sizeof(hidden) || !find_method_in_chain(klass, intern_string(&gc_, hidden, len), &method))
+            {
+                runtime_error("AttributeError: property '%s' of '%s' object has no deleter", name->chars, klass->name->chars);
+                return -1;
+            }
+            call_method(receiver, method, nullptr, 0);
+            return had_error_ ? -1 : 1;
+        }
         return 0;
     }
 
@@ -1969,7 +2061,7 @@ namespace zen
             return 0;
         }
         if (!is_instance(receiver))
-            return 0;
+            return function_set_attr(receiver, name, val);
         if (!name->obj.interned) /* field names are compared by pointer */
             name = intern_string(&gc_, name->chars, name->length);
         ObjInstance *inst = as_instance(receiver);

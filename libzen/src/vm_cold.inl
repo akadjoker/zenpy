@@ -260,6 +260,29 @@
         return vm->had_error() ? -1 : 0;
     }
 
+    static int late_property(VM *vm, Value *args, int nargs)
+    {
+        if (nargs != 1 || !vm->is_callable(args[0]))
+        {
+            vm->runtime_error("TypeError: property() takes one function here: write @property and @name.setter in the class");
+            return -1;
+        }
+        GC *gc = &vm->get_gc();
+        gc_pause(gc);
+        const Value getter = val_obj((Obj *)new_bound_method(gc, val_ptr((void *)&kFreeMethodTag[0]), args[0]));
+        args[0] = val_obj((Obj *)new_bound_method(gc, val_ptr((void *)&kFreeMethodTag[3]), getter));
+        gc_resume(gc);
+        return 1;
+    }
+
+    static int late_exit(VM *vm, Value *args, int nargs)
+    {
+        const Value exc = vm->make_instance(vm->exception_class(VM::EXC_SYSTEM_EXIT), args, nargs);
+        if (!vm->had_error())
+            vm->raise_value(exc, false);
+        return -1;
+    }
+
     /* A native method put in a class by hand: interning a selector for it would move the slots a .zbc file numbers. */
     static void add_hidden_method(VM *vm, ObjClass *k, const char *name, NativeFn fn, int arity)
     {
@@ -312,7 +335,8 @@
         if (!strcmp(name, "NotImplemented"))
             return singleton(&not_implemented_, "NotImplementedType", not_implemented_str);
         static const struct { const char *name; NativeFn fn; } kNatives[kLateNatives] = {
-            {"iter", late_iter}, {"next", late_next}, {"print", late_print}};
+            {"iter", late_iter}, {"next", late_next}, {"print", late_print}, {"property", late_property},
+            {"exit", late_exit}, {"quit", late_exit}};
         for (int i = 0; i < kLateNatives; i++)
         {
             if (strcmp(name, kNatives[i].name) != 0)
@@ -326,6 +350,8 @@
             }
             return held;
         }
+        if (ObjClass *exception = late_exception(name))
+            return val_obj((Obj *)exception);
         return val_undefined_global();
     }
 
@@ -347,6 +373,9 @@
         gc_mark_value(&gc_, not_implemented_);
         for (const Value &v : late_natives_)
             gc_mark_value(&gc_, v);
+        for (ObjClass *k : late_exceptions_)
+            if (k)
+                gc_mark_obj(&gc_, (Obj *)k);
     }
 
     static Value make_slice(VM *vm, Value a, Value b, Value c)
@@ -536,7 +565,7 @@
         Value out;
         const int done = is_fiber(receiver) ? generator_method(as_fiber(receiver), name, slot + 1, nargs, &out)
                                             : zen_extra_method(this, receiver, name, slot + 1, nargs, &out);
-        if (done == 0)
+        if (done == 0 && !is_closure(receiver)) /* a function may hold it: relay_function_call */
             runtime_error("AttributeError: '%s' object has no attribute '%s'", zen_type_name(receiver), name);
         if (done <= 0)
             return false;
@@ -926,7 +955,7 @@
 
     /* ---- callables that are not functions ---- */
 
-    const char kFreeMethodTag[3] = {0, 0, 0};
+    const char kFreeMethodTag[4] = {0, 0, 0, 0};
 
     /* The class builds its instances with a native __init__ or, without any __init__, a native constructor: both read
     ** their keyword arguments themselves. */
@@ -1119,6 +1148,24 @@
         relay_nargs_ = encode_call(slot + 1, nargs, kw);
         relay_nresults_ = nresults;
         return true;
+    }
+
+    bool VM::relay_function_call(ObjString *name, Value *slot, int a, int nargs, int nresults, ObjMap *kw)
+    {
+        Value held;
+        if (!function_attr(slot[0], name, &held))
+            runtime_error("AttributeError: 'function' object has no attribute '%s'", name->chars);
+        else if (!is_callable(held))
+            runtime_error("TypeError: '%s' object is not callable", zen_type_name(held));
+        else
+        {
+            slot[0] = held;
+            relay_a_ = a;
+            relay_nargs_ = encode_call(slot + 1, nargs, kw);
+            relay_nresults_ = nresults;
+            return true;
+        }
+        return false;
     }
 
     bool VM::is_callable(Value v)
@@ -1807,6 +1854,8 @@
         case COLD_FREE_METHOD:
         case COLD_FREE_STATIC:
         case COLD_FREE_CLASSMETHOD:
+            if (is_property_value(*b))
+                return true;
             if (!is_callable(*b) && !is_instance(*b))
             {
                 runtime_error("TypeError: a method decorator must return a callable, not %s", zen_type_name(*b));
@@ -1842,6 +1891,43 @@
             *a = method;
             return true;
         }
+        case COLD_VARS_SET:
+        case COLD_VARS_UPDATE:
+        {
+            const bool one = kind == COLD_VARS_SET;
+            if (one ? !is_string(b[0]) : !is_map(*b))
+            {
+                runtime_error(one ? "TypeError: attribute name must be string, not '%s'" : "TypeError: '%s' object is not a mapping",
+                              zen_type_name(*b));
+                return false;
+            }
+            const auto store = [&](Value key, Value value) {
+                if (!is_string(key))
+                    runtime_error("TypeError: attribute name must be string, not '%s'", zen_type_name(key));
+                else if (instance_set_attr(*a, as_string(key), value) == 0)
+                    runtime_error("AttributeError: '%s' object has no attribute '__dict__'", zen_type_name(*a));
+                return !had_error_;
+            };
+            if (one)
+                return store(b[0], b[1]);
+            for (int32_t i = 0; i < as_map(*b)->capacity; i++) /* a setter can run: the dict again on each step */
+                if (as_map(*b)->nodes[i].hash != 0xFFFFFFFFu && !store(as_map(*b)->nodes[i].key, as_map(*b)->nodes[i].value))
+                    return false;
+            return true;
+        }
+        case COLD_CAUSE:
+            if (is_class(*a) && class_is_or_inherits(as_class(*a), exception_classes_[EXC_BASE]))
+                *a = make_instance(as_class(*a), nullptr, 0);
+            if (!had_error_ && is_exception_instance(*a) && !is_nil(*b))
+            {
+                if (is_class(*b) && class_is_or_inherits(as_class(*b), exception_classes_[EXC_BASE]))
+                    *b = make_instance(as_class(*b), nullptr, 0);
+                if (!had_error_ && !is_exception_instance(*b))
+                    runtime_error("TypeError: exception causes must derive from BaseException");
+                else if (!had_error_)
+                    instance_set_attr(*a, make_string("__cause__"), *b);
+            }
+            return !had_error_;
         case COLD_UNSET:
             *a = val_undefined_global();
             return true;

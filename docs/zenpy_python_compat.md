@@ -41,12 +41,11 @@ raise                                   # inside an except clause: the same exce
 - `with a as x, b as y: ...` runs `x = a.__enter__()` and, however the block ends (end, `return`, `break`,
   `continue`, an exception), `a.__exit__(type, exc, trace)`, with three `None` when no exception is leaving; a true
   answer stops the exception. The files `open()` and `io.File` return have both methods (`__exit__` closes the file).
-  The name after `as` must be a plain name (no tuple, attribute or index); `with` is a reserved word.
+  After `as` stands any target (`x`, `self.x`, `(a, b)`), and the items can be in brackets (`with (a as x, b as y):`).
 - A file or directory that cannot be opened is the class Python picks (`FileNotFoundError`, `FileExistsError`,
   `IsADirectoryError`, `NotADirectoryError`, `PermissionError`, else `OSError`), with its text: `[Errno 2] No such file or
   directory: 'x'`. A closed file is a `RuntimeError`, not a `ValueError`.
-- Not there: `except*`, exception chaining (`raise ... from` evaluates the cause and drops it),
-  `return a, b` inside a `try` that has a `finally` (return a list).
+- Not there: `except*`, `__context__` (always `None`; `raise ... from` sets `__cause__`, which an uncaught error does not print).
 
 ## Functions and calls
 
@@ -100,7 +99,7 @@ def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after i
   `random.randint(1, 2, 3)` and `os.getcwd(1)`. A few calls still ignore extra arguments, where Python raises `TypeError`:
   `d.clear(1)`, `st.clear(1)`, `s.strip(chars, 1)` (and `lstrip`, `rstrip`), the zen-only `len`, `size` and `sub`
   methods, `time.time(1)`, `time.sleep(0, 1)` and `json.loads(s, 1, 2)`: do not pass what the call does not take.
-  `del a.b[k]` and `del a[i][j]` work.
+  `del a.b[k]`, `del a[i][j]`, `del x` and `del a, b[0]` work.
 - Annotations are read and dropped: `-> None`, `-> A | B`, `a: list[int] | None = None`, `x: int | None = 5` and
   `self.x: int = 5` (an attribute annotation needs its value). A single class name is a speed hint; a union
   (`A | B`) is not. `list[int]` and `Cls[T]` as values give the type itself, `int | None` a list of the types (what
@@ -218,12 +217,18 @@ shows the file, the line, the function, the line of source and a caret under the
 - `**` past 64 bits becomes a float, and a float result past the double range (`10.0 ** 400`, `10 ** 400`,
   `math.exp(1000)`, `math.pow`, `sinh`, `cosh`, `exp2`, `expm1`) is an `OverflowError`, as in CPython.
 - A `*` width or precision in `%` formatting (`"%*d"`) is a `ValueError` (build the format string or use `str.format`);
-  `Cls.__mro__` is an `AttributeError`. `frozenset` is a `set`: it can be changed and prints as one; a set can be a key, by
+  `frozenset` is a `set`: it can be changed and prints as one; a set can be a key, by
   value.
 - `iter(callable, sentinel)` is not there. `collect()` called under a native (a callback of `map` or `sorted`) returns 0
   and collects nothing.
-- `vars(obj)` is a new dict: writing to it does not change `obj`, and an attribute whose value is still the one the class
-  body gave is not in it. `vars()` without an object is a `TypeError`.
+- `vars(obj)` and `obj.__dict__` are a new dict: writing to `d = vars(obj)` does not change `obj`; `obj.__dict__[k] = v` and
+  `obj.__dict__.update(...)` written like that do. An attribute whose value is still the one the class body gave is not in it.
+  `vars()` without an object is a `TypeError`.
+- A function takes attributes (`f.calls = 0`) and has `__name__`, `__qualname__`, `__doc__`, `__dict__` and, after
+  `functools.wraps`, `__wrapped__`.
+- `self.__name` is a plain attribute called `__name`: `obj.__name` from outside reads it too (Python hides it), and
+  `obj._Cls__name` reads it as in Python.
+- `del x` of a name makes a later read a `NameError` or `UnboundLocalError`; `del` takes several targets.
 - `id(x)` is the address of an object; for an int, a float, a bool and `None`, which have none, a number made from the value.
 - `map` and `filter` used as a value give a list, made when they are called: an endless generator as the only iterable does
   not end.

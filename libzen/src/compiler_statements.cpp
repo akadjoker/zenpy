@@ -1083,6 +1083,7 @@ namespace zen
         emit_parameters(params, previous_.line);
 
         /* Body: colon + indented block */
+        state_->reads_doc = true;
         colon_block();
 
         /* Implicit return None */
@@ -1093,6 +1094,7 @@ namespace zen
         ObjFunc *fn = state_->emitter.end(state_->max_reg);
         fn->is_generator = state_->is_generator;
         fn->calls_super_init = state_->calls_super_init;
+        fn->doc = state_->doc;
         fn->generic_arity = generic_count;
         store_parameters(fn, params);
 
@@ -1333,7 +1335,7 @@ namespace zen
                 }
             const int kind = dotted ? 0 : token_is(last, "staticmethod") ? 1 : token_is(last, "classmethod") ? 2 : 0;
             const int property = !dotted ? (token_is(last, "property") ? 1 : 0)
-                                 : token_is(last, "setter") ? 2 : token_is(last, "getter") ? 1 : 0;
+                                 : token_is(last, "setter") ? 2 : token_is(last, "getter") ? 1 : token_is(last, "deleter") ? 3 : 0;
             if (!check(TOK_NEWLINE))
                 ; /* `@name(...)`: a value */
             else if (is_marker_decorator(last))
@@ -1342,8 +1344,6 @@ namespace zen
                 advance();
                 continue;
             }
-            else if (dotted && token_is(last, "deleter"))
-                error_at(last, "A property deleter is not supported; use a method.");
             else if (kind || property)
             {
                 if ((kind || property) && (d.kind || d.property))
@@ -1549,7 +1549,7 @@ namespace zen
                 consume(TOK_IDENTIFIER, "Expected method name.");
                 Token method_name = previous_;
                 if (deco.property_name.length > 0 && !identifiers_equal(deco.property_name, method_name))
-                    error_at(method_name, "The setter of a property has the name of the property.");
+                    error_at(method_name, "The setter or deleter of a property has the name of the property.");
                 if (method_kind != 0 && method_name.length > 4 && memcmp(method_name.start, "__", 2) == 0 &&
                     memcmp(method_name.start + method_name.length - 2, "__", 2) == 0)
                     error_at(method_name, "A special method (__name__) cannot be a @staticmethod or @classmethod.");
@@ -1714,6 +1714,7 @@ namespace zen
                 }
 
                 /* Body */
+                state_->reads_doc = true;
                 colon_block();
 
                 /* Implicit return None (or self for __init__) */
@@ -1731,6 +1732,7 @@ namespace zen
                 ObjFunc *fn = state_->emitter.end(state_->max_reg);
                 fn->is_generator = state_->is_generator;
                 fn->calls_super_init = state_->calls_super_init;
+                fn->doc = state_->doc;
                 fn->generic_arity = generic_count;
                 const Token receiver = state_->locals[0].name;
                 store_parameters(fn, params, wrapped && !no_receiver ? &receiver : nullptr);
@@ -1769,6 +1771,19 @@ namespace zen
                 }
                 if (deco.abstract)
                     state_->emitter.emit_abc(OP_COLD, method_reg, 0, COLD_ABSTRACT, method_name.line);
+                if (deco.property == 3)
+                {
+                    /* `del obj.name` looks for a method of this name, which no script can write */
+                    char hidden[300];
+                    const int len = snprintf(hidden, sizeof(hidden), "%.*s.deleter", method_len, method_name.start);
+                    const int hidden_ki = state_->emitter.add_string_constant(hidden, len);
+                    state_->emitter.emit_abc(OP_SETFIELD, class_reg, name_operand(hidden_ki, method_name.line), method_reg,
+                                             method_name.line);
+                    release_regs_to(deco_top);
+                    class_body_done_ = previous_.start;
+                    end_statement();
+                    continue;
+                }
                 if (deco.property)
                 {
                     const int prop_name = alloc_reg();
@@ -4182,8 +4197,10 @@ namespace zen
         int reg = expression(-1);
         if (match(TOK_FROM))
         {
-            int cause = expression(-1); /* evaluated for its effects; no chaining */
-            free_reg(cause);
+            const int raised = alloc_reg(); /* not a variable: a class becomes its instance there */
+            emit_move(raised, reg);
+            reg = raised;
+            state_->emitter.emit_abc(OP_COLD, reg, expression(-1), COLD_CAUSE, line);
         }
         state_->emitter.emit_abc(OP_RAISE, reg, 0, 0, line);
         state_->next_reg = top;
@@ -4591,11 +4608,63 @@ namespace zen
     }
 
     /* =========================================================
-    ** del expr[key]
+    ** del expr[key], obj.name, name
     ** ========================================================= */
 
     void Compiler::del_statement()
     {
+        do
+            del_target();
+        while (match(TOK_COMMA) && !check(TOK_NEWLINE) && !check(TOK_SEMICOLON) && !check(TOK_EOF));
+    }
+
+    /* `del x`: the variable has no value from here on. A read below asks (need_value); a global always does. */
+    bool Compiler::del_name()
+    {
+        if (!check(TOK_IDENTIFIER))
+            return false;
+        const TokenType next = peek_token().type;
+        if (next != TOK_NEWLINE && next != TOK_SEMICOLON && next != TOK_COMMA && next != TOK_EOF && next != TOK_DEDENT &&
+            next != TOK_RPAREN && next != TOK_RBRACKET)
+            return false;
+        advance();
+        const Token name = previous_;
+        const int reg = is_declared_global(name) ? -1 : resolve_local(state_, name);
+        if (reg >= 0)
+        {
+            state_->emitter.emit_abc(OP_COLD, reg, 0, COLD_UNSET, name.line);
+            has_nested_ = true; /* named_variable looks at `unset` */
+            for (int i = 0; i < state_->local_count; i++)
+                if (state_->locals[i].reg == reg)
+                    state_->locals[i].unset = true;
+            return true;
+        }
+        if (state_->parent != nullptr && !is_declared_global(name))
+        {
+            error("'del' of a name takes a variable of the function itself, or one it declares global.");
+            return true;
+        }
+        const int none = alloc_reg();
+        state_->emitter.emit_abc(OP_COLD, none, 0, COLD_UNSET, name.line);
+        state_->emitter.emit_abx(OP_SETGLOBAL, none, find_or_add_global(name.start, name.length), name.line);
+        free_reg(none);
+        return true;
+    }
+
+    void Compiler::del_target()
+    {
+        if (del_name())
+            return;
+        if (target_group_ahead()) /* del (a, b[0]) */
+        {
+            advance();
+            do
+                del_target();
+            while (match(TOK_COMMA) && !check(TOK_RPAREN) && !check(TOK_RBRACKET));
+            if (!match(TOK_RPAREN) && !match(TOK_RBRACKET))
+                error_at_current("Expected a closing bracket after the targets.");
+            return;
+        }
         /* `del obj.name` ends in `. identifier` and `del a[k]` in `[ ... ]`: found by a scan ahead. */
         const char *last_dot = nullptr;
         const char *last_open = nullptr;
@@ -4610,13 +4679,13 @@ namespace zen
             bool closes_target = false;
             for (Token t = current_; t.type != TOK_EOF; t = lexer_.next_token())
             {
-                if (depth == 0 && (t.type == TOK_NEWLINE || t.type == TOK_SEMICOLON))
+                if (depth == 0 && (t.type == TOK_NEWLINE || t.type == TOK_SEMICOLON || t.type == TOK_COMMA))
                     break;
                 const int before = depth;
                 if (t.type == TOK_LPAREN || t.type == TOK_LBRACKET || t.type == TOK_LBRACE)
                     depth++;
-                else if (t.type == TOK_RPAREN || t.type == TOK_RBRACKET || t.type == TOK_RBRACE)
-                    depth--;
+                else if ((t.type == TOK_RPAREN || t.type == TOK_RBRACKET || t.type == TOK_RBRACE) && --depth < 0)
+                    break; /* of `del (a, b)` */
                 t2 = t1;
                 t1 = t.type;
                 if (depth == 0 && t.type == TOK_DOT)
@@ -4917,7 +4986,7 @@ namespace zen
 
     static bool is_target_end(TokenType t)
     {
-        return t == TOK_COMMA || t == TOK_EQ || t == TOK_RPAREN || t == TOK_RBRACKET ||
+        return t == TOK_COMMA || t == TOK_EQ || t == TOK_COLON || t == TOK_RPAREN || t == TOK_RBRACKET ||
                t == TOK_IN || t == TOK_NEWLINE || t == TOK_EOF || t == TOK_SEMICOLON;
     }
 
@@ -5314,35 +5383,39 @@ namespace zen
     {
         for (int i = 0;; i++)
         {
-            const int src = src_base + i;
             match(TOK_STAR);
-            if (target_group_ahead())
-            {
-                advance();
-                const LexerState ls = lexer_.save_state();
-                const Token cur = current_;
-                const Token prev = previous_;
-                bool declared = false;
-                const int saved_star = star_index_;
-                const int count = scan_target_list(kTargetsKeep, &declared);
-                star_index_ = saved_star;
-                lexer_.restore_state(ls);
-                current_ = cur;
-                previous_ = prev;
-                if (abort_parse_)
-                    return;
-
-                const int top = state_->next_reg;
-                store_target_list(unpack_to_temps(src, count));
-                state_->next_reg = top;
-                if (!match(TOK_RPAREN) && !match(TOK_RBRACKET))
-                    error_at_current("Expected a closing bracket after the targets.");
-            }
-            else
-                store_target(src);
+            store_one_target(src_base + i);
             if (abort_parse_ || !match(TOK_COMMA) || is_target_end(current_.type))
                 break;
         }
+    }
+
+    void Compiler::store_one_target(int src)
+    {
+        if (!target_group_ahead())
+        {
+            store_target(src);
+            return;
+        }
+        advance();
+        const LexerState ls = lexer_.save_state();
+        const Token cur = current_;
+        const Token prev = previous_;
+        bool declared = false;
+        const int saved_star = star_index_;
+        const int count = scan_target_list(kTargetsKeep, &declared);
+        star_index_ = saved_star;
+        lexer_.restore_state(ls);
+        current_ = cur;
+        previous_ = prev;
+        if (abort_parse_)
+            return;
+
+        const int top = state_->next_reg;
+        store_target_list(unpack_to_temps(src, count));
+        state_->next_reg = top;
+        if (!match(TOK_RPAREN) && !match(TOK_RBRACKET))
+            error_at_current("Expected a closing bracket after the targets.");
     }
 
     void Compiler::store_target(int src)
@@ -5618,6 +5691,8 @@ namespace zen
     void Compiler::colon_block()
     {
         consume(TOK_COLON, "Expected ':' before block.");
+        const bool body = state_->reads_doc;
+        state_->reads_doc = false;
 
         /* Single-line block: `if cond: stmt` or `if cond: stmt; stmt2` */
         if (!check(TOK_NEWLINE) && !check(TOK_EOF))
@@ -5632,6 +5707,8 @@ namespace zen
 
         consume(TOK_NEWLINE, "Expected newline after ':'.");
         consume(TOK_INDENT, "Expected indented block.");
+        if (body && check(TOK_STRING) && peek_token().type == TOK_NEWLINE)
+            state_->doc = string_token_constant(current_) + 1;
 
         begin_scope();
 
@@ -5656,7 +5733,7 @@ namespace zen
     **
     ** Built over the machinery of try/finally, so `return`, `break` and `continue` in the block run __exit__ too. An
     ** exception goes to a handler of its own: mgr.__exit__(type, exc, trace), and a true answer ends it there.
-    ** The name after `as` must be a plain name.
+    ** What stands after `as` is any single target of an assignment.
     ** ========================================================= */
 
     /* R[base].name(R[base+1] .. R[base+nargs]) -> R[base] */
@@ -5694,10 +5771,34 @@ namespace zen
 
     void Compiler::with_statement()
     {
-        with_item(previous_.line);
+        const int line = previous_.line;
+        /* `with (a as x, b as y):` - brackets around the items, not around a value */
+        bool bracketed = false;
+        if (check(TOK_LPAREN))
+        {
+            const LexerState ls = lexer_.save_state();
+            int depth = 1;
+            while (depth > 0)
+            {
+                const Token t = lexer_.next_token();
+                if (t.type == TOK_EOF || t.type == TOK_ERROR)
+                    break;
+                if (is_open_bracket(t.type))
+                    depth++;
+                else if (is_close_bracket(t.type))
+                    depth--;
+                else if (depth == 1 && (t.type == TOK_COMMA || token_is(t, "as")))
+                    bracketed = true;
+            }
+            bracketed = bracketed && depth == 0 && lexer_.next_token().type == TOK_COLON;
+            lexer_.restore_state(ls);
+        }
+        if (bracketed)
+            advance();
+        with_item(line, bracketed);
     }
 
-    void Compiler::with_item(int line)
+    void Compiler::with_item(int line, bool bracketed)
     {
         /* The name after `as`, read ahead so that it takes its register before the temporaries do. */
         Token target = current_;
@@ -5714,16 +5815,24 @@ namespace zen
                 if (is_open_bracket(t.type))
                     depth++;
                 else if (is_close_bracket(t.type))
-                    depth--;
+                {
+                    if (--depth < 0)
+                        break;
+                }
                 else if (depth == 0 && (t.type == TOK_COLON || t.type == TOK_COMMA))
                     break;
                 else if (depth == 0 && t.type == TOK_IDENTIFIER && t.length == 2 && memcmp(t.start, "as", 2) == 0)
                 {
-                    const Token n = lexer_.next_token();
-                    if (n.type == TOK_IDENTIFIER)
+                    current_ = lexer_.next_token();
+                    target = current_;
+                    has_target = current_.type == TOK_IDENTIFIER && is_target_end(peek_token().type);
+                    if (!has_target && target_group_ahead())
                     {
-                        target = n;
-                        has_target = true;
+                        advance();
+                        bool declared = false;
+                        const int saved_star = star_index_;
+                        scan_target_list(kTargetsFunctionLocals, &declared);
+                        star_index_ = saved_star;
                     }
                     break;
                 }
@@ -5749,13 +5858,13 @@ namespace zen
         emit_invoke_named(entered, 0, "__enter__", line);
         if (match_as())
         {
-            if (!has_target)
-                error("'with ... as' takes a plain name (not a tuple, an attribute or an index).");
-            else
+            if (has_target)
             {
                 advance(); /* the name */
                 store_to_lhs(target, entered);
             }
+            else
+                store_one_target(entered);
         }
         state_->next_reg = mgr + 1;
 
@@ -5777,10 +5886,14 @@ namespace zen
 
         state_->emitter.emit_abc(OP_MOVE, val_reg, val_reg, 0, line);
         const int body_start = state_->emitter.current_offset();
-        if (match(TOK_COMMA))
-            with_item(line);
+        if (match(TOK_COMMA) && !(bracketed && check(TOK_RPAREN)))
+            with_item(line, bracketed);
         else
+        {
+            if (bracketed)
+                consume(TOK_RPAREN, "Expected ')' after the items of 'with'.");
             colon_block();
+        }
         const int protected_end = state_->emitter.current_offset();
 
         const CompilerState::FinallyCtx ctx = state_->finallies[state_->finally_depth - 1];

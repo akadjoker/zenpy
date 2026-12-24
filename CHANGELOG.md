@@ -13,6 +13,14 @@ All notable changes to Zen are documented in this file.
 - **Breaking:** `with` gives `__exit__` the exception that is leaving, and a true answer stops it.
 - A class variable written through its class (`Account.count += 1`, `cls.count = 0`, `type(self).n += 1`) is one variable
   for the class and its instances; it was a compile error. `tests/265_class_variables.py`.
+- A function takes attributes, `__name__` can be set and `__doc__` is the docstring; `functools` has `wraps`, `update_wrapper`,
+  `cached_property`, `singledispatch`, `total_ordering`, and `cache_info()` of a cached function. `tests/268_function_attributes.py`.
+- `del x`, and `del` of several targets. `tests/269_del_names.py`.
+- `obj.__dict__`, `obj.__doc__`, `obj._Cls__name`, and `raise ... from ...` sets `__cause__`. `tests/270_instance_dict_and_cause.py`.
+- The wrong number of arguments is told in Python's words, with the names of the missing ones:
+  `f() missing 1 required positional argument: 'a'`. `tests/271_argument_count.py`.
+- `with (a as x, b as y):`, `with a as self.x`, `with a as (x, y)`, and `@x.deleter`. `tests/272_with_targets_and_deleter.py`.
+- `type(x) is int` and `type(a) is type(b)`; a builtin type prints as `<class 'int'>`. `tests/267_type_compare.py`.
 - `StopIteration.value`: what the generator returned. `tests/266_stop_iteration_value.py`.
 - `match` takes sequences with a star, dicts, classes and `as`. `tests/262_match_patterns.py`.
 - `@property`, `yield from`, `f(*a, *b)`, `[*a, 3]`, `{**d}`, `xs[a:b] = ys`, `for ... else`, keyword-only parameters,

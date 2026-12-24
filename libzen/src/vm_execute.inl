@@ -499,6 +499,7 @@
             &&lbl_OP_MULI, &&lbl_OP_MODI, &&lbl_OP_IDIVI, &&lbl_OP_ADDK, &&lbl_OP_SUBK, &&lbl_OP_MULK, &&lbl_OP_MODK, &&lbl_OP_IDIVK, &&lbl_OP_DIVK, &&lbl_OP_RSUBK, &&lbl_OP_DELFIELD, &&lbl_OP_CALLMOD, &&lbl_OP_LTKJMPIFNOT, &&lbl_OP_LEKJMPIFNOT, &&lbl_OP_GTKJMPIFNOT, &&lbl_OP_GEKJMPIFNOT,
             &&lbl_OP_SUB, &&lbl_OP_BAND, &&lbl_OP_BOR, &&lbl_OP_BXOR, /* OP_SUB_AUG, OP_BAND_AUG, OP_BOR_AUG, OP_BXOR_AUG */
             &&lbl_OP_ZIPNEXT,
+            &&lbl_OP_BANDK, &&lbl_OP_BORK, &&lbl_OP_BXORK,
         };
 
         /* Same rule as s_opnames in debug.cpp, and worse when it breaks: a
@@ -1559,6 +1560,21 @@
             NEXT();
         }
 #undef ZEN_WRAP
+#define ZEN_CONST_BITS(OPNAME, op)                                      \
+        CASE(OPNAME)                                                    \
+        {                                                               \
+            uint32_t i = *ip;                                           \
+            const Value vb = R[ZEN_B(i)], k = K[ZEN_C(i)];              \
+            if (__builtin_expect(vb.type != VAL_INT, 0))                \
+                ZEN_CONST_DEOPT(k);                                     \
+            R[ZEN_A(i)] = val_int(vb.as.integer op k.as.integer);       \
+            ++ip;                                                       \
+            NEXT();                                                     \
+        }
+        ZEN_CONST_BITS(OP_BANDK, &)
+        ZEN_CONST_BITS(OP_BORK, |)
+        ZEN_CONST_BITS(OP_BXORK, ^)
+#undef ZEN_CONST_BITS
 #undef ZEN_CONST_DEOPT
 
         /* --- Bitwise --- */
@@ -2849,6 +2865,7 @@
             if (nuv > 0)
             {
                 cl->upvalues = (ObjUpvalue **)zen_alloc_now(&gc_, nuv * sizeof(ObjUpvalue *));
+                obj_owns(&cl->obj);
                 for (int j = 0; j < nuv; j++)
                     cl->upvalues[j] = nullptr;
                 cl->upvalue_count = nuv;
@@ -3942,6 +3959,7 @@
                             memcpy(detached, inst->fields, sizeof(Value) * old_n);
                         inst->fields = detached;
                         inst->fields_inline = false;
+                        obj_owns(&inst->obj);
                     }
                     else
                     {

@@ -148,6 +148,9 @@ namespace zen
         "ADD_AUG",
         "MULI", "MODI", "IDIVI", "ADDK", "SUBK", "MULK", "MODK", "IDIVK", "DIVK", "RSUBK", "DELFIELD", "CALLMOD", "LTKJMPIFNOT", "LEKJMPIFNOT", "GTKJMPIFNOT", "GEKJMPIFNOT", "SUB_AUG", "BAND_AUG", "BOR_AUG", "BXOR_AUG",
         "ZIPNEXT",
+        "BANDK",
+        "BORK",
+        "BXORK",
     };
 
     /* Indexed by OpCode: opcode_name() reads it as s_opnames[(int)op], so an
@@ -427,12 +430,14 @@ namespace zen
         case OP_ADDI: printf("R[%d] = R[%d] + %d", a, b, (int8_t)c); break;
         case OP_MULI: case OP_MODI: case OP_IDIVI: case OP_ADDK: case OP_SUBK:
         case OP_MULK: case OP_MODK: case OP_IDIVK: case OP_DIVK: case OP_RSUBK:
+        case OP_BANDK: case OP_BORK: case OP_BXORK:
         {
             const uint32_t word2 = func->code[offset + 1];
             const bool imm = ZEN_OP(instr) == OP_MULI || ZEN_OP(instr) == OP_MODI || ZEN_OP(instr) == OP_IDIVI;
             const char *sym = ZEN_OP(instr) == OP_ADDK ? "+" : ZEN_OP(instr) == OP_SUBK || ZEN_OP(instr) == OP_RSUBK ? "-"
                             : ZEN_OP(instr) == OP_MODI || ZEN_OP(instr) == OP_MODK ? "%"
                             : ZEN_OP(instr) == OP_IDIVI || ZEN_OP(instr) == OP_IDIVK ? "//"
+                            : ZEN_OP(instr) == OP_BANDK ? "&" : ZEN_OP(instr) == OP_BORK ? "|" : ZEN_OP(instr) == OP_BXORK ? "^"
                             : ZEN_OP(instr) == OP_DIVK ? "/" : "*";
             char k[24];
             snprintf(k, sizeof k, imm ? "%d" : "K[%d]", imm ? (int8_t)c : c);

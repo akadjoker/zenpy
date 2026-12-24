@@ -1757,6 +1757,7 @@ namespace zen
                 memcpy(detached, inst->fields, sizeof(Value) * old_n);
             inst->fields = detached;
             inst->fields_inline = false;
+            obj_owns(&inst->obj);
         }
         else
         {

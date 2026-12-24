@@ -90,6 +90,13 @@ namespace zen
 
     /* A new GC object in the object pages, header set (colour born_val), the rest not initialised. Never collects. */
     Obj *gc_new_obj(GC *gc, size_t size, ObjType type);
+    /* o now owns something outside its block (a buffer, an intern table entry): the sweep must visit it when it dies.
+    ** For the types that do not always do: see gc_new_obj. */
+    inline void obj_owns(Obj *o)
+    {
+        if (o->flags & OBJ_FLAG_PAGED)
+            obj_page_set(obj_page_of(o)->owns, o);
+    }
     /* Calls fn on every object in the heap. */
     void gc_for_each_obj(GC *gc, void (*fn)(Obj *, void *), void *ud);
 

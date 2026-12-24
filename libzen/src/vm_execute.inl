@@ -276,6 +276,41 @@
                      zen_type_name_of(vb), zen_type_name_of(vc));             \
     } while (0)
 
+/* int op int that does not fit in 64 bits: OverflowError (as //, divmod and <<
+** already do); the test is the CPU's overflow flag, the error is out of line. */
+#define ZEN_INT_OVERFLOW(opstr, x, y)                                               \
+    RT_ERROR("OverflowError: %lld " opstr " %lld does not fit in a 64-bit integer", \
+             (long long)(x), (long long)(y))
+#define ZEN_CHECKED(OVF, opstr, x, y, out)                     \
+    do                                                         \
+    {                                                          \
+        const int64_t x_ = (x), y_ = (y);                      \
+        if (__builtin_expect(OVF(x_, y_, &(out)), 0))          \
+            ZEN_INT_OVERFLOW(opstr, x_, y_);                   \
+    } while (0)
+/* NUM_BINOP with the int results checked: OVF is mul_overflow_i64 */
+#define NUM_BINOP_OVF(op, OVF)                                                \
+    do                                                                        \
+    {                                                                         \
+        Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];                             \
+        int64_t r_;                                                           \
+        if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))    \
+        {                                                                     \
+            ZEN_CHECKED(OVF, #op, vb.as.integer, vc.as.integer, r_);          \
+            R[ZEN_A(i)] = val_int(r_);                                        \
+        }                                                                     \
+        else if (ZEN_INTLIKE(vb) && ZEN_INTLIKE(vc))                          \
+        {                                                                     \
+            ZEN_CHECKED(OVF, #op, ZEN_INTVAL(vb), ZEN_INTVAL(vc), r_);        \
+            R[ZEN_A(i)] = val_int(r_);                                        \
+        }                                                                     \
+        else if (__builtin_expect(is_numeric_like(vb) && is_numeric_like(vc), 1)) \
+            R[ZEN_A(i)] = val_float(to_number(vb) op to_number(vc));          \
+        else                                                                  \
+            RT_ERROR("unsupported operand type(s) for " #op ": '%s' and '%s'",    \
+                     zen_type_name_of(vb), zen_type_name_of(vc));             \
+    } while (0)
+
 /* A vector operand reached the slow branch of an arithmetic opcode:
 ** R[A] = vb <op> vc, or the error. */
 #define VEC_BINOP(VOP, OPSTR)                                                 \
@@ -986,7 +1021,7 @@
             Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
             if (__builtin_expect(is_numeric_type(vb) && is_numeric_type(vc), 1))
             {
-                NUM_BINOP(*);
+                NUM_BINOP_OVF(*, mul_overflow_i64);
             }
             else if ((is_string(vb) && is_int(vc)) || (is_int(vb) && is_string(vc)))
             {
@@ -1000,7 +1035,7 @@
                 else
                 {
                     int64_t total64;
-                    if (__builtin_mul_overflow((int64_t)s->length, n, &total64) || total64 > 0x7FFFFFFF)
+                    if (mul_overflow_i64((int64_t)s->length, n, &total64) || total64 > 0x7FFFFFFF)
                     {
                         RT_ERROR("MemoryError: string repetition too large");
                     }
@@ -1023,7 +1058,7 @@
                 int64_t n = is_array(vb) ? ZEN_INTVAL(vc) : ZEN_INTVAL(vb);
                 int32_t cnt = arr_count(src);
                 int64_t total64;
-                if (n > 0 && (__builtin_mul_overflow((int64_t)cnt, n, &total64) || total64 > 0x7FFFFFFF))
+                if (n > 0 && (mul_overflow_i64((int64_t)cnt, n, &total64) || total64 > 0x7FFFFFFF))
                     RT_ERROR("MemoryError: list repetition too large");
                 SAVE_IP();
                 if (n > 0 && !check_alloc((size_t)((int64_t)cnt * n) * sizeof(Value)))
@@ -1068,7 +1103,7 @@
                 else
                 {
                     LOAD_STATE();
-                    NUM_BINOP(*);
+                    NUM_BINOP_OVF(*, mul_overflow_i64);
                 }
             }
             else if (is_vec(vb) || is_vec(vc))
@@ -1077,7 +1112,7 @@
             }
             else
             {
-                NUM_BINOP(*);
+                NUM_BINOP_OVF(*, mul_overflow_i64);
             }
             NEXT();
         }
@@ -1254,10 +1289,10 @@
                 bool overflow = false;
                 while (exp > 0 && !overflow)
                 {
-                    if ((exp & 1) && __builtin_mul_overflow(result, base, &result))
+                    if ((exp & 1) && mul_overflow_i64(result, base, &result))
                         overflow = true;
                     exp >>= 1;
-                    if (exp > 0 && __builtin_mul_overflow(base, base, &base))
+                    if (exp > 0 && mul_overflow_i64(base, base, &base))
                         overflow = true;
                 }
                 if (!overflow)
@@ -1422,7 +1457,11 @@
             const Value vb = R[ZEN_B(i)];
             const int64_t k = (int8_t)ZEN_C(i);
             if (__builtin_expect(vb.type == VAL_INT, 1))
-                R[ZEN_A(i)] = val_int(ZEN_WRAP(vb.as.integer, *, k));
+            {
+                int64_t r;
+                ZEN_CHECKED(mul_overflow_i64, "*", vb.as.integer, k, r);
+                R[ZEN_A(i)] = val_int(r);
+            }
             else if (vb.type == VAL_FLOAT)
                 R[ZEN_A(i)] = val_float(vb.as.number * (double)k);
             else
@@ -1455,14 +1494,20 @@
             NEXT();
         }
 /* int with int stays int; an int or float with a float or int is a float */
-#define ZEN_CONST_ARITH(OPNAME, op, LEFT)                                                     \
+#define ZEN_CONST_ARITH(OPNAME, op, LEFT, OVF)                                                \
         CASE(OPNAME)                                                                          \
         {                                                                                     \
             uint32_t i = *ip;                                                                 \
             const Value vb = R[ZEN_B(i)], k = K[ZEN_C(i)];                                    \
             if (__builtin_expect(vb.type == VAL_INT && k.type == VAL_INT, 1))                 \
-                R[ZEN_A(i)] = val_int((LEFT) ? ZEN_WRAP(k.as.integer, op, vb.as.integer)      \
-                                             : ZEN_WRAP(vb.as.integer, op, k.as.integer));    \
+            {                                                                                 \
+                int64_t r;                                                                    \
+                if (LEFT)                                                                     \
+                    ZEN_CHECKED(OVF, #op, k.as.integer, vb.as.integer, r);                    \
+                else                                                                          \
+                    ZEN_CHECKED(OVF, #op, vb.as.integer, k.as.integer, r);                    \
+                R[ZEN_A(i)] = val_int(r);                                                     \
+            }                                                                                 \
             else if (vb.type == VAL_FLOAT || (vb.type == VAL_INT && k.type == VAL_FLOAT))     \
                 R[ZEN_A(i)] = val_float((LEFT) ? to_number(k) op to_number(vb)                \
                                                : to_number(vb) op to_number(k));              \
@@ -1471,10 +1516,15 @@
             ++ip;                                                                             \
             NEXT();                                                                           \
         }
-        ZEN_CONST_ARITH(OP_ADDK, +, false)
-        ZEN_CONST_ARITH(OP_SUBK, -, false)
-        ZEN_CONST_ARITH(OP_MULK, *, false)
-        ZEN_CONST_ARITH(OP_RSUBK, -, true)
+/* + and - keep wrapping around: the test never fires */
+#define ZEN_WRAP_ADD(x, y, r) (*(r) = ZEN_WRAP(x, +, y), false)
+#define ZEN_WRAP_SUB(x, y, r) (*(r) = ZEN_WRAP(x, -, y), false)
+        ZEN_CONST_ARITH(OP_ADDK, +, false, ZEN_WRAP_ADD)
+        ZEN_CONST_ARITH(OP_SUBK, -, false, ZEN_WRAP_SUB)
+        ZEN_CONST_ARITH(OP_MULK, *, false, mul_overflow_i64)
+        ZEN_CONST_ARITH(OP_RSUBK, -, true, ZEN_WRAP_SUB)
+#undef ZEN_WRAP_ADD
+#undef ZEN_WRAP_SUB
 #undef ZEN_CONST_ARITH
         CASE(OP_MODK)
         {
@@ -6123,7 +6173,11 @@
             if (__builtin_expect(ZEN_INT_OR_FLOAT(vb) && ZEN_INT_OR_FLOAT(vc), 1))
             {
                 if (vb.type == VAL_INT && vc.type == VAL_INT)
-                    R[ZEN_A(i2)] = val_int((int64_t)((uint64_t)vb.as.integer * (uint64_t)vc.as.integer));
+                {
+                    int64_t r;
+                    ZEN_CHECKED(mul_overflow_i64, "*", vb.as.integer, vc.as.integer, r);
+                    R[ZEN_A(i2)] = val_int(r);
+                }
                 else
                     R[ZEN_A(i2)] = val_float(to_number(vb) * to_number(vc));
             }
@@ -6181,7 +6235,11 @@
             {
                 Value product;
                 if (v.type == VAL_INT && dt.type == VAL_INT)
-                    product = val_int((int64_t)((uint64_t)v.as.integer * (uint64_t)dt.as.integer));
+                {
+                    int64_t r;
+                    ZEN_CHECKED(mul_overflow_i64, "*", v.as.integer, dt.as.integer, r);
+                    product = val_int(r);
+                }
                 else
                     product = val_float(to_number(v) * to_number(dt));
 

@@ -12,6 +12,7 @@
 #include <cstdlib>
 
 #ifdef _MSC_VER
+#include <intrin.h>
 #ifndef __builtin_expect
 #define __builtin_expect(expr, value) (expr)
 #endif
@@ -25,6 +26,54 @@
 
 namespace zen
 {
+
+    /* *out = a * b in 64 bits; true when the product does not fit (*out is then the low 64 bits). The _plain forms use
+    ** nothing of the compiler: for one with neither the builtin nor the MSVC intrinsics. */
+    inline bool mul_overflow_i64_plain(int64_t a, int64_t b, int64_t *out)
+    {
+        const int64_t r = (int64_t)((uint64_t)a * (uint64_t)b);
+        *out = r;
+        if (a == 0 || b == 0)
+            return false;
+        if ((a == -1 && b == INT64_MIN) || (b == -1 && a == INT64_MIN))
+            return true;
+        return r / b != a;
+    }
+
+    inline bool mul_overflow_u64_plain(uint64_t a, uint64_t b, uint64_t *out)
+    {
+        *out = a * b;
+        return b != 0 && a > UINT64_MAX / b;
+    }
+
+    inline bool mul_overflow_i64(int64_t a, int64_t b, int64_t *out)
+    {
+#if defined(__GNUC__) || defined(__clang__)
+        return __builtin_mul_overflow(a, b, out);
+#elif defined(_MSC_VER) && defined(_M_X64)
+        int64_t high;
+        *out = _mul128(a, b, &high);
+        return high != (*out >> 63);
+#elif defined(_MSC_VER) && defined(_M_ARM64)
+        const int64_t high = __mulh(a, b);
+        *out = (int64_t)((uint64_t)a * (uint64_t)b);
+        return high != (*out >> 63);
+#else
+        return mul_overflow_i64_plain(a, b, out);
+#endif
+    }
+
+    inline bool mul_overflow_u64(uint64_t a, uint64_t b, uint64_t *out)
+    {
+#if defined(__GNUC__) || defined(__clang__)
+        return __builtin_mul_overflow(a, b, out);
+#elif defined(_MSC_VER) && (defined(_M_X64) || defined(_M_ARM64))
+        *out = a * b;
+        return __umulh(a, b) != 0;
+#else
+        return mul_overflow_u64_plain(a, b, out);
+#endif
+    }
 
     /* VM limits */
     constexpr int kMaxRegs = 250;                   /* registers per call frame */

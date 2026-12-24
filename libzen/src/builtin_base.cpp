@@ -2435,7 +2435,7 @@ namespace zen
                 if (r * 2 > p || (r * 2 == p && (q & 1)))
                     q++;
                 int64_t out;
-                if (__builtin_mul_overflow(q, p, &out))
+                if (mul_overflow_i64(q, p, &out))
                 {
                     vm->runtime_error("OverflowError: round() result does not fit in a 64-bit integer");
                     return -1;
@@ -2770,9 +2770,9 @@ namespace zen
             bool overflow = false;
             while (e > 0 && !overflow)
             {
-                if ((e & 1) && __builtin_mul_overflow(r, b, &r)) overflow = true;
+                if ((e & 1) && mul_overflow_i64(r, b, &r)) overflow = true;
                 e >>= 1;
-                if (e > 0 && __builtin_mul_overflow(b, b, &b)) overflow = true;
+                if (e > 0 && mul_overflow_i64(b, b, &b)) overflow = true;
             }
             if (!overflow)
             {

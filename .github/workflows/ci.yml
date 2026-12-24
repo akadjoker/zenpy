@@ -1,333 +1,234 @@
 name: CI
 
-# Only a release starts this: a v* tag, or a run started by hand. Ordinary
-# pushes and pull requests build nothing.
+# Not part of any release: tools/cloud_check.sh puts this file in the place of ci.yml on a wip/check-* branch, so a branch is built, tested and
+# measured on GitHub's machines and not on the desktop.
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      base:
+        description: commit to measure against
+        required: true
+      points:
+        description: "for the job points: a JSON list of commits, each with an optional ' ;; shell command' run on its files before the build"
+        default: '[]'
+      only:
+        description: jobs (tests, sanitizers, gc-stress, measure, size), one or several with commas, or all but size
+        default: all
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: check-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  # ---------------------------------------------------------------- desktop --
-  linux:
-    name: linux-${{ matrix.cc }}-${{ matrix.build_type }}
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { cc: gcc,   cxx: g++,     build_type: Release }
-          - { cc: gcc,   cxx: g++,     build_type: Debug }
-          - { cc: clang, cxx: clang++, build_type: Debug }
+  tests:
+    if: inputs.only == 'all' || contains(inputs.only, 'tests')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build
-      - name: Configure
-        run: |
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
-            -DCMAKE_C_COMPILER=${{ matrix.cc }} \
-            -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
-      - name: Build
-        run: cmake --build build
-      - name: Test
-        run: ZEN_BIN=bin bash ./run_tests.sh --verbose
-      - name: Inspect binary
-        run: file bin/zen
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+      - run: cmake --build build
       - uses: actions/upload-artifact@v4
-        if: matrix.cc == 'gcc' && matrix.build_type == 'Release'
-        with:
-          name: zen-linux-x86_64
-          path: bin/zen
-
-  # Feeds arbitrary bytes to the compiler + VM under ASan+UBSan, with GC
-  # forced on every allocation (ZEN_DEBUG_STRESS_GC) so marking bugs surface
-  # immediately instead of waiting for a real threshold-triggered collection.
-  # Bounded to a smoke run — deep fuzzing is a local/scheduled concern, not
-  # every PR's.
-  linux-fuzz:
-    name: linux-fuzz (clang, ASan+UBSan, stress-GC)
-    runs-on: ubuntu-latest
-    env:
-      ASAN_OPTIONS: halt_on_error=1:detect_leaks=0
-      UBSAN_OPTIONS: halt_on_error=1
-    steps:
-      - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build
-      - name: Configure
+        with: { name: zen-release, path: "bin/zen\nbin/test_embedding", retention-days: 2 }
+      - name: Test suite
+        run: mkdir -p build-release && ln -sfn "$PWD/bin" build-release/bin && ZEN_BIN="$PWD/bin" bash ./run_tests.sh --verbose
+      - name: Programs against CPython
+        if: always()
         run: |
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Debug \
-            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-            -DZEN_BUILD_FUZZ=ON
-      - name: Build
-        run: cmake --build build --target fuzz_zen -j"$(nproc)"
-      - name: Fuzz the compiler + VM (bounded)
-        run: ./bin/fuzz_zen -max_total_time=60 -max_len=4096 -timeout=5
-
-  # Exercises the public C++ embedding API + native re-entrancy, independent
-  # of fuzz_zen's source-parsing corpus (see tests/fuzz/CMakeLists.txt).
-  fuzz-embedding:
-    name: fuzz-embedding (clang, ASan+UBSan, stress-GC)
-    runs-on: ubuntu-latest
-    env:
-      ASAN_OPTIONS: halt_on_error=1:detect_leaks=0
-      UBSAN_OPTIONS: halt_on_error=1
-    steps:
-      - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build
-      - name: Configure
-        run: |
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Debug \
-            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-            -DZEN_BUILD_FUZZ=ON
-      - name: Build
-        run: cmake --build build --target fuzz_embedding -j"$(nproc)"
-      - name: Fuzz the embedding API (bounded)
-        run: ./bin/fuzz_embedding tests/fuzz/corpus_embedding -max_total_time=60 -max_len=4096 -timeout=5
-
-  # The switch dispatch path is what MSVC and any non-GNU compiler take, and it
-  # is dead code under gcc/clang — build it here so it cannot rot unnoticed.
-  linux-switch-dispatch:
-    name: linux-switch-dispatch
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build
-      - name: Configure
-        run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_CXX_FLAGS=-DZEN_DISPATCH_MODE=1
-      - name: Build
-        run: cmake --build build
-      - name: Test
-        run: ZEN_BIN=bin bash ./run_tests.sh --verbose
-
-  # The embedder hook Kinetix2D and the other hosts build against.
-  linux-host-output:
-    name: linux-host-output
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build
-      - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DZEN_HOST_OUTPUT=ON
-      - name: Build
-        run: cmake --build build
-      - name: Test
-        run: ZEN_BIN=bin bash ./run_tests.sh --verbose
-
-  # A host that trims modules it does not ship must still link and run — this is
-  # the shape Radion builds. Keeping it in CI means adding a builtin_*.cpp
-  # upstream cannot quietly break the trimmed builds.
-  linux-trimmed-modules:
-    name: linux-trimmed-modules
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build
-      - name: Configure without numpy, net and http
-        run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DZEN_MODULE_NUMPY=OFF -DZEN_MODULE_NET=OFF -DZEN_MODULE_HTTP=OFF
-      - name: Build
-        run: cmake --build build
-      - name: The trimmed binary runs, and the dropped modules are gone
-        run: |
-          ./bin/zen -e 'import math'
-          for m in numpy net http; do
-            ./bin/zen -e "import $m" > out.txt 2>&1 && { echo "::error::import $m worked"; exit 1; }
-            grep -q "No module named '$m'" out.txt || { cat out.txt; exit 1; }
+          z="$PWD/bin/zen"; test -x "$z"
+          bash tests/manual/modapps/run.sh "$z" || true
+          bash tests/manual/natural2/run.sh "$z" || true
+          echo "== natural scripts, unchanged"
+          cd tests/manual/natural2
+          for f in *.first.py; do
+            if timeout 20 python3 -B "$f" > /tmp/e 2>&1; timeout 20 "$z" "$f" > /tmp/g 2>&1; cmp -s /tmp/e /tmp/g; then echo "SAME $f"; else echo "DIFF $f"; diff /tmp/e /tmp/g | head -6; fi
           done
-      - name: The suite still passes for what is left
-        run: ZEN_BIN=bin bash ./run_tests.sh --verbose --without=numpy,net,http
 
-  # The smallest zen: the language and its builtin functions, no module at all.
-  linux-small-profile:
-    name: linux-small-profile
-    runs-on: ubuntu-latest
+  sanitizers:
+    if: inputs.only == 'all' || contains(inputs.only, 'sanitizers')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env: { ASAN_OPTIONS: "halt_on_error=1:detect_leaks=0", UBSAN_OPTIONS: "halt_on_error=1" }
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build
-      - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DZEN_MODULES_PROFILE=small
-      - name: Build
-        run: cmake --build build
-      - name: It runs, has no modules, and says which ones it left out
-        run: |
-          size bin/zen
-          test "$(./bin/zen -e 'print(sum([1, 2, 3]))')" = 6
-          test -z "$(./bin/zen --modules)"
-          ./bin/zen -e 'import functools' > out.txt 2>&1 && exit 1
-          grep -q "No module named 'functools' (left out of this build)" out.txt || { cat out.txt; exit 1; }
-
-  macos:
-    name: macos-arm64
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: brew install ninja
-      - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-      - name: Build
-        run: cmake --build build
-      - name: Test
-        run: ZEN_BIN=bin bash ./run_tests.sh --verbose
-      - name: Inspect binary
-        run: file bin/zen
+      - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+      - run: cmake --build build
       - uses: actions/upload-artifact@v4
-        with:
-          name: zen-macos-arm64
-          path: bin/zen
+        with: { name: zen-asan, path: bin/zen, retention-days: 2 }
+      - run: mkdir -p build-release && ln -sfn "$PWD/bin" build-release/bin && ZEN_BIN="$PWD/bin" bash ./run_tests.sh --verbose
 
-  # ---------------------------------------------------------------- windows --
-  windows-msvc:
-    name: windows-msvc-x64
-    runs-on: windows-latest
+  # Every allocation collects: memory that nothing holds shows here.
+  gc-stress:
+    if: inputs.only == 'all' || contains(inputs.only, 'gc-stress')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: Configure
-        run: cmake -S . -B build -A x64
-      - name: Build
-        run: cmake --build build --config Release
-      - name: Test
-        shell: bash
-        run: ZEN_BIN=bin bash ./run_tests.sh --verbose
-      - uses: actions/upload-artifact@v4
-        with:
-          name: zen-windows-msvc-x64
-          path: bin/zen.exe
+      - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-DZEN_DEBUG_STRESS_GC
+      - run: cmake --build build
+      - name: Every test, one collection in 20 allocations against (almost) none
+        run: |
+          bad=0; ran=0
+          ulimit -v 6000000
+          for f in tests/[0-9]*.py; do
+            ZEN_GC_STRESS_EVERY=1000000000 timeout 60 ./bin/zen "$f" > /tmp/want 2>&1 < /dev/null && want=0 || want=$?
+            ZEN_GC_STRESS_EVERY=20 timeout 60 ./bin/zen "$f" > /tmp/out 2>&1 < /dev/null && rc=0 || rc=$?
+            ran=$((ran + 1))
+            if [ $rc -eq 124 ]; then echo "slow $f"
+            elif [ $rc -ne $want ]; then bad=1; echo "::error::$f ended with $rc, not $want"; tail -3 /tmp/out
+            elif ! cmp -s /tmp/want /tmp/out; then echo "output differs (time or addresses?): $f"; diff /tmp/want /tmp/out | head -4; fi
+          done
+          echo "ran $ran"; exit $bad
 
-  windows-mingw:
-    name: windows-mingw-x64 (cross)
+  measure:
+    if: inputs.only == 'all' || contains(inputs.only, 'measure')
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-mingw-w64-x86-64
-      - name: Cross-configure
+        with: { fetch-depth: 0 }
+      - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build valgrind time
+      - name: Build both
         run: |
-          cmake -S . -B build-mingw -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_SYSTEM_NAME=Windows \
-            -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc \
-            -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++ \
-            -DZEN_BIN_DIR=${{ github.workspace }}/out
-      - name: Build
-        run: cmake --build build-mingw
-      - name: Verify it is a Windows binary
+          # base = the commit itself: the same code with the size options off, to see what they cost in speed
+          same=; if [ "$(git rev-parse HEAD^)" = "$(git rev-parse ${{ inputs.base }})" ]; then same="-DZEN_NO_UNWIND=OFF -DZEN_EXPORT_LIST=OFF -DZEN_COLD_SMALL=OFF"; fi
+          one() { cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ "$@" > /dev/null && cmake --build build --target zen; }
+          cp -r tarefas/J53_bench tarefas/J59_bench bench tests /tmp/
+          set -e
+          one; strip -o /tmp/new.stripped bin/zen; cp bin/zen /tmp/zen.new
+          git checkout -qf ${{ inputs.base }}; rm -rf build bin; one $same; strip -o /tmp/base.stripped bin/zen; cp bin/zen /tmp/zen.base
+          git checkout -qf ${{ github.sha }}
+          ls -l /tmp/base.stripped /tmp/new.stripped; size /tmp/zen.base /tmp/zen.new
+      - name: Instructions and time
         run: |
-          file out/zen.exe
-          file out/zen.exe | grep -q 'PE32+ executable' \
-            || { echo "::error::zen.exe is not a PE32+ Windows binary"; exit 1; }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: zen-windows-mingw-x64
-          path: out/zen.exe
+          cp /tmp/zen.base /tmp/zen.new .
+          python3 tarefas/J53_bench/measure.py 5 zen.base zen.new -- $(cat tarefas/J53_bench/gate_list.txt) \
+            $(ls tarefas/J59_bench/{objs,strings_many,bigheap}.py tarefas/J61_bench/*.py) | tee /tmp/m.txt
+          python3 - <<'P'
+          import re
+          v = [float(x) for x in re.findall(r"zen\.new.*?\(([+-][\d.]+)%\)", open("/tmp/m.txt").read())]
+          print("programs %d, mean %+.2f%%, worst %+.2f%%" % (len(v), sum(v) / len(v), max(v)))
+          P
+      - name: Memory and page faults
+        run: |
+          for p in objs strings_many bigheap; do for b in zen.base zen.new; do
+            /usr/bin/time -f "$p $b %U+%S s %M KB %R faults" ./$b tarefas/J59_bench/$p.py > /dev/null
+          done; done
 
-  # -------------------------------------------------------------------- web --
-  web:
-    name: web-wasm
+  # What the binary weighs, profile by profile and option by option, and what starting it costs. The table is in the job "size-table".
+  size:
+    if: contains(inputs.only, 'size')
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build
-      - uses: mymindstorm/setup-emsdk@v14
-        with:
-          version: latest
-          actions-cache-folder: emsdk-cache
-      - name: Configure
-        run: |
-          emcmake cmake -S . -B build-web -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DZEN_BIN_DIR=${{ github.workspace }}/out
-      - name: Build
-        run: cmake --build build-web
-      - name: Verify the wasm output
-        run: |
-          ls -la out
-          test -f out/zen.js && test -f out/zen.wasm
-          file out/zen.wasm
-          file out/zen.wasm | grep -q 'WebAssembly' \
-            || { echo "::error::zen.wasm is not a WebAssembly binary"; exit 1; }
-      - name: Test under node
-        run: ZEN_BIN=out ZEN_RUNNER=node bash ./run_tests.sh --verbose --without=subprocess # no processes in wasm
-      - uses: actions/upload-artifact@v4
-        with:
-          name: zen-web-wasm
-          path: |
-            out/zen.js
-            out/zen.wasm
-
-  # ----------------------------------------------------------------- mobile --
-  android:
-    name: android-${{ matrix.abi }}
-    runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { abi: arm64-v8a,   expect: 'ARM aarch64' }
-          - { abi: x86_64,      expect: 'x86-64' }
+          - { leg: 00-base, flags: "" }
+          - { leg: 01-standard, flags: "" }
+          - { leg: 02-small, flags: "-DZEN_MODULES_PROFILE=small" }
+          - { leg: 03-full, flags: "-DZEN_MODULES_PROFILE=full" }
+          - { leg: 10-unwind, flags: "-DZEN_NO_UNWIND=OFF" }
+          - { leg: 11-export-all, flags: "-DZEN_EXPORT_LIST=OFF" }
+          - { leg: 12-cold-fast, flags: "-DZEN_COLD_SMALL=OFF" }
+          - { leg: 13-not-packed, flags: "-DZEN_PACK_MODULES=OFF" }
+          - { leg: 14-no-libstdcxx, flags: "-DZEN_NO_LIBSTDCXX=ON" }
+          - { leg: 15-gc-skip-main, flags: "-DZEN_GC_SKIP_MAIN_FIBER=ON" }
+          - { leg: 16-small-fibers, flags: "-DZEN_SMALL_FIBERS=ON" }
+          - { leg: 20-gcc, flags: "-DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++" }
+          - { leg: 30-none, flags: "-DZEN_NO_UNWIND=OFF -DZEN_EXPORT_LIST=OFF -DZEN_COLD_SMALL=OFF -DZEN_PACK_MODULES=OFF" }
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build
-      - name: Configure
-        run: |
-          cmake -S . -B build-android -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake \
-            -DANDROID_ABI=${{ matrix.abi }} \
-            -DANDROID_PLATFORM=android-24 \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DZEN_BIN_DIR=${{ github.workspace }}/out
+        with: { fetch-depth: 0 }
+      - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build valgrind
+      - run: git clone -q --depth 1 https://github.com/akadjoker/zen_plataform ../../zen_plataform
+        if: matrix.leg == '03-full'
       - name: Build
-        run: cmake --build build-android
-      - name: Verify the binary targets ${{ matrix.abi }}
         run: |
-          file out/zen build-android/libzen/libzen.a
-          file out/zen | grep -q '${{ matrix.expect }}' \
-            || { echo "::error::zen is not a ${{ matrix.abi }} binary"; exit 1; }
-      - name: Stage artifacts
-        run: cp build-android/libzen/libzen.a out/
+          cp tools/size_report.py /tmp/
+          if [ ${{ matrix.leg }} = 00-base ]; then git checkout -qf ${{ inputs.base }}; fi
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DZEN_PLATFORM_DIR=$PWD/../../zen_plataform ${{ matrix.flags }} > /dev/null
+          cmake --build build --target zen
+      - run: python3 /tmp/size_report.py ${{ matrix.leg }} bin/zen build
+      - name: The tests with an option that is off
+        if: contains('14-no-libstdcxx 15-gc-skip-main 16-small-fibers', matrix.leg)
+        run: cmake --build build && mkdir -p build-release && ln -sfn "$PWD/bin" build-release/bin && ZEN_BIN="$PWD/bin" bash ./run_tests.sh
       - uses: actions/upload-artifact@v4
-        with:
-          name: zen-android-${{ matrix.abi }}
-          path: |
-            out/zen
-            out/libzen.a
+        with: { name: "size-${{ matrix.leg }}", path: "size-*.json", retention-days: 5 }
 
-  # ---------------------------------------------------- cross-platform gate --
-  cross-check:
-    name: cross-platform binaries
-    needs: [linux, fuzz-embedding, linux-switch-dispatch, linux-host-output, linux-trimmed-modules, linux-small-profile, macos, windows-msvc, windows-mingw, web, android]
+  size-table:
+    if: always() && contains(inputs.only, 'size')
+    needs: size
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: legs, merge-multiple: true }
+      - run: python3 tools/size_report.py --table legs/size-*.json
+
+  # Instructions of a few hot programs for each point: where a slowdown came in, or what a change of the code alone does.
+  points:
+    if: contains(inputs.only, 'points')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: { point: "${{ fromJSON(inputs.points) }}" }
+    env: { POINT: "${{ matrix.point }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build valgrind
+      - name: Build and count
+        run: |
+          mkdir -p /tmp/p /tmp/out; cp -r tests/manual/microbench tarefas/J53_bench bench /tmp/p/
+          git checkout -qf "${POINT%% ;; *}"
+          case "$POINT" in *" ;; "*) bash -c "${POINT#* ;; }"; git diff --stat;; esac
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ > /dev/null
+          cmake --build build --target zen | tail -1
+          n=$(echo "$POINT" | md5sum | cut -c1-6)
+          cp bin/zen /tmp/out/zen-$n; echo "$POINT" > /tmp/out/name-$n
+          cd /tmp/p/microbench
+          for b in call_f0 call_f3 call_base fib calls for_loop for_loop_local forrange_empty foreach foreach_dict typedparam call_m_typed selffield closures loops vec_math; do
+            f=$(find /tmp/p -name $b.py | head -1); test -n "$f" || continue
+            i=$(valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null /tmp/out/zen-$n $f 2>&1 | sed -n 's/.*I *refs: *//p' | tr -d ,)
+            echo "$n $b $i" | tee -a /tmp/out/count-$n
+          done
+          echo "== where an empty script spends them"
+          : > /tmp/empty.py; valgrind --tool=callgrind --callgrind-out-file=/tmp/cg.txt /tmp/out/zen-$n /tmp/empty.py 2>&1 | tail -1
+          callgrind_annotate --inclusive=yes /tmp/cg.txt | head -90 | cut -c1-150 | tee /tmp/out/empty-$n
+      - run: echo "name=points-$(ls /tmp/out | sed -n 's/^name-//p')" >> "$GITHUB_OUTPUT"
+        id: out
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ steps.out.outputs.name }}", path: /tmp/out, retention-days: 2 }
+
+  points-table:
+    if: always() && contains(inputs.only, 'points')
+    needs: points
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-      - name: Report every produced binary
-        run: find artifacts -type f -exec file {} \;
-      - name: Require one binary per target platform
-        run: |
-          missing=0
-          for expected in \
-            artifacts/zen-linux-x86_64/zen \
-            artifacts/zen-macos-arm64/zen \
-            artifacts/zen-windows-msvc-x64/zen.exe \
-            artifacts/zen-windows-mingw-x64/zen.exe \
-            artifacts/zen-web-wasm/zen.wasm \
-            artifacts/zen-android-arm64-v8a/zen \
-            artifacts/zen-android-x86_64/zen
-          do
-            if [ -f "$expected" ]; then
-              echo "ok      $expected"
-            else
-              echo "MISSING $expected"
-              missing=1
-            fi
-          done
-          exit $missing
+        with: { path: p, merge-multiple: true }
+      - run: |
+          python3 - <<'P'
+          import glob, json, os
+          points = json.loads(os.environ["POINTS"])
+          name = {open(f).read().rstrip("\n"): f[-6:] for f in glob.glob("p/name-*")}
+          count = {}
+          for f in glob.glob("p/count-*"):
+              for l in open(f):
+                  n, b, i = l.split() + ["0"] * (3 - len(l.split()))
+                  count.setdefault(b, {})[n] = int(i)
+          base = name[points[0]]
+          for k, p in enumerate(points):
+              print(k, name.get(p), p[:150])
+          print("%-16s" % "", *["%7d" % k for k in range(len(points))])
+          for b, v in sorted(count.items()):
+              print("%-16s" % b, *["%+7.2f" % ((v.get(name.get(p), 0) / v[base] - 1) * 100) for p in points])
+          P
+        env: { POINTS: "${{ inputs.points }}" }

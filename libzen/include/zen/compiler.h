@@ -919,6 +919,14 @@ namespace zen
         int module_var_count_ = 0;
         void scan_module_vars(const char *source);
         bool is_module_var(const char *name, int len) const;
+        /* The class variables this file writes through a class (`Enemy.count += 1`, `cls.count = 0`, `type(self).n = 1`,
+        ** `setattr(Enemy, "n", 1)`): found by reading the text once, when the first class body gives a value. */
+        struct TextSpan { const char *start; int length; };
+        static const int kMaxClassWritten = 64; /* with more, every class variable of the file is taken as written */
+        TextSpan class_written_[kMaxClassWritten];
+        int class_written_count_ = 0;
+        bool class_written_known_ = false;
+        bool written_through_class(const char *name, int len);
 
         /* Error capture buffer (POD) */
         char      err_buf_[kErrorBufSize];

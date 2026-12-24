@@ -2829,7 +2829,7 @@ namespace zen
                 checked_fidx = -1;
         }
 
-        /* `Enemy.speed = v` / `Enemy.speed += v` on a script class compiled in this file: refused (see
+        /* `Enemy.speed = v` on a script class whose variable written_through_class did not find: refused (see
         ** ZEN_CLASS_VAR_WRITE_MSG); a class reached through a variable is caught by the VM. */
         if (can_assign && origin.kind == ReceiverOrigin::GLOBAL && vm_ &&
             (check(TOK_EQ) || check(TOK_PLUS_EQ) || check(TOK_MINUS_EQ) || check(TOK_STAR_EQ) ||
@@ -2838,7 +2838,8 @@ namespace zen
              check(TOK_RSHIFT_EQ)))
         {
             const char *gname = vm_->global_name(origin.bx);
-            if (gname && script_class_field(gname, (int32_t)strlen(gname), token_string(field)))
+            if (gname && script_class_field(gname, (int32_t)strlen(gname), token_string(field)) &&
+                !written_through_class(field.start, field.length))
             {
                 char msg[512];
                 snprintf(msg, sizeof msg, ZEN_CLASS_VAR_WRITE_MSG, (int)strlen(gname), gname, field.length,

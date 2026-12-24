@@ -955,6 +955,8 @@ namespace zen
         int instance_attr(Value receiver, ObjString *name, Value *out);
         int class_attr(ObjClass *klass, ObjString *name, Value *out);
         int class_own_attr(ObjClass *klass, const ObjString *name, Value *out);
+        /* `Cls.name = val`. False: a class variable that is only the starting value of a field, or a method. */
+        bool class_set_shared(ObjClass *klass, ObjString *name, Value val);
         bool instance_has_attr(Value receiver, ObjString *name);
         /* `obj.name = val` on an instance, as OP_SETFIELD stores it: an
         ** existing field, else a native property's setter, else a new field.

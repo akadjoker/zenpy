@@ -2051,6 +2051,17 @@ namespace zen
                 free_reg(tmp);
             }
         }
+        for (int di = 0; di < class_field_default_count_; di++)
+        {
+            const ObjString *field = class_field_table_[class_field_defaults_[di].field_index];
+            if (!written_through_class(field->chars, field->length))
+                continue;
+            const int text = alloc_reg();
+            state_->emitter.emit_abx(OP_LOADK, text, state_->emitter.add_string_constant(field->chars, field->length),
+                                     previous_.line);
+            state_->emitter.emit_abc(OP_COLD, class_reg, text, COLD_CLASS_SHARE, previous_.line);
+            free_reg(text);
+        }
         for (int di = class_field_default_count_ - 1; di >= prev_field_default_count; di--)
             if (class_field_defaults_[di].reg >= 0)
                 free_reg(class_field_defaults_[di].reg);

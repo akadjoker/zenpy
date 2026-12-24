@@ -28,15 +28,11 @@ try:
 except AttributeError:
     pass
 
-try:
-    setattr(A, "i", 50)  # zenpy: a class variable is not written through its class
-    assert False
-except AttributeError:
-    pass
-assert getattr(A, "i") == A.i == A().i
+setattr(A, "i", 50)
+assert getattr(A, "i") == A.i == A().i == 50
 name = "ow" + "n"
 try:
-    setattr(B, name, [name])
+    setattr(B, name, [name])  # zenpy: nothing in this file says that `own` is written through the class
     assert False
 except AttributeError:
     pass

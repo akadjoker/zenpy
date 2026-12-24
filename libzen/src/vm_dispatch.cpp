@@ -1779,7 +1779,7 @@ namespace zen
                 return 0;
             return 1;
         }
-        return 0;
+        return class_shared_get(klass, name, out);
     }
 
     /* What every class has beside __name__: __doc__, __bases__, __mro__, __qualname__. 0: not one of them. */
@@ -1807,8 +1807,37 @@ namespace zen
             *out = val_obj((Obj *)list);
         }
         else
-            return 0;
+            return class_shared_get(klass, name, out);
         return 1;
+    }
+
+    bool VM::class_set_shared(ObjClass *klass, ObjString *name, Value val)
+    {
+        Value now;
+        name = intern_string(&gc_, name->chars, name->length);
+        if (!class_shared_get(klass, name, &now))
+        {
+            /* a new one: not over a method, a property or a class value the instances copied, and a function would be
+            ** a method, which a finished class takes no more */
+            if (!klass->sealed || is_closure(val) || is_native(val) || find_method_in_chain(klass, name, &now) ||
+                class_find_property(klass, name) || (name->length > 4 && !memcmp(name->chars, "__", 2)))
+                return false;
+            for (int32_t fi = 0; fi < klass->num_fields && fi < klass->num_field_defaults; fi++)
+                if (klass->field_names[fi] == name && !is_unset_default(klass->field_defaults[fi]) &&
+                    !is_missing_field(klass->field_defaults[fi]))
+                    return false;
+        }
+        if (is_string(val))
+            val.as.obj->flags |= OBJ_FLAG_SHARED;
+        gc_pause(&gc_);
+        if (!klass->shared)
+        {
+            klass->shared = new_map(&gc_);
+            gc_write_barrier(&gc_, (Obj *)klass, (Obj *)klass->shared);
+        }
+        map_set(&gc_, klass->shared, val_obj((Obj *)name), val);
+        gc_resume(&gc_);
+        return true;
     }
 
     /* getattr/hasattr on a class, as `Cls.name` resolves: __name__, what the class body gave a variable, a method. */
@@ -1863,8 +1892,9 @@ namespace zen
         if (const NativeProperty *prop = class_find_property(klass, name))
             return prop->getter != nullptr;
         Value method;
-        return find_method_in_chain(klass, name, &method) &&
-               (is_closure(method) || is_native(method) || is_free_method(method));
+        return find_method_in_chain(klass, name, &method)
+                   ? is_closure(method) || is_native(method) || is_free_method(method)
+                   : class_shared_get(klass, name, &method);
     }
 
     static void grow_field_defaults(GC *gc, ObjClass *klass, int32_t count)
@@ -1922,9 +1952,11 @@ namespace zen
                 map_set(&gc_, mod, key, val);
             return 1;
         }
-        if (is_class(receiver)) /* `setattr(Cls, name, v)` on a class variable: refused, see ZEN_CLASS_VAR_WRITE_MSG */
+        if (is_class(receiver)) /* `setattr(Cls, name, v)` */
         {
             ObjClass *klass = as_class(receiver);
+            if (class_set_shared(klass, name, val))
+                return 1;
             ObjString *key = interned_name(&gc_, name);
             for (int32_t fi = 0; key && fi < klass->num_fields && fi < klass->num_field_defaults; fi++)
                 if (klass->field_names[fi] == key)
@@ -2020,7 +2052,10 @@ namespace zen
         }
         gc_resume(&gc_);
         for (int32_t fi = old_n; fi < new_n; fi++)
-            inst->fields[fi] = fi < klass->num_field_defaults ? klass->field_defaults[fi] : val_nil();
+        {
+            const Value d = fi < klass->num_field_defaults ? klass->field_defaults[fi] : val_nil();
+            inst->fields[fi] = is_unset_default(d) ? val_missing_field() : d;
+        }
         inst->fields[class_idx] = val;
         inst->num_fields = new_n;
         return 1;

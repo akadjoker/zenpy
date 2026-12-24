@@ -1707,6 +1707,26 @@
             if (is_class(*a) && is_string(*b))
                 as_class(*a)->doc = as_string(*b);
             return true;
+        case COLD_CLASS_SHARE:
+        {
+            ObjClass *klass = as_class(*a);
+            if (klass->parent && class_answers(&gc_, klass, "__enum__"))
+                return true; /* Color.RED is a member, not a variable */
+            const int32_t fi = class_field_index(klass, as_string(*b)->chars);
+            if (fi < 0 || fi >= klass->num_field_defaults || is_unset_default(klass->field_defaults[fi]))
+                return true;
+            const Value v = klass->field_defaults[fi];
+            gc_pause(&gc_);
+            if (!klass->shared)
+            {
+                klass->shared = new_map(&gc_);
+                gc_write_barrier(&gc_, (Obj *)klass, (Obj *)klass->shared);
+            }
+            map_set(&gc_, klass->shared, *b, v);
+            gc_resume(&gc_);
+            klass->field_defaults[fi] = val_unset_default();
+            return true;
+        }
         case COLD_INIT_RETURN:
             if (is_nil(*a))
                 return true;

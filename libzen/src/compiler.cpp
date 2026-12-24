@@ -109,6 +109,7 @@ namespace zen
         class_field_count_ = 0;
         class_field_default_count_ = 0;
         class_registry_count_ = 0;
+        class_written_known_ = false;
         global_type_hint_count_ = 0;
         pending_callee_valid_ = false;
         pending_receiver_valid_ = false;
@@ -265,6 +266,7 @@ namespace zen
         fn_globals_full_ = false;
         last_cmp_.valid = false;
         global_type_hint_count_ = 0;
+        class_written_known_ = false;
 
         sigs_ = nullptr; sig_count_ = 0; sig_cap_ = 0;
         sig_params_ = nullptr; sig_param_count_ = 0; sig_param_cap_ = 0;
@@ -2053,6 +2055,119 @@ namespace zen
     ** lexer of its own so a function above the assignment already knows. A
     ** line is read whole; its scope is the stack of the blocks it is in (a
     ** def's, a class's or a plain if/for/while's). */
+    /* Reads the text and not the tokens: a comment or a string that looks like such a write only makes that variable
+    ** take the slower way, which means the same. */
+    bool Compiler::written_through_class(const char *name, int len)
+    {
+        struct Write { TextSpan owner, field; };
+        const auto letter = [](char c) {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || (c & 0x80);
+        };
+        const auto same = [](const TextSpan &a, const char *s, int n) { return a.length == n && !memcmp(a.start, s, (size_t)n); };
+        if (!class_written_known_)
+        {
+            class_written_known_ = true;
+            class_written_count_ = 0;
+            ct::Vector<Write> writes;
+            ct::Vector<TextSpan> classes;
+            const char *const end = src_end_;
+            const auto blank = [end](const char *p) {
+                while (p < end && (*p == ' ' || *p == '\t'))
+                    p++;
+                return p;
+            };
+            const auto word = [&](const char *p) {
+                const char *q = p;
+                while (q < end && letter(*q))
+                    q++;
+                return TextSpan{p, (int)(q - p)};
+            };
+            const auto assigns = [&](const char *p) {
+                p = blank(p);
+                if (p < end && *p == '=')
+                    return p + 1 >= end || p[1] != '=';
+                if (p >= end || !strchr("+-*/%&|^<>", *p) || *p == '\0')
+                    return false;
+                const char *q = p + 1;
+                const bool twice = q < end && *q == *p;
+                if ((*p == '<' || *p == '>') && !twice)
+                    return false;
+                q += twice;
+                return q < end && *q == '=';
+            };
+            for (const char *p = src_begin_; p && p < end;)
+            {
+                if (!letter(*p))
+                {
+                    p++;
+                    continue;
+                }
+                const TextSpan w = word(p);
+                p += w.length;
+                if (w.start > src_begin_ && w.start[-1] == '.')
+                {
+                    if (!assigns(p))
+                        continue;
+                    const char *o = w.start - 1;
+                    if (o > src_begin_ && o[-1] == ')')
+                    {
+                        /* type(x).name */
+                        const char *q = o - 1;
+                        while (q > src_begin_ && *q != '(' && *q != '\n')
+                            q--;
+                        if (q - src_begin_ >= 4 && !memcmp(q - 4, "type", 4))
+                            writes.push_back({{"cls", 3}, w});
+                        continue;
+                    }
+                    const char *q = o;
+                    while (q > src_begin_ && letter(q[-1]))
+                        q--;
+                    const TextSpan owner = {q, (int)(o - q)};
+                    if (owner.length > 0 && !same(owner, "self", 4))
+                        writes.push_back({owner, w});
+                }
+                else if (same(w, "class", 5))
+                {
+                    const TextSpan c = word(blank(p));
+                    if (c.length > 0)
+                        classes.push_back(c);
+                }
+                else if (same(w, "setattr", 7))
+                {
+                    const char *q = blank(p);
+                    if (q >= end || *q != '(')
+                        continue;
+                    const TextSpan owner = word(blank(q + 1));
+                    q = blank(owner.start + owner.length);
+                    if (q >= end || *q != ',')
+                        continue;
+                    q = blank(q + 1);
+                    if (q < end && (*q == '"' || *q == '\''))
+                        writes.push_back({owner, word(q + 1)});
+                }
+                else if (const char *q = blank(p); q < end && *q == '=' && q[1] != '=')
+                {
+                    /* cls_of_it = type(x) */
+                    q = blank(q + 1);
+                    if ((end - q > 5 && !memcmp(q, "type(", 5)) || (end - q >= 14 && !memcmp(q, "self.__class__", 14)))
+                        classes.push_back(w);
+                }
+            }
+            for (const Write &one : writes)
+            {
+                bool of_class = same(one.owner, "cls", 3) || same(one.owner, "__class__", 9);
+                for (size_t i = 0; i < classes.size() && !of_class; i++)
+                    of_class = same(classes[i], one.owner.start, one.owner.length);
+                if (of_class && class_written_count_ < kMaxClassWritten)
+                    class_written_[class_written_count_++] = one.field;
+            }
+        }
+        for (int i = 0; i < class_written_count_; i++)
+            if (same(class_written_[i], name, len))
+                return true;
+        return class_written_count_ == kMaxClassWritten;
+    }
+
     void Compiler::scan_module_vars(const char *source)
     {
         module_var_count_ = 0;

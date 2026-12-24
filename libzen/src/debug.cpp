@@ -424,7 +424,8 @@ namespace zen
                                                           "unbound local", "method of a class", "no value yet",
                                                           "local with a value", "free variable with a value",
                                                           "abstract method", "docstring of a class", "exception for __exit__", "match a list",
-                                                          "match a dict", "rest of a dict", "match a class", "match an attribute"};
+                                                          "match a dict", "rest of a dict", "match a class", "match an attribute",
+                                                          "variable of a class"};
             printf("%s R[%d], R[%d]", c < COLD_COUNT ? kinds[c] : "?", a, b);
             break;
         }

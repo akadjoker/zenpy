@@ -3,5 +3,5 @@ class A:
     i = 1
 
 k = A
-k.novo = 5
-print(A.novo)
+k.novo = lambda self: 1
+print(A().novo())

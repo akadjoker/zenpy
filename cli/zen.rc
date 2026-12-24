@@ -1,0 +1,2 @@
+/* The manifest as a resource, for mingw; MSVC links zen.manifest itself. 1 = this program, 24 = RT_MANIFEST. */
+1 24 "zen.manifest"

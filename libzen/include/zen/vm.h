@@ -41,8 +41,9 @@ namespace zen
         /* Write `size` bytes from `buf`. Returns bytes actually written. */
         long (*write)(ZenFile file, const void *buf, long size, void *userdata);
 
-        /* Seek to offset. whence: 0=SET, 1=CUR, 2=END. Returns new position or -1. */
-        long (*seek)(ZenFile file, long offset, int whence, void *userdata);
+        /* Seek to offset. whence: 0=SET, 1=CUR, 2=END. Returns new position or -1. 64 bits, not long: that has 32
+        ** on Windows and in wasm, and a position past 2 GB was cut. */
+        int64_t (*seek)(ZenFile file, int64_t offset, int whence, void *userdata);
 
         /* Close handle. Returns 0 on success. */
         int (*close)(ZenFile file, void *userdata);

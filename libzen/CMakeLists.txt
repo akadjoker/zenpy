@@ -27,6 +27,11 @@ else()
     set(ZEN_CT_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 endif()
 
+# File positions of 64 bits on 32-bit systems too (platform_file.cpp).
+if(NOT WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+    add_compile_definitions(_FILE_OFFSET_BITS=64)
+endif()
+
 # Core library sources
 file(GLOB CORE_SRCS CONFIGURE_DEPENDS src/*.cpp)
 

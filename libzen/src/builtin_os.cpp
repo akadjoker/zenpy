@@ -18,19 +18,10 @@
 #include "vm.h"
 #include "memory.h"
 #include "text_internal.h"
+#include "platform_file.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <sys/stat.h>
-#if defined(_WIN32)
-#include <direct.h>
-#include <windows.h>
-#define getcwd _getcwd
-#define chdir _chdir
-#else
-#include <unistd.h>
-#include <dirent.h>
-#endif
 
 namespace zen
 {
@@ -43,7 +34,7 @@ namespace zen
             return -1;
         }
         char buf[4096];
-        if (!getcwd(buf, sizeof(buf)))
+        if (!platform_getcwd(buf, sizeof(buf)))
         {
             vm->runtime_error("os.getcwd: failed");
             return -1;
@@ -60,7 +51,7 @@ namespace zen
             vm->runtime_error("os.chdir: expected string path");
             return -1;
         }
-        if (chdir(safe_string_chars(args[0])) != 0)
+        if (!platform_chdir(safe_string_chars(args[0])))
         {
             vm->runtime_error("FileNotFoundError: os.chdir: cannot change to '%s'", safe_string_chars(args[0]));
             return -1;
@@ -77,24 +68,12 @@ namespace zen
             return -1;
         }
         const char *path = nargs == 1 ? as_cstring(args[0]) : ".";
-#if defined(_WIN32)
-        char pattern[4096];
-        snprintf(pattern, sizeof(pattern), "%s\\*", path);
-        WIN32_FIND_DATAA find_data;
-        HANDLE handle = FindFirstFileA(pattern, &find_data);
-        if (handle == INVALID_HANDLE_VALUE)
+        PlatformDir dir(path);
+        if (!dir.is_open())
         {
             vm->runtime_error("FileNotFoundError: os.listdir: cannot open '%s'", path);
             return -1;
         }
-#else
-        DIR *d = opendir(path);
-        if (!d)
-        {
-            vm->runtime_error("FileNotFoundError: os.listdir: cannot open '%s'", path);
-            return -1;
-        }
-#endif
         /* GC_SAFE: root the array through the args window right away (path
         ** was consumed above), and give the string in flight one reusable
         ** root slot — array_push may allocate before storing it. */
@@ -103,35 +82,12 @@ namespace zen
         args[0] = val_obj((Obj *)arr);
         Value *name_root = vm->root(val_nil());
         if (!name_root)
-        {
-#if defined(_WIN32)
-            FindClose(handle);
-#else
-            closedir(d);
-#endif
             return -1;
-        }
-#if defined(_WIN32)
-        do
+        while (const char *name = dir.next())
         {
-            const char *name = find_data.cFileName;
-            if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
-                continue;
             *name_root = val_obj((Obj *)create_string(gc, name, (int)strlen(name)));
             array_push(gc, arr, *name_root);
-        } while (FindNextFileA(handle, &find_data));
-        FindClose(handle);
-#else
-        struct dirent *ent;
-        while ((ent = readdir(d)) != nullptr)
-        {
-            if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
-                continue;
-            *name_root = val_obj((Obj *)create_string(gc, ent->d_name, (int)strlen(ent->d_name)));
-            array_push(gc, arr, *name_root);
         }
-        closedir(d);
-#endif
         return 1;
     }
 
@@ -144,11 +100,7 @@ namespace zen
             return -1;
         }
         const char *path = safe_string_chars(args[0]);
-#if defined(_WIN32)
-        if (mkdir(path) != 0)
-#else
-        if (mkdir(path, 0755) != 0)
-#endif
+        if (!platform_mkdir(path))
         {
             vm->runtime_error("OSError: os.mkdir: cannot create '%s'", path);
             return -1;
@@ -165,17 +117,7 @@ namespace zen
             return -1;
         }
         const char *path = as_cstring(args[0]);
-#if defined(_WIN32)
-        /* glibc's remove() unlinks files and rmdir's directories; MSVCRT's
-        ** refuses directories outright. Keep both platforms behaving alike. */
-        const DWORD attributes = GetFileAttributesA(path);
-        const bool is_dir = attributes != INVALID_FILE_ATTRIBUTES &&
-                            (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-        const bool ok = is_dir ? RemoveDirectoryA(path) != 0 : ::remove(path) == 0;
-#else
-        const bool ok = ::remove(path) == 0;
-#endif
-        if (!ok)
+        if (!platform_remove(path))
         {
             vm->runtime_error("OSError: os.remove: cannot remove '%s'", path);
             return -1;
@@ -191,7 +133,7 @@ namespace zen
             vm->runtime_error("os.rename: expected (string old, string new)");
             return -1;
         }
-        if (::rename(as_cstring(args[0]), as_cstring(args[1])) != 0)
+        if (!platform_rename(as_cstring(args[0]), as_cstring(args[1])))
         {
             vm->runtime_error("os.rename: failed");
             return -1;
@@ -242,14 +184,7 @@ namespace zen
             vm->runtime_error("os.isdir: expected string path");
             return -1;
         }
-#if defined(_WIN32)
-        const DWORD attributes = GetFileAttributesA(as_cstring(args[0]));
-        bool result = attributes != INVALID_FILE_ATTRIBUTES &&
-                      (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-#else
-        struct stat st;
-        bool result = (stat(as_cstring(args[0]), &st) == 0 && S_ISDIR(st.st_mode));
-#endif
+        const bool result = platform_path_kind(as_cstring(args[0])) == PATH_DIR;
         args[0] = val_bool(result);
         return 1;
     }
@@ -262,14 +197,7 @@ namespace zen
             vm->runtime_error("os.isfile: expected string path");
             return -1;
         }
-#if defined(_WIN32)
-        const DWORD attributes = GetFileAttributesA(as_cstring(args[0]));
-        bool result = attributes != INVALID_FILE_ATTRIBUTES &&
-                      (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
-#else
-        struct stat st;
-        bool result = (stat(as_cstring(args[0]), &st) == 0 && S_ISREG(st.st_mode));
-#endif
+        const bool result = platform_path_kind(as_cstring(args[0])) == PATH_FILE;
         args[0] = val_bool(result);
         return 1;
     }
@@ -282,12 +210,7 @@ namespace zen
             vm->runtime_error("os.path.exists: expected string path");
             return -1;
         }
-#if defined(_WIN32)
-        const bool result = GetFileAttributesA(as_cstring(args[0])) != INVALID_FILE_ATTRIBUTES;
-#else
-        struct stat st;
-        const bool result = stat(as_cstring(args[0]), &st) == 0;
-#endif
+        const bool result = platform_path_kind(as_cstring(args[0])) != PATH_NONE;
         args[0] = val_bool(result);
         return 1;
     }

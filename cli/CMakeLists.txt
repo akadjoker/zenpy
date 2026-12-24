@@ -29,6 +29,15 @@ if(WIN32)
     else()
         target_link_options(zen PRIVATE -Wl,--stack,8388608)
     endif()
+    # Windows 10 1903 and later: argv, getenv and the narrow file functions
+    # are UTF-8 for a program whose manifest asks for it.
+    if(MSVC)
+        target_sources(zen PRIVATE zen.manifest)
+    else()
+        enable_language(RC)
+        target_sources(zen PRIVATE zen.rc)
+        set_source_files_properties(zen.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/zen.manifest)
+    endif()
 endif()
 
 if(EMSCRIPTEN)

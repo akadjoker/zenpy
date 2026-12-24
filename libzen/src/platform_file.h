@@ -1,0 +1,43 @@
+#ifndef ZEN_PLATFORM_FILE_H
+#define ZEN_PLATFORM_FILE_H
+
+#include <cstdint>
+#include <cstdio>
+
+/* Files by name. A path of a script is UTF-8 everywhere; Windows' narrow functions read it in the machine's code page,
+** so there the wide ones are used. A path that is not UTF-8 goes to the narrow ones as it is. */
+namespace zen
+{
+    FILE *platform_fopen(const char *path, const char *mode);
+    int64_t platform_fseek(FILE *file, int64_t offset, int whence); /* the new position, also past 2 GB; -1: it failed */
+    bool platform_remove(const char *path);                         /* a file or an empty folder */
+    bool platform_rename(const char *from, const char *to);
+    bool platform_mkdir(const char *path);
+    bool platform_chdir(const char *path);
+    bool platform_getcwd(char *buf, size_t cap);
+
+    enum PathKind { PATH_NONE, PATH_FILE, PATH_DIR, PATH_OTHER };
+    PathKind platform_path_kind(const char *path);
+
+    /* The names in a folder, without "." and "..". */
+    class PlatformDir
+    {
+    public:
+        explicit PlatformDir(const char *path);
+        ~PlatformDir();
+        PlatformDir(const PlatformDir &) = delete;
+        PlatformDir &operator=(const PlatformDir &) = delete;
+        bool is_open() const { return handle_ != nullptr; }
+        const char *next(); /* the next name, good until the next call; nullptr at the end */
+
+    private:
+        void *handle_;
+#if defined(_WIN32)
+        void *found_; /* WIN32_FIND_DATAW */
+        bool first_;
+        char name_[1024];
+#endif
+    };
+}
+
+#endif

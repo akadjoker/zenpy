@@ -187,12 +187,11 @@ namespace zen
         if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.seek)"); return -1; }
         if ((unsigned)(nargs - 1) > 1u || !is_int(args[0]))
         { vm->runtime_error("File.seek() expects (offset[, whence])"); return -1; }
-        long offset = (long)args[0].as.integer;
+        const int64_t offset = args[0].as.integer;
         int whence = 0;
         if (nargs >= 2 && is_int(args[1])) whence = (int)args[1].as.integer;
         const ZenCallbacks &cb = vm->callbacks();
-        long pos = cb.io.seek(fd->handle, offset, whence, cb.userdata);
-        args[0] = val_int((int64_t)pos);
+        args[0] = val_int(cb.io.seek(fd->handle, offset, whence, cb.userdata));
         return 1;
     }
 
@@ -203,8 +202,7 @@ namespace zen
         FileData *fd = zen_instance_data<FileData>(args[-1]);
         if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.tell)"); return -1; }
         const ZenCallbacks &cb = vm->callbacks();
-        long pos = cb.io.seek(fd->handle, 0, 1, cb.userdata);
-        args[0] = val_int((int64_t)pos);
+        args[0] = val_int(cb.io.seek(fd->handle, 0, 1, cb.userdata));
         return 1;
     }
 
@@ -369,9 +367,9 @@ namespace zen
         const ZenCallbacks &cb = vm->callbacks();
         ZenFile f = cb.io.open(as_cstring(args[0]), "rb", cb.userdata);
         if (!f) { vm->runtime_error("FileNotFoundError: io.size: cannot open '%s'", as_cstring(args[0])); return -1; }
-        long sz = cb.io.seek(f, 0, 2, cb.userdata);
+        const int64_t sz = cb.io.seek(f, 0, 2, cb.userdata);
         cb.io.close(f, cb.userdata);
-        args[0] = val_int((int64_t)sz);
+        args[0] = val_int(sz);
         return 1;
     }
 

@@ -15,11 +15,11 @@ namespace zen
         long hint = 0;
         if (want < 0)
         {
-            const long cur = cb.io.seek(h, 0, 1, cb.userdata);
-            const long end = cb.io.seek(h, 0, 2, cb.userdata);
+            const int64_t cur = cb.io.seek(h, 0, 1, cb.userdata);
+            const int64_t end = cb.io.seek(h, 0, 2, cb.userdata);
             cb.io.seek(h, cur, 0, cb.userdata);
             if (cur >= 0 && end > cur)
-                hint = end - cur;
+                hint = end - cur > limit ? limit + 1 : (long)(end - cur);
         }
         else
             hint = want;

@@ -20,6 +20,22 @@
 
 using namespace zen;
 
+#ifdef _WIN32
+/* Declared here: windows.h has names of its own that clash with the VM's. */
+extern "C" __declspec(dllimport) unsigned int __stdcall GetConsoleOutputCP(void);
+extern "C" __declspec(dllimport) int __stdcall SetConsoleOutputCP(unsigned int code_page);
+static unsigned int g_console_code_page = 0;
+
+/* Scripts print UTF-8; the console goes back to what it was at the end. */
+static void console_utf8()
+{
+    g_console_code_page = GetConsoleOutputCP();
+    if (g_console_code_page == 0 || g_console_code_page == 65001 || !SetConsoleOutputCP(65001))
+        return;
+    atexit([]() { SetConsoleOutputCP(g_console_code_page); });
+}
+#endif
+
 /* =========================================================
 ** Read file into malloc'd buffer
 ** ========================================================= */
@@ -320,6 +336,9 @@ static int repl()
 
 int main(int argc, char **argv)
 {
+#ifdef _WIN32
+    console_utf8();
+#endif
     if (argc == 1)
     {
         /* No arguments: REPL */

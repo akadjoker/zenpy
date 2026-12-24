@@ -2,6 +2,7 @@
 #include "compiler.h"
 #include "debug.h"
 #include "name_tables.h"
+#include "platform_file.h"
 #include "zenconf.h"
 #include <cstdarg>
 #include <cstdio>
@@ -24,7 +25,7 @@ namespace zen
 
     static ZenFile default_io_open(const char *path, const char *mode, void * /*ud*/)
     {
-        return (ZenFile)fopen(path, mode);
+        return (ZenFile)platform_fopen(path, mode);
     }
 
     static long default_io_read(ZenFile file, void *buf, long size, void * /*ud*/)
@@ -37,11 +38,9 @@ namespace zen
         return (long)fwrite(buf, 1, (size_t)size, (FILE *)file);
     }
 
-    static long default_io_seek(ZenFile file, long offset, int whence, void * /*ud*/)
+    static int64_t default_io_seek(ZenFile file, int64_t offset, int whence, void * /*ud*/)
     {
-        if (fseek((FILE *)file, offset, whence) != 0)
-            return -1;
-        return ftell((FILE *)file);
+        return platform_fseek((FILE *)file, offset, whence);
     }
 
     static int default_io_close(ZenFile file, void * /*ud*/)
@@ -51,7 +50,7 @@ namespace zen
 
     static int default_io_exists(const char *path, void * /*ud*/)
     {
-        FILE *f = fopen(path, "rb");
+        FILE *f = platform_fopen(path, "rb");
         if (!f)
             return 0;
         fclose(f);
@@ -3015,7 +3014,7 @@ namespace zen
 
         /* Get file size via seek */
         callbacks_.io.seek(f, 0, 2 /*SEEK_END*/, ud);
-        long size = callbacks_.io.seek(f, 0, 1 /*SEEK_CUR*/, ud);
+        const long size = (long)callbacks_.io.seek(f, 0, 1 /*SEEK_CUR*/, ud);
         callbacks_.io.seek(f, 0, 0 /*SEEK_SET*/, ud);
 
         char *buf = (char *)malloc((size_t)size + 1);

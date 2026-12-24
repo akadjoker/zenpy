@@ -4,6 +4,10 @@ All notable changes to Zen are documented in this file.
 
 ## Unreleased
 
+- **Breaking for hosts:** `ZenIO::seek` takes and returns `int64_t`, not `long` (32 bits on Windows and in wasm: `seek` and
+  `tell` past 2 GB were cut). A host with its own `seek` changes the two types. `tests/340_file_past_2gb.py`.
+- Windows: a path is UTF-8 in `open`, `os` and `import` (names with accents failed), and the console shows UTF-8.
+- Numbers are read and written with `.` in a host that called `setlocale` for a language with a decimal comma.
 - **Breaking:** `*` of two ints past 64 bits raises `OverflowError`; it wrapped around without a word. `+` and `-` still
   wrap. A hash that counted on it: `docs/zenpy_python_compat.md`. `tests/233_mul_overflow.py`.
 - **Breaking:** in a class body a name the body already defined wins over a global or a local of that name, also in the

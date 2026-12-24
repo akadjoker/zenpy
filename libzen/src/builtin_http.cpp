@@ -22,6 +22,7 @@
 #include "module.h"
 #include "vm.h"
 #include "memory.h"
+#include "platform_file.h"
 #include <cstring>
 #include <cstdlib>
 #include <cstdio>
@@ -462,7 +463,7 @@ namespace zen
             return 1;
         }
 
-        FILE *fp = fopen(filepath, "wb");
+        FILE *fp = platform_fopen(filepath, "wb");
         if (!fp)
         {
             close(fd);

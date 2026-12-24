@@ -1,4 +1,5 @@
 #include "bytecode.h"
+#include "platform_file.h"
 #include "memory.h"
 #include "name_tables.h"
 #include "object.h"
@@ -1515,7 +1516,7 @@ bool dump_bytecode_file(VM *vm, ObjFunc *func, const char *path, bool strip_debu
 
     ct::String temp_path(path);
     temp_path += ".tmp";
-    FILE *file = fopen(temp_path.c_str(), "wb");
+    FILE *file = platform_fopen(temp_path.c_str(), "wb");
     if (!file)
     {
         set_error(err, err_len, "cannot open '%s' for writing", temp_path.c_str());
@@ -1540,36 +1541,35 @@ bool dump_bytecode_file(VM *vm, ObjFunc *func, const char *path, bool strip_debu
         if (err && err[0] == '\0')
             set_error(err, err_len, "failed to write bytecode");
         fclose(file);
-        remove(temp_path.c_str());
+        platform_remove(temp_path.c_str());
         return false;
     }
 
     if (fflush(file) != 0 || fclose(file) != 0)
     {
         set_error(err, err_len, "failed to flush bytecode file");
-        remove(temp_path.c_str());
+        platform_remove(temp_path.c_str());
         return false;
     }
 
-    if (rename(temp_path.c_str(), path) != 0)
+    if (!platform_rename(temp_path.c_str(), path))
     {
 #ifdef _WIN32
-        remove(path);
-        if (rename(temp_path.c_str(), path) == 0)
+        platform_remove(path);
+        if (platform_rename(temp_path.c_str(), path))
             return true;
 #endif
         set_error(err, err_len, "failed to replace bytecode file");
-        remove(temp_path.c_str());
+        platform_remove(temp_path.c_str());
         return false;
     }
 
     if (stats)
     {
-        FILE *in = fopen(path, "rb");
+        FILE *in = platform_fopen(path, "rb");
         if (in)
         {
-            fseek(in, 0, SEEK_END);
-            long size = ftell(in);
+            const int64_t size = platform_fseek(in, 0, SEEK_END);
             fclose(in);
             stats->bytes = size > 0 ? (size_t)size : 0u;
         }

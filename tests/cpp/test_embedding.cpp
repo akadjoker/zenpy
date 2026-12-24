@@ -30,6 +30,7 @@
 #include <functional>
 #include <string>
 #include <chrono>
+#include <clocale>
 #include <thread>
 #include <vector>
 
@@ -3846,6 +3847,43 @@ static void test_strict_mode()
     }
 }
 
+/* ---- A host that takes the user's locale: numbers keep their '.' ---- */
+static void test_host_locale()
+{
+    printf("\n--- Numbers in a host with a decimal comma ---\n");
+    const char *found = nullptr;
+    for (const char *name : {"pt_PT.UTF-8", "pt_PT.utf8", "de_DE.UTF-8", "fr_FR.UTF-8", "pt-PT", "German"})
+        if (!found)
+            found = setlocale(LC_NUMERIC, name);
+    if (!found)
+    {
+        printf("  (no locale with a decimal comma here: not tested)\n");
+        return;
+    }
+    char comma[16];
+    snprintf(comma, sizeof comma, "%.1f", 1.5);
+    TEST("the locale is on");
+    CHECK(strcmp(comma, "1,5") == 0, comma);
+    VM vm;
+    vm.open_lib_globals(&zen_lib_base);
+    vm.register_lib(&zen_lib_json);
+    run_source(vm, "import json\n"
+                   "x = 3.14\n"
+                   "text = str(x) + ' ' + repr(1e300) + ' ' + str(0.1 + 0.2) + f' {x:.1f} {x:g} {2.5e-7}'\n"
+                   "text += ' ' + '%.2f' % 2.675 + ' ' + json.dumps([1.5, -0.25])\n"
+                   "back = float('2.5') + float(' -1.25e1 ') + json.loads('[0.5]')[0] + round(2.675, 2)\n"
+                   "bad = 0\n"
+                   "try:\n    float('3,14')\nexcept ValueError:\n    bad = 1\n");
+    TEST("literals, str, format, json and round write and read '.'");
+    CHECK(!vm.had_error() && global_text(vm, "text") == "3.14 1e+300 0.30000000000000004 3.1 3.14 2.5e-07 2.67 [1.5, -0.25]",
+          global_text(vm, "text").c_str());
+    TEST("float() reads them back, and '3,14' is not a number");
+    const Value back = vm.get_global("back");
+    CHECK(back.type == VAL_FLOAT && back.as.number == 2.5 - 12.5 + 0.5 + 2.67 && global_int(vm, "bad") == 1,
+          "expected -6.83 and a ValueError");
+    setlocale(LC_NUMERIC, "C");
+}
+
 /* ---- time.sleep wakes up when the host asks to stop ---- */
 static void test_sleep_stop()
 {
@@ -4054,6 +4092,7 @@ int main()
     test_add_module_source();
     test_signal_damaged();
     test_strict_mode();
+    test_host_locale();
     test_sleep_stop();
     test_host_misuse();
 

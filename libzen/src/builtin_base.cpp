@@ -22,6 +22,7 @@
 #include "vm.h"
 #include "memory.h"
 #include "text_internal.h"
+#include "c_number.h"
 #include "zenconf.h"
 #include "iter_steps.h"
 #include "platform_time.h"
@@ -422,7 +423,7 @@ namespace zen
             char *end = (char *)p;
             double d = 0.0;
             if (!(q[0] == '0' && (q[1] | 0x20) == 'x'))
-                d = strtod(p, &end);
+                d = c_strtod(p, &end);
             const bool none = end == p;
             while (*end == ' ' || (*end >= '\t' && *end <= '\r')) end++;
             if (none || end != s->chars + s->length)
@@ -2454,8 +2455,8 @@ namespace zen
                 /* printf rounds the exact binary value, as Python does (round(2.675, 2) == 2.67, not 2.68).
                 ** 340 places keep every digit a double has; the 64-byte buffer cut 1e300 to 1e+62. */
                 char buf[720];
-                snprintf(buf, sizeof buf, "%.*f", (int)(nd > 340 ? 340 : nd), x);
-                args[0] = val_float(strtod(buf, nullptr));
+                c_snprintf(buf, sizeof buf, "%.*f", (int)(nd > 340 ? 340 : nd), x);
+                args[0] = val_float(c_strtod(buf, nullptr));
                 return 1;
             }
             const double scale = nd < -308 ? HUGE_VAL : pow(10.0, (double)-nd);

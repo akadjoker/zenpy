@@ -14,6 +14,7 @@
 #include "iter_steps.h"
 #include "zenconf.h"
 #include "text_internal.h"
+#include "c_number.h"
 #include <cassert>
 #include <cmath>
 #include <ctime>
@@ -1394,7 +1395,7 @@ namespace zen
         else if (is_int(v))
             len = int_to_cstr(v.as.integer, buf);
         else if (is_float(v))
-            len = snprintf(buf, sizeof(buf), "%g", v.as.number);
+            len = c_snprintf(buf, sizeof(buf), "%g", v.as.number);
         else if (is_vec(v))
             len = format_vec_py(v, buf, sizeof(buf));
         else if (is_bound_method(v))

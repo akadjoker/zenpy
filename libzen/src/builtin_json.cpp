@@ -21,6 +21,7 @@
 #include "vm.h"
 #include "memory.h"
 #include "text_internal.h"
+#include "c_number.h"
 #include <cstring>
 #include <cstdlib>
 #include <cstdio>
@@ -265,7 +266,7 @@ namespace zen
                 else if (is_float(n->key))
                 {
                     char buf[64];
-                    int kl = snprintf(buf, sizeof(buf), "\"%.17g\"", n->key.as.number);
+                    int kl = c_snprintf(buf, sizeof(buf), "\"%.17g\"", n->key.as.number);
                     sb_puts(sb, buf, kl);
                 }
                 else if (is_bool(n->key))
@@ -342,7 +343,7 @@ namespace zen
             if (ctx->python_style)
                 n = format_float_py(d, buf, sizeof(buf));
             else
-                n = snprintf(buf, sizeof(buf), "%.17g", d);
+                n = c_snprintf(buf, sizeof(buf), "%.17g", d);
             sb_puts(sb, buf, n);
             return true;
         }
@@ -372,8 +373,8 @@ namespace zen
                 else
                     for (int prec = 1; prec <= 9; prec++)
                     {
-                        n = snprintf(buf, sizeof(buf), "%.*g", prec, (double)c[k]);
-                        if (strtof(buf, nullptr) == c[k])
+                        n = c_snprintf(buf, sizeof(buf), "%.*g", prec, (double)c[k]);
+                        if (c_strtof(buf, nullptr) == c[k])
                             break;
                     }
                 sb_puts(sb, buf, n);
@@ -760,7 +761,7 @@ namespace zen
         /* Float */
         errno = 0;
         char *end = nullptr;
-        double d = strtod(tmp, &end);
+        double d = c_strtod(tmp, &end);
         const bool bad = !end || *end != '\0' || !zen_isfinite(d);
         if (tmp != small)
             free(tmp);

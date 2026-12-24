@@ -7,6 +7,7 @@
 */
 
 #include "lexer.h"
+#include "c_number.h"
 #include <cstdio>
 #include <cctype>
 #include <cstdlib>
@@ -743,7 +744,7 @@ namespace zen
             if (t.start[i] != '_')
                 text[n++] = t.start[i];
         text[n] = '\0';
-        const double v = strtod(text, nullptr);
+        const double v = c_strtod(text, nullptr);
         if (text != small)
             free(text);
         return v;

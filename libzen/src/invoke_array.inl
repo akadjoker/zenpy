@@ -189,7 +189,7 @@ case ARR_JOIN:
         else if (is_int(v))
             total_len += int_to_cstr(v.as.integer, num_buf);
         else if (is_float(v))
-            total_len += snprintf(num_buf, sizeof(num_buf), "%g", v.as.number);
+            total_len += c_snprintf(num_buf, sizeof(num_buf), "%g", v.as.number);
         else if (is_nil(v))
             total_len += 3;
         else if (is_bool(v))
@@ -221,7 +221,7 @@ case ARR_JOIN:
         }
         else if (is_float(v))
         {
-            int n = snprintf(num_buf, sizeof(num_buf), "%g", v.as.number);
+            int n = c_snprintf(num_buf, sizeof(num_buf), "%g", v.as.number);
             memcpy(p, num_buf, n);
             p += n;
         }

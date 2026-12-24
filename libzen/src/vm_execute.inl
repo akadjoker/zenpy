@@ -895,7 +895,7 @@
                 }
                 else if (is_float(vb))
                 {
-                    la = snprintf(buf, sizeof(buf), "%g", vb.as.number);
+                    la = c_snprintf(buf, sizeof(buf), "%g", vb.as.number);
                     sa = buf;
                 }
                 else if (is_bool(vb))
@@ -926,7 +926,7 @@
                 }
                 else if (is_float(vc))
                 {
-                    lb = snprintf(buf2, sizeof(buf2), "%g", vc.as.number);
+                    lb = c_snprintf(buf2, sizeof(buf2), "%g", vc.as.number);
                     sb = buf2;
                 }
                 else if (is_bool(vc))
@@ -5637,7 +5637,7 @@
                 }
                 else if (is_float(va))
                 {
-                    la = snprintf(buf, sizeof(buf), "%g", va.as.number);
+                    la = c_snprintf(buf, sizeof(buf), "%g", va.as.number);
                     sa = buf;
                 }
                 else
@@ -5658,7 +5658,7 @@
                 }
                 else if (is_float(vb))
                 {
-                    lb = snprintf(buf2, sizeof(buf2), "%g", vb.as.number);
+                    lb = c_snprintf(buf2, sizeof(buf2), "%g", vb.as.number);
                     sb = buf2;
                 }
                 else

@@ -1,5 +1,6 @@
 #include "memory.h"
 #include "name_tables.h"
+#include "c_number.h"
 #include "vm.h"
 #include <cmath>
 #ifdef ZEN_DEBUG_STRESS_GC
@@ -2963,8 +2964,8 @@ namespace zen
         const bool power_of_two = !f32 && fabs(frexp(d, &exp2)) == 0.5;
         for (; prec <= max_prec; prec++)
         {
-            snprintf(sci, sizeof sci, "%.*e", prec - 1, d);
-            if (f32 ? strtof(sci, nullptr) == (float)d : strtod(sci, nullptr) == d)
+            c_snprintf(sci, sizeof sci, "%.*e", prec - 1, d);
+            if (f32 ? c_strtof(sci, nullptr) == (float)d : c_strtod(sci, nullptr) == d)
                 break;
             if (!power_of_two)
                 continue;
@@ -2980,7 +2981,7 @@ namespace zen
             if (*q >= '0' && *q < '9')
             {
                 ++*q;
-                if (strtod(sci, nullptr) == d)
+                if (c_strtod(sci, nullptr) == d)
                     break;
             }
         }

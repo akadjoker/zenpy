@@ -10,6 +10,7 @@
 #include "vm.h"
 #include "memory.h"
 #include "text_internal.h"
+#include "c_number.h"
 
 namespace zen
 {
@@ -330,7 +331,7 @@ namespace zen
                 else
                 {
                     if (prec == 0) prec = 1;
-                    snprintf(buf, sizeof buf, "%.*g", prec, value);
+                    c_snprintf(buf, sizeof buf, "%.*g", prec, value);
                     text = buf;
                     if (!strpbrk(buf, ".en"))
                         text += ".0";
@@ -348,12 +349,12 @@ namespace zen
                 fmt[fi++] = t == '%' ? 'f' : t;
                 fmt[fi] = 0;
                 if (prec > 400) prec = 400;
-                const int needed = snprintf(buf, sizeof buf, fmt, prec, value);
+                const int needed = c_snprintf(buf, sizeof buf, fmt, prec, value);
                 if (needed >= (int)sizeof buf)
                 {
                     ct::String big;
                     big.resize((size_t)needed + 1);
-                    snprintf(&big[0], (size_t)needed + 1, fmt, prec, value);
+                    c_snprintf(&big[0], (size_t)needed + 1, fmt, prec, value);
                     text.append(big.c_str(), (size_t)needed);
                 }
                 else

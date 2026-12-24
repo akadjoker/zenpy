@@ -19,6 +19,8 @@ Push do ramo depois de cada commit. Sem force, sem tags, sem releases, sem mudar
   Saída 124: passaram 8 minutos, larga a vez e pede outra. Um só pedido na fila por sessão, agentes incluídos. Nunca apagar o
   ficheiro do lock. Lock só durante a
   compilação. Nunca criar pastas de build, worktrees ou cópias. Não matar processos alheios. Disco com ~7 GB livres.
+- **Poucos builds** (pedido do utilizador): escrever e rever vários passos seguidos, conferir a sintaxe e só depois compilar tudo
+  de uma vez. Nunca um build por correção. Enquanto se espera pela vez, avançar no passo seguinte, nos testes ou na documentação.
 - Correr zen com `timeout` e `ulimit -v 4000000`. Sem janelas. Toda a espera tem limite. Verificações até cerca de 1 minuto.
 - `run_tests.sh` completo uma vez por tarefa, no fim; nunca dois ao mesmo tempo. Antes disso, `--filter`.
 - Valores esperados saem sempre do `python3`. Sem atalhos para passar testes; o que não sair limpo desfaz-se e explica-se.
@@ -65,5 +67,6 @@ Parar de lançar trabalho, deixar a árvore limpa ou descrita, tudo com push. Re
 depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
 
 ## Estado
-- [ ] T1 a decorrer (agente da VM), 2026-12-24 16:10
+- [ ] T1 a decorrer (agente da VM); código A-D escrito às 16:10, à espera de vez para compilar
+- [ ] T5b adiantada em paralelo, sem builds: módulos em `libzen/stdlib/*.py` (Sonnet), 16:40
 - [ ] T2  - [ ] T3  - [ ] T4  - [ ] T5  - [ ] T6

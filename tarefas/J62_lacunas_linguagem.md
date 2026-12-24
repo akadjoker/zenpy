@@ -47,3 +47,6 @@ classe partilhada.
 
 ## Método
 Um lote de cada vez, um build por lote (dois se houver falhas). No fim de cada lote: quantas `*.first.py` correm sem mexer.
+
+## Acrescentos da sessão Animator (24/12, 20h)
+- B: `for a, b, c, d, e, f, g, h, i in rows` dá "At most 8 plain names in a for target"; com `[a, ...]` funciona. Tirar o limite ou usar o caminho dos parênteses retos.

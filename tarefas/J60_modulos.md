@@ -34,3 +34,6 @@ Tudo está em `main`, exceto:
   `tests/apps/`** (emuladores 6502, CHIP-8, SNES, Spectrum, Lisp...), não o código, que está 470 commits atrás.
   Diferenças que ficam: tuplos escritos como listas (8 programas, a mais comum), escrita em variável de classe, `@property`,
   `yield a, b`, `startswith` com início, `match` como nome.
+
+## Pedido da sessão Animator (24/12, 20h)
+- `glob`: `glob.glob("dir/*.png")` chega (com `iglob` e `**` se for barato), sobre `os.listdir` e um `fnmatch` pequeno, em `.py` embutido.

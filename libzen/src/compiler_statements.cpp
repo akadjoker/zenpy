@@ -976,6 +976,14 @@ namespace zen
         bool prev_has_parent = class_has_parent_;
         Token prev_class = current_class_;
         Token prev_parent = current_class_parent_;
+        CompilerState *const prev_body_state = class_body_state_;
+        const int prev_body_reg = class_body_reg_;
+        const char *const prev_body_done = class_body_done_;
+        const bool prev_names_hidden = class_names_hidden_;
+        class_body_state_ = state_;
+        class_body_reg_ = class_reg;
+        class_body_done_ = name.start;
+        class_names_hidden_ = false;
         in_class_ = true;
         current_class_ = name;
         class_has_parent_ = (parent_reg >= 0);
@@ -1247,6 +1255,7 @@ namespace zen
                     free_reg(fn_r);
                 }
                 free_reg(method_reg);
+                class_body_done_ = previous_.start;
 
                 end_statement();
             }
@@ -1326,11 +1335,11 @@ namespace zen
                         previous_ = before_prev;
                     }
                     if (!literal && check(TOK_IDENTIFIER) && class_has_method(current_) &&
-                        find_global_slot(current_.start, current_.length) < 0)
+                        peek_token().type != TOK_LPAREN && /* a call keeps its result, not the method */
+                        (class_body_method(current_) || find_global_slot(current_.start, current_.length) < 0))
                     {
-                        /* `surface = area`: the body runs before the methods are bound, so the name is not defined
-                        ** there; say what is wrong instead of a NameError at load. A global of that name is what
-                        ** Python reads for an inherited method's name, so that case is left alone. */
+                        /* `surface = area`: say what is wrong. A global of that name is what Python reads for a method
+                        ** that is inherited or comes further down, so that case is left alone. */
                         char msg[400];
                         snprintf(msg, sizeof msg,
                                  "'%.*s = %.*s' is not supported: a class variable cannot hold a method; define "
@@ -1536,6 +1545,10 @@ namespace zen
         save_class_fields(name);
 
         /* Restore previous class context */
+        class_body_state_ = prev_body_state;
+        class_body_reg_ = prev_body_reg;
+        class_body_done_ = prev_body_done;
+        class_names_hidden_ = prev_names_hidden;
         class_layout_open_ = prev_layout_open;
         class_vm_root_ = prev_vm_root;
         in_class_ = prev_in_class;

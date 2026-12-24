@@ -725,8 +725,41 @@ namespace zen
             fiber->state = FIBER_RUNNING;
             return result;
         }
+        if (is_class(callee))
+            return call_class(as_class(callee), args, nargs);
         runtime_error("value is not callable");
         return val_nil();
+    }
+
+    /* A class called by a native (`map(P, xs)`, `sorted(xs, key=P)`): a new instance, as OP_CALL makes it. */
+    Value VM::call_class(ObjClass *klass, Value *args, int nargs)
+    {
+        if (!klass->constructable)
+        {
+            runtime_error("class '%s' cannot be instantiated from script", klass->name->chars);
+            return val_nil();
+        }
+        const Value init = (init_selector_ >= 0 && init_selector_ < klass->vtable_size) ? klass->vtable[init_selector_]
+                                                                                         : val_nil();
+        ObjClass *ctor_src = klass;
+        while (ctor_src && !ctor_src->native_ctor)
+            ctor_src = ctor_src->parent;
+        if (is_nil(init) && !ctor_src && nargs > 0)
+        {
+            runtime_error("class '%s' has no init() but received %d args", klass->name->chars, nargs);
+            return val_nil();
+        }
+        gc_pause(&gc_); /* the arguments may be only in C++ until __init__ has them in its frame */
+        ObjInstance *inst = new_instance(&gc_, klass);
+        const Value self = val_obj((Obj *)inst);
+        const int alive = ref(self); /* __init__ may collect */
+        if (ctor_src && !(is_closure(init) && as_closure(init)->func->calls_super_init))
+            inst->native_data = ctor_src->native_ctor(this, nargs, args);
+        gc_resume(&gc_);
+        if (!had_error_ && !is_nil(init))
+            call_fn_bound(init, true, self, args, nargs);
+        unref(alive);
+        return had_error_ ? val_nil() : self;
     }
 
     /* =========================================================

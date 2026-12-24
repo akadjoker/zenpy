@@ -657,6 +657,7 @@ namespace zen
         int exception_probe_ = 0;
         bool take_exception(ExcKind a, ExcKind b);
         Value call_fn_bound(Value callee, bool bound, Value bound_self, Value *args, int nargs);
+        Value call_class(ObjClass *klass, Value *args, int nargs);
         bool fatal_error_ = false; /* the error in flight cannot be caught (instruction budget, stop request) */
         bool handler_in_reach();
         bool unwind_to_handler(ObjFiber *fiber);

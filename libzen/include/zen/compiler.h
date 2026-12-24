@@ -651,7 +651,7 @@ namespace zen
         ** would, for as long as x is not assigned anything else. call_expr()
         ** leaves the class of a bare, unshadowed constructor call in
         ** last_expr_ctor_*; the assignment paths consume it through these. */
-        bool known_script_class(const Token &name) const;
+        bool known_script_class(const Token &name);
         void infer_assigned_class_local(int reg);
         void infer_assigned_class_global(int gidx);
         /* A global assigned from inside any function can change behind the
@@ -830,6 +830,14 @@ namespace zen
         /* The class compiled now inherits, through the parents this file declares, from this class of the running VM */
         ObjClass *class_vm_root_ = nullptr;
         bool class_has_method(const Token &name);
+        /* The class body being compiled, for the names it already defined: the function it is in, the register of the
+        ** class, how far its methods are done (a place in the source), and whether a comprehension hides the names. */
+        CompilerState *class_body_state_ = nullptr;
+        int class_body_reg_ = -1;
+        const char *class_body_done_ = nullptr;
+        bool class_names_hidden_ = false;
+        int class_body_field(const Token &name);
+        bool class_body_method(const Token &name) const;
 
         /* Decorator context — filled by declaration() before fun/class */
         static const int kMaxDecorators = 8;

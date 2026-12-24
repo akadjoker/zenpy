@@ -3221,8 +3221,16 @@ namespace zen
         static const int kMaxClauses = 4;
         Clause clauses[kMaxClauses];
         int nc = 0;
+        /* In a class body only the first iterable sees the names of the class, as in Python. */
+        struct Hide
+        {
+            bool &flag;
+            const bool before;
+            ~Hide() { flag = before; }
+        } hide{class_names_hidden_, class_names_hidden_};
         while (check(TOK_FOR))
         {
+            class_names_hidden_ = nc > 0 || hide.before;
             if (nc >= kMaxClauses)
             {
                 error("Too many 'for' clauses in a comprehension.");
@@ -3295,6 +3303,7 @@ namespace zen
                 int idx_reg = alloc_reg();
                 state_->emitter.emit_asbx(OP_LOADI, idx_reg, 0, line);
             }
+            class_names_hidden_ = true;
             if (!unpack)
                 c.var_reg = add_local(names[0]);
             else

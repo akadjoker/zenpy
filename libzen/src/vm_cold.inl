@@ -750,7 +750,7 @@
     /* A call no opcode takes as it is. slot[0] is register a and holds the callee, or the receiver (has_self); the
     ** arguments follow, then the keyword map kw. method: its name, when the call is a method's.
     ** 1: laid out again, the opcode goes on at call_relaid. 2: done, the result is in slot[0]. 0: the error is set. */
-    ZEN_NOINLINE int VM::relay_call(Value callee, bool has_self, Value *slot, int a, int nargs, int nresults, ObjMap *kw,
+    int VM::relay_call(Value callee, bool has_self, Value *slot, int a, int nargs, int nresults, ObjMap *kw,
                                     const char *method)
     {
         const Value first = slot[0];
@@ -778,7 +778,7 @@
     }
 
     /* obj.name(...) with no method of that name: a field, or a property, that holds something callable. */
-    ZEN_NOINLINE bool VM::relay_field_call(ObjString *name, Value *slot, int a, int nargs, int nresults, ObjMap *kw)
+    bool VM::relay_field_call(ObjString *name, Value *slot, int a, int nargs, int nresults, ObjMap *kw)
     {
         ObjInstance *inst = as_instance(slot[0]);
         Value held;

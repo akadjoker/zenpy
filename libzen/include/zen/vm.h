@@ -506,7 +506,7 @@ namespace zen
         /* --- Error reporting (for native functions) ---
         ** The message may start "ValueError: " (or any builtin exception name) to pick the
         ** exception class a `try` sees; otherwise the class is read from the text. */
-        void runtime_error(const char *fmt, ...);
+        ZEN_FAILURE void runtime_error(const char *fmt, ...);
 
         /* --- Exceptions: try / except / finally / raise ---
         ** The builtin classes are opened with the base lib. */
@@ -543,7 +543,7 @@ namespace zen
         /* `raise value`: an instance, or a class that is instantiated. Starts the unwinding. */
         void raise_value(Value value, bool reraise);
         /* KeyError with the key itself as its argument, so str(e) is repr(key). */
-        void raise_key_error(Value key);
+        ZEN_FAILURE void raise_key_error(Value key);
 
     private:
 /*
@@ -678,20 +678,20 @@ namespace zen
         Value call_other(Value callee, bool bound, Value self, const Value *args, int nargs);
         bool prepare_call(Value callee, const Value *self, Value *slot, int nargs, ObjMap *kw, const Value *stack_end, int *count);
         int encode_call(Value *args, int nargs, ObjMap *kw);
-        int relay_call(Value callee, bool has_self, Value *slot, int a, int nargs, int nresults, ObjMap *kw, const char *method);
-        bool relay_field_call(ObjString *name, Value *slot, int a, int nargs, int nresults, ObjMap *kw);
-        bool construct_native_kw(ObjClass *klass, Value *slot, int nargs, ObjMap *kw);
+        ZEN_FAILURE int relay_call(Value callee, bool has_self, Value *slot, int a, int nargs, int nresults, ObjMap *kw, const char *method);
+        ZEN_FAILURE bool relay_field_call(ObjString *name, Value *slot, int a, int nargs, int nresults, ObjMap *kw);
+        ZEN_FAILURE bool construct_native_kw(ObjClass *klass, Value *slot, int nargs, ObjMap *kw);
         int relay_a_ = 0, relay_nargs_ = 0, relay_nresults_ = 0; /* the call relay_call laid out, for call_relaid */
-        bool index_other(Value container, Value key, Value *out);
-        bool set_index_other(Value container, Value key, Value val);
-        bool del_index_other(Value container, Value key);
+        ZEN_FAILURE bool index_other(Value container, Value key, Value *out);
+        ZEN_FAILURE bool set_index_other(Value container, Value key, Value val);
+        ZEN_FAILURE bool del_index_other(Value container, Value key);
         bool other_method(Value *slot, const char *name, int nargs);
-        Value free_method_value(Value receiver, Value marker);
+        ZEN_FAILURE Value free_method_value(Value receiver, Value marker);
         bool cold_op(int kind, Value *a, Value *b);
         int generator_method(ObjFiber *gen, const char *name, const Value *args, int nargs, Value *out);
         void generator_stop_error(ObjFiber *fiber);
-        bool get_slice(Value container, const Value *bounds, Value *out);
-        int get_by_slice(Value container, Value key, Value *out);
+        ZEN_FAILURE bool get_slice(Value container, const Value *bounds, Value *out);
+        ZEN_FAILURE int get_by_slice(Value container, Value key, Value *out);
         void mark_late_builtins();
         ObjClass *slice_class_ = nullptr, *object_class_ = nullptr;
         Value ellipsis_ = val_nil(), not_implemented_ = val_nil();

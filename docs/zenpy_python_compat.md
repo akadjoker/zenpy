@@ -43,10 +43,9 @@ raise                                   # inside an except clause: the same exce
   methods (`__exit__` closes the file). Not as in Python: `__exit__` gets three `None` also when an
   exception is leaving (the exception is not passed) and what it returns does not swallow the exception;
   the name after `as` must be a plain name (no tuple, attribute or index); `with` is now a reserved word.
-- A file or directory that cannot be opened is `FileNotFoundError` (reading: `open`, `io.read`, `os.listdir`, ...) or
-  `OSError` (writing, `os.mkdir`, `os.remove`), so `except OSError as e:` catches it, as in Python. The messages are
-  Zen's own (`File: cannot open 'x' (mode 'r')`), not `[Errno 2] ...`. A closed file is still a `RuntimeError`, not a
-  `ValueError`.
+- A file or directory that cannot be opened is the class Python picks (`FileNotFoundError`, `FileExistsError`,
+  `IsADirectoryError`, `NotADirectoryError`, `PermissionError`, else `OSError`), with its text: `[Errno 2] No such file or
+  directory: 'x'`. A closed file is a `RuntimeError`, not a `ValueError`.
 - Not there: `except*`, exception chaining (`raise ... from` evaluates the cause and drops it),
   `return a, b` inside a `try` that has a `finally` (return a list).
 
@@ -69,24 +68,25 @@ def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after i
   when the `def` runs, as in Python; `lambda x, i=i: ...` in a loop keeps each `i`.
 - `*args` now works in `__init__`, and a class's methods inherit the operator methods
   (`__str__`, `__add__`, ...) of the class they extend.
-- Not there: a required keyword-only parameter after one with a default, and any named parameter after `*args`
-  (`def f(*words, sep="-")` is a compile error): put it before (`def f(sep, *words)`) or take it from `**kw`
-  (`sep = kw.get("sep", "-")`).
+- Parameters after `*args` are keyword-only, with or without a default. Those after a bare `*` stay positional too, and a
+  missing one is reported with the count of arguments, not by name.
 - A `def` takes as many parameters and default values as it can have locals (200); a second `*name` is a
   `SyntaxError`. At most 32 defaults that are not literals, and 16 defaults in a `lambda`: more is a compile error.
 - The first parameter of a method is the receiver, whatever it is called: `def __init__(s): s.x = 1`,
   `this`, `cls`, `me` all work, and `self` too. A method is always called with the object in front, so a
   method written without a receiver (`def area(w, h)` in a class, which used to mean `self` plus `w` and `h`)
   now takes `w` as the object: write `def area(self, w, h)`. The receiver takes no default and no `*`.
-- `self` is only the receiver of a method: a function outside a class or a lambda cannot have a parameter called
-  `self` (a compile error says so; call it `obj`).
+- `self` can be the first parameter of a function outside a class, as in the wrapper of a method decorator:
+  `def run(self, *args)`.
 - In a class body a name the body already defined wins over a local or a global of that name, as in Python: after
   `SIZE = 8`, `CELLS = SIZE * SIZE` is 64 and `def f(self, k=SIZE)` takes 8, whatever the global `SIZE` is. A method,
   a `lambda` and a comprehension (but for its first iterable) do not see the names of the class.
 - A class is a function for a native too: `map(P, xs)`, `sorted(xs, key=P)`, `map(ValueError, texts)`.
 - A class has one parent: `class C(A, B)` (mixins) is a compile error that says there is no multiple inheritance.
-  A class is closed once it is defined: `A.method = f` is `RuntimeError: class 'A' is closed`, and an instance is
-  not callable (`__call__` is not there: `'V' object is not callable`); give the class a method and call it.
+  A class is closed once it is defined: `A.method = f` is `RuntimeError: class 'A' is closed`. An instance whose class has
+  `__call__` is called like a function.
+- `@property`, `@x.setter` and your own decorators work on methods, also above or below `@staticmethod` and
+  `@classmethod`. Not there: `@x.deleter`, `property(get, set)` as a call, a decorator on `__init__`, metaclasses.
 
 ## Assignments and expressions
 
@@ -104,20 +104,19 @@ def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after i
   `del a.b[k]` and `del a[i][j]` work.
 - Annotations are read and dropped: `-> None`, `-> A | B`, `a: list[int] | None = None`, `x: int | None = 5` and
   `self.x: int = 5` (an attribute annotation needs its value). A single class name is a speed hint; a union
-  (`A | B`) is not. Unary `+x` is `-(-x)`: the number itself, a `TypeError` for anything else. A backslash before
+  (`A | B`) is not. `list[int]` and `Cls[T]` as values give the type itself, `int | None` a list of the types (what
+  `isinstance` takes), and `type X = ...` binds a plain name. Unary `+x` is `-(-x)`: the number itself, a `TypeError` for anything else. A backslash before
   a newline inside a string (`"a \` + newline + `b"`) continues the line, as in Python.
 - `/ // % **`, `+`, `-` and unary minus on operands they do not take are a `TypeError`. A class can define
-  `__truediv__` (or `__div__`), `__floordiv__`, `__mod__` and `__pow__`; there is no `__rtruediv__`, `__rfloordiv__`
-  or `__rpow__`.
+  the operator methods, their reflected (`__radd__`, `__rpow__`...) and in-place (`__iadd__`...) forms, `__matmul__`,
+  `__invert__`, `__int__`, `__float__` and `__round__`.
 - `del d[k]` of a missing key is a `KeyError` and `xs.index(v)` of a missing value a `ValueError`, in both modes.
-- `*`/`**` unpacking goes into call arguments and assignment targets only: `[0, *xs]`, `(a, *b)`, `{*s}` and
-  `{**d, 'k': 1}` are compile errors that say so (`[0] + list(xs)`; `m = dict(d); m.update({'k': 1})`).
+- `*` and `**` unpack in calls, assignment targets and literals: `[0, *xs]`, `(a, *b)`, `{*s}`, `{**d, 'k': 1}`.
 - A statement ends at the end of its line, at `;`, or at the end of its block: `x = 1 2` or `retrun x` are errors.
   A decorator takes a line of its own.
 - `=`, `+=` and friends are statements: `if x = 5:`, `y = (x = 7)` or `y = x += 1` are errors. `x = y = 0` works,
   also with attributes and indices (they are assigned right to left, CPython does left to right).
-- A tuple on the right of `=` takes parentheses: `t = (1, 2)`. `t = 1, 2` is a compile error that says so.
-  `a, b = 1, 2` and `return a, b` work. `yield a, b` is the same error: write `yield (a, b)`.
+- `t = 1, 2`, `return a, b` and `yield a, b` make a tuple (a list, see below).
 - There is no `var`: `var x = 1`, which compiled by accident, is an error.
 - The `{}` of an f-string holds one expression and nothing after it; a bare tuple (`f"{a, b}"`) is not there.
 - A source file with a NUL byte does not compile. Embedding: give `Compiler::compile` and `VM::add_module_source`
@@ -144,7 +143,12 @@ sign, `#`, `0`, width, `,` and `_`, precision, types `b c d e E f F g G n o s x 
   `import os.path`, `import os.path as p` and `from os.path import join` work. `split` and `splitext` return a list (a tuple
   in Python). A `\` separates folders on every system, and results are joined with `/`.
 - `os.environ` is a plain dict made when `os` is imported: writing to it does not change the environment. `os.remove` also
-  removes an empty folder. A folder that exists already is an `OSError` with CPython's text (there is no `FileExistsError`).
+  removes an empty folder. `os.walk` takes no `onerror`; `time.strptime` does not know `%U %W %G %V`; `heapq.merge` reads
+  all its inputs at once.
+- `abc` and `typing` exist so that scripts that import them run: `@abstractmethod` is not enforced and the names of
+  `typing` stand for nothing. `enum`, `dataclasses`, `contextlib`, `asyncio`, `threading` and `unittest` are not there; the
+  `ModuleNotFoundError` says what to write.
+- `__file__` is the path the script was started with, not made absolute.
 - `random`, `heapq`, and the rest of Python's `math` (see their pages).
 - `sys` has `argv`, `stdin`, `stdout`, `stderr`, `exit`, `platform`, `maxsize`, `version`, `version_info` (a list) and
   `byteorder` ([zenpy_sys.md](zenpy_sys.md)). A host such as the animator has it only if it
@@ -206,30 +210,22 @@ shows the file, the line, the function, the line of source and a caret under the
   (`sum(x * y for x, y in zip(a, b))`) they are live, as in Python.
 - `**` past 64 bits becomes a float, and a float result past the double range (`10.0 ** 400`, `10 ** 400`,
   `math.exp(1000)`, `math.pow`, `sinh`, `cosh`, `exp2`, `expm1`) is an `OverflowError`, as in CPython.
-- Not there, each with a clear error: decorators on methods other than `@staticmethod` and `@classmethod` (`@property`,
-  your own: use a plain method; decorators on functions and on classes work), `yield from` (yield each item in a loop), `str.lower` and other methods taken from `str`/`list`/`dict`/`int`/`float` as a value
-  (`key=lambda s: s.lower()`; the call `str.lower(s)` works).
-- Missing (an `AttributeError`, a `NameError` or a `ValueError` says so): a `*` width or precision in `%` formatting (`"%*d"`;
-  build the format string or use `str.format`), `frozenset`, `Cls.__mro__`. `d1 | d2` and `d1 |= d2` on dicts are a
-  `TypeError`: use `m = dict(d1); m.update(d2)`.
+- A `*` width or precision in `%` formatting (`"%*d"`) is a `ValueError` (build the format string or use `str.format`);
+  `Cls.__mro__` is an `AttributeError`. `frozenset` is a `set`: it can be changed and prints as one; a set can be a key, by
+  value.
+- `iter(callable, sentinel)` is not there. `collect()` called under a native (a callback of `map` or `sorted`) returns 0
+  and collects nothing.
 - `vars(obj)` is a new dict: writing to it does not change `obj`, and an attribute whose value is still the one the class
   body gave is not in it. `vars()` without an object is a `TypeError`.
 - `id(x)` is the address of an object; for an int, a float, a bool and `None`, which have none, a number made from the value.
 - `map` and `filter` used as a value give a list, made when they are called: an endless generator as the only iterable does
   not end.
 - `set.pop()` takes some item, not the one CPython takes. `random.choice` and the others take a `range` too.
-- Assigning to a slice (`xs[1:3] = ys`, `xs[:n] += ys`) and `del xs[i:j]` are compile errors: build a new list
-  (`xs = xs[:i] + new + xs[j:]`) or use `pop()`.
 - `obj.__class__` is a compile error: use `type(obj)` (`type(obj).__name__` for the name).
-- `for ... else` and `while ... else` are compile errors: set a flag before the loop, set it where you `break`, and
-  test it after.
-- `match`, `enum`, `const`, `record`, `using` and `print` are keywords: they cannot be names (a method `match`, a
-  parameter `record`, `log = print`). The compile error says which word it is.
+- `match`, `enum`, `const`, `record`, `using` and `print` are names wherever the line is not their statement.
 - The fill character of `center`, `ljust` and `rjust` must be one byte: `"ab".center(6, "é")` is a `TypeError`.
-- A method alias in a class body (`surface = area`) is a compile error: define `surface` as a method that calls
-  `self.area()`.
-- A generator expression passed to a call is built as a list. Anywhere else (`g = (x for x in xs)`, or in its own
-  parentheses inside a call) it is a compile error: use a list comprehension or a generator function.
+- A generator expression that is the only argument of a builtin that reads all of it (`sum`, `list`, `join`...) is built as a
+  list first.
 - `%d`/`%i`/`%u` of something that is not a number, `%x`/`%o` of a float and `%f`/`%e`/`%g` of a non-number are a
   `TypeError`, as in Python (it used to print 0).
 - Outside strict mode `+` of a string and something else converts the other side (`"a" + None` is `"anil"`,
@@ -256,8 +252,10 @@ shows the file, the line, the function, the line of source and a caret under the
 - Deleting keys of a dict while a `for` walks it is allowed: the walk skips them and ends (Python raises).
 - A key's `__eq__` that adds to or removes from the dict or set it is being looked up in raises `RuntimeError:
   dictionary changed size during a key comparison` (CPython restarts the lookup).
-- A generator has `next()` and `for`, not `send`, `close` or `throw` (an `AttributeError` on a `'generator'`
-  object). `yield` takes a value: a bare `yield` is a compile error that says to write `yield None`.
+- A generator has `send` and `close`, not `throw`. `close()` on one stopped inside a `try` or a `with` is an error: its
+  `finally` cannot run.
+- `n += 1` in a function where `n` was never given a value is an `UnboundLocalError`, as in Python; a plain read of `n`
+  before that line in the same function sees the global.
 - A generator runs on its own 256-register stack: recursion inside a generator stops near 60 levels with
   `RecursionError` (Python: 1000). Generators resumed inside generators stop when the thread's C stack is nearly used
   up, also with `RecursionError`.

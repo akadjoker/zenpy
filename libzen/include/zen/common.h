@@ -188,6 +188,13 @@ namespace zen
 #else
 #define ZEN_NOINLINE
 #endif
+/* The way of a failure: the branch that calls it counts as never taken, and does not compete for the registers of
+** execute(). Only for what a working program does not call in a loop. */
+#if defined(__GNUC__) || defined(__clang__)
+#define ZEN_FAILURE __attribute__((noinline, cold))
+#else
+#define ZEN_FAILURE ZEN_NOINLINE
+#endif
 #if defined(__GNUC__) || defined(__clang__)
 #define ZEN_ALWAYS_INLINE inline __attribute__((always_inline))
 #elif defined(_MSC_VER)

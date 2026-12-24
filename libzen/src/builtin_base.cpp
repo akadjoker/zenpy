@@ -1137,10 +1137,11 @@ namespace zen
         char tmp_small[128];
         char *tmp = tmp_small;
         size_t tmp_cap = sizeof tmp_small;
-#define FMT_TMP(...)                                                  \
+#define FMT_TMP(...) FMT_WITH(snprintf, __VA_ARGS__)
+#define FMT_WITH(print_, ...)                                         \
     do                                                                \
     {                                                                 \
-        n = snprintf(tmp, tmp_cap, __VA_ARGS__);                      \
+        n = print_(tmp, tmp_cap, __VA_ARGS__);                        \
         if (n < 0)                                                    \
             goto too_large;                                           \
         if (n >= (int)tmp_cap)                                        \
@@ -1152,7 +1153,7 @@ namespace zen
                 goto too_large;                                       \
             }                                                         \
             tmp_cap = (size_t)n + 1;                                  \
-            n = snprintf(tmp, tmp_cap, __VA_ARGS__);                  \
+            n = print_(tmp, tmp_cap, __VA_ARGS__);                    \
         }                                                             \
     } while (0)
 
@@ -1337,7 +1338,7 @@ namespace zen
                            : is_int(args[arg_idx]) ? (double)args[arg_idx].as.integer
                            : is_bool(args[arg_idx]) ? (args[arg_idx].as.boolean ? 1.0 : 0.0)
                            : 0.0;
-                FMT_TMP(spec, val);
+                FMT_WITH(c_snprintf, spec, val); /* '.' whatever the locale */
                 arg_idx++;
                 break;
             }
@@ -1478,6 +1479,7 @@ namespace zen
         vm->runtime_error("MemoryError: formatted string too large");
         return -1;
 #undef FMT_TMP
+#undef FMT_WITH
     }
 
     static int nat_format(VM *vm, Value *args, int nargs)

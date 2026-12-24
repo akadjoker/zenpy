@@ -17,6 +17,8 @@ das sessões Animator e cocoshape. Tudo isto se confirma primeiro no binário at
 10. `list(zip(it, it))` vazio; `zip` com um gerador sem fim aborta; `str(e)` sem `super().__init__`; `True & True`.
 11. `f(a=1)` a uma função decorada segue a assinatura errada; `def f(a, b=2, *r)` chamada por uma nativa; `Signal.emit` com ouvinte
     nativo; `make_instance` com mais de 16 argumentos (lido, não corrido); `StopIteration` que sai de um gerador.
+12. `VM::debug_frame_line` dá a linha seguinte numa frame que está a chamar (relato do zenpy_ide): usar `frame_pc()`, que a J55 criou,
+    e rever os outros sítios que calculam a linha a partir do `ip`.
 
 ## Lote B: sintaxe e protocolos (por frequência)
 1. **`@property`, `@x.setter` e decorador próprio em método:** só no ramo em que o campo não existe; se custar no caminho dos
@@ -37,6 +39,8 @@ das sessões Animator e cocoshape. Tudo isto se confirma primeiro no binário at
 
 ## Lote D: mensagens
 As da secção (c) do `J63` (`>=` que diz `'<='`, `@`, `None.x = 1`, `dict.fromkeys`, nomes internos na lista de um módulo...).
+
+Extra, só se for pequeno: `VM::debug_set_local`, par do `debug_local`, para o depurador do zenpy_ide mudar uma local.
 
 ## Só medir e propor, não adotar (decisão do utilizador)
 Tuplo escrito como tuplo; `d[k]` em falta ser `KeyError` por omissão (hoje só com `--strict`; muda scripts que existem); variável de

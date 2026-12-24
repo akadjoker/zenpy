@@ -517,7 +517,14 @@ namespace zen
             else if (spec.kind == EXC_OS)
                 b.method("__init__", os_init, -1).method("__str__", os_str, 1)
                     .property("errno", os_errno).property("strerror", os_strerror);
-            exception_classes_[spec.kind] = b.end();
+            ObjClass *klass = b.end();
+            exception_classes_[spec.kind] = klass;
+            /* None until something sets them, not undefined: e.__traceback__, e.filename, e.filename2 */
+            const int32_t count = klass->num_fields;
+            klass->field_defaults = (Value *)zen_alloc(&gc_, sizeof(Value) * (size_t)count);
+            for (int32_t i = 0; i < count; i++)
+                klass->field_defaults[i] = i == kFieldArgs ? val_unset_default() : val_nil();
+            klass->num_field_defaults = count;
         }
         def_native("__exc_match__", nat_exc_match, 2);
         /* Aliases Python code uses */

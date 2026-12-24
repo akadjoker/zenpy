@@ -638,6 +638,7 @@ namespace zen
         int slice_expr(int obj, int dest, int start_reg, AssignLevel can_assign);
         int array_literal(int dest);
         int paren_expr(int dest);
+        int only_argument();
         int generator_expression(int dest, bool as_list, const LexerState &body_lex, Token body_cur, Token body_prev);
         bool reads_all_of_argument(const Token &callee);
         int map_literal(int dest);

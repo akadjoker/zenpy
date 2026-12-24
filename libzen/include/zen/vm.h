@@ -678,6 +678,14 @@ namespace zen
         Value call_other(Value callee, bool bound, Value self, const Value *args, int nargs);
         bool prepare_call(Value callee, const Value *self, Value *slot, int nargs, ObjMap *kw, const Value *stack_end, int *count);
         int encode_call(Value *args, int nargs, ObjMap *kw);
+        int relay_call(Value callee, bool has_self, Value *slot, int a, int nargs, int nresults, ObjMap *kw, const char *method);
+        bool relay_field_call(ObjString *name, Value *slot, int a, int nargs, int nresults, ObjMap *kw);
+        bool construct_native_kw(ObjClass *klass, Value *slot, int nargs, ObjMap *kw);
+        int relay_a_ = 0, relay_nargs_ = 0, relay_nresults_ = 0; /* the call relay_call laid out, for call_relaid */
+        bool index_other(Value container, Value key, Value *out);
+        bool set_index_other(Value container, Value key, Value val);
+        bool del_index_other(Value container, Value key);
+        bool other_method(Value *slot, const char *name, int nargs);
         Value free_method_value(Value receiver, Value marker);
         bool cold_op(int kind, Value *a, Value *b);
         int generator_method(ObjFiber *gen, const char *name, const Value *args, int nargs, Value *out);

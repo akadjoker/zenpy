@@ -1594,16 +1594,12 @@
             Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
             if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))
                 R[ZEN_A(i)] = val_int(vb.as.integer & vc.as.integer);
-            else if (!bitwise_slow(&gc_, vb, vc, 1, &R[ZEN_A(i)], ZEN_OP(i) == OP_BAND_AUG))
+            else
             {
-                Value result;
                 SAVE_IP();
-                if (!instance_operator(this, ZEN_OP(i), vb, vc, -1, -1, &result))
-                    RT_ERROR("TypeError: unsupported operand type(s) for &: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
-                if (had_error_)
+                if (!bit_operator(this, ZEN_OP(i), vb, vc, &R[ZEN_A(i)]))
                     ERROR_EXIT();
                 LOAD_STATE();
-                R[ZEN_A(i)] = result;
             }
             NEXT();
         }
@@ -1616,16 +1612,12 @@
             Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
             if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))
                 R[ZEN_A(i)] = val_int(vb.as.integer | vc.as.integer);
-            else if (!bitwise_slow(&gc_, vb, vc, 0, &R[ZEN_A(i)], ZEN_OP(i) == OP_BOR_AUG))
+            else
             {
-                Value result;
                 SAVE_IP();
-                if (!instance_operator(this, ZEN_OP(i), vb, vc, -1, -1, &result))
-                    RT_ERROR("TypeError: unsupported operand type(s) for |: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
-                if (had_error_)
+                if (!bit_operator(this, ZEN_OP(i), vb, vc, &R[ZEN_A(i)]))
                     ERROR_EXIT();
                 LOAD_STATE();
-                R[ZEN_A(i)] = result;
             }
             NEXT();
         }
@@ -1638,16 +1630,12 @@
             Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
             if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))
                 R[ZEN_A(i)] = val_int(vb.as.integer ^ vc.as.integer);
-            else if (!bitwise_slow(&gc_, vb, vc, 3, &R[ZEN_A(i)], ZEN_OP(i) == OP_BXOR_AUG))
+            else
             {
-                Value result;
                 SAVE_IP();
-                if (!instance_operator(this, ZEN_OP(i), vb, vc, -1, -1, &result))
-                    RT_ERROR("TypeError: unsupported operand type(s) for ^: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
-                if (had_error_)
+                if (!bit_operator(this, ZEN_OP(i), vb, vc, &R[ZEN_A(i)]))
                     ERROR_EXIT();
                 LOAD_STATE();
-                R[ZEN_A(i)] = result;
             }
             NEXT();
         }
@@ -1657,15 +1645,10 @@
             const Value vb = R[ZEN_B(i)];
             if (__builtin_expect(vb.type != VAL_INT && vb.type != VAL_BOOL, 0))
             {
-                Value fn;
-                if (!find_instance_method(vb, "__invert__", &fn))
-                    RT_ERROR("TypeError: bad operand type for unary ~: '%s'", zen_type_name(vb));
                 SAVE_IP();
-                const Value result = call_method(vb, fn, nullptr, 0);
-                LOAD_STATE();
-                if (had_error_)
+                if (!bit_operator(this, OP_BNOT, vb, vb, &R[ZEN_A(i)]))
                     ERROR_EXIT();
-                R[ZEN_A(i)] = result;
+                LOAD_STATE();
                 NEXT();
             }
             R[ZEN_A(i)] = val_int(~to_integer(vb));
@@ -1680,14 +1663,10 @@
             const Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
             if (__builtin_expect((vb.type != VAL_INT && vb.type != VAL_BOOL) || (vc.type != VAL_INT && vc.type != VAL_BOOL), 0))
             {
-                Value result;
                 SAVE_IP();
-                if (!instance_operator(this, ZEN_OP(i), vb, vc, -1, -1, &result))
-                    RT_ERROR("TypeError: unsupported operand type(s) for <<: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
-                if (had_error_)
+                if (!bit_operator(this, ZEN_OP(i), vb, vc, &R[ZEN_A(i)]))
                     ERROR_EXIT();
                 LOAD_STATE();
-                R[ZEN_A(i)] = result;
                 NEXT();
             }
             int64_t val = to_integer(vb);
@@ -1716,14 +1695,10 @@
             const Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
             if (__builtin_expect((vb.type != VAL_INT && vb.type != VAL_BOOL) || (vc.type != VAL_INT && vc.type != VAL_BOOL), 0))
             {
-                Value result;
                 SAVE_IP();
-                if (!instance_operator(this, ZEN_OP(i), vb, vc, -1, -1, &result))
-                    RT_ERROR("TypeError: unsupported operand type(s) for >>: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
-                if (had_error_)
+                if (!bit_operator(this, ZEN_OP(i), vb, vc, &R[ZEN_A(i)]))
                     ERROR_EXIT();
                 LOAD_STATE();
-                R[ZEN_A(i)] = result;
                 NEXT();
             }
             int64_t val = to_integer(vb);
@@ -1976,11 +1951,8 @@
             }
             else if (is_fiber(haystack))
             {
-                /* a generator gives its items one by one, and stops at the one that matches */
                 SAVE_IP();
-                Value item;
-                while (!found && generator_next(as_fiber(haystack), &item))
-                    found = values_equal(item, needle) || values_deep_equal(item, needle);
+                found = generator_contains(this, as_fiber(haystack), needle);
                 LOAD_STATE();
                 if (had_error_)
                     ERROR_EXIT();
@@ -2130,36 +2102,23 @@
                     if (is_closure(kinit))
                         kcl = as_closure(kinit);
                 }
-                /* a class whose __init__ or constructor is native takes the map there, as a native does */
-                const bool native_class = kclass && !kcl && class_is_native_made(kclass, init_selector_);
-                if (!kcl && !native_class)
+                if (!kcl)
                 {
-                    int count;
-                    SAVE_IP();
-                    if (prepare_call(callee, nullptr, &R[a], nargs, kwmap, fiber->stack_end, &count))
-                    {
-                        call_a = a;
-                        call_nargs = count;
-                        call_nresults = nresults;
-                        goto op_call_shared;
-                    }
-                    if (had_error_)
-                        ERROR_EXIT();
                     if (is_undefined_global(callee) && ZEN_OP(ip[-1]) == OP_CALLGLOBAL && (int)ZEN_A(ip[-1]) == a)
                         UNDEFINED_GLOBAL_ERROR(ZEN_BX(*ip));
-                    if (!is_class(callee) && !is_bound_method(callee))
-                        RT_ERROR("TypeError: '%s' object is not callable", zen_type_name_of(callee));
-                    if (is_class(callee))
-                        RT_ERROR("TypeError: %s() takes no arguments", kclass->name->chars);
-                    RT_ERROR("TypeError: keyword arguments need a function the compiler can see (or a native function)");
-                }
-                if (kcl)
-                {
                     SAVE_IP();
-                    if (!bind_keyword_args(kcl->func, &R[a + 1], &nargs, kwmap, fiber->stack_end))
+                    const int done = relay_call(callee, false, &R[a], a, nargs, nresults, kwmap, nullptr);
+                    if (done == 1)
+                        goto call_relaid;
+                    if (done == 0)
                         ERROR_EXIT();
-                    kwmap = nullptr;
+                    UNPACK_SINGLE_RESULT(a, nresults); /* a class made in C++, built there */
+                    NEXT();
                 }
+                SAVE_IP();
+                if (!bind_keyword_args(kcl->func, &R[a + 1], &nargs, kwmap, fiber->stack_end))
+                    ERROR_EXIT();
+                kwmap = nullptr;
             }
             /* Mark string args as shared — protects against in-place
                mutation in the callee corrupting the caller's copies. */
@@ -2361,21 +2320,9 @@
                     ** failure stops here rather than continuing into __init__
                     ** with null data. */
                     SAVE_IP();
-                    const bool ctor_kw = __builtin_expect(kwmap != nullptr, 0) && !found;
-                    if (ctor_kw)
-                    {
-                        kwargs_ = kwmap;
-                        kwargs_taken_ = false;
-                    }
                     gc_pause(&gc_);
                     inst->native_data = ctor_src->native_ctor(this, nargs, &R[a + 1]);
                     gc_resume(&gc_);
-                    if (ctor_kw)
-                    {
-                        kwargs_ = nullptr;
-                        if (!had_error_ && !kwargs_taken_)
-                            RT_ERROR("TypeError: %s() takes no keyword arguments", klass->name->chars);
-                    }
                     if (had_error_)
                         ERROR_EXIT();
                 }
@@ -2467,10 +2414,7 @@
                     /* Native __init__ — call it directly with self at R[a] */
                     ObjNative *nat = as_native(init_method);
                     SAVE_IP();
-                    if (__builtin_expect(kwmap != nullptr, 0))
-                        call_native_kw(this, nat, &R[a + 1], nargs, kwmap, fiber->stack_end);
-                    else
-                        call_native(this, nat, &R[a + 1], nargs);
+                    call_native(this, nat, &R[a + 1], nargs);
                     if (had_error_)
                         ERROR_EXIT();
                     /* Result is still R[a] = the instance */
@@ -2512,21 +2456,10 @@
                     UNDEFINED_GLOBAL_ERROR(ZEN_BX(*ip));
             }
             /* an instance with __call__, a decorated method: laid out again as a call this opcode takes */
-            {
-                const Value self = R[a];
-                int count;
-                SAVE_IP();
-                if (prepare_call(callee, so ? &self : nullptr, &R[a], nargs, nullptr, fiber->stack_end, &count))
-                {
-                    call_a = a;
-                    call_nargs = count;
-                    call_nresults = nresults;
-                    goto op_call_shared;
-                }
-                if (had_error_)
-                    ERROR_EXIT();
-            }
-            RT_ERROR("'%s' object is not callable", zen_type_name_of(callee));
+            SAVE_IP();
+            if (relay_call(callee, so != 0, &R[a], a, nargs, nresults, nullptr, nullptr) == 1)
+                goto call_relaid;
+            ERROR_EXIT();
         }
 
         CASE(OP_CALL_GENERIC)
@@ -3720,7 +3653,7 @@
                         if (is_closure(method) || is_native(method))
                             R[ZEN_A(i)] = val_obj((Obj *)new_bound_method(&gc_, receiver, method));
                         else
-                            R[ZEN_A(i)] = is_free_method(method) ? free_method_value(receiver, method) : method;
+                            R[ZEN_A(i)] = free_method_value(receiver, method);
                         goto getfield_done;
                     }
                 }
@@ -3801,7 +3734,7 @@
                 {
                     SAVE_IP();
                     R[ZEN_A(i)] = is_closure(method) || is_native(method) ? unbound_method_value(klass, name)
-                                  : is_free_method(method) ? free_method_value(receiver, method) : method;
+                                  : free_method_value(receiver, method);
                     goto getfield_done;
                 }
                 RT_ERROR("class '%s' has no attribute '%s'", klass->name->chars, name->chars);
@@ -4125,18 +4058,10 @@
             {
                 if (!is_int(key))
                 {
-                    if (key.type == VAL_BOOL)
-                        key = val_int(key.as.boolean);
-                    else
-                    {
-                        SAVE_IP();
-                        const int sliced = get_by_slice(container, key, &R[ZEN_A(i)]);
-                        if (sliced < 0)
-                            ERROR_EXIT();
-                        if (sliced > 0)
-                            NEXT();
-                        RT_ERROR("list indices must be integers or slices, not %s", zen_type_name_of(key));
-                    }
+                    SAVE_IP();
+                    if (!index_other(container, key, &R[ZEN_A(i)]))
+                        ERROR_EXIT();
+                    NEXT();
                 }
                 int64_t idx = key.as.integer; /* stays 64-bit: a 32-bit cast would wrap 2^32 to index 0 */
                 ObjArray *arr = as_array(container);
@@ -4169,9 +4094,10 @@
             {
                 if (!is_int(key))
                 {
-                    if (key.type != VAL_BOOL)
-                        RT_ERROR("buffer index must be integer");
-                    key = val_int(key.as.boolean);
+                    SAVE_IP();
+                    if (!index_other(container, key, &R[ZEN_A(i)]))
+                        ERROR_EXIT();
+                    NEXT();
                 }
                 ObjBuffer *buf = as_buffer(container);
                 int64_t idx = key.as.integer;
@@ -4192,18 +4118,10 @@
             {
                 if (!is_int(key))
                 {
-                    if (key.type == VAL_BOOL)
-                        key = val_int(key.as.boolean);
-                    else
-                    {
-                        SAVE_IP();
-                        const int sliced = get_by_slice(container, key, &R[ZEN_A(i)]);
-                        if (sliced < 0)
-                            ERROR_EXIT();
-                        if (sliced > 0)
-                            NEXT();
-                        RT_ERROR("string indices must be integers, not '%s'", zen_type_name_of(key));
-                    }
+                    SAVE_IP();
+                    if (!index_other(container, key, &R[ZEN_A(i)]))
+                        ERROR_EXIT();
+                    NEXT();
                 }
                 ObjString *s = as_string(container);
                 int64_t idx = key.as.integer;
@@ -4219,18 +4137,10 @@
             {
                 if (!is_int(key))
                 {
-                    if (key.type == VAL_BOOL)
-                        key = val_int(key.as.boolean);
-                    else
-                    {
-                        SAVE_IP();
-                        const int sliced = get_by_slice(container, key, &R[ZEN_A(i)]);
-                        if (sliced < 0)
-                            ERROR_EXIT();
-                        if (sliced > 0)
-                            NEXT();
-                        RT_ERROR("TypeError: range indices must be integers or slices, not %s", zen_type_name_of(key));
-                    }
+                    SAVE_IP();
+                    if (!index_other(container, key, &R[ZEN_A(i)]))
+                        ERROR_EXIT();
+                    NEXT();
                 }
                 ObjRange *r = as_range(container);
                 const uint64_t n = range_count(r);
@@ -4257,11 +4167,11 @@
                     ERROR_EXIT();
                 R[ZEN_A(i)] = r;
             }
-            else if (is_type_value(container) && is_type_argument(key))
-                R[ZEN_A(i)] = container; /* list[int], Stack[str]: only annotations tell it from the type */
             else
             {
-                RT_ERROR("'%s' object is not subscriptable", zen_type_name_of(container));
+                SAVE_IP();
+                if (!index_other(container, key, &R[ZEN_A(i)])) /* list[int] */
+                    ERROR_EXIT();
             }
             NEXT();
         }
@@ -4360,9 +4270,10 @@
             {
                 if (!is_int(key))
                 {
-                    if (key.type != VAL_BOOL)
-                        RT_ERROR("list indices must be integers or slices, not %s", zen_type_name_of(key));
-                    key = val_int(key.as.boolean);
+                    SAVE_IP();
+                    if (!set_index_other(container, key, val))
+                        ERROR_EXIT();
+                    NEXT();
                 }
                 int64_t idx = key.as.integer;
                 ObjArray *arr = as_array(container);
@@ -4388,9 +4299,10 @@
             {
                 if (!is_int(key))
                 {
-                    if (key.type != VAL_BOOL)
-                        RT_ERROR("buffer index must be integer");
-                    key = val_int(key.as.boolean);
+                    SAVE_IP();
+                    if (!set_index_other(container, key, val))
+                        ERROR_EXIT();
+                    NEXT();
                 }
                 ObjBuffer *buf = as_buffer(container);
                 int64_t idx = key.as.integer;
@@ -4508,9 +4420,10 @@
             {
                 if (!is_int(key))
                 {
-                    if (key.type != VAL_BOOL)
-                        RT_ERROR("list indices must be integers or slices, not %s", zen_type_name_of(key));
-                    key = val_int(key.as.boolean);
+                    SAVE_IP();
+                    if (!del_index_other(container, key))
+                        ERROR_EXIT();
+                    NEXT();
                 }
                 ObjArray *arr = as_array(container);
                 int64_t idx = key.as.integer;
@@ -4536,14 +4449,10 @@
             }
             else
             {
-                Value fn;
-                if (!find_instance_method(container, "__delitem__", &fn))
-                    RT_ERROR("TypeError: '%s' object doesn't support item deletion", zen_type_name_of(container));
                 SAVE_IP();
-                call_method(container, fn, &key, 1);
-                LOAD_STATE();
-                if (had_error_)
+                if (!del_index_other(container, key))
                     ERROR_EXIT();
+                LOAD_STATE();
             }
             NEXT();
         }
@@ -4563,12 +4472,10 @@
             if (__builtin_expect(!((is_int(vstart) || is_nil(vstart)) && (is_int(vstop) || is_nil(vstop)) && (is_int(vstep) || is_nil(vstep))), 0))
             {
                 /* an instance takes any bounds in its __getitem__; for the rest this is the error */
-                Value result;
                 SAVE_IP();
-                if (!get_slice(container, &R[base], &result))
+                if (!get_slice(container, &R[base], &R[dst]))
                     ERROR_EXIT();
                 LOAD_STATE();
-                R[dst] = result;
                 NEXT();
             }
             if (is_int(vstep) && vstep.as.integer == 0)
@@ -4672,12 +4579,10 @@
             }
             else
             {
-                Value result;
                 SAVE_IP();
-                if (!get_slice(container, &R[base], &result))
+                if (!get_slice(container, &R[base], &R[dst]))
                     ERROR_EXIT();
                 LOAD_STATE();
-                R[dst] = result;
             }
             NEXT();
         }
@@ -4728,37 +4633,13 @@
                     /* No method of that name. `obj.cb(x)` where `cb` is a
                     ** FIELD holding a callable calls the field's value, as
                     ** in Python: no implicit self (a bound method brings
-                    ** its own receiver). Same pointer compare on the
-                    ** interned name GETFIELD uses. The call is handed to
-                    ** op_call_shared with the callee in the receiver slot
-                    ** and the arguments already after it. */
-                    Value fval;
-                    int fk = instance_field_callee(this, inst, method, &fval);
-                    if (fk == 0)
-                    {
-                        /* a property whose value is called: `obj.handler(x)` */
-                        SAVE_IP();
-                        fk = instance_attr(receiver, method, &fval);
-                        if (fk < 0)
-                            ERROR_EXIT();
-                        LOAD_STATE();
-                        if (fk > 0 && !is_callable(fval))
-                            fk = -1;
-                    }
-                    if (fk < 0)
-                        RT_ERROR("'%s.%s' is not callable (it holds %s)", klass->name->chars, mname,
-                                 zen_type_name_of(fval));
-                    if (fk > 0)
-                    {
-                        R[base] = fval;
-                        call_a = base;
-                        /* the keyword map still sits in args[arg_count]; only
-                        ** a native callee accepts it, op_call_shared checks */
-                        call_nargs = encode_call(args, arg_count, kwmap);
-                        call_nresults = nresults;
-                        goto op_call_shared;
-                    }
-                    RT_ERROR("'%s' has no method '%s'", klass->name->chars, mname);
+                    ** its own receiver). The call is handed to op_call_shared with
+                    ** the callee in the receiver slot and the arguments already
+                    ** after it. */
+                    SAVE_IP();
+                    if (relay_field_call(method, &R[base], base, arg_count, nresults, kwmap))
+                        goto call_relaid;
+                    ERROR_EXIT();
                 }
 
                 if (is_closure(mval))
@@ -4903,19 +4784,11 @@
                 }
                 else
                 {
-                    int count;
+                    /* a method a decorator made */
                     SAVE_IP();
-                    if (prepare_call(mval, &receiver, &R[base], arg_count, kwmap, fiber->stack_end, &count))
-                    {
-                        /* a method a decorator made */
-                        call_a = base;
-                        call_nargs = count;
-                        call_nresults = nresults;
-                        goto op_call_shared;
-                    }
-                    if (had_error_)
-                        ERROR_EXIT();
-                    RT_ERROR("'%s.%s' is not callable", klass->name->chars, mname);
+                    if (relay_call(mval, true, &R[base], base, arg_count, nresults, kwmap, mname) == 1)
+                        goto call_relaid;
+                    ERROR_EXIT();
                 }
                 NEXT(); /* a script instance, or an instance native */
             }
@@ -5491,21 +5364,11 @@
             }
             else
             {
-                const Value self = R[base];
-                int count;
+                ip += 2; /* the last word, as op_call_shared expects */
                 SAVE_IP();
-                if (prepare_call(mval, &self, &R[base], arg_count, skw, fiber->stack_end, &count))
-                {
-                    ip += 2;
-                    call_a = base;
-                    call_nargs = count;
-                    call_nresults = 1;
-                    goto op_call_shared;
-                }
-                if (had_error_)
-                    ERROR_EXIT();
-                const char *mname = as_string(frame->func->constants[name_ki])->chars;
-                RT_ERROR("super.%s is not callable", mname);
+                if (relay_call(mval, true, &R[base], base, arg_count, 1, skw, as_string(K[name_ki])->chars) == 1)
+                    goto call_relaid;
+                ERROR_EXIT();
             }
             ip += 2; /* skip word2+word3 */
             NEXT();
@@ -6701,6 +6564,14 @@
             DISPATCH();
         }
 #endif
+
+        /* A call relay_call laid out again: from memory, so that the hot calls keep their registers. */
+        call_relaid:
+            LOAD_STATE();
+            call_a = relay_a_;
+            call_nargs = relay_nargs_;
+            call_nresults = relay_nresults_;
+            goto op_call_shared;
 
         op_error:
         {

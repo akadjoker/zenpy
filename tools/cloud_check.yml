@@ -29,7 +29,7 @@ jobs:
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
       - run: cmake --build build
       - uses: actions/upload-artifact@v4
-        with: { name: zen-release, path: bin/zen, retention-days: 2 }
+        with: { name: zen-release, path: "bin/zen\nbin/test_embedding", retention-days: 2 }
       - name: Test suite
         run: mkdir -p build-release && ln -sfn "$PWD/bin" build-release/bin && ZEN_BIN="$PWD/bin" bash ./run_tests.sh --verbose
       - name: Programs against CPython

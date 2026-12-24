@@ -23,9 +23,9 @@ assert refused(lambda: Thing() ^ 1, "for ^")
 
 def in_place():
     x = {"a": 1}
-    x |= {"b": 2}
+    x ^= {"b": 2}
 
-assert refused(in_place, "for |")
+assert refused(in_place, "for ^")
 
 assert {1, 2} | {2, 3} == {1, 2, 3}
 assert {1, 2} & {2, 3} == {2}

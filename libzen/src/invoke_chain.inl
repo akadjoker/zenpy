@@ -42,19 +42,10 @@
                     RT_ERROR("class '%s' has no method '%s'", as_class(receiver)->name->chars, mname);
                 if (is_free_method(fn)) /* made by a decorator: called with the arguments as they are */
                 {
-                    int count;
                     SAVE_IP();
-                    if (!prepare_call(fn, free_method_kind(fn) == 2 ? &receiver : nullptr, &R[base], arg_count, kwmap,
-                                      fiber->stack_end, &count))
-                    {
-                        if (had_error_)
-                            ERROR_EXIT();
-                        RT_ERROR("'%s.%s' is not callable", as_class(receiver)->name->chars, mname);
-                    }
-                    call_a = base;
-                    call_nargs = count;
-                    call_nresults = nresults;
-                    goto op_call_shared;
+                    if (relay_call(fn, free_method_kind(fn) == 2, &R[base], base, arg_count, nresults, kwmap, mname) == 1)
+                        goto call_relaid;
+                    ERROR_EXIT();
                 }
                 if (is_closure(fn) && as_closure(fn)->func->method_kind != 0)
                 {
@@ -114,13 +105,7 @@
                 ** do not have and for the forms outside their fast case (builtin_methods.cpp) */
             op_invoke_extra:
                 SAVE_IP();
-                Value extra;
-                const int done = is_fiber(receiver) ? generator_method(as_fiber(receiver), mname, args, arg_count, &extra)
-                                                    : zen_extra_method(this, receiver, mname, args, arg_count, &extra);
-                if (done < 0)
+                if (!other_method(&R[base], mname, arg_count))
                     ERROR_EXIT();
-                if (done == 0)
-                    RT_ERROR("AttributeError: '%s' object has no attribute '%s'", zen_type_name_of(receiver), mname);
                 LOAD_STATE();
-                R[base] = extra;
             }

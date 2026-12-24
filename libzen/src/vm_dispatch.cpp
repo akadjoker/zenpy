@@ -1351,6 +1351,55 @@ namespace zen
         return false;
     }
 
+    /* | & ^ << >> and ~ (with b = a) past the two ints. False: the error is set. */
+    static ZEN_NOINLINE bool bit_operator(VM *vm, int op, Value a, Value b, Value *out)
+    {
+        if (op == OP_BNOT)
+        {
+            Value fn;
+            if (!vm->find_instance_method(a, "__invert__", &fn))
+            {
+                vm->runtime_error("TypeError: bad operand type for unary ~: '%s'", zen_type_name(a));
+                return false;
+            }
+            *out = vm->call_method(a, fn, nullptr, 0);
+            return !vm->had_error();
+        }
+        const char *sign = nullptr;
+        int kind = -1;
+        bool in_place = false;
+        switch (op)
+        {
+        case OP_BAND_AUG: in_place = true; sign = "&"; kind = 1; break;
+        case OP_BAND: sign = "&"; kind = 1; break;
+        case OP_BOR_AUG: in_place = true; sign = "|"; kind = 0; break;
+        case OP_BOR: sign = "|"; kind = 0; break;
+        case OP_BXOR_AUG: in_place = true; sign = "^"; kind = 3; break;
+        case OP_BXOR: sign = "^"; kind = 3; break;
+        case OP_SHL: case OP_SHL_AUG: in_place = op == OP_SHL_AUG; sign = "<<"; break;
+        default: in_place = op == OP_SHR_AUG; sign = ">>"; break;
+        }
+        if (kind >= 0 && bitwise_slow(&vm->get_gc(), a, b, kind, out, in_place))
+            return !vm->had_error();
+        if (!instance_operator(vm, op, a, b, -1, -1, out))
+        {
+            vm->runtime_error("TypeError: unsupported operand type(s) for %s%s: '%s' and '%s'", sign, in_place ? "=" : "",
+                              zen_type_name(a), zen_type_name(b));
+            return false;
+        }
+        return !vm->had_error();
+    }
+
+    /* `x in generator`: its items one by one, up to the one that matches. */
+    static ZEN_NOINLINE bool generator_contains(VM *vm, ObjFiber *gen, Value needle)
+    {
+        Value item;
+        while (vm->generator_next(gen, &item))
+            if (values_equal(item, needle) || values_deep_equal(item, needle))
+                return true;
+        return false;
+    }
+
     int zen_order(VM *vm, Value a, Value b, bool or_equal, bool greater)
     {
         /* Lists are ordered by their first different pair: a loop, not recursion. */

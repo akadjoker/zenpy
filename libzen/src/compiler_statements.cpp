@@ -661,12 +661,8 @@ namespace zen
                 keyword_only = true;
                 continue;
             }
-            if (check(TOK_SELF))
-                error_at_current(lambda ? "'self' is the receiver of a method and cannot be the parameter of a lambda; "
-                                          "use another name ('obj')."
-                                        : "'self' is the receiver of a method and cannot be the parameter of a function "
-                                          "outside a class; use another name ('obj').");
-            consume(TOK_IDENTIFIER, "Expected parameter name.");
+            if (!match(TOK_SELF)) /* the wrapper of a decorator is written def run(self, *args) */
+                consume(TOK_IDENTIFIER, "Expected parameter name.");
             const Token name = previous_;
             int param_reg = declare_param(name);
             if (!lambda)
@@ -1239,8 +1235,11 @@ namespace zen
                 !native_property_of(current_class_.start, current_class_.length, token_string(method)))
             {
                 const int value = alloc_reg();
-                const int from = name_operand(state_->emitter.add_string_constant(method.start, method.length), name.line);
-                state_->emitter.emit_abc(OP_GETFIELD, value, class_reg, from, name.line);
+                const int from = alloc_reg();
+                emit_move(value, class_reg);
+                state_->emitter.emit_abx(OP_LOADK, from, state_->emitter.add_string_constant(method.start, method.length), name.line);
+                state_->emitter.emit_abc(OP_COLD, value, from, COLD_METHOD, name.line);
+                free_reg(from);
                 const int to = name_operand(state_->emitter.add_string_constant(name.start, name.length), name.line);
                 state_->emitter.emit_abc(OP_SETFIELD, class_reg, to, value, name.line);
                 free_reg(value);

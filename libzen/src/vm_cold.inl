@@ -366,6 +366,134 @@
         return slice_value(this, container, s->fields[0], s->fields[1], s->fields[2], out) ? 1 : -1;
     }
 
+    /* container[key] for a key that is no int: True and False are 1 and 0, a slice object, a type between the brackets of
+    ** a type. False: the error is set. */
+    bool VM::index_other(Value container, Value key, Value *out)
+    {
+        if (is_type_value(container) && is_type_argument(key))
+        {
+            *out = container; /* list[int], Stack[str]: only annotations tell it from the type */
+            return true;
+        }
+        if (key.type == VAL_BOOL)
+        {
+            const int32_t at = key.as.boolean;
+            if (is_array(container) && at < arr_count(as_array(container)))
+            {
+                *out = as_array(container)->data[at];
+                return true;
+            }
+            if (is_string(container) && at < as_string(container)->length)
+            {
+                *out = val_obj((Obj *)char_string(&gc_, (uint8_t)as_string(container)->chars[at]));
+                return true;
+            }
+            int64_t item;
+            if (is_range(container) && range_item(as_range(container), (uint64_t)at, &item))
+            {
+                *out = val_int(item);
+                return true;
+            }
+            if (is_buffer(container) && at < as_buffer(container)->count)
+            {
+                ObjBuffer *buf = as_buffer(container);
+                const double v = buffer_get(buf, at);
+                *out = buf->btype >= BUF_FLOAT32 ? val_float(v) : val_int((int64_t)v);
+                return true;
+            }
+            if (is_array(container) || is_string(container) || is_range(container) || is_buffer(container))
+            {
+                runtime_error("IndexError: %s index out of range", is_string(container) ? "string" : zen_type_name(container));
+                return false;
+            }
+        }
+        const int sliced = get_by_slice(container, key, out);
+        if (sliced != 0)
+            return sliced > 0;
+        if (is_array(container))
+            runtime_error("list indices must be integers or slices, not %s", zen_type_name(key));
+        else if (is_string(container))
+            runtime_error("string indices must be integers, not '%s'", zen_type_name(key));
+        else if (is_range(container))
+            runtime_error("TypeError: range indices must be integers or slices, not %s", zen_type_name(key));
+        else if (is_buffer(container))
+            runtime_error("buffer index must be integer");
+        else
+            runtime_error("'%s' object is not subscriptable", zen_type_name(container));
+        return false;
+    }
+
+    /* container[key] = val for the same keys, a list or a buffer. */
+    bool VM::set_index_other(Value container, Value key, Value val)
+    {
+        if (key.type != VAL_BOOL)
+        {
+            if (is_array(container))
+                runtime_error("list indices must be integers or slices, not %s", zen_type_name(key));
+            else
+                runtime_error("buffer index must be integer");
+            return false;
+        }
+        const int32_t at = key.as.boolean;
+        if (at >= (is_array(container) ? arr_count(as_array(container)) : as_buffer(container)->count))
+        {
+            runtime_error("IndexError: %s index out of range", is_array(container) ? "list assignment" : "buffer");
+            return false;
+        }
+        if (is_array(container))
+            as_array(container)->data[at] = val;
+        else if (is_int(val) || is_float(val))
+            buffer_set(as_buffer(container), at, is_int(val) ? (double)val.as.integer : val.as.number);
+        else
+        {
+            runtime_error("buffer only accepts numbers");
+            return false;
+        }
+        return true;
+    }
+
+    /* del container[key] for the same keys of a list, or through __delitem__. */
+    bool VM::del_index_other(Value container, Value key)
+    {
+        if (is_array(container))
+        {
+            if (key.type == VAL_BOOL && (int32_t)key.as.boolean < arr_count(as_array(container)))
+            {
+                array_remove(as_array(container), (int32_t)key.as.boolean);
+                return true;
+            }
+            if (key.type == VAL_BOOL)
+                runtime_error("IndexError: list assignment index out of range");
+            else
+                runtime_error("list indices must be integers or slices, not %s", zen_type_name(key));
+            return false;
+        }
+        Value fn;
+        if (!find_instance_method(container, "__delitem__", &fn))
+        {
+            runtime_error("TypeError: '%s' object doesn't support item deletion", zen_type_name(container));
+            return false;
+        }
+        call_method(container, fn, &key, 1);
+        return !had_error_;
+    }
+
+    /* slot[0].name(slot[1..]) for a method outside the tables of the opcode (or a form they do not take): the result
+    ** goes to slot[0]. False: the error is set. */
+    bool VM::other_method(Value *slot, const char *name, int nargs)
+    {
+        const Value receiver = slot[0];
+        Value out;
+        const int done = is_fiber(receiver) ? generator_method(as_fiber(receiver), name, slot + 1, nargs, &out)
+                                            : zen_extra_method(this, receiver, name, slot + 1, nargs, &out);
+        if (done == 0)
+            runtime_error("AttributeError: '%s' object has no attribute '%s'", zen_type_name(receiver), name);
+        if (done <= 0)
+            return false;
+        slot[0] = out;
+        return true;
+    }
+
     /* OP_GETSLICE on what is neither a list nor a str: a range, or an instance through __getitem__(slice(a, b, c)). */
     bool VM::get_slice(Value container, const Value *bounds, Value *out)
     {
@@ -498,6 +626,8 @@
     /* What `obj.m` or `Cls.m` gives for a method a decorator made. */
     Value VM::free_method_value(Value receiver, Value marker)
     {
+        if (!is_free_method(marker))
+            return marker;
         const int kind = free_method_kind(marker);
         if (kind == 1 || (kind == 0 && is_class(receiver)))
             return as_bound_method(marker)->method;
@@ -581,6 +711,100 @@
             return count;
         args[nargs] = val_obj((Obj *)kw);
         return (count & 0x80) | 0x40 | (nargs + 1);
+    }
+
+    /* Cls(..., k=v) of a class whose __init__ or constructor is native: both read the keywords themselves and push no
+    ** frame. The instance goes to slot[0]. */
+    bool VM::construct_native_kw(ObjClass *klass, Value *slot, int nargs, ObjMap *kw)
+    {
+        if (!klass->constructable)
+        {
+            runtime_error("class '%s' cannot be instantiated from script", klass->name->chars);
+            return false;
+        }
+        ObjInstance *inst = new_instance(&gc_, klass);
+        slot[0] = val_obj((Obj *)inst);
+        const Value init = init_selector_ >= 0 && init_selector_ < klass->vtable_size ? klass->vtable[init_selector_]
+                                                                                      : val_nil_bare();
+        const ObjClass *made = klass;
+        while (made && !made->native_ctor)
+            made = made->parent;
+        if (made)
+        {
+            kwargs_ = is_nil(init) ? kw : nullptr;
+            kwargs_taken_ = false;
+            gc_pause(&gc_);
+            inst->native_data = made->native_ctor(this, nargs, slot + 1);
+            gc_resume(&gc_);
+            kwargs_ = nullptr;
+            if (!had_error_ && is_nil(init) && !kwargs_taken_)
+                runtime_error("TypeError: %s() takes no keyword arguments", klass->name->chars);
+            if (had_error_)
+                return false;
+        }
+        if (is_native(init))
+            call_native_kw(this, as_native(init), slot + 1, nargs, kw, current_fiber_->stack_end);
+        return !had_error_;
+    }
+
+    /* A call no opcode takes as it is. slot[0] is register a and holds the callee, or the receiver (has_self); the
+    ** arguments follow, then the keyword map kw. method: its name, when the call is a method's.
+    ** 1: laid out again, the opcode goes on at call_relaid. 2: done, the result is in slot[0]. 0: the error is set. */
+    ZEN_NOINLINE int VM::relay_call(Value callee, bool has_self, Value *slot, int a, int nargs, int nresults, ObjMap *kw,
+                                    const char *method)
+    {
+        const Value first = slot[0];
+        if (prepare_call(callee, has_self ? &first : nullptr, slot, nargs, kw, current_fiber_->stack_end, &relay_nargs_))
+        {
+            relay_a_ = a;
+            relay_nresults_ = nresults;
+            return 1;
+        }
+        if (had_error_)
+            return 0;
+        if (method)
+            runtime_error("TypeError: '%s.%s' is not callable", zen_type_name(first), method);
+        else if (is_class(callee))
+        {
+            if (class_is_native_made(as_class(callee), init_selector_))
+                return construct_native_kw(as_class(callee), slot, nargs, kw) ? 2 : 0;
+            runtime_error("TypeError: %s() takes no arguments", as_class(callee)->name->chars);
+        }
+        else if (is_bound_method(callee))
+            runtime_error("TypeError: keyword arguments need a function the compiler can see (or a native function)");
+        else
+            runtime_error("TypeError: '%s' object is not callable", zen_type_name(callee));
+        return 0;
+    }
+
+    /* obj.name(...) with no method of that name: a field, or a property, that holds something callable. */
+    ZEN_NOINLINE bool VM::relay_field_call(ObjString *name, Value *slot, int a, int nargs, int nresults, ObjMap *kw)
+    {
+        ObjInstance *inst = as_instance(slot[0]);
+        Value held;
+        int found = instance_field_callee(this, inst, name, &held);
+        if (found == 0)
+        {
+            found = instance_attr(slot[0], name, &held);
+            if (found > 0 && !is_callable(held))
+                found = -1;
+            if (had_error_)
+                return false;
+        }
+        if (found <= 0)
+        {
+            if (found < 0)
+                runtime_error("'%s.%s' is not callable (it holds %s)", inst->klass->name->chars, name->chars,
+                              zen_type_name(held));
+            else
+                runtime_error("'%s' has no method '%s'", inst->klass->name->chars, name->chars);
+            return false;
+        }
+        slot[0] = held;
+        relay_a_ = a;
+        relay_nargs_ = encode_call(slot + 1, nargs, kw);
+        relay_nresults_ = nresults;
+        return true;
     }
 
     bool VM::is_callable(Value v)
@@ -796,6 +1020,17 @@
             b[2] = val_nil();
             if (step == 0)
                 b[3] = is_fiber(b[0]) && !ended_before ? as_fiber(b[0])->transfer_value : val_nil();
+            return true;
+        }
+        case COLD_METHOD:
+        {
+            Value method;
+            if (!find_method_in_chain(as_class(*a), as_string(*b), &method))
+            {
+                runtime_error("NameError: name '%s' is not defined", as_string(*b)->chars);
+                return false;
+            }
+            *a = method;
             return true;
         }
         case COLD_UNBOUND:

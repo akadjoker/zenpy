@@ -1147,8 +1147,8 @@ namespace zen
     ** instance, an int, a string), the stored key a first, as Python asks the stored key first. */
     static bool keys_equal_objects(Value a, Value b)
     {
-        if (a.type == VAL_OBJ && b.type == VAL_OBJ && a.as.obj->type == OBJ_ARRAY)
-            return b.as.obj->type == OBJ_ARRAY && array_key_equal((ObjArray *)a.as.obj, (ObjArray *)b.as.obj, 0);
+        if (a.type == VAL_OBJ && b.type == VAL_OBJ && a.as.obj->type == OBJ_ARRAY && b.as.obj->type == OBJ_ARRAY)
+            return array_key_equal((ObjArray *)a.as.obj, (ObjArray *)b.as.obj, 0);
         if (a.type == VAL_OBJ && b.type == VAL_OBJ && a.as.obj->type == OBJ_SET && b.as.obj->type == OBJ_SET)
             return values_deep_equal(a, b);
         for (int k = 0; k < 2; k++)
@@ -2888,6 +2888,14 @@ namespace zen
                             return false;
                     }
                     return arr_count(aa) == arr_count(ab);
+                }
+
+                case OBJ_RANGE: /* equal when they give the same numbers */
+                {
+                    const ObjRange *ra = (const ObjRange *)a.as.obj, *rb = (const ObjRange *)b.as.obj;
+                    const uint64_t n = range_count(ra);
+                    return n == range_count(rb) &&
+                           (n == 0 || (ra->start == rb->start && (n == 1 || ra->step == rb->step)));
                 }
 
                 case OBJ_SET:

@@ -1754,7 +1754,7 @@ namespace zen
             advance(); /* consume '(' */
             const int top = state_->next_reg;
             int r = (dest >= 0) ? dest : alloc_reg();
-            int arg = expression(-1);
+            int arg = only_argument();
             /* next(it, default): C holds the default's register plus one, 0 for none */
             int dflt = -1;
             if (match(TOK_COMMA) && !check(TOK_RPAREN))
@@ -1787,7 +1787,7 @@ namespace zen
             advance(); /* consume '(' */
             const int top = state_->next_reg;
             int r = (dest >= 0) ? dest : alloc_reg();
-            int arg = expression(-1);
+            int arg = only_argument();
             match(TOK_COMMA);
             consume(TOK_RPAREN, "Expected ')' after argument to iter().");
             state_->emitter.emit_abc(OP_ITER, r, arg, 0, previous_.line);
@@ -1803,7 +1803,7 @@ namespace zen
             advance(); /* consume '(' */
             const int top = state_->next_reg;
             int r = (dest >= 0) ? dest : alloc_reg();
-            int arg = expression(-1);
+            int arg = only_argument();
             match(TOK_COMMA);
             consume(TOK_RPAREN, "Expected ')' after argument to len().");
             state_->emitter.emit_abc(OP_LEN, r, arg, 0, previous_.line);

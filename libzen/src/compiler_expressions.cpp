@@ -154,6 +154,24 @@ namespace zen
         return r;
     }
 
+    /* The argument of next(), iter() or len(): `next(x for x in xs if x > 3)` takes the generator without its own
+    ** parentheses. */
+    int Compiler::only_argument()
+    {
+        const LexerState body_lex = lexer_.save_state();
+        const Token body_cur = current_, body_prev = previous_;
+        const int start = state_->emitter.current_offset();
+        const int regs = state_->next_reg;
+        const int globals = vm_->num_globals();
+        const int r = expression(-1);
+        if (!check(TOK_FOR))
+            return r;
+        state_->emitter.shrink_to(start);
+        state_->next_reg = regs;
+        vm_->shrink_globals(globals);
+        return generator_expression(-1, false, body_lex, body_cur, body_prev);
+    }
+
     /* `body for targets in iterable ...` where a value is wanted. On entry current_ is the first `for`, and the code of
     ** the body, read once to find it, is gone. It becomes a hidden generator function called at once, with the first
     ** iterable for argument: that one is evaluated here and now, as in Python. as_list: whoever takes the value reads

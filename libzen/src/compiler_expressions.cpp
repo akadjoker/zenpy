@@ -27,9 +27,226 @@ namespace zen
         return parse_precedence(PREC_ASSIGNMENT + 1, dest);
     }
 
+    /* The value of an assignment: `a = b = v`, and a tuple without parentheses (`t = 1, 2`). */
     int Compiler::chain_expression(int dest)
     {
-        return parse_precedence(PREC_ASSIGNMENT, dest);
+        const int start = state_->emitter.current_offset();
+        const int first = check(TOK_STAR) ? -1 : parse_precedence(PREC_ASSIGNMENT, dest);
+        return check(TOK_COMMA) || first < 0 ? tuple_items(first, dest, start, false) : first;
+    }
+
+    /* An expression where Python also takes a tuple without parentheses: return, yield, the iterable of a `for`. */
+    int Compiler::tuple_expression(int dest)
+    {
+        const int start = state_->emitter.current_offset();
+        const int first = check(TOK_STAR) ? -1 : expression(dest);
+        return check(TOK_COMMA) || first < 0 ? tuple_items(first, dest, start, false) : first;
+    }
+
+    /* One item of a list or a tuple: its value goes on the list, `*xs` puts all of xs. The number of values known. */
+    int Compiler::display_item(int list)
+    {
+        const bool star = match(TOK_STAR);
+        const int item = star ? parse_precedence(PREC_BITOR, -1) : expression(-1);
+        if (star)
+            state_->emitter.emit_abc(OP_COLD, list, item, COLD_EXTEND, previous_.line);
+        else
+            state_->emitter.emit_abc(OP_APPEND, list, item, 0, previous_.line);
+        free_reg(item);
+        return star ? 0 : 1;
+    }
+
+    /* A tuple, once the comma after its first item is seen (first: the register of that item; -1: it starts with a
+    ** star, which is not read yet). lit_start is where the code of the first item starts. */
+    int Compiler::tuple_items(int first, int dest, int lit_start, bool parens)
+    {
+        const int line = previous_.line;
+        /* Array reg must differ from the first item's to avoid overwriting it */
+        const int reg = alloc_reg();
+        const int new_at = state_->emitter.current_offset();
+        state_->emitter.emit_abc(OP_NEWARRAY, reg, 0, 0, line);
+        int count = 1;
+        if (first >= 0)
+            state_->emitter.emit_abc(OP_APPEND, reg, first, 0, line);
+        else
+        {
+            count = display_item(reg);
+            if (!check(TOK_COMMA))
+                error("can't use starred expression here");
+        }
+        while (match(TOK_COMMA))
+        {
+            if (tuple_ends())
+                break; /* trailing comma */
+            count += display_item(reg);
+        }
+        if (parens)
+            consume(TOK_RPAREN, "Expected ')' after tuple.");
+        size_array_literal(state_->emitter, new_at, count);
+        int result = reg;
+        if (dest >= 0 && dest != reg)
+        {
+            emit_move(dest, reg);
+            free_reg(reg);
+            result = dest;
+        }
+        /* The first element's temporary sits just under the array and
+        ** nothing frees it any more: a tuple of tuples (or a long list
+        ** of them) would burn two registers per tuple until the function
+        ** ran out.  Hand the array down into that register. */
+        else if (first >= 0 && first == reg - 1 && first != dest && !is_local_reg(first))
+        {
+            emit_move(first, reg);
+            free_reg(reg);
+            result = first;
+        }
+        tuple_lit_state_ = state_;
+        tuple_lit_start_ = lit_start;
+        tuple_lit_end_ = state_->emitter.current_offset();
+        return result;
+    }
+
+    bool Compiler::tuple_ends() const
+    {
+        switch (current_.type)
+        {
+        case TOK_NEWLINE: case TOK_SEMICOLON: case TOK_EOF: case TOK_DEDENT: case TOK_EQ: case TOK_COLON:
+        case TOK_RPAREN: case TOK_RBRACKET: case TOK_RBRACE:
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    /* After the '(' that starts an operand: a tuple, a generator expression, or an expression in parentheses. */
+    int Compiler::paren_expr(int dest)
+    {
+        const int line = previous_.line;
+        /* sum((x for x in xs)): the call it is the argument of reads all of it (see argument_list) */
+        const bool eager = previous_.start == eager_generator_at_;
+        eager_generator_at_ = nullptr;
+        if (match(TOK_RPAREN)) /* () */
+        {
+            int reg = (dest >= 0) ? dest : alloc_reg();
+            state_->emitter.emit_abc(OP_NEWARRAY, reg, 0, 0, line);
+            return reg;
+        }
+        const LexerState body_lex = lexer_.save_state();
+        const Token body_cur = current_, body_prev = previous_;
+        const int start = state_->emitter.current_offset();
+        const int regs = state_->next_reg;
+        const int globals = vm_->num_globals();
+        if (check(TOK_STAR))
+            return tuple_items(-1, dest, start, true);
+        const int r = expression(dest);
+        if (check(TOK_COMMA))
+            return tuple_items(r, dest, start, true);
+        if (check(TOK_FOR))
+        {
+            state_->emitter.shrink_to(start);
+            state_->next_reg = regs;
+            vm_->shrink_globals(globals);
+            const int g = generator_expression(dest, eager, body_lex, body_cur, body_prev);
+            consume(TOK_RPAREN, "Expected ')' after the generator expression.");
+            return g;
+        }
+        consume(TOK_RPAREN, "Expected ')' after expression.");
+        return r;
+    }
+
+    /* `body for targets in iterable ...` where a value is wanted. On entry current_ is the first `for`, and the code of
+    ** the body, read once to find it, is gone. It becomes a hidden generator function called at once, with the first
+    ** iterable for argument: that one is evaluated here and now, as in Python. as_list: whoever takes the value reads
+    ** all of it before anything else runs, so the list with the same items does, without a fiber. */
+    int Compiler::generator_expression(int dest, bool as_list, const LexerState &body_lex, Token body_cur, Token body_prev)
+    {
+        const int line = current_.line;
+        if (as_list)
+        {
+            const int reg = alloc_reg();
+            state_->emitter.emit_abc(OP_NEWARRAY, reg, 0, 0, line);
+            comprehension_into(reg, 0, body_lex, body_cur, body_prev, line);
+            state_->next_reg = reg + 1;
+            if (dest < 0 || dest == reg)
+                return reg;
+            emit_move(dest, reg);
+            free_reg(reg);
+            return dest;
+        }
+
+        const int base = alloc_reg(); /* the function; then its result, the generator */
+        const int arg = alloc_reg();
+        const LexerState for_lex = lexer_.save_state();
+        const Token for_cur = current_, for_prev = previous_;
+        advance();
+        skip_for_targets();
+        consume(TOK_IN, "Expected 'in' after variable name.");
+        const int it = parse_precedence(PREC_OR, arg);
+        if (it != arg)
+            emit_move(arg, it);
+        state_->next_reg = arg + 1;
+        const OperandSnapshot after = {lexer_.save_state(), previous_, current_, 0};
+        if (abort_parse_ || function_nesting_too_deep())
+            return base;
+        lexer_.restore_state(for_lex);
+        current_ = for_cur;
+        previous_ = for_prev;
+
+        CompilerState fn_state;
+        fn_state.parent = state_;
+        fn_state.function = new_func(gc_);
+        fn_state.emitter = Emitter(gc_);
+        fn_state.local_count = 0;
+        fn_state.scope_depth = 0;
+        fn_state.next_reg = 0;
+        fn_state.max_reg = 0;
+        fn_state.upvalue_count = 0;
+        fn_state.loop_depth = 0;
+        fn_state.is_method = false;
+        fn_state.is_generator = true;
+        fn_state.global_count = 0;
+        fn_state.emitter.begin("<genexpr>", 1, current_file_);
+        fn_state.fn_name = "<genexpr>";
+        fn_state.start_line = line;
+
+        const OtherFunction other(*this);
+        CompilerState *enclosing = state_;
+        state_ = &fn_state;
+        begin_scope();
+        Token hidden = for_cur;
+        hidden.type = TOK_IDENTIFIER;
+        hidden.start = ".0"; /* the name CPython gives it; no source can write it */
+        hidden.length = 2;
+        add_local(hidden);
+        comprehension_into(-1, 3, body_lex, body_cur, body_prev, line, &after);
+        state_->emitter.emit_abc(OP_RETURNNIL, 0, 1, 0, line);
+        check_operands();
+
+        ObjFunc *fn = state_->emitter.end(state_->max_reg);
+        fn->arity = 1;
+        fn->is_generator = true;
+        const int nuv = state_->upvalue_count;
+        fn->upvalue_count = nuv;
+        if (nuv > 0)
+        {
+            fn->upval_descs = (UpvalDesc *)zen_alloc(gc_, nuv * sizeof(UpvalDesc));
+            for (int i = 0; i < nuv; i++)
+            {
+                fn->upval_descs[i].index = (uint8_t)state_->upvalues[i].index;
+                fn->upval_descs[i].is_local = state_->upvalues[i].is_local ? 1 : 0;
+            }
+        }
+        store_locvars(fn);
+        state_ = enclosing;
+
+        state_->emitter.emit_abx(OP_CLOSURE, base, state_->emitter.add_constant(val_obj((Obj *)fn)), line);
+        state_->emitter.emit_abc(OP_CALL, base, 1, 1, line);
+        free_reg(arg);
+        if (dest < 0 || dest == base)
+            return base;
+        emit_move(dest, base);
+        free_reg(base);
+        return dest;
     }
 
     int Compiler::statement_expression(int dest)
@@ -143,12 +360,6 @@ namespace zen
 
             int infix_prec = get_precedence(current_.type);
 
-            /* Special case: 'if' on a new line is a statement, not ternary operator */
-            if (current_.type == TOK_IF && current_.line > previous_.line)
-            {
-                break;
-            }
-
             /* 'not in' compound operator at PREC_COMPARISON */
             if (current_.type == TOK_NOT && infix_prec == PREC_NONE)
             {
@@ -232,65 +443,7 @@ namespace zen
         case TOK_NOT:
             return unary(token, dest);
         case TOK_LPAREN:
-        {
-            /* Empty tuple: () */
-            if (check(TOK_RPAREN))
-            {
-                advance();
-                int reg = (dest >= 0) ? dest : alloc_reg();
-                state_->emitter.emit_abc(OP_NEWARRAY, reg, 0, 0, token.line);
-                return reg;
-            }
-            const int lit_start = state_->emitter.current_offset();
-            int r = expression(dest);
-            /* Tuple: (expr, ...) — comma after first expr → build array */
-            if (check(TOK_COMMA))
-            {
-                /* Array reg must differ from r to avoid overwriting first value */
-                int reg = alloc_reg();
-                const int new_at = state_->emitter.current_offset();
-                state_->emitter.emit_abc(OP_NEWARRAY, reg, 0, 0, token.line);
-                state_->emitter.emit_abc(OP_APPEND, reg, r, 0, token.line);
-                int count = 1;
-                while (match(TOK_COMMA))
-                {
-                    if (check(TOK_RPAREN))
-                        break; /* trailing comma */
-                    int elem = expression(-1);
-                    state_->emitter.emit_abc(OP_APPEND, reg, elem, 0, previous_.line);
-                    free_reg(elem);
-                    count++;
-                }
-                consume(TOK_RPAREN, "Expected ')' after tuple.");
-                size_array_literal(state_->emitter, new_at, count);
-                int result = reg;
-                if (dest >= 0 && dest != reg)
-                {
-                    emit_move(dest, reg);
-                    free_reg(reg);
-                    result = dest;
-                }
-                /* The first element's temporary sits just under the array and
-                ** nothing frees it any more: a tuple of tuples (or a long list
-                ** of them) would burn two registers per tuple until the function
-                ** ran out.  Hand the array down into that register. */
-                else if (r == reg - 1 && r != dest && !is_local_reg(r))
-                {
-                    emit_move(r, reg);
-                    free_reg(reg);
-                    result = r;
-                }
-                tuple_lit_state_ = state_;
-                tuple_lit_start_ = lit_start;
-                tuple_lit_end_ = state_->emitter.current_offset();
-                return result;
-            }
-            if (check(TOK_FOR))
-                error_at_current("a generator expression is only supported as the argument of a call (sum(x for x in xs)); "
-                                 "use a list comprehension [x for x in xs] or a generator function.");
-            consume(TOK_RPAREN, "Expected ')' after expression.");
-            return r;
-        }
+            return paren_expr(dest);
         case TOK_LBRACKET:
             return array_literal(dest);
         case TOK_LBRACE:
@@ -301,15 +454,20 @@ namespace zen
             return yield_expr(dest);
         case TOK_AWAIT:
             return await_expr(dest);
+        case TOK_ELLIPSIS:
+        {
+            Token name = token;
+            name.type = TOK_IDENTIFIER;
+            name.start = "Ellipsis";
+            name.length = 8;
+            return named_variable(name, dest, kNoAssign);
+        }
+        case TOK_PRINT: /* print as a value, or called inside an expression */
+            token.type = TOK_IDENTIFIER;
+            return variable(token, dest, can_assign);
         default:
             if (previous_.type == TOK_STAR || previous_.type == TOK_DSTAR)
-                /* [0, *xs], {**d, 'k': 1}, {*s}, (a, *b): unpacking goes only into
-                ** call arguments and assignment targets */
-                error(previous_.type == TOK_STAR
-                          ? "'*' unpacking works in a call (f(*xs)) and in an assignment target, not inside a list, "
-                            "tuple or set: join them with + ([0] + list(xs)) or a loop."
-                          : "'**' unpacking works in a call (f(**d)), not inside a dict: copy it and update "
-                            "(m = dict(d); m.update({'k': 1})).");
+                error("can't use starred expression here");
             else
                 error("Expected expression.");
             return dest >= 0 ? dest : alloc_reg();
@@ -329,6 +487,26 @@ namespace zen
     /* =========================================================
     ** Infix rules
     ** ========================================================= */
+
+    /* The opcode of `op=`; rhs_start is where the code of its right side starts. */
+    OpCode Compiler::augmented_opcode(TokenType op, int rhs_start) const
+    {
+        switch (op)
+        {
+        case TOK_MINUS_EQ: return OP_SUB_AUG;
+        case TOK_STAR_EQ: return OP_MUL_AUG;
+        case TOK_SLASH_EQ: return OP_DIV_AUG;
+        case TOK_PERCENT_EQ: return OP_MOD_AUG;
+        case TOK_DSLASH_EQ: return OP_IDIV_AUG;
+        case TOK_DSTAR_EQ: return OP_POW_AUG;
+        case TOK_AMP_EQ: return OP_BAND_AUG;
+        case TOK_PIPE_EQ: return OP_BOR_AUG;
+        case TOK_CARET_EQ: return OP_BXOR_AUG;
+        case TOK_LSHIFT_EQ: return OP_SHL_AUG;
+        case TOK_RSHIFT_EQ: return OP_SHR_AUG;
+        default: return add_aug_opcode(rhs_start);
+        }
+    }
 
     int Compiler::infix_rule(Token op, int left, int dest, const OperandSnapshot *snap, AssignLevel can_assign)
     {
@@ -1661,6 +1839,16 @@ namespace zen
     ** Function call: callee(args...)
     ** ========================================================= */
 
+    /* The builtins that read their iterable to its end before they do anything else. */
+    bool Compiler::reads_all_of_argument(const Token &callee)
+    {
+        static const char *const names[] = {"sum", "list", "tuple", "set", "frozenset", "sorted", "dict", "max", "min"};
+        for (const char *n : names)
+            if (callee.length == (int)strlen(n) && memcmp(callee.start, n, (size_t)callee.length) == 0)
+                return !name_is_rebound(callee);
+        return false;
+    }
+
     int Compiler::call_expr(int callee, int dest)
     {
         /* Resolve the signature before parsing arguments: nested calls in the
@@ -1673,6 +1861,7 @@ namespace zen
         ** (whose nested calls overwrite pending_callee_). */
         const bool constructs_known_class = pending_callee_valid_ && known_script_class(pending_callee_);
         const Token constructed_class = pending_callee_;
+        const bool eager = pending_callee_valid_ && !sig && reads_all_of_argument(pending_callee_);
 
         /* OP_CALL overwrites R[base] with the result, so a LOCAL's own
         ** register can't serve as base. But the callee is usually not a
@@ -1713,6 +1902,7 @@ namespace zen
         }
 
         /* Parse arguments into consecutive registers after callee */
+        eager_args_ = eager;
         int nargs = argument_list(base, 0, sig);
 
         consume(TOK_RPAREN, "Expected ')' after arguments.");
@@ -1803,6 +1993,10 @@ namespace zen
     {
         int nargs = initial_nargs;
         bool has_spread = false;
+        bool spread_owned = false; /* the list of the star was made here, not given by the program */
+        const bool eager = eager_args_;
+        eager_args_ = false;
+        eager_generator_at_ = eager && check(TOK_LPAREN) ? current_.start : nullptr;
 
         /* Keyword arguments are resolved here and vanish: each one is
         ** compiled straight into the register its parameter occupies, and
@@ -2003,8 +2197,26 @@ namespace zen
                 }
                 if (has_spread)
                 {
-                    error("Only keyword arguments may follow a '*' spread.");
-                    return nargs;
+                    /* `f(*a, 3)`, `f(*a, *b)`: what follows joins the values of the first star, in a list of its own */
+                    const int list = base + nargs;
+                    if (!spread_owned)
+                    {
+                        const int own = alloc_reg();
+                        state_->emitter.emit_abc(OP_NEWARRAY, own, 0, 0, previous_.line);
+                        state_->emitter.emit_abc(OP_COLD, own, list, COLD_EXTEND, previous_.line);
+                        emit_move(list, own);
+                        free_reg(own);
+                        spread_owned = true;
+                    }
+                    if (match(TOK_STAR))
+                    {
+                        const int more = expression(-1);
+                        state_->emitter.emit_abc(OP_COLD, list, more, COLD_EXTEND, previous_.line);
+                    }
+                    else
+                        state_->emitter.emit_abc(OP_APPEND, list, expression(-1), 0, previous_.line);
+                    state_->next_reg = list + 1;
+                    continue;
                 }
 
                 int arg_reg = base + 1 + nargs;
@@ -2016,16 +2228,16 @@ namespace zen
 
                 if (match(TOK_STAR))
                 {
-                    /* *expr — spread: must be last arg */
+                    /* *expr: the values travel as one list in the last slot */
                     while (state_->next_reg <= arg_reg)
                         alloc_reg();
                     has_spread = true;
-                    expression(arg_reg);
+                    const int r = expression(arg_reg);
+                    if (r != arg_reg)
+                        emit_move(arg_reg, r);
                     nargs++;
                     state_->next_reg = arg_reg + 1;
-                    if (check(TOK_COMMA))
-                        continue; /* only keyword arguments may follow */
-                    break;
+                    continue;
                 }
 
                 /* Compile the argument with dest=-1 rather than dest=arg_reg.
@@ -2044,8 +2256,7 @@ namespace zen
                 ** live arguments, where "nothing above is live" doesn't hold. */
                 while (state_->next_reg < arg_reg)
                     alloc_reg();
-                /* `f(x for x in xs)`: a generator expression as the only
-                ** argument compiles as the equivalent list. */
+                /* `f(x for x in xs)`: a generator expression as the only argument. */
                 LexerState gen_lex = lexer_.save_state();
                 Token gen_cur = current_, gen_prev = previous_;
                 int gen_off = state_->emitter.current_offset();
@@ -2057,11 +2268,7 @@ namespace zen
                     state_->emitter.shrink_to(gen_off);
                     state_->next_reg = gen_regs;
                     vm_->shrink_globals(gen_globals);
-                    while (state_->next_reg <= arg_reg)
-                        alloc_reg();
-                    state_->emitter.emit_abc(OP_NEWARRAY, arg_reg, 0, 0, gen_cur.line);
-                    comprehension_into(arg_reg, 0, gen_lex, gen_cur, gen_prev, gen_cur.line);
-                    r = arg_reg;
+                    r = generator_expression(-1, eager, gen_lex, gen_cur, gen_prev);
                 }
                 if (r != arg_reg)
                 {
@@ -2361,6 +2568,22 @@ namespace zen
 
         int reg = (dest >= 0) ? dest : alloc_reg();
 
+        if (field.length == 9 && memcmp(field.start, "__class__", 9) == 0)
+        {
+            /* type(obj) */
+            const int fn = alloc_reg();
+            const int arg = alloc_reg();
+            state_->emitter.emit_abx(OP_GETGLOBAL, fn, find_or_add_global("type", 4), field.line);
+            emit_move(arg, obj);
+            state_->emitter.emit_abc(OP_CALL, fn, 1, 1, field.line);
+            emit_move(reg, fn);
+            free_reg(arg);
+            free_reg(fn);
+            if (obj != reg)
+                free_reg(obj);
+            return reg;
+        }
+
         /* Resolved once, reused by both generic_call_ahead() checks below —
         ** a null sig (method name not seen by the pre-scan, or `obj` isn't
         ** provably an instance of a known class) means `<` after `field`
@@ -2510,11 +2733,11 @@ namespace zen
                     {
                     case TOK_PLUS_EQ:   arith = OP_ADD_AUG;  break;
                     case TOK_MINUS_EQ:  arith = OP_SUB_AUG;  break;
-                    case TOK_STAR_EQ:   arith = OP_MUL;  break;
-                    case TOK_SLASH_EQ:  arith = OP_DIV;  break;
-                    case TOK_DSLASH_EQ: arith = OP_IDIV; break;
-                    case TOK_DSTAR_EQ:  arith = OP_POW;  break;  case TOK_AMP_EQ:  arith = OP_BAND_AUG;  break;  case TOK_PIPE_EQ:  arith = OP_BOR_AUG;  break;  case TOK_CARET_EQ:  arith = OP_BXOR_AUG;  break;  case TOK_LSHIFT_EQ:  arith = OP_SHL;  break;  case TOK_RSHIFT_EQ:  arith = OP_SHR;  break;
-                    default:            arith = OP_MOD;  break;
+                    case TOK_STAR_EQ:   arith = OP_MUL_AUG;  break;
+                    case TOK_SLASH_EQ:  arith = OP_DIV_AUG;  break;
+                    case TOK_DSLASH_EQ: arith = OP_IDIV_AUG; break;
+                    case TOK_DSTAR_EQ:  arith = OP_POW_AUG;  break;  case TOK_AMP_EQ:  arith = OP_BAND_AUG;  break;  case TOK_PIPE_EQ:  arith = OP_BOR_AUG;  break;  case TOK_CARET_EQ:  arith = OP_BXOR_AUG;  break;  case TOK_LSHIFT_EQ:  arith = OP_SHL_AUG;  break;  case TOK_RSHIFT_EQ:  arith = OP_SHR_AUG;  break;
+                    default:            arith = OP_MOD_AUG;  break;
                     }
                     int tmp = alloc_reg();
                     state_->emitter.emit_abc(OP_GETFIELD_IDX, tmp, obj, fidx, field.line);
@@ -2533,7 +2756,7 @@ namespace zen
                         {
                             state_->emitter.shrink_to(rhs_start);
                             free_reg(rhs);
-                            state_->emitter.emit_abc(arith == OP_ADD_AUG ? OP_ADDI : OP_SUBI,
+                            state_->emitter.emit_abc(arith == OP_ADD_AUG ? OP_ADDI_AUG : OP_SUBI_AUG,
                                                      tmp, tmp, (uint8_t)(int8_t)imm, op.line);
                             folded = true;
                         }
@@ -2585,9 +2808,6 @@ namespace zen
             if (checked_fidx > 255)
                 checked_fidx = -1;
         }
-
-        if (field.length == 9 && memcmp(field.start, "__class__", 9) == 0)
-            error_at(field, "'.__class__' is not supported; use type(obj) (type(obj).__name__ for its name).");
 
         /* `Enemy.speed = v` / `Enemy.speed += v` on a script class compiled in this file: refused (see
         ** ZEN_CLASS_VAR_WRITE_MSG); a class reached through a variable is caught by the VM. */
@@ -2643,11 +2863,11 @@ namespace zen
             {
             case TOK_PLUS_EQ:   arith = OP_ADD_AUG;  break;
             case TOK_MINUS_EQ:  arith = OP_SUB_AUG;  break;
-            case TOK_STAR_EQ:   arith = OP_MUL;  break;
-            case TOK_SLASH_EQ:  arith = OP_DIV;  break;
-            case TOK_DSLASH_EQ: arith = OP_IDIV; break;
-            case TOK_DSTAR_EQ:  arith = OP_POW;  break;  case TOK_AMP_EQ:  arith = OP_BAND_AUG;  break;  case TOK_PIPE_EQ:  arith = OP_BOR_AUG;  break;  case TOK_CARET_EQ:  arith = OP_BXOR_AUG;  break;  case TOK_LSHIFT_EQ:  arith = OP_SHL;  break;  case TOK_RSHIFT_EQ:  arith = OP_SHR;  break;
-            default:            arith = OP_MOD;  break;
+            case TOK_STAR_EQ:   arith = OP_MUL_AUG;  break;
+            case TOK_SLASH_EQ:  arith = OP_DIV_AUG;  break;
+            case TOK_DSLASH_EQ: arith = OP_IDIV_AUG; break;
+            case TOK_DSTAR_EQ:  arith = OP_POW_AUG;  break;  case TOK_AMP_EQ:  arith = OP_BAND_AUG;  break;  case TOK_PIPE_EQ:  arith = OP_BOR_AUG;  break;  case TOK_CARET_EQ:  arith = OP_BXOR_AUG;  break;  case TOK_LSHIFT_EQ:  arith = OP_SHL_AUG;  break;  case TOK_RSHIFT_EQ:  arith = OP_SHR_AUG;  break;
+            default:            arith = OP_MOD_AUG;  break;
             }
             int name_ki = state_->emitter.add_string_constant(field.start, field.length);
             int tmp = alloc_reg();
@@ -2672,7 +2892,7 @@ namespace zen
                 {
                     state_->emitter.shrink_to(rhs_start);
                     free_reg(rhs);
-                    state_->emitter.emit_abc(arith == OP_ADD_AUG ? OP_ADDI : OP_SUBI,
+                    state_->emitter.emit_abc(arith == OP_ADD_AUG ? OP_ADDI_AUG : OP_SUBI_AUG,
                                              tmp, tmp, (uint8_t)(int8_t)imm, op.line);
                     folded = true;
                 }
@@ -2775,6 +2995,8 @@ namespace zen
             {
                 plain_call = true;
                 advance(); /* consume '(' */
+                eager_args_ = !method_sig && ((field.length == 4 && memcmp(field.start, "join", 4) == 0) ||
+                                              (field.length == 6 && memcmp(field.start, "extend", 6) == 0));
                 int nargs = argument_list(base, 0, sig);
                 consume(TOK_RPAREN, "Expected ')' after arguments.");
 
@@ -3002,14 +3224,14 @@ namespace zen
 
     int Compiler::subscript_expr(int obj, int dest, AssignLevel can_assign)
     {
-        /* Slice: a[start:stop:step]. Storing into one (`xs[1:3] = ys`, `xs[:n] += ys`) is refused by name. */
+        /* Slice: a[start:stop:step]. */
         if (check(TOK_COLON))
-            return refuse_slice_store(slice_expr(obj, dest, -1), can_assign);
+            return slice_expr(obj, dest, -1, can_assign);
 
         int index = expression(-1);
 
         if (check(TOK_COLON))
-            return refuse_slice_store(slice_expr(obj, dest, index), can_assign);
+            return slice_expr(obj, dest, index, can_assign);
 
         index = subscript_tuple_tail(index);
 
@@ -3074,48 +3296,7 @@ namespace zen
             int rhs_start = state_->emitter.current_offset();
             tuple_lit_end_ = -1;
             int rhs = expression(-1);
-            OpCode arith = OP_ADD_AUG;
-            switch (op.type)
-            {
-            case TOK_PLUS_EQ:
-                arith = add_aug_opcode(rhs_start);
-                break;
-            case TOK_MINUS_EQ:
-                arith = OP_SUB_AUG;
-                break;
-            case TOK_STAR_EQ:
-                arith = OP_MUL;
-                break;
-            case TOK_SLASH_EQ:
-                arith = OP_DIV;
-                break;
-            case TOK_PERCENT_EQ:
-                arith = OP_MOD;
-                break;
-            case TOK_DSLASH_EQ:
-                arith = OP_IDIV;
-                break;
-            case TOK_DSTAR_EQ:
-                arith = OP_POW;
-                break;
-                case TOK_AMP_EQ:
-                arith = OP_BAND_AUG;
-                break;
-                case TOK_PIPE_EQ:
-                arith = OP_BOR_AUG;
-                break;
-                case TOK_CARET_EQ:
-                arith = OP_BXOR_AUG;
-                break;
-                case TOK_LSHIFT_EQ:
-                arith = OP_SHL;
-                break;
-                case TOK_RSHIFT_EQ:
-                arith = OP_SHR;
-                break;
-            default:
-                break;
-            }
+            const OpCode arith = augmented_opcode(op.type, rhs_start);
             emit_arith(arith, reg, reg, rhs, rhs_start, previous_.line);
             free_reg(rhs);
             state_->emitter.emit_abc(OP_SETINDEX, obj, index, reg, previous_.line);
@@ -3150,18 +3331,7 @@ namespace zen
     ** R[base]=start, R[base+1]=stop, R[base+2]=step
     ** ========================================================= */
 
-    int Compiler::refuse_slice_store(int reg, AssignLevel can_assign)
-    {
-        if (can_assign && (check(TOK_EQ) || check(TOK_PLUS_EQ) || check(TOK_MINUS_EQ) || check(TOK_STAR_EQ) ||
-                           check(TOK_SLASH_EQ) || check(TOK_PERCENT_EQ) || check(TOK_DSLASH_EQ) ||
-                           check(TOK_DSTAR_EQ) || check(TOK_AMP_EQ) || check(TOK_PIPE_EQ) || check(TOK_CARET_EQ) ||
-                           check(TOK_LSHIFT_EQ) || check(TOK_RSHIFT_EQ)))
-            error_at_current("Assigning to a slice is not supported; build a new list "
-                             "(xs = xs[:i] + new + xs[j:]) or change items one by one.");
-        return reg;
-    }
-
-    int Compiler::slice_expr(int obj, int dest, int start_reg)
+    int Compiler::slice_operands(int start_reg)
     {
         int line = previous_.line;
         int base = alloc_reg(); /* start */
@@ -3214,12 +3384,54 @@ namespace zen
         }
 
         consume(TOK_RBRACKET, "Expected ']' after slice.");
+        return base;
+    }
+
+    int Compiler::slice_expr(int obj, int dest, int start_reg, AssignLevel can_assign)
+    {
+        const int line = previous_.line;
+        const int base = slice_operands(start_reg);
+
+        const bool store = can_assign && match_assign();
+        if (store || (can_assign == kStatementAssign && augmented_ahead()))
+        {
+            const int val = alloc_reg(); /* base+3, where the store reads it */
+            int held = obj;
+            if (!is_local_reg(obj))
+            {
+                held = alloc_reg();
+                emit_move(held, obj);
+            }
+            if (store)
+            {
+                const int v = assigned_value();
+                if (v != val)
+                    emit_move(val, v);
+            }
+            else
+            {
+                const TokenType op = current_.type;
+                advance();
+                state_->emitter.emit_abc(OP_GETSLICE, val, held, base, line);
+                const int rhs_start = state_->emitter.current_offset();
+                tuple_lit_end_ = -1;
+                const int rhs = tuple_expression(-1);
+                emit_arith(augmented_opcode(op, rhs_start), val, val, rhs, rhs_start, previous_.line);
+            }
+            state_->emitter.emit_abc(OP_COLD, held, base, COLD_SET_SLICE, line);
+            const int reg = dest >= 0 ? dest : base;
+            if (can_assign == kChainAssign)
+                emit_move(reg, val);
+            state_->next_reg = base;
+            release_regs_to(dest >= 0 ? base : base + 1);
+            return reg;
+        }
 
         int reg = (dest >= 0) ? dest : alloc_reg();
         state_->emitter.emit_abc(OP_GETSLICE, reg, obj, base, line);
 
-        free_reg(step_reg);
-        free_reg(stop_reg);
+        free_reg(base + 2);
+        free_reg(base + 1);
         free_reg(base);
         if (obj != reg)
             free_reg(obj);
@@ -3231,6 +3443,40 @@ namespace zen
     ** ========================================================= */
 
 
+    /* The targets of a comprehension's `for` that are not plain names, read again from the source: with src < 0 they
+    ** become locals, else they take the element in R[src]. */
+    void Compiler::comprehension_targets(const LexerState &lex, Token cur, Token prev, int src)
+    {
+        const LexerState after_lex = lexer_.save_state();
+        const Token after_cur = current_;
+        const Token after_prev = previous_;
+        lexer_.restore_state(lex);
+        current_ = cur;
+        previous_ = prev;
+        const int saved_star = star_index_;
+        const int saved_depth = target_depth_;
+        star_index_ = -1;
+        target_depth_ = 0;
+        bool declared = false;
+        const int count = scan_target_list(src < 0 ? kTargetsFresh : kTargetsKeep, &declared);
+        const bool lone = count == 1 && star_index_ < 0 && previous_.type != TOK_COMMA;
+        const int star = star_index_;
+        star_index_ = saved_star;
+        target_depth_ = saved_depth;
+        if (src >= 0 && !abort_parse_)
+        {
+            lexer_.restore_state(lex);
+            current_ = cur;
+            previous_ = prev;
+            const int top = state_->next_reg;
+            store_target_list(lone ? src : unpack_to_temps(src, count, star));
+            state_->next_reg = top;
+        }
+        lexer_.restore_state(after_lex);
+        current_ = after_cur;
+        previous_ = after_prev;
+    }
+
     /* Shared by list/set/dict comprehensions and by a generator expression
     ** used as a call argument. On entry the caller has: parsed the body once
     ** and found `for` (current_ is TOK_FOR), rolled the emitter, registers
@@ -3238,12 +3484,15 @@ namespace zen
     ** the body's start, and emitted the empty container into `reg`. Any
     ** number of `for` clauses (nested loops, tuple targets allowed), each
     ** with any number of `if` filters; the body is re-parsed inside the
-    ** innermost loop. kind: 0 list, 1 set, 2 dict (`key: value` body). */
-    void Compiler::comprehension_into(int reg, int kind, const LexerState &body_lex, Token body_cur, Token body_prev, int line)
+    ** innermost loop. kind: 0 list, 1 set, 2 dict (`key: value` body), 3 the
+    ** body of a generator expression, whose first iterable is in R0 (first_iter
+    ** is the place in the source after it). */
+    void Compiler::comprehension_into(int reg, int kind, const LexerState &body_lex, Token body_cur, Token body_prev,
+                                      int line, const OperandSnapshot *first_iter)
     {
         struct Clause
         {
-            int iter_reg, var_reg, entry_jump, loop_start, nnames;
+            int iter_reg, var_reg, entry_jump, loop_start;
             int zip_cfg; /* 0: the iterable is a value; else OP_ZIPNEXT's C operand */
             CondJump filters[8];
             int nfilters;
@@ -3270,59 +3519,45 @@ namespace zen
             Clause &c = clauses[nc++];
             c.nfilters = 0;
             begin_scope();
-            /* Names as a for statement takes them, `(a, b)` nesting included:
-            ** outer[] is the element of the iterated value, inner[] the one
-            ** inside it (-1: none). */
+            /* Plain names go straight into their locals. Anything else (brackets, a star, more names) is stored like
+            ** the targets of an assignment, from the source text again at the top of each iteration. */
             Token names[8];
-            int outer[8];
-            int inner[8];
             int nnames = 0;
-            int ntop = 0;
-            bool nested = false;
-            do
-            {
-                if (match(TOK_LPAREN))
-                {
-                    nested = true;
-                    int in = 0;
-                    do
-                    {
-                        if (!match(TOK_UNDERSCORE)) consume(TOK_IDENTIFIER, "Expected variable name after 'for'.");
-                        if (nnames < 8)
-                        {
-                            names[nnames] = previous_;
-                            outer[nnames] = ntop;
-                            inner[nnames] = in;
-                            nnames++;
-                        }
-                        in++;
-                    } while (match(TOK_COMMA));
-                    consume(TOK_RPAREN, "Expected ')' after the names in a comprehension.");
-                }
-                else
+            const bool general = for_targets_complex();
+            const LexerState tgt_lex = lexer_.save_state();
+            const Token tgt_cur = current_;
+            const Token tgt_prev = previous_;
+            if (general)
+                skip_for_targets();
+            else
+                do
                 {
                     if (!match(TOK_UNDERSCORE)) consume(TOK_IDENTIFIER, "Expected variable name after 'for'.");
-                    if (nnames < 8)
-                    {
-                        names[nnames] = previous_;
-                        outer[nnames] = ntop;
-                        inner[nnames] = -1;
-                        nnames++;
-                    }
-                }
-                ntop++;
-            } while (match(TOK_COMMA) && !check(TOK_IN));
+                    if (nnames < 8) /* more are `general` */
+                        names[nnames++] = previous_;
+                } while (match(TOK_COMMA) && !check(TOK_IN));
+            const bool comma_ended = previous_.type == TOK_COMMA;
             consume(TOK_IN, "Expected 'in' after variable name.");
-            const bool unpack = nnames > 1 || nested;
-            c.nnames = nnames;
+            /* `for a, in xs`: a name and a comma take a sequence of one */
+            const bool unpack = general || nnames > 1 || comma_ended;
 
             /* `zip(a, b)` / `enumerate(a)` as the iterable are stepped live by OP_ZIPNEXT, as in a `for` statement */
             bool zip_counts = false;
-            const int zip_n = builtin_zip_call_ahead(&zip_counts, true);
-            const bool zip_spread = zip_n > 1 && !nested && ntop == nnames && nnames == zip_n;
+            const bool given = first_iter && nc == 1;
+            const int zip_n = given ? 0 : builtin_zip_call_ahead(&zip_counts, true);
+            const bool zip_spread = zip_n > 1 && !general && nnames == zip_n;
             c.zip_cfg = zip_n > 0 ? zip_n | (zip_counts ? ZIP_COUNTS : 0) | (zip_spread ? ZIP_SPREAD : 0) : 0;
             if (zip_n > 0)
                 c.iter_reg = zip_call_arguments(zip_n, zip_counts);
+            else if (given)
+            {
+                /* a generator expression: its caller evaluated the first iterable, which is the parameter R0 */
+                c.iter_reg = 0;
+                lexer_.restore_state(first_iter->lex);
+                current_ = first_iter->curr;
+                previous_ = first_iter->prev;
+                state_->emitter.emit_asbx(OP_LOADI, alloc_reg(), 0, line);
+            }
             else
             {
                 c.iter_reg = alloc_reg();
@@ -3341,29 +3576,15 @@ namespace zen
                 c.var_reg = alloc_reg(); /* the tuple; the names follow it */
                 for (int vi = 0; vi < nnames; vi++)
                     add_local(names[vi]);
+                if (general)
+                    comprehension_targets(tgt_lex, tgt_cur, tgt_prev, -1);
             }
             c.entry_jump = state_->emitter.emit_jump(OP_JMP, 0, line);
             c.loop_start = state_->emitter.current_offset();
-            if (unpack && !zip_spread)
-            {
-                int idx_tmp = alloc_reg();
-                int elem_tmp = nested ? alloc_reg() : -1;
-                for (int vi = 0; vi < nnames; vi++)
-                {
-                    state_->emitter.emit_asbx(OP_LOADI, idx_tmp, outer[vi], line);
-                    if (inner[vi] < 0)
-                    {
-                        state_->emitter.emit_abc(OP_GETINDEX, c.var_reg + 1 + vi, c.var_reg, idx_tmp, line);
-                        continue;
-                    }
-                    state_->emitter.emit_abc(OP_GETINDEX, elem_tmp, c.var_reg, idx_tmp, line);
-                    state_->emitter.emit_asbx(OP_LOADI, idx_tmp, inner[vi], line);
-                    state_->emitter.emit_abc(OP_GETINDEX, c.var_reg + 1 + vi, elem_tmp, idx_tmp, line);
-                }
-                if (elem_tmp >= 0)
-                    free_reg(elem_tmp);
-                free_reg(idx_tmp);
-            }
+            if (general)
+                comprehension_targets(tgt_lex, tgt_cur, tgt_prev, c.var_reg);
+            else if (unpack && !zip_spread)
+                state_->emitter.emit_abc(OP_UNPACK, c.var_reg + 1, c.var_reg, nnames, line);
             while (match(TOK_IF))
             {
                 int cond = parse_precedence(PREC_OR, -1); /* `if a if b`: two filters, not a ternary */
@@ -3397,6 +3618,14 @@ namespace zen
             free_reg(v);
             free_reg(k);
         }
+        else if (kind == 3)
+        {
+            const int body = expression(-1);
+            const int sent = alloc_reg(); /* what send() gives: nobody reads it */
+            state_->emitter.emit_abc(OP_YIELD, sent, body, 0, line);
+            free_reg(sent);
+            free_reg(body);
+        }
         else
         {
             int body = expression(-1);
@@ -3420,6 +3649,58 @@ namespace zen
                 state_->emitter.emit_for_next(c.var_reg, c.iter_reg, c.loop_start, line);
             end_scope();
         }
+    }
+
+    /* The items of a list display up to its ']'. The number of values known. */
+    int Compiler::list_items(int list)
+    {
+        int count = 0;
+        do
+        {
+            if (check(TOK_RBRACKET))
+                break;
+            count += display_item(list);
+        } while (match(TOK_COMMA));
+        return count;
+    }
+
+    /* The entries of a dict display up to its '}': `key: value` or `**mapping`. */
+    void Compiler::dict_items(int map)
+    {
+        do
+        {
+            if (check(TOK_RBRACE))
+                break;
+            if (match(TOK_DSTAR))
+            {
+                const int from = parse_precedence(PREC_BITOR, -1);
+                state_->emitter.emit_abc(OP_COLD, map, from, COLD_MAP_UPDATE, previous_.line);
+                free_reg(from);
+                continue;
+            }
+            int k = expression(-1);
+            consume(TOK_COLON, "Expected ':' after map key.");
+            int v = expression(-1);
+            state_->emitter.emit_abc(OP_SETINDEX, map, k, v, previous_.line);
+            free_reg(v);
+            free_reg(k);
+        } while (match(TOK_COMMA));
+    }
+
+    void Compiler::set_items(int set)
+    {
+        do
+        {
+            if (check(TOK_RBRACE))
+                break;
+            const bool star = match(TOK_STAR);
+            const int item = star ? parse_precedence(PREC_BITOR, -1) : expression(-1);
+            if (star)
+                state_->emitter.emit_abc(OP_COLD, set, item, COLD_SET_UPDATE, previous_.line);
+            else
+                state_->emitter.emit_abc(OP_SETADD, set, item, 0, previous_.line);
+            free_reg(item);
+        } while (match(TOK_COMMA));
     }
 
     int Compiler::array_literal(int dest)
@@ -3446,7 +3727,9 @@ namespace zen
             while (match(TOK_NEWLINE))
             {
             }
-            if (!check(TOK_RBRACKET))
+            if (check(TOK_STAR))
+                count = list_items(reg);
+            else if (!check(TOK_RBRACKET))
             {
                 /* Save state before parsing first expression — may be a comprehension */
                 LexerState lex_save = lexer_.save_state();
@@ -3480,19 +3763,8 @@ namespace zen
                 state_->emitter.emit_abc(OP_APPEND, reg, first, 0, line);
                 free_reg(first);
                 count = 1;
-
-                while (match(TOK_COMMA))
-                {
-                    while (match(TOK_NEWLINE))
-                    {
-                    }
-                    if (check(TOK_RBRACKET))
-                        break;
-                    int elem = expression(-1);
-                    state_->emitter.emit_abc(OP_APPEND, reg, elem, 0, previous_.line);
-                    free_reg(elem);
-                    count++;
-                }
+                if (match(TOK_COMMA))
+                    count += list_items(reg);
             }
         }
         while (match(TOK_NEWLINE))
@@ -3532,6 +3804,18 @@ namespace zen
 
         while (match(TOK_NEWLINE))
         {
+        }
+
+        if (check(TOK_DSTAR) || check(TOK_STAR))
+        {
+            const bool dict = check(TOK_DSTAR);
+            state_->emitter.emit_abc(dict ? OP_NEWMAP : OP_NEWSET, reg, 0, 0, line);
+            if (dict)
+                dict_items(reg);
+            else
+                set_items(reg);
+            consume(TOK_RBRACE, dict ? "Expected '}' after map entries." : "Expected '}' after set literal.");
+            return reg;
         }
 
         /* Save state before first expression to detect set vs map vs comprehension */
@@ -3574,20 +3858,8 @@ namespace zen
             state_->emitter.emit_abc(OP_SETINDEX, reg, first_key, first_val, line);
             free_reg(first_val);
             free_reg(first_key);
-            while (match(TOK_COMMA))
-            {
-                while (match(TOK_NEWLINE))
-                {
-                }
-                if (check(TOK_RBRACE))
-                    break;
-                int k = expression(-1);
-                consume(TOK_COLON, "Expected ':' after map key.");
-                int v = expression(-1);
-                state_->emitter.emit_abc(OP_SETINDEX, reg, k, v, previous_.line);
-                free_reg(v);
-                free_reg(k);
-            }
+            if (match(TOK_COMMA))
+                dict_items(reg);
             while (match(TOK_NEWLINE))
             {
             }
@@ -3631,17 +3903,8 @@ namespace zen
         /* Regular set */
         state_->emitter.emit_abc(OP_SETADD, reg, elem0, 0, line);
         free_reg(elem0);
-        while (match(TOK_COMMA))
-        {
-            while (match(TOK_NEWLINE))
-            {
-            }
-            if (check(TOK_RBRACE))
-                break;
-            int e = expression(-1);
-            state_->emitter.emit_abc(OP_SETADD, reg, e, 0, previous_.line);
-            free_reg(e);
-        }
+        if (match(TOK_COMMA))
+            set_items(reg);
         while (match(TOK_NEWLINE))
         {
         }
@@ -3664,18 +3927,40 @@ namespace zen
         /* Mark this function as a generator */
         state_->is_generator = true;
 
-        if (check(TOK_FROM))
-            error_at_current("'yield from' is not supported; yield each item: 'for x in g: yield x'.");
-        if (check(TOK_NEWLINE) || check(TOK_SEMICOLON) || check(TOK_RPAREN) || check(TOK_DEDENT) || check(TOK_EOF))
-            error_at_current("'yield' needs a value here: write 'yield None'.");
-
-        /* Parse the value to yield */
-        int val = expression(reg);
-        if (val != reg)
-            emit_move(reg, val);
-        /* `yield a, b` was read as the targets of a multi-assign ("Expected '='") */
-        if (check(TOK_COMMA))
-            error_at_current("A tuple needs parentheses here: write 'yield (a, b)'.");
+        if (match(TOK_FROM))
+        {
+            /* Every item of the iterable, and what send() gives to the one below; the value is what a generator
+            ** returned. Four registers in a row (iterable, position, sent, item) and the answer of the step. */
+            const int line = previous_.line;
+            const int it = alloc_reg();
+            const int v = expression(it);
+            if (v != it)
+                emit_move(it, v);
+            state_->next_reg = it + 1;
+            const int pos = alloc_reg();
+            const int sent = alloc_reg();
+            const int item = alloc_reg();
+            const int more = alloc_reg();
+            state_->emitter.emit_asbx(OP_LOADI, pos, 0, line);
+            state_->emitter.emit_abc(OP_LOADNIL, sent, 0, 0, line);
+            const int top = state_->emitter.current_offset();
+            state_->emitter.emit_abc(OP_COLD, more, it, COLD_DELEGATE, line);
+            const int done = state_->emitter.emit_jump(OP_JMPIFNOT, more, line);
+            state_->emitter.emit_abc(OP_YIELD, sent, item, 0, line);
+            state_->emitter.emit_loop(top, 0, line);
+            state_->emitter.patch_jump(done);
+            emit_move(reg, item);
+            state_->next_reg = it;
+            return reg;
+        }
+        if (tuple_ends() || check(TOK_COMMA)) /* `yield` alone */
+            state_->emitter.emit_abc(OP_LOADNIL, reg, 0, 0, previous_.line);
+        else
+        {
+            const int val = tuple_expression(reg);
+            if (val != reg)
+                emit_move(reg, val);
+        }
 
         /* Emit OP_YIELD: A=dest for resumed value, B=value to yield */
         state_->emitter.emit_abc(OP_YIELD, reg, reg, 0, previous_.line);
@@ -3743,60 +4028,10 @@ namespace zen
         begin_scope();
 
         /* Parameters, with defaults as a def has them */
-        static const int kMaxLambdaDefaults = 16;
         ParamList params;
-        if (!check(TOK_COLON))
-        {
-            do
-            {
-                if (match(TOK_DSTAR))
-                {
-                    consume(TOK_IDENTIFIER, "Expected parameter name after '**'.");
-                    params.kw_reg = declare_param(previous_);
-                    params.has_kwargs = true;
-                    break;
-                }
-                if (match(TOK_STAR))
-                {
-                    if (params.is_vararg)
-                        error("* argument may appear only once.");
-                    consume(TOK_IDENTIFIER, "Expected parameter name after '*'.");
-                    declare_param(previous_);
-                    params.arity++;
-                    params.is_vararg = true;
-                    continue;
-                }
-                if (params.is_vararg)
-                    error("Only **kw may follow *args.");
-                if (check(TOK_SELF))
-                    error_at_current("'self' is the receiver of a method and cannot be the parameter of a lambda; "
-                                     "use another name ('obj').");
-                consume(TOK_IDENTIFIER, "Expected parameter name.");
-                const int param_reg = declare_param(previous_);
-                if (params.name_count < kMaxLocals)
-                    params.names[params.name_count++] = intern_string(gc_, previous_.start, previous_.length);
-                params.arity++;
-                if (match(TOK_EQ))
-                {
-                    if (params.default_count < kMaxLambdaDefaults)
-                    {
-                        const int di = params.default_count;
-                        params.default_is_strk[di] = false;
-                        param_default(params.default_vals[di], params.default_is_strk[di], param_reg,
-                                      params.dyn, params.dyn_count);
-                        params.default_count++;
-                    }
-                    else
-                        error("Too many lambda defaults.");
-                }
-                else if (params.default_count > 0)
-                    error("Non-default parameter cannot follow a default parameter.");
-            } while (match(TOK_COMMA));
-        }
+        parameter_list(params, true);
         consume(TOK_COLON, "Expected ':' after lambda parameters.");
-        if (params.has_kwargs)
-            state_->emitter.emit_abc(OP_KWTAKE, params.kw_reg, 0, 0, previous_.line);
-        emit_default_prologue(params.dyn, params.dyn_count, previous_.line);
+        emit_parameters(params, previous_.line);
 
         /* Body: one expression into a temporary above the parameters —
         ** compiled with dest 0 it clobbered parameter 0 (`lambda x: f(g(x))`
@@ -3857,47 +4092,82 @@ namespace zen
             error("Cannot use 'super' outside of a class.");
             return dest >= 0 ? dest : alloc_reg();
         }
-        if (!class_has_parent_)
+        /* The method around: a lambda, a generator expression or a def inside it reads its receiver as any other name. */
+        const CompilerState *method = state_;
+        while (method && !method->is_method)
+            method = method->parent;
+        if (!method)
         {
-            error("Cannot use 'super' in a class with no parent.");
+            error("super() needs a method around it.");
             return dest >= 0 ? dest : alloc_reg();
         }
 
-        /* Consume super() — the parens are mandatory but empty */
         consume(TOK_LPAREN, "Expected '(' after 'super'.");
+        if (match(TOK_IDENTIFIER)) /* super(Child, self), the old form */
+        {
+            consume(TOK_COMMA, "super() takes no argument, or the class and self.");
+            if (!match(TOK_SELF))
+                consume(TOK_IDENTIFIER, "super() takes no argument, or the class and self.");
+        }
         consume(TOK_RPAREN, "Expected ')' after 'super('.");
 
-        /* Must be followed by .method(...) */
+        /* Must be followed by .method(...) or by .property */
         consume(TOK_DOT, "Expected '.method(...)' after 'super()'.");
         consume(TOK_IDENTIFIER, "Expected method name after 'super().'.");
         Token method_name = previous_;
 
-        consume(TOK_LPAREN, "Expected '(' after method name.");
+        if (!class_has_parent_)
+        {
+            /* the __init__ of object: nothing to do */
+            if (method_name.length == 8 && memcmp(method_name.start, "__init__", 8) == 0 && check(TOK_LPAREN) &&
+                peek_token().type == TOK_RPAREN)
+            {
+                advance();
+                advance();
+                const int none = dest >= 0 ? dest : alloc_reg();
+                state_->emitter.emit_abc(OP_LOADNIL, none, 0, 0, previous_.line);
+                return none;
+            }
+            error("Cannot use 'super' in a class with no parent.");
+            return dest >= 0 ? dest : alloc_reg();
+        }
 
         /* self is the receiver — copy to temp base reg */
         int base = alloc_reg();
-        emit_move(base, 0); /* reg 0 = self */
+        if (method == state_)
+            emit_move(base, 0); /* reg 0 = self */
+        else
+        {
+            const int r = named_variable(method->locals[0].name, base, kNoAssign);
+            if (r != base)
+                emit_move(base, r);
+        }
+
+        if (!match(TOK_LPAREN))
+        {
+            /* super().size: the parent's property, or its method as a value */
+            const int cls = alloc_reg();
+            const int name_reg = alloc_reg();
+            state_->emitter.emit_abx(OP_GETGLOBAL, cls,
+                                     find_or_add_global(current_class_parent_.start, current_class_parent_.length),
+                                     method_name.line);
+            state_->emitter.emit_abx(OP_LOADK, name_reg,
+                                     state_->emitter.add_string_constant(method_name.start, method_name.length),
+                                     method_name.line);
+            state_->emitter.emit_abc(OP_COLD, base, cls, COLD_SUPER_GET, method_name.line);
+            state_->next_reg = base + 1;
+            if (dest < 0 || dest == base)
+                return base;
+            emit_move(dest, base);
+            free_reg(base);
+            return dest;
+        }
 
         /* Arguments */
         int nargs = argument_list(base, 0, super_signature(method_name));
         consume(TOK_RPAREN, "Expected ')' after arguments.");
 
-        /* Resolve parent class as a global → store as constant */
-        ObjString *parent_str = token_string(current_class_parent_);
-        state_->emitter.add_constant(val_obj((Obj *)parent_str));
-        /* At runtime we'll need the actual class object, so store it as a
-        ** global-load constant. Actually, the VM handler reads parent from
-        ** frame->func->constants[parent_ki]. We need to store the class VALUE
-        ** there. Since the class is a global, we emit a special constant that
-        ** will be resolved at runtime. Let's store the name and do a global
-        ** lookup at runtime. But the existing handler does as_class(K[parent_ki]).
-        ** We need to change the approach: store the global index instead. */
-
-        /* Simpler: emit OP_GETGLOBAL into a temp, store that temp's value...
-        ** Actually the cleanest: use the parent global index and have the VM
-        ** read it from globals at runtime. Let's patch the OP_SUPER_INVOKE
-        ** to use global index in word3 instead of constant index. */
-
+        /* The parent is read from its global when the call runs. */
         int parent_gidx = find_or_add_global(
             current_class_parent_.start, current_class_parent_.length);
 

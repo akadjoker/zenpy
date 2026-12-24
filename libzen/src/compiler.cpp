@@ -460,13 +460,13 @@ namespace zen
         had_error_ = true;
         error_count_++;
 
-        /* An error that lands on a word Python leaves free but zenpy reserves (`def match(...)`, `enum = 3`,
-        ** `f = print`) is almost always that word used as a name: say so instead of only "Expected ...". */
+        /* An error that lands on a word Python leaves free but zenpy gives a statement of its own (see
+        ** Lexer::soft_keyword_here) is almost always that word used as a name: say so instead of only "Expected ...". */
         char kw_msg[640];
         if (token.type == TOK_MATCH || token.type == TOK_ENUM || token.type == TOK_CONST || token.type == TOK_USING ||
-            token.type == TOK_RECORD || token.type == TOK_PRINT)
+            token.type == TOK_RECORD)
         {
-            snprintf(kw_msg, sizeof kw_msg, "%s ('%.*s' is a keyword in zenpy: it cannot be a name; pick another one)",
+            snprintf(kw_msg, sizeof kw_msg, "%s ('%.*s' starts a statement of zenpy here: as a name, write it another way or pick another one)",
                      msg, token.length, token.start);
             msg = kw_msg;
         }
@@ -692,10 +692,10 @@ namespace zen
         {
         case OP_ADD: case OP_ADD_AUG: constant = OP_ADDK; break;
         case OP_SUB: case OP_SUB_AUG: constant = k_left ? OP_RSUBK : OP_SUBK; break;
-        case OP_MUL: constant = OP_MULK; literal = OP_MULI; break;
-        case OP_MOD: constant = OP_MODK; literal = OP_MODI; if (k_left || !divisor_ok) return false; break;
-        case OP_IDIV: constant = OP_IDIVK; literal = OP_IDIVI; if (k_left || !divisor_ok) return false; break;
-        case OP_DIV: constant = OP_DIVK; if (k_left || to_number(k) == 0.0) return false; break;
+        case OP_MUL: case OP_MUL_AUG: constant = OP_MULK; literal = OP_MULI; break;
+        case OP_MOD: case OP_MOD_AUG: constant = OP_MODK; literal = OP_MODI; if (k_left || !divisor_ok) return false; break;
+        case OP_IDIV: case OP_IDIV_AUG: constant = OP_IDIVK; literal = OP_IDIVI; if (k_left || !divisor_ok) return false; break;
+        case OP_DIV: case OP_DIV_AUG: constant = OP_DIVK; if (k_left || to_number(k) == 0.0) return false; break;
         default: return false;
         }
         if (imm && literal != OP_HALT)
@@ -1549,6 +1549,23 @@ namespace zen
         return true;
     }
 
+    /* `n += 1` in a function that neither has a local `n` nor declares it `global`/`nonlocal`: Python makes `n` a local
+    ** without a value. True when the name is a local now: the loop or try around assigns it further down. */
+    bool Compiler::augment_unbound(const Token &name)
+    {
+        for (int i = 0; i < state_->reserved_count; i++)
+            if (identifiers_equal(state_->reserved[i].name, name))
+                return declare_function_local(name);
+        const int len = name.length < 100 ? name.length : 100;
+        char text[400];
+        snprintf(text, sizeof text,
+                 "UnboundLocalError: cannot access local variable '%.*s' where it is not associated with a value; to "
+                 "change the variable outside this function, write 'global %.*s' (or 'nonlocal %.*s') before it",
+                 len, name.start, len, name.start, len, name.start);
+        error_at(name, text);
+        return false;
+    }
+
     int Compiler::named_variable(const Token &name, int dest, AssignLevel can_assign)
     {
         bool walrus = false;
@@ -1575,6 +1592,13 @@ namespace zen
             }
         }
         int reg = resolve_local(state_, name);
+        if (reg == -1 && can_assign == kStatementAssign && augmented_ahead() && state_->parent != nullptr &&
+            !is_declared_global(name))
+        {
+            if (!augment_unbound(name))
+                return dest >= 0 ? dest : alloc_reg();
+            reg = resolve_local(state_, name);
+        }
 
         if (reg != -1)
         {
@@ -1637,7 +1661,7 @@ namespace zen
                     {
                         state_->emitter.shrink_to(rhs_start);
                         free_reg(rhs);
-                        state_->emitter.emit_abc(op.type == TOK_PLUS_EQ ? OP_ADDI : OP_SUBI,
+                        state_->emitter.emit_abc(op.type == TOK_PLUS_EQ ? OP_ADDI_AUG : OP_SUBI_AUG,
                                                  reg, reg, (uint8_t)(int8_t)imm, op.line);
                         return reg;
                     }
@@ -1647,11 +1671,11 @@ namespace zen
                 {
                 case TOK_PLUS_EQ:    arith = add_aug_opcode(rhs_start);  break;
                 case TOK_MINUS_EQ:   arith = OP_SUB_AUG;  break;
-                case TOK_STAR_EQ:    arith = OP_MUL;  break;
-                case TOK_SLASH_EQ:   arith = OP_DIV;  break;
-                case TOK_PERCENT_EQ: arith = OP_MOD;  break;
-                case TOK_DSLASH_EQ:  arith = OP_IDIV; break;
-                case TOK_DSTAR_EQ:   arith = OP_POW;  break;   case TOK_AMP_EQ:   arith = OP_BAND_AUG;   break;   case TOK_PIPE_EQ:   arith = OP_BOR_AUG;   break;   case TOK_CARET_EQ:   arith = OP_BXOR_AUG;   break;   case TOK_LSHIFT_EQ:   arith = OP_SHL;   break;   case TOK_RSHIFT_EQ:   arith = OP_SHR;   break;
+                case TOK_STAR_EQ:    arith = OP_MUL_AUG;  break;
+                case TOK_SLASH_EQ:   arith = OP_DIV_AUG;  break;
+                case TOK_PERCENT_EQ: arith = OP_MOD_AUG;  break;
+                case TOK_DSLASH_EQ:  arith = OP_IDIV_AUG; break;
+                case TOK_DSTAR_EQ:   arith = OP_POW_AUG;  break;   case TOK_AMP_EQ:   arith = OP_BAND_AUG;   break;   case TOK_PIPE_EQ:   arith = OP_BOR_AUG;   break;   case TOK_CARET_EQ:   arith = OP_BXOR_AUG;   break;   case TOK_LSHIFT_EQ:   arith = OP_SHL_AUG;   break;   case TOK_RSHIFT_EQ:   arith = OP_SHR_AUG;   break;
                 default: break;
                 }
                 emit_arith(arith, reg, reg, rhs, rhs_start, previous_.line);
@@ -1702,16 +1726,16 @@ namespace zen
                 switch (op.type)
                 {
                 case TOK_MINUS_EQ:   arith = OP_SUB_AUG;  break;
-                case TOK_STAR_EQ:    arith = OP_MUL;  break;
-                case TOK_SLASH_EQ:   arith = OP_DIV;  break;
-                case TOK_PERCENT_EQ: arith = OP_MOD;  break;
-                case TOK_DSLASH_EQ:  arith = OP_IDIV; break;
-                case TOK_DSTAR_EQ:   arith = OP_POW;  break;
+                case TOK_STAR_EQ:    arith = OP_MUL_AUG;  break;
+                case TOK_SLASH_EQ:   arith = OP_DIV_AUG;  break;
+                case TOK_PERCENT_EQ: arith = OP_MOD_AUG;  break;
+                case TOK_DSLASH_EQ:  arith = OP_IDIV_AUG; break;
+                case TOK_DSTAR_EQ:   arith = OP_POW_AUG;  break;
                 case TOK_AMP_EQ:     arith = OP_BAND_AUG; break;
                 case TOK_PIPE_EQ:    arith = OP_BOR_AUG;  break;
                 case TOK_CARET_EQ:   arith = OP_BXOR_AUG; break;
-                case TOK_LSHIFT_EQ:  arith = OP_SHL;  break;
-                case TOK_RSHIFT_EQ:  arith = OP_SHR;  break;
+                case TOK_LSHIFT_EQ:  arith = OP_SHL_AUG;  break;
+                case TOK_RSHIFT_EQ:  arith = OP_SHR_AUG;  break;
                 default: break;
                 }
                 state_->emitter.emit_abc(arith, r, r, rhs, previous_.line);
@@ -1757,7 +1781,7 @@ namespace zen
         ** program or the host defined under that name (found at this point of
         ** the compile) wins, as a local or an upvalue did above. */
         if (name.length == 4 && memcmp(name.start, "iter", 4) == 0 && check(TOK_LPAREN) &&
-            (!vm_ || find_global_slot("iter", 4) < 0))
+            (!vm_ || find_global_slot("iter", 4) < 0 || vm_->is_late_builtin(vm_->get_global(find_global_slot("iter", 4)))))
         {
             advance(); /* consume '(' */
             const int top = state_->next_reg;
@@ -1874,7 +1898,7 @@ namespace zen
                 {
                     state_->emitter.shrink_to(rhs_start);
                     free_reg(rhs);
-                    state_->emitter.emit_abc(op.type == TOK_PLUS_EQ ? OP_ADDI : OP_SUBI,
+                    state_->emitter.emit_abc(op.type == TOK_PLUS_EQ ? OP_ADDI_AUG : OP_SUBI_AUG,
                                              r, r, (uint8_t)(int8_t)imm, op.line);
                     state_->emitter.emit_abx(OP_SETGLOBAL_AUG, r, gidx, previous_.line);
                     return r;
@@ -1885,11 +1909,11 @@ namespace zen
             {
             case TOK_PLUS_EQ:    arith = add_aug_opcode(rhs_start);  break;
             case TOK_MINUS_EQ:   arith = OP_SUB_AUG;  break;
-            case TOK_STAR_EQ:    arith = OP_MUL;  break;
-            case TOK_SLASH_EQ:   arith = OP_DIV;  break;
-            case TOK_PERCENT_EQ: arith = OP_MOD;  break;
-            case TOK_DSLASH_EQ:  arith = OP_IDIV; break;
-            case TOK_DSTAR_EQ:   arith = OP_POW;  break;   case TOK_AMP_EQ:   arith = OP_BAND_AUG;   break;   case TOK_PIPE_EQ:   arith = OP_BOR_AUG;   break;   case TOK_CARET_EQ:   arith = OP_BXOR_AUG;   break;   case TOK_LSHIFT_EQ:   arith = OP_SHL;   break;   case TOK_RSHIFT_EQ:   arith = OP_SHR;   break;
+            case TOK_STAR_EQ:    arith = OP_MUL_AUG;  break;
+            case TOK_SLASH_EQ:   arith = OP_DIV_AUG;  break;
+            case TOK_PERCENT_EQ: arith = OP_MOD_AUG;  break;
+            case TOK_DSLASH_EQ:  arith = OP_IDIV_AUG; break;
+            case TOK_DSTAR_EQ:   arith = OP_POW_AUG;  break;   case TOK_AMP_EQ:   arith = OP_BAND_AUG;   break;   case TOK_PIPE_EQ:   arith = OP_BOR_AUG;   break;   case TOK_CARET_EQ:   arith = OP_BXOR_AUG;   break;   case TOK_LSHIFT_EQ:   arith = OP_SHL_AUG;   break;   case TOK_RSHIFT_EQ:   arith = OP_SHR_AUG;   break;
             default: break;
             }
             emit_arith(arith, r, r, rhs, rhs_start, previous_.line);
@@ -1920,6 +1944,17 @@ namespace zen
             memcpy(fr.name, name.start, (size_t)fr.name_len);
             fr.line = previous_.line;
             snprintf(fr.fn, sizeof(fr.fn), "%s", state_->fn_name ? state_->fn_name : "?");
+        }
+        /* The builtin names that take their slot only when a program reads them. */
+        if (vm_ && is_undefined_global(vm_->get_global(gidx)) && !is_module_var(name.start, name.length))
+        {
+            char text[16];
+            const int len = name.length < (int)sizeof text ? name.length : 0;
+            memcpy(text, name.start, (size_t)len);
+            text[len] = '\0';
+            const Value late = vm_->late_builtin(text);
+            if (!is_undefined_global(late))
+                vm_->set_global(gidx, late);
         }
         state_->emitter.emit_abx(OP_GETGLOBAL, r, gidx, previous_.line);
         return r;
@@ -2387,14 +2422,21 @@ namespace zen
     /* Walk the token stream of one `def` header and record its parameters.
     ** Returns the first token after the closing ')'. */
     Token Compiler::scan_signature(Lexer &scan, const char *owner, int owner_len,
-                                   const Token &name, bool static_method)
+                                   const Token &name, uint8_t decorated)
     {
+        const bool static_method = (decorated & kSigStatic) != 0;
         SigParam tmp[kMaxSigParams];
         int n = 0;
         int generic_count = 0;
-        bool usable = true;
+        bool usable = (decorated & (kSigDecorator | kSigProperty)) == 0;
 
         Token t = scan.next_token();
+        if (t.type == TOK_LBRACKET) /* def f[T](x) */
+        {
+            while (t.type != TOK_RBRACKET && t.type != TOK_EOF && t.type != TOK_ERROR)
+                t = scan.next_token();
+            t = scan.next_token();
+        }
 
         /* Generic type params: def f<T, U>(...). Counted separately from
         ** value params (generic_count), NOT stored in the value-param pool —
@@ -2566,6 +2608,7 @@ namespace zen
                 continue;
             e.takes_keywords = false;
             e.returns_self = false;
+            e.decorated |= decorated;
             return t;
         }
 
@@ -2582,11 +2625,118 @@ namespace zen
         sig.param_count = keep;
         sig.generic_count = generic_count;
         sig.takes_keywords = usable;
-        sig.returns_self = returns_self;
+        sig.returns_self = returns_self && decorated == 0;
+        sig.decorated = decorated;
         for (int i = 0; i < keep; i++)
             sig_params_[sig_param_count_++] = tmp[i];
         sigs_[sig_count_++] = sig;
         return t;
+    }
+
+    bool Compiler::token_is(const Token &t, const char *text)
+    {
+        return t.type == TOK_IDENTIFIER && t.length == (int)strlen(text) && memcmp(t.start, text, (size_t)t.length) == 0;
+    }
+
+    /* Markers of the typing and abc modules that change nothing here: the method stays the plain one. */
+    bool Compiler::is_marker_decorator(const Token &t)
+    {
+        return token_is(t, "abstractmethod") || token_is(t, "override") || token_is(t, "final") || token_is(t, "overload");
+    }
+
+    uint8_t Compiler::scan_decorator(Lexer &scan, Token &t)
+    {
+        Token name = scan.next_token();
+        t = scan.next_token();
+        bool dotted = false;
+        while (name.type == TOK_IDENTIFIER && t.type == TOK_DOT)
+        {
+            dotted = true;
+            name = scan.next_token();
+            t = scan.next_token();
+        }
+        if (t.type != TOK_NEWLINE)
+            return kSigDecorator;
+        if (is_marker_decorator(name))
+            return 0;
+        if (dotted)
+            return token_is(name, "setter") || token_is(name, "getter") || token_is(name, "deleter") ? kSigProperty
+                                                                                                     : kSigDecorator;
+        return token_is(name, "staticmethod")  ? kSigStatic
+               : token_is(name, "classmethod") ? kSigClassMethod
+               : token_is(name, "property")    ? kSigProperty
+                                               : kSigDecorator;
+    }
+
+    /* Bases that say something to a type checker only. next: the token after the name. */
+    bool Compiler::is_marker_base(const Token &name, const Token &next)
+    {
+        return token_is(name, "object") ||
+               (next.type == TOK_LBRACKET && (token_is(name, "Generic") || token_is(name, "Protocol")));
+    }
+
+    /* The bases of a class, from its '(' in t to the ')': the one class_parent() takes, as it is written. */
+    void Compiler::scan_parent(Lexer &scan, Token &t, const char *&parent, int32_t &parent_len)
+    {
+        int depth = 1;
+        bool base_start = true, parent_is_abc = false;
+        t = scan.next_token();
+        while (t.type != TOK_EOF && t.type != TOK_ERROR && t.type != TOK_NEWLINE)
+        {
+            if (base_start && t.type == TOK_IDENTIFIER)
+            {
+                const Token first = t;
+                Token name = t;
+                t = scan.next_token();
+                while (t.type == TOK_DOT)
+                {
+                    name = scan.next_token();
+                    t = scan.next_token();
+                }
+                base_start = false;
+                const bool abc = token_is(name, "ABC");
+                if (t.type != TOK_EQ && !is_marker_base(name, t) && (!parent || (parent_is_abc && !abc)))
+                {
+                    parent = first.start;
+                    parent_len = (int32_t)(name.start + name.length - first.start);
+                    parent_is_abc = abc;
+                }
+                continue;
+            }
+            if (t.type == TOK_LPAREN || t.type == TOK_LBRACKET || t.type == TOK_LBRACE)
+                depth++;
+            else if (t.type == TOK_RPAREN || t.type == TOK_RBRACKET || t.type == TOK_RBRACE)
+            {
+                if (--depth == 0)
+                    return;
+            }
+            base_start = depth == 1 && t.type == TOK_COMMA;
+            t = scan.next_token();
+        }
+    }
+
+    /* `__rmul__ = __mul__` in a class body: the class has the method under both names. */
+    void Compiler::alias_signature(const char *owner, int owner_len, const Token &alias, const Token &method)
+    {
+        const FuncSig *found = nullptr;
+        for (int i = 0; i < sig_count_; i++)
+        {
+            const FuncSig &e = sigs_[i];
+            if (!e.owner || !name_eq(e.owner, e.owner_len, owner, owner_len))
+                continue;
+            if (name_eq(e.name, e.name_len, alias.start, alias.length))
+                return;
+            if (name_eq(e.name, e.name_len, method.start, method.length) && !(e.decorated & kSigProperty))
+                found = &e;
+        }
+        if (!found)
+            return;
+        FuncSig sig = *found; /* the table may move */
+        if (!sig_reserve(1, 0))
+            return;
+        sig.name = alias.start;
+        sig.name_len = alias.length;
+        sigs_[sig_count_++] = sig;
     }
 
     void Compiler::prescan_signatures(const char *source, const char *filename)
@@ -2612,22 +2762,25 @@ namespace zen
         bool body_last_self = false;
         bool body_any_return = false;
         TokenType prev_type = TOK_NEWLINE;
-        int decorated = 0; /* 1 = the next def has @staticmethod, 2 = @classmethod or another decorator */
+        uint8_t decorated = 0; /* kSig flags of the next def */
 
         Token t = scan.next_token();
         while (t.type != TOK_EOF && t.type != TOK_ERROR)
         {
             if (t.type == TOK_AT)
             {
-                Token n = scan.next_token();
                 const bool at_stmt = prev_type == TOK_NEWLINE || prev_type == TOK_INDENT || prev_type == TOK_DEDENT;
-                if (!decorated && at_stmt) /* not `a @ b` */
-                    decorated = (n.type == TOK_IDENTIFIER && n.length == 12 && memcmp(n.start, "staticmethod", 12) == 0)
-                                    ? 1 : 2;
+                if (at_stmt) /* not `a @ b` */
+                    decorated |= scan_decorator(scan, t);
+                else
+                    t = scan.next_token();
                 prev_type = TOK_AT;
-                t = n;
                 continue;
             }
+            /* a class written on one line had no block to end it */
+            if (prev_type == TOK_NEWLINE && t.type != TOK_INDENT && t.type != TOK_NEWLINE)
+                while (nest > 0 && depth < stack[nest - 1].body_depth)
+                    nest--;
             if (t.type == TOK_INDENT)
             {
                 depth++;
@@ -2694,8 +2847,28 @@ namespace zen
                     continue;
                 }
             }
+            if (t.type == TOK_IDENTIFIER && nest > 0 && depth == stack[nest - 1].body_depth &&
+                (prev_type == TOK_NEWLINE || prev_type == TOK_INDENT || prev_type == TOK_DEDENT))
+            {
+                const Token alias = t;
+                prev_type = TOK_IDENTIFIER;
+                t = scan.next_token();
+                if (t.type != TOK_EQ)
+                    continue;
+                prev_type = TOK_EQ;
+                const Token method = scan.next_token();
+                t = method;
+                if (method.type != TOK_IDENTIFIER)
+                    continue;
+                prev_type = TOK_IDENTIFIER;
+                t = scan.next_token();
+                if (t.type == TOK_NEWLINE || t.type == TOK_SEMICOLON || t.type == TOK_EOF)
+                    alias_signature(stack[nest - 1].name, stack[nest - 1].len, alias, method);
+                continue;
+            }
             if (t.type == TOK_CLASS)
             {
+                decorated = 0;
                 Token cname = scan.next_token();
                 if (cname.type != TOK_IDENTIFIER)
                 {
@@ -2705,17 +2878,14 @@ namespace zen
                 const char *parent = nullptr;
                 int32_t parent_len = 0;
                 t = scan.next_token();
-                if (t.type == TOK_LPAREN)
+                if (t.type == TOK_LBRACKET) /* class Stack[T] */
                 {
-                    Token pt = scan.next_token();
-                    if (pt.type == TOK_IDENTIFIER)
-                    {
-                        parent = pt.start;
-                        parent_len = pt.length;
-                    }
-                    while (t.type != TOK_RPAREN && t.type != TOK_EOF && t.type != TOK_NEWLINE)
+                    while (t.type != TOK_RBRACKET && t.type != TOK_EOF && t.type != TOK_ERROR)
                         t = scan.next_token();
+                    t = scan.next_token();
                 }
+                if (t.type == TOK_LPAREN)
+                    scan_parent(scan, t, parent, parent_len);
                 if (nest < kMaxClassNest)
                 {
                     stack[nest].name = cname.start;
@@ -2761,12 +2931,12 @@ namespace zen
                 }
                 bool is_method = nest > 0 && depth == stack[nest - 1].body_depth;
                 bool is_free = depth == 0;
-                const int dec = decorated;
+                const uint8_t dec = decorated;
                 decorated = 0;
                 if (is_method)
                 {
                     int before = sig_count_;
-                    t = scan_signature(scan, stack[nest - 1].name, stack[nest - 1].len, fname, dec == 1);
+                    t = scan_signature(scan, stack[nest - 1].name, stack[nest - 1].len, fname, dec);
                     /* A duplicate def (nothing appended) or a coroutine is
                     ** left unknown. */
                     body_sig = (sig_count_ > before && !is_async) ? sig_count_ - 1 : -1;
@@ -2776,7 +2946,7 @@ namespace zen
                     body_any_return = false;
                 }
                 else if (is_free)
-                    t = scan_signature(scan, nullptr, 0, fname);
+                    t = scan_signature(scan, nullptr, 0, fname, dec ? kSigDecorator : 0);
                 else
                     t = scan.next_token(); /* nested def: not addressable by name */
                 prev_type = TOK_IDENTIFIER;
@@ -3064,6 +3234,8 @@ namespace zen
             return false;
         for (int hop = 0; hop < 8 /* = kMaxSigInherit */ && cls; hop++)
         {
+            if (const FuncSig *s = find_signature(cls, cls_len, fname->chars, fname->length)) /* @property in this file */
+                return (s->decorated & kSigProperty) != 0;
             const SigClass *c = find_sig_class(cls, cls_len);
             if (!c)
                 break; /* not declared in this file: an engine class (or unknown) */

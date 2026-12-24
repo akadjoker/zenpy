@@ -8,6 +8,7 @@
 */
 
 #include "compiler.h"
+#include <cstdlib>
 
 namespace zen
 {
@@ -115,6 +116,7 @@ namespace zen
             **   def name(...): ...
             */
             pending_decorator_count_ = 0;
+            const int top = state_->next_reg;
             while (match(TOK_AT))
             {
                 if (pending_decorator_count_ >= kMaxDecorators)
@@ -122,13 +124,25 @@ namespace zen
                     error("Too many decorators (max 8).");
                     break;
                 }
-                int reg = expression(alloc_reg());
+                const int reg = alloc_reg();
+                const int value = expression(reg);
+                if (value != reg)
+                    emit_move(reg, value);
+                state_->next_reg = reg + 1;
                 pending_decorator_regs_[pending_decorator_count_++] = reg;
                 consume(TOK_NEWLINE, "Expected newline after decorator.");
             }
+            /* The argument of the innermost: the register after its function, taken before the def can use it for a
+            ** local. The results of the others land there by themselves, the registers are in a row. */
+            alloc_reg();
             /* Now expect def or class */
             if (match(TOK_DEF))
                 fun_declaration();
+            else if (match(TOK_ASYNC))
+            {
+                consume(TOK_DEF, "Expected 'def' after 'async'.");
+                fun_declaration(true);
+            }
             else if (match(TOK_CLASS))
                 decorated_class();
             else
@@ -136,6 +150,7 @@ namespace zen
                 pending_decorator_count_ = 0;
                 error("Expected 'def' or 'class' after decorator.");
             }
+            release_regs_to(top);
         }
         else if (check(TOK_IMPORT))
         {
@@ -526,6 +541,19 @@ namespace zen
         return ok;
     }
 
+    /* A name no source can write, for a value the compiled code keeps in a variable. */
+    Token Compiler::hidden_name(char kind)
+    {
+        char name[48];
+        const uint32_t file_hash = current_file_ ? hash_string(current_file_, (int)strlen(current_file_)) : 0;
+        const int len = snprintf(name, sizeof name, "\x01%c%08x_%u", kind, file_hash, vm_->next_hidden_serial());
+        Token hidden = previous_;
+        hidden.type = TOK_IDENTIFIER;
+        hidden.start = intern_string(gc_, name, len, hash_string(name, len))->chars;
+        hidden.length = len;
+        return hidden;
+    }
+
     void Compiler::param_default(Value &value, bool &is_string_constant, int param_reg,
                                  DynamicDefault *dyn, int &dyn_count)
     {
@@ -538,14 +566,7 @@ namespace zen
             return;
         }
 
-        char name[48];
-        const uint32_t file_hash = current_file_ ? hash_string(current_file_, (int)strlen(current_file_)) : 0;
-        const int name_len = snprintf(name, sizeof name, "\x01d%08x_%u", file_hash, vm_->next_hidden_serial());
-        ObjString *name_str = intern_string(gc_, name, name_len, hash_string(name, name_len));
-        Token hidden = previous_;
-        hidden.type = TOK_IDENTIFIER;
-        hidden.start = name_str->chars;
-        hidden.length = name_len;
+        const Token hidden = hidden_name('d');
 
         /* Evaluate in the function that holds the def, not in the one being built. */
         const OtherFunction other(*this);
@@ -599,12 +620,14 @@ namespace zen
         return add_local(name);
     }
 
-    void Compiler::parameter_list(ParamList &p)
+    void Compiler::parameter_list(ParamList &p, bool lambda)
     {
-        if (check(TOK_RPAREN))
+        const TokenType end = lambda ? TOK_COLON : TOK_RPAREN;
+        if (check(end))
             return;
         int default_start_idx = -1;
         bool seen_star = false;
+        bool keyword_only = false; /* from here on no parameter can be a plain one */
         do
         {
             if (match(TOK_SLASH))
@@ -614,11 +637,8 @@ namespace zen
                 consume(TOK_IDENTIFIER, "Expected parameter name after '**'.");
                 p.kw_reg = declare_param(previous_);
                 p.has_kwargs = true;
-                if (match(TOK_COLON))
-                {
-                    consume(TOK_IDENTIFIER, "Expected type name.");
-                    while (match(TOK_DOT)) consume(TOK_IDENTIFIER, "Expected type name.");
-                }
+                if (!lambda && match(TOK_COLON))
+                    skip_return_type();
                 match(TOK_COMMA);
                 break; /* **kw must be last */
             }
@@ -627,37 +647,50 @@ namespace zen
                 if (seen_star)
                     error("* argument may appear only once.");
                 seen_star = true;
-                if (check(TOK_COMMA) || check(TOK_RPAREN))
-                    continue; /* bare *: what follows is keyword-only, and stays a plain parameter */
+                if (check(TOK_COMMA) || check(end))
+                    continue; /* bare *: what follows is keyword-only, and stays a plain parameter while it can */
                 consume(TOK_IDENTIFIER, "Expected parameter name after '*'.");
                 declare_param(previous_);
-                /* Ignore type hint on *args */
-                if (match(TOK_COLON))
-                {
-                    consume(TOK_IDENTIFIER, "Expected type name.");
-                    while (match(TOK_DOT)) consume(TOK_IDENTIFIER, "Expected type name.");
-                }
+                if (!lambda && match(TOK_COLON))
+                    skip_return_type();
                 p.arity++;
                 p.is_vararg = true;
-                continue; /* only **kw may follow *args */
+                keyword_only = true;
+                continue;
             }
-            if (p.is_vararg)
-                error("Only **kw may follow *args.");
             if (check(TOK_SELF))
-                error_at_current("'self' is the receiver of a method and cannot be the parameter of a function outside "
-                                 "a class; use another name ('obj').");
+                error_at_current(lambda ? "'self' is the receiver of a method and cannot be the parameter of a lambda; "
+                                          "use another name ('obj')."
+                                        : "'self' is the receiver of a method and cannot be the parameter of a function "
+                                          "outside a class; use another name ('obj').");
             consume(TOK_IDENTIFIER, "Expected parameter name.");
-            int param_reg = declare_param(previous_);
+            const Token name = previous_;
+            int param_reg = declare_param(name);
+            if (!lambda)
+                param_type_hint(param_reg);
+            const bool has_default = match(TOK_EQ);
+            if (seen_star && !has_default && default_start_idx >= 0)
+                keyword_only = true;
+            Value value = val_nil();
+            bool is_string_constant = false;
+            if (has_default)
+                param_default(value, is_string_constant, param_reg, p.dyn, p.dyn_count);
+            if (keyword_only)
+            {
+                if (p.kwonly_count == ParamList::kMaxKeywordOnly)
+                {
+                    error("Too many keyword-only parameters.");
+                    return;
+                }
+                p.kwonly[p.kwonly_count++] = {name, param_reg, value, is_string_constant, !has_default};
+                continue;
+            }
             if (p.name_count < kMaxLocals)
-                p.names[p.name_count++] = intern_string(gc_, previous_.start, previous_.length);
-            param_type_hint(param_reg);
-            if (match(TOK_EQ))
+                p.names[p.name_count++] = intern_string(gc_, name.start, name.length);
+            if (has_default)
             {
                 if (default_start_idx < 0) default_start_idx = p.arity;
                 const int di = p.arity - default_start_idx;
-                Value value = val_nil();
-                bool is_string_constant = false;
-                param_default(value, is_string_constant, param_reg, p.dyn, p.dyn_count);
                 /* The loop goes on after "Too many local variables.", so di is not bounded by it. */
                 if (di < kMaxLocals)
                 {
@@ -666,28 +699,70 @@ namespace zen
                 }
             }
             else if (default_start_idx >= 0)
-            {
                 error("Non-default parameter cannot follow a default parameter.");
-            }
             p.arity++;
-        } while (match(TOK_COMMA) && !check(TOK_RPAREN));
+        } while (match(TOK_COMMA) && !check(end));
         if (default_start_idx >= 0)
             p.default_count = (p.is_vararg ? p.arity - 1 : p.arity) - default_start_idx;
     }
 
-    void Compiler::store_parameters(ObjFunc *fn, const ParamList &p)
+    /* The first instructions of a function: its keyword map, the keyword-only parameters taken out of it, and the
+    ** defaults that are not literals. OP_KWTAKE must be the very first one: make_generator() looks for it there. */
+    void Compiler::emit_parameters(ParamList &p, int line)
+    {
+        Emitter &e = state_->emitter;
+        const bool only_names = p.kwonly_count > 0 && !p.has_kwargs; /* no **kw: a name left over is an error */
+        if (only_names)
+        {
+            p.kw_reg = alloc_reg();
+            p.has_kwargs = true;
+        }
+        if (p.has_kwargs)
+            e.emit_abc(OP_KWTAKE, p.kw_reg, 0, only_names ? 1 : 0, line);
+        for (int i = 0; i < p.kwonly_count; i++)
+        {
+            const ParamList::KeywordOnly &k = p.kwonly[i];
+            const int base = alloc_reg(), dflt = alloc_reg(), map = alloc_reg();
+            e.emit_abx(OP_LOADK, base, e.add_string_constant(k.name.start, k.name.length), line);
+            if (k.is_strk)
+                e.emit_abx(OP_LOADK, dflt, (int)k.value.as.integer, line);
+            else if (is_nil(k.value))
+                e.emit_abc(OP_LOADNIL, dflt, 0, 0, line);
+            else if (k.value.type == VAL_BOOL)
+                e.emit_abc(OP_LOADBOOL, dflt, k.value.as.boolean ? 1 : 0, 0, line);
+            else
+                e.emit_abx(OP_LOADK, dflt, e.add_constant(k.value), line);
+            emit_move(map, p.kw_reg);
+            e.emit_abc(OP_COLD, k.reg, base, k.required ? COLD_KW_NEED : COLD_KW_TAKE, line);
+            free_reg(map);
+            free_reg(dflt);
+            free_reg(base);
+        }
+        if (only_names)
+        {
+            e.emit_abc(OP_COLD, 0, p.kw_reg, COLD_KW_END, line);
+            free_reg(p.kw_reg);
+        }
+        emit_default_prologue(p.dyn, p.dyn_count, line);
+    }
+
+    void Compiler::store_parameters(ObjFunc *fn, const ParamList &p, const Token *receiver)
     {
         /* Negative arity = variadic: -(required_params + 1)
            e.g. def f(*args) -> arity=-1 (0 required)
                 def f(a, *args) -> arity=-2 (1 required) */
-        fn->arity = p.is_vararg ? -p.arity : p.arity;
+        const int extra = receiver ? 1 : 0;
+        fn->arity = p.is_vararg ? -(p.arity + extra) : p.arity + extra;
         fn->has_kwargs = p.has_kwargs;
-        if (p.name_count > 0)
+        if (p.name_count + extra > 0)
         {
-            fn->param_names = (ObjString **)zen_alloc(gc_, sizeof(ObjString *) * (size_t)p.name_count);
+            ObjString *const first = receiver ? intern_string(gc_, receiver->start, receiver->length) : nullptr;
+            fn->param_names = (ObjString **)zen_alloc(gc_, sizeof(ObjString *) * (size_t)(p.name_count + extra));
+            if (receiver)
+                fn->param_names[0] = first;
             for (int i = 0; i < p.name_count; i++)
-                fn->param_names[i] = p.names[i];
-            fn->param_name_count = p.name_count;
+                fn->param_names[i + extra] = p.names[i];
+            fn->param_name_count = p.name_count + extra;
         }
         /* After an error the list can count more defaults than it holds, and the function is thrown away. */
         if (had_error_ || p.default_count <= 0)
@@ -740,18 +815,10 @@ namespace zen
         if (had_error_ || count == 0)
             return;
         const int gidx = find_or_add_global(name.start, name.length);
-        /* The registers are in a row, so each result is already where the next call reads its argument. */
-        const int arg = alloc_reg();
-        state_->emitter.emit_abx(OP_GETGLOBAL, arg, gidx, name.line);
-        free_reg(arg);
+        state_->emitter.emit_abx(OP_GETGLOBAL, regs[count - 1] + 1, gidx, name.line);
         for (int i = count - 1; i >= 0; i--)
-        {
             state_->emitter.emit_abc(OP_CALL, regs[i], 1, 1, name.line);
-            if (i > 0)
-                free_reg(regs[i]);
-        }
         state_->emitter.emit_abx(OP_SETGLOBAL, regs[0], gidx, name.line);
-        free_reg(regs[0]);
     }
 
     void Compiler::fun_declaration(bool force_async)
@@ -784,6 +851,8 @@ namespace zen
             } while (match(TOK_COMMA));
             consume(TOK_GT, "Expected '>' after generic parameters.");
         }
+        else if (check(TOK_LBRACKET))
+            skip_brackets(); /* def f[T](x: T): the names are for a type checker */
 
         CompilerState fn_state;
         fn_state.parent = state_;
@@ -851,9 +920,7 @@ namespace zen
             skip_return_type();
 
         declare_walrus_locals();
-        if (params.has_kwargs)
-            state_->emitter.emit_abc(OP_KWTAKE, params.kw_reg, 0, 0, previous_.line);
-        emit_default_prologue(params.dyn, params.dyn_count, previous_.line);
+        emit_parameters(params, previous_.line);
 
         /* Body: colon + indented block */
         colon_block();
@@ -896,19 +963,13 @@ namespace zen
             int reg = local_reg;
             state_->emitter.emit_abx(OP_CLOSURE, reg, ki, name.line);
 
-            /* Apply decorators (innermost first, i.e. reverse order) */
-            for (int di = decorator_count - 1; di >= 0; di--)
+            /* Decorators, the innermost first: see declaration() for the registers */
+            if (decorator_count > 0)
             {
-                int dec_reg = decorator_regs[di];
-                /* reg = dec_reg(reg): CALL dec_reg, reg, 1 result */
-                /* Shift fn to dec_reg+1 so CALL base=dec_reg, args=[fn] */
-                int tmp = alloc_reg();
-                emit_move(tmp, reg);
-                state_->emitter.emit_abc(OP_CALL, dec_reg, 1, 1, name.line);
-                /* result lands in dec_reg — move to reg */
-                emit_move(reg, dec_reg);
-                free_reg(tmp);
-                free_reg(dec_reg);
+                emit_move(decorator_regs[decorator_count - 1] + 1, reg);
+                for (int di = decorator_count - 1; di >= 0; di--)
+                    state_->emitter.emit_abc(OP_CALL, decorator_regs[di], 1, 1, name.line);
+                emit_move(reg, decorator_regs[0]);
             }
         }
         else
@@ -918,16 +979,12 @@ namespace zen
             int reg = alloc_reg();
             state_->emitter.emit_abx(OP_CLOSURE, reg, ki, name.line);
 
-            /* Apply decorators (innermost first, i.e. reverse order) */
-            for (int di = decorator_count - 1; di >= 0; di--)
+            if (decorator_count > 0)
             {
-                int dec_reg = decorator_regs[di];
-                /* OP_CALL: base=dec_reg, arg in dec_reg+1 */
-                emit_move(dec_reg + 1, reg);
-                state_->emitter.emit_abc(OP_CALL, dec_reg, 1, 1, name.line);
-                /* result is in dec_reg */
-                emit_move(reg, dec_reg);
-                free_reg(dec_reg);
+                emit_move(decorator_regs[decorator_count - 1] + 1, reg);
+                for (int di = decorator_count - 1; di >= 0; di--)
+                    state_->emitter.emit_abc(OP_CALL, decorator_regs[di], 1, 1, name.line);
+                emit_move(reg, decorator_regs[0]);
             }
 
             if (state_->parent != nullptr)
@@ -945,10 +1002,259 @@ namespace zen
     **         body
     ** ========================================================= */
 
+    /* A class made inside a method shares the field tables with the class around it: they are put away, and given back
+    ** when the inner class is done. On the heap, and only the part in use: a class at module level saves nothing. */
+    class Compiler::ClassTables
+    {
+    public:
+        explicit ClassTables(Compiler &c) : c_(c)
+        {
+            if (!c.in_class_)
+                return;
+            fields_ = c.class_field_count_;
+            defaults_ = c.class_field_default_count_;
+            saved_ = (Saved *)malloc(sizeof(Saved));
+            if (!saved_)
+            {
+                c.error("Out of memory.");
+                return;
+            }
+            copy(*saved_, c);
+            c.class_field_default_count_ = 0;
+        }
+        ~ClassTables()
+        {
+            if (!saved_)
+                return;
+            memcpy(c_.class_field_table_, saved_->table, sizeof(saved_->table[0]) * (size_t)fields_);
+            memcpy(c_.class_field_class_, saved_->field_class, sizeof(saved_->field_class[0]) * (size_t)fields_);
+            memcpy(c_.class_field_class_state_, saved_->state, sizeof(saved_->state[0]) * (size_t)fields_);
+            memcpy(c_.class_field_defaults_, saved_->defaults, sizeof(saved_->defaults[0]) * (size_t)defaults_);
+            c_.class_field_count_ = fields_;
+            c_.class_field_default_count_ = defaults_;
+            free(saved_);
+        }
+        ClassTables(const ClassTables &) = delete;
+        ClassTables &operator=(const ClassTables &) = delete;
+
+    private:
+        struct Saved
+        {
+            ObjString *table[kMaxClassFields];
+            Token field_class[kMaxClassFields];
+            uint8_t state[kMaxClassFields];
+            ClassFieldDefault defaults[kMaxClassFields];
+        };
+        void copy(Saved &to, const Compiler &c) const
+        {
+            memcpy(to.table, c.class_field_table_, sizeof(to.table[0]) * (size_t)fields_);
+            memcpy(to.field_class, c.class_field_class_, sizeof(to.field_class[0]) * (size_t)fields_);
+            memcpy(to.state, c.class_field_class_state_, sizeof(to.state[0]) * (size_t)fields_);
+            memcpy(to.defaults, c.class_field_defaults_, sizeof(to.defaults[0]) * (size_t)defaults_);
+        }
+        Compiler &c_;
+        Saved *saved_ = nullptr;
+        int fields_ = 0, defaults_ = 0;
+    };
+
+    /* From a '[' to its ']': type parameters, or the arguments of a generic type. */
+    void Compiler::skip_brackets()
+    {
+        int depth = 0;
+        do
+        {
+            if (check(TOK_LBRACKET))
+                depth++;
+            else if (check(TOK_RBRACKET))
+                depth--;
+            advance();
+        } while (depth > 0 && !check(TOK_EOF));
+    }
+
+    /* The bases of a class, after its '(' and up to its ')'. There is one parent at most; `object`, Generic[...],
+    ** Protocol[...], metaclass=ABCMeta and an ABC next to a parent say nothing the class needs. The register that holds
+    ** the parent, or -1; parent_name is the global super() finds it by. */
+    int Compiler::class_parent(Token &parent_name)
+    {
+        int parent = -1;
+        bool parent_is_abc = false;
+        while (!check(TOK_RPAREN) && !check(TOK_EOF) && !had_error_)
+        {
+            if (next_is_keyword_arg())
+            {
+                const bool metaclass = token_is(current_, "metaclass");
+                advance();
+                advance();
+                Token last = current_;
+                while (check(TOK_IDENTIFIER) || check(TOK_DOT))
+                {
+                    last = current_;
+                    advance();
+                }
+                if (!metaclass || !token_is(last, "ABCMeta"))
+                    error_at(last, "A class takes no keyword here but metaclass=ABCMeta: zenpy has no metaclasses.");
+            }
+            else
+            {
+                /* `Name`, `mod.Name`, each with or without `[T]` */
+                const LexerState ls = lexer_.save_state();
+                const Token first = current_, before = previous_;
+                Token last = current_;
+                consume(TOK_IDENTIFIER, "Expected parent class name.");
+                bool dotted = false;
+                while (match(TOK_DOT))
+                {
+                    dotted = true;
+                    last = current_;
+                    consume(TOK_IDENTIFIER, "Expected parent class name.");
+                }
+                const bool abc = token_is(last, "ABC");
+                if (is_marker_base(last, current_) || (abc && parent >= 0))
+                {
+                    if (check(TOK_LBRACKET))
+                        skip_brackets();
+                }
+                else if (parent >= 0 && !parent_is_abc)
+                {
+                    error_at(first, "A class has one parent class: there is no multiple inheritance (mixins); "
+                                    "chain them (class B(A), class C(B)) or keep the helper as a field.");
+                    return parent;
+                }
+                else
+                {
+                    if (parent < 0)
+                        parent = alloc_reg();
+                    parent_is_abc = abc;
+                    if (dotted)
+                    {
+                        lexer_.restore_state(ls);
+                        current_ = first;
+                        previous_ = before;
+                        const int value = parse_precedence(PREC_CALL, parent);
+                        if (value != parent)
+                            emit_move(parent, value);
+                        parent_name = hidden_name('p');
+                        state_->emitter.emit_abx(OP_SETGLOBAL, parent,
+                                                 find_or_add_global(parent_name.start, parent_name.length), first.line);
+                    }
+                    else
+                    {
+                        parent_name = first;
+                        const int value = named_variable(first, parent, kNoAssign);
+                        if (value != parent)
+                            emit_move(parent, value);
+                        if (check(TOK_LBRACKET))
+                            skip_brackets();
+                    }
+                }
+            }
+            if (!match(TOK_COMMA))
+                break;
+        }
+        return parent;
+    }
+
+    /* The lines that start with '@' over a method; the token after them is the one that starts the def. */
+    bool Compiler::method_decorators(MethodDecorators &d)
+    {
+        while (check(TOK_AT))
+        {
+            advance();
+            const LexerState ls = lexer_.save_state();
+            const Token first = current_, before = previous_;
+            Token last = current_;
+            bool dotted = false;
+            if (match(TOK_IDENTIFIER))
+                while (match(TOK_DOT))
+                {
+                    dotted = true;
+                    last = current_;
+                    consume(TOK_IDENTIFIER, "Expected a name after '.'.");
+                }
+            const int kind = dotted ? 0 : token_is(last, "staticmethod") ? 1 : token_is(last, "classmethod") ? 2 : 0;
+            const int property = !dotted ? (token_is(last, "property") ? 1 : 0)
+                                 : token_is(last, "setter") ? 2 : token_is(last, "getter") ? 1 : 0;
+            if (!check(TOK_NEWLINE))
+                ; /* `@name(...)`: a value */
+            else if (is_marker_decorator(last))
+            {
+                advance();
+                continue;
+            }
+            else if (dotted && token_is(last, "deleter"))
+                error_at(last, "A property deleter is not supported; use a method.");
+            else if (kind || property)
+            {
+                if ((kind || property) && (d.kind || d.property))
+                    error_at(last, "A method takes one of @staticmethod, @classmethod or @property, not two of them.");
+                d.kind = kind;
+                d.property = property;
+                d.property_name = property && dotted ? first : Token();
+                advance();
+                continue;
+            }
+            if (had_error_)
+                return false;
+            lexer_.restore_state(ls);
+            current_ = first;
+            previous_ = before;
+            if (d.count == (int)(sizeof d.regs / sizeof d.regs[0]))
+            {
+                error("Too many decorators (max 8).");
+                return false;
+            }
+            const int reg = alloc_reg();
+            const int value = expression(reg);
+            if (value != reg)
+                emit_move(reg, value);
+            state_->next_reg = reg + 1;
+            d.regs[d.count++] = reg;
+            consume(TOK_NEWLINE, "Expected a new line after the decorator.");
+            if (had_error_)
+                return false;
+        }
+        if (d.count > 0)
+            d.arg = alloc_reg(); /* right after the last one, before the def can put a local there */
+        if (!check(TOK_DEF) && !check(TOK_ASYNC))
+        {
+            error_at_current("Expected 'def' after the decorator.");
+            return false;
+        }
+        return true;
+    }
+
+    /* `__rmul__ = __mul__` in a class body, with a method defined above it: the class has it under both names. */
+    bool Compiler::method_alias(const Token &name, int class_reg)
+    {
+        const LexerState ls = lexer_.save_state();
+        const Token cur = current_, prev = previous_;
+        if (match(TOK_EQ) && check(TOK_IDENTIFIER) && class_body_method(current_))
+        {
+            const Token method = current_;
+            advance();
+            if ((check(TOK_NEWLINE) || check(TOK_SEMICOLON) || check(TOK_EOF) || check(TOK_DEDENT)) &&
+                !native_property_of(current_class_.start, current_class_.length, token_string(method)))
+            {
+                const int value = alloc_reg();
+                const int from = name_operand(state_->emitter.add_string_constant(method.start, method.length), name.line);
+                state_->emitter.emit_abc(OP_GETFIELD, value, class_reg, from, name.line);
+                const int to = name_operand(state_->emitter.add_string_constant(name.start, name.length), name.line);
+                state_->emitter.emit_abc(OP_SETFIELD, class_reg, to, value, name.line);
+                free_reg(value);
+                return true;
+            }
+        }
+        lexer_.restore_state(ls);
+        current_ = cur;
+        previous_ = prev;
+        return false;
+    }
+
     void Compiler::class_declaration()
     {
         if (function_nesting_too_deep())
             return;
+        const ClassTables around(*this);
         consume(TOK_IDENTIFIER, "Expected class name.");
         Token name = previous_;
 
@@ -965,15 +1271,11 @@ namespace zen
         int parent_reg = -1;
         Token parent_name_tok;
         parent_name_tok.type = TOK_EOF;
+        if (check(TOK_LBRACKET))
+            skip_brackets(); /* class Stack[T] */
         if (match(TOK_LPAREN))
         {
-            consume(TOK_IDENTIFIER, "Expected parent class name.");
-            parent_name_tok = previous_;
-            parent_reg = alloc_reg();
-            named_variable(parent_name_tok, parent_reg, kNoAssign);
-            if (match(TOK_COMMA) && !check(TOK_RPAREN))
-                error_at_current("A class has one parent class: there is no multiple inheritance (mixins); "
-                                 "chain them (class B(A), class C(B)) or keep the helper as a field.");
+            parent_reg = class_parent(parent_name_tok);
             consume(TOK_RPAREN, "Expected ')' after parent class.");
         }
 
@@ -1029,7 +1331,7 @@ namespace zen
         /* Parse colon + block of methods */
         consume(TOK_COLON, "Expected ':' after class name.");
         /* `class Empty: pass` (or a docstring) on one line has no body block. */
-        const bool one_line = match(TOK_PASS) || match(TOK_STRING);
+        const bool one_line = match(TOK_PASS) || match(TOK_STRING) || match(TOK_ELLIPSIS);
         if (one_line)
         {
             if (!check(TOK_SEMICOLON))
@@ -1047,43 +1349,42 @@ namespace zen
             while (match(TOK_NEWLINE)) {}
             if (check(TOK_DEDENT)) break;
 
+            MethodDecorators deco;
+            const int deco_top = state_->next_reg;
+            if (check(TOK_AT) && !method_decorators(deco))
+            {
+                if (abort_parse_)
+                    break;
+                while (!check(TOK_NEWLINE) && !check(TOK_DEDENT) && !check(TOK_EOF))
+                    advance();
+                match(TOK_NEWLINE);
+                continue;
+            }
+            const bool is_async = match(TOK_ASYNC);
             if (match(TOK_DEF))
             {
                 /* Method definition */
-                const int method_kind = pending_method_kind_;
-                pending_method_kind_ = 0;
+                const int method_kind = deco.kind;
+                /* A decorator gets a function it can call as any other: the receiver is its first parameter, and nothing
+                ** promises that it is an instance of the class. */
+                const bool wrapped = deco.count > 0;
+                const bool no_receiver = wrapped && method_kind == 1;
                 consume(TOK_IDENTIFIER, "Expected method name.");
                 Token method_name = previous_;
+                if (deco.property_name.length > 0 && !identifiers_equal(deco.property_name, method_name))
+                    error_at(method_name, "The setter of a property has the name of the property.");
                 if (method_kind != 0 && method_name.length > 4 && memcmp(method_name.start, "__", 2) == 0 &&
                     memcmp(method_name.start + method_name.length - 2, "__", 2) == 0)
                     error_at(method_name, "A special method (__name__) cannot be a @staticmethod or @classmethod.");
-                if (!class_layout_open_ && lookup_class_field(token_string(method_name)) >= 0 &&
-                    !native_property_of(current_class_.start, current_class_.length, token_string(method_name)))
-                    error_field_hides_method(method_name);
-                /* `a += b` always runs __add__ and binds a new object: an __iadd__ would never be called, and every
-                ** other name for `a` would silently keep the old value. Refused rather than ignored. */
+                if (!class_layout_open_ && lookup_class_field(token_string(method_name)) >= 0)
                 {
-                    static const struct { const char *name, *op; } kInPlace[] = {
-                        {"__iadd__", "+="},       {"__isub__", "-="},      {"__imul__", "*="},
-                        {"__itruediv__", "/="},   {"__idiv__", "/="},      {"__ifloordiv__", "//="},
-                        {"__imod__", "%="},       {"__ipow__", "**="},     {"__imatmul__", "@="},
-                        {"__iand__", "&="},       {"__ior__", "|="},       {"__ixor__", "^="},
-                        {"__ilshift__", "<<="},   {"__irshift__", ">>="}};
-                    for (const auto &ip : kInPlace)
-                    {
-                        const size_t n = strlen(ip.name);
-                        if ((size_t)method_name.length == n && memcmp(method_name.start, ip.name, n) == 0)
-                        {
-                            char msg[256];
-                            snprintf(msg, sizeof msg,
-                                     "%s is not supported: zenpy runs '%s' through the binary operator and binds a new "
-                                     "object, so other names for the value would not change. Define only the binary "
-                                     "operator, or use a method.",
-                                     ip.name, ip.op);
-                            error_at(method_name, msg);
-                            break;
-                        }
-                    }
+                    if (deco.property)
+                        error_at(method_name, "The parent class has an attribute of this name: a property cannot take its "
+                                              "place, its value would be found first.");
+                    else if (!native_property_of(current_class_.start, current_class_.length, token_string(method_name)))
+                        error_field_hides_method(method_name);
+                }
+                {
                     /* Hooks the VM never calls: defining one would change nothing, silently. */
                     static const struct { const char *name, *why; } kIgnored[] = {
                         {"__ne__", "zenpy computes '!=' as 'not __eq__'; define __eq__ only"},
@@ -1103,6 +1404,10 @@ namespace zen
                     }
                 }
 
+                const bool is_init = method_name.length == 8 && memcmp(method_name.start, "__init__", 8) == 0;
+                if (is_init && (wrapped || deco.property))
+                    error_at(method_name, "__init__ takes no decorator in zenpy.");
+
                 /* Generic parameters are hidden leading method arguments,
                 ** after the implicit `self` receiver. */
                 static const int kMaxGenericParams = 32;
@@ -1120,6 +1425,8 @@ namespace zen
                     } while (match(TOK_COMMA));
                     consume(TOK_GT, "Expected '>' after generic parameters.");
                 }
+                else if (check(TOK_LBRACKET))
+                    skip_brackets();
 
                 CompilerState fn_state;
                 fn_state.parent = state_;
@@ -1131,9 +1438,10 @@ namespace zen
                 fn_state.max_reg = 0;
                 fn_state.upvalue_count = 0;
                 fn_state.loop_depth = 0;
-                fn_state.is_method = true;
-                fn_state.receiver_not_self = method_kind != 0;
-                fn_state.is_generator = false;
+                fn_state.is_method = !no_receiver;
+                fn_state.receiver_not_self = method_kind != 0 || wrapped;
+                fn_state.is_init = is_init;
+                fn_state.is_generator = is_async;
                 fn_state.global_count = 0;
 
                 char fn_name[512];
@@ -1158,15 +1466,17 @@ namespace zen
                 self_tok.start = "self";
                 self_tok.length = 4;
                 self_tok.line = method_name.line;
-                add_local(self_tok);
+                if (!no_receiver)
+                    add_local(self_tok);
 
                 /* Parameters */
                 consume(TOK_LPAREN, "Expected '(' after method name.");
                 /* Type params counted separately — see fun_declaration. */
                 for (int gi = 0; gi < generic_count; gi++)
                     add_local(generic_params[gi]);
-                int arity = 0;
-                if (method_kind == 1)
+                if (no_receiver)
+                    ;
+                else if (method_kind == 1)
                 {
                     /* @staticmethod: R0 still takes the receiver (obj.m(x) is the plain method call), under a name
                     ** no code can write; every written parameter is a parameter. */
@@ -1209,10 +1519,8 @@ namespace zen
                     skip_return_type();
 
                 declare_walrus_locals();
-                if (params.has_kwargs)
-                    state_->emitter.emit_abc(OP_KWTAKE, params.kw_reg, 0, 0, previous_.line);
-                emit_default_prologue(params.dyn, params.dyn_count, previous_.line);
-                if (method_kind == 2)
+                emit_parameters(params, previous_.line);
+                if (method_kind == 2 && !wrapped)
                 {
                     /* @classmethod called on an instance (obj.m(), self.m()): R0 becomes its class. Cls.m() and
                     ** super().m() already pass a class, which __cls_of__ hands back. */
@@ -1231,8 +1539,6 @@ namespace zen
                 colon_block();
 
                 /* Implicit return None (or self for __init__) */
-                bool is_init = (method_name.length == 8 &&
-                                memcmp(method_name.start, "__init__", 8) == 0);
                 if (is_init)
                 {
                     state_->emitter.emit_abc(OP_RETURN, 0, 1, 0, previous_.line);
@@ -1248,7 +1554,8 @@ namespace zen
                 fn->is_generator = state_->is_generator;
                 fn->calls_super_init = state_->calls_super_init;
                 fn->generic_arity = generic_count;
-                store_parameters(fn, params);
+                const Token receiver = state_->locals[0].name;
+                store_parameters(fn, params, wrapped && !no_receiver ? &receiver : nullptr);
 
                 int nuv = state_->upvalue_count;
                 fn->upvalue_count = nuv;
@@ -1268,8 +1575,35 @@ namespace zen
 
                 /* Store method on class: emit closure, then set on class */
                 int ki = state_->emitter.add_constant(val_obj((Obj *)fn));
-                int method_reg = alloc_reg();
+                int method_reg = wrapped ? deco.arg : alloc_reg();
                 state_->emitter.emit_abx(OP_CLOSURE, method_reg, ki, method_name.line);
+                if (wrapped)
+                {
+                    /* the decorators and the function are in a row: each result is where the next call has its argument */
+                    for (int di = deco.count - 1; di >= 0; di--)
+                        state_->emitter.emit_abc(OP_CALL, deco.regs[di], 1, 1, method_name.line);
+                    method_reg = deco.regs[0];
+                    state_->emitter.emit_abc(OP_COLD, 0, method_reg,
+                                             method_kind == 1   ? COLD_FREE_STATIC
+                                             : method_kind == 2 ? COLD_FREE_CLASSMETHOD
+                                                                : COLD_FREE_METHOD,
+                                             method_name.line);
+                }
+                if (deco.property)
+                {
+                    const int prop_name = alloc_reg();
+                    const int prop_fn = alloc_reg();
+                    state_->emitter.emit_abx(OP_LOADK, prop_name,
+                                             state_->emitter.add_string_constant(method_name.start, method_name.length),
+                                             method_name.line);
+                    emit_move(prop_fn, method_reg);
+                    state_->emitter.emit_abc(OP_COLD, class_reg, prop_name,
+                                             deco.property == 2 ? COLD_PROP_SET : COLD_PROP_GET, method_name.line);
+                    release_regs_to(deco_top);
+                    class_body_done_ = previous_.start;
+                    end_statement();
+                    continue;
+                }
 
                 /* OP_SETFIELD: class_reg.method_name = method_reg */
                 int mname_ki = state_->emitter.add_string_constant(
@@ -1277,7 +1611,7 @@ namespace zen
                 const int method_operand = name_operand(mname_ki, method_name.line);
                 state_->emitter.emit_abc(OP_SETFIELD, class_reg, method_operand, method_reg,
                                          method_name.line);
-                if (method_kind != 0)
+                if (method_kind != 0 && !wrapped)
                 {
                     /* __method_kind__(method, kind): marks the function, so Cls.m(...) passes the class in R0. */
                     const int helper = find_or_add_global("__method_kind__", 15);
@@ -1292,14 +1626,14 @@ namespace zen
                     free_reg(m_r);
                     free_reg(fn_r);
                 }
-                free_reg(method_reg);
+                release_regs_to(deco_top);
                 class_body_done_ = previous_.start;
 
                 end_statement();
             }
-            else if (match(TOK_PASS) || match(TOK_STRING))
+            else if (match(TOK_PASS) || match(TOK_STRING) || match(TOK_ELLIPSIS))
             {
-                /* `pass`, or a docstring: nothing to compile. */
+                /* `pass`, `...` or a docstring: nothing to compile. */
                 end_statement();
             }
             else if (check(TOK_IDENTIFIER))
@@ -1311,6 +1645,11 @@ namespace zen
                 ** place to run code. */
                 advance();
                 Token field_name = previous_;
+                if (check(TOK_EQ) && method_alias(field_name, class_reg))
+                {
+                    end_statement();
+                    continue;
+                }
                 if (class_has_method(field_name) &&
                     !native_property_of(current_class_.start, current_class_.length, token_string(field_name)))
                     error_field_hides_method(field_name);
@@ -1325,9 +1664,10 @@ namespace zen
                 Token field_class_tok;
                 if (match(TOK_COLON))
                 {
-                    if (check(TOK_STRING) || check(TOK_FSTRING))
+                    if (check(TOK_STRING) || check(TOK_FSTRING) || check(TOK_NONE))
                     {
                         advance();
+                        skip_nullable_suffix();
                     }
                     else
                     {
@@ -1346,6 +1686,7 @@ namespace zen
                                 else if (match(TOK_RBRACKET)) depth--;
                                 else advance();
                             }
+                            skip_nullable_suffix();
                         }
                     }
                 }
@@ -1390,8 +1731,10 @@ namespace zen
                     }
                     if (!literal)
                     {
+                        if (token_is(current_, "property") && peek_token().type == TOK_LPAREN)
+                            error_at_current("property(...) as a call is not supported; write @property over the method.");
                         value_reg = alloc_reg();
-                        const int r = expression(value_reg);
+                        const int r = tuple_expression(value_reg);
                         if (r != value_reg)
                             state_->emitter.emit_abc(OP_MOVE, value_reg, r, 0, previous_.line);
                         if (had_error_)
@@ -1444,37 +1787,6 @@ namespace zen
             {
                 error_at_current("A class inside a class body is not supported; define it at module level.");
                 advance();
-            }
-            else if (check(TOK_AT))
-            {
-                /* @staticmethod and @classmethod, each on its own line right before a def. Others are refused. */
-                advance();
-                int kind = 0;
-                if (check(TOK_IDENTIFIER) && current_.length == 12 && memcmp(current_.start, "staticmethod", 12) == 0)
-                    kind = 1;
-                else if (check(TOK_IDENTIFIER) && current_.length == 11 &&
-                         memcmp(current_.start, "classmethod", 11) == 0)
-                    kind = 2;
-                if (kind == 0 || pending_method_kind_ != 0)
-                {
-                    error_at_current(pending_method_kind_ != 0
-                                         ? "A method takes one of @staticmethod or @classmethod, not both."
-                                         : "Decorators on methods other than @staticmethod and @classmethod (@property, "
-                                           "...) are not supported inside a class; use a plain method.");
-                    while (!check(TOK_NEWLINE) && !check(TOK_DEDENT) && !check(TOK_EOF))
-                        advance();
-                    match(TOK_NEWLINE);
-                    pending_method_kind_ = 0;
-                }
-                else
-                {
-                    advance();
-                    consume(TOK_NEWLINE, "Expected a new line after the decorator.");
-                    while (match(TOK_NEWLINE)) {}
-                    if (!check(TOK_DEF))
-                        error_at_current("Expected 'def' after @staticmethod / @classmethod.");
-                    pending_method_kind_ = kind;
-                }
             }
             else
             {
@@ -2000,24 +2312,15 @@ namespace zen
         }
         else if (match(TOK_MATCH))
         {
-            /* `match = 3`, `match.x`, `match += 1`: the keyword used as a name (error_at says so) */
-            if (check(TOK_EQ) || check(TOK_DOT) || check(TOK_NEWLINE) || check(TOK_COMMA) || check(TOK_PLUS_EQ) ||
-                check(TOK_MINUS_EQ) || check(TOK_STAR_EQ) || check(TOK_SLASH_EQ) || check(TOK_COLON))
-                error_at(previous_, "Expected the value to match after it.");
-            else
-                match_statement();
+            match_statement();
         }
         else if (match(TOK_WHILE))
         {
             while_statement();
-            if (check(TOK_ELSE))
-                error_at_current("'else' after a loop is not supported in zenpy; set a flag before the loop (found = False), set it where you break, and test it after.");
         }
         else if (match(TOK_FOR))
         {
             for_statement();
-            if (check(TOK_ELSE))
-                error_at_current("'else' after a loop is not supported in zenpy; set a flag before the loop (found = False), set it where you break, and test it after.");
         }
         else if (match(TOK_RETURN))
         {
@@ -2074,8 +2377,9 @@ namespace zen
                 }
             } while (match(TOK_COMMA));
         }
-        else if (match(TOK_PRINT))
+        else if (check(TOK_PRINT) && print_statement_ahead())
         {
+            advance();
             print_statement();
         }
         else
@@ -2105,6 +2409,8 @@ namespace zen
                     {
                         advance(); /* quoted type hint like 'list[int]' */
                     }
+                    else if (match(TOK_NONE))
+                        skip_nullable_suffix();
                     else if (check(TOK_IDENTIFIER))
                     {
                         type_tok = current_;
@@ -2133,6 +2439,8 @@ namespace zen
                                 else if (match(TOK_RBRACKET)) depth--;
                                 else advance();
                             }
+                            if (skip_nullable_suffix())
+                                has_array_element_type = false;
                         }
                     }
                     if (match(TOK_EQ))
@@ -2145,7 +2453,7 @@ namespace zen
                                 set_local_type_hint(local, type_tok);
                             else if (has_array_element_type)
                                 set_local_array_element_type(local, array_element_tok);
-                            int val = expression(local);
+                            int val = tuple_expression(local);
                             if (val != local) emit_move(local, val);
                         }
                         else if (state_->parent != nullptr && !is_declared_global(name_tok))
@@ -2161,7 +2469,7 @@ namespace zen
                                 set_local_type_hint(local_reg, type_tok);
                             else if (has_array_element_type)
                                 set_local_array_element_type(local_reg, array_element_tok);
-                            int val = expression(local_reg);
+                            int val = tuple_expression(local_reg);
                             if (val != local_reg) emit_move(local_reg, val);
                             start_local(local);
                         }
@@ -2173,7 +2481,7 @@ namespace zen
                                 set_global_type_hint(gidx, type_tok);
                             else if (has_array_element_type)
                                 set_global_array_element_type(gidx, array_element_tok);
-                            int val = expression(-1);
+                            int val = tuple_expression(-1);
                             state_->emitter.emit_abx(OP_SETGLOBAL, val, gidx, name_tok.line);
                             free_reg(val);
                         }
@@ -2627,6 +2935,7 @@ namespace zen
         loop.break_count = 0;
         loop.continue_count = 0;
         loop.continue_forward = false;
+        loop.scoped = false;
         loop.scope_depth = state_->scope_depth;
 
         int loop_start = state_->emitter.current_offset();
@@ -2715,6 +3024,7 @@ namespace zen
         patch_cond_jumps(exit_jumps, n_exit);
         if (hoisted_reg >= 0 && state_->next_reg == hoisted_reg + 1)
             state_->next_reg = regs_at_start;
+        const int to_else = check(TOK_ELSE) ? loop_ended() : -1;
 
         /* Patch breaks */
         for (int i = 0; i < loop.break_count; i++)
@@ -2722,6 +3032,27 @@ namespace zen
 
         state_->loop_depth--;
         leave_loop_regs();
+        if (to_else >= 0)
+            loop_else(to_else);
+    }
+
+    /* The loop ended by itself and an `else` follows: the way there does by itself what end_scope() does for `break`. */
+    int Compiler::loop_ended()
+    {
+        for (int i = state_->local_count - 1; i >= 0 && state_->locals[i].depth >= state_->scope_depth; i--)
+            if (state_->locals[i].captured && state_->scope_depth > 0 && state_->loops[state_->loop_depth - 1].scoped)
+                state_->emitter.emit_abc(OP_CLOSE, state_->locals[i].reg, 0, 0, previous_.line);
+        return state_->emitter.emit_jump(OP_JMP, 0, previous_.line);
+    }
+
+    /* The `else` of a loop, once the loop is closed; `break` goes past it. */
+    void Compiler::loop_else(int to_else)
+    {
+        const int end = state_->emitter.emit_jump(OP_JMP, 0, previous_.line);
+        state_->emitter.patch_jump(to_else);
+        advance();
+        colon_block();
+        state_->emitter.patch_jump(end);
     }
 
     /* =========================================================
@@ -2764,11 +3095,9 @@ namespace zen
                                                            : "Expected variable name in for-unpack.");
                 if (var_count < 8)
                     var_names[var_count++] = previous_;
-                else
-                    error("At most 8 plain names in a for target; use brackets.");
-            } while (match(TOK_COMMA));
+            } while (match(TOK_COMMA) && !check(TOK_IN));
         }
-        const bool unpack = general || var_count > 1;
+        const bool unpack = general || var_count > 1 || previous_.type == TOK_COMMA; /* `for a, in xs` */
 
         consume(TOK_IN, "Expected 'in' after variable name.");
 
@@ -2922,6 +3251,7 @@ namespace zen
             loop.break_count = 0;
             loop.continue_count = 0;
             loop.continue_forward = true;
+            loop.scoped = true;
             loop.scope_depth = state_->scope_depth;
 
             int prep = state_->emitter.emit_asbx(OP_FORPREP, base, 0, line);
@@ -2940,18 +3270,29 @@ namespace zen
             int back = loop_start - (state_->emitter.current_offset() + 1);
             state_->emitter.emit_asbx(OP_FORLOOP, base, back, previous_.line);
 
+            int to_else = -1;
+            if (check(TOK_ELSE))
+            {
+                if (!copy_each && outer_reg >= 0)
+                    emit_move(outer_reg, var_reg);
+                state_->emitter.patch_jump(prep);
+                to_else = loop_ended();
+            }
             /* Leaving by the end or by `break` hands the last value on; a loop that never ran skips it. */
             for (int i = 0; i < loop.break_count; i++)
                 state_->emitter.patch_jump(loop.breaks[i]);
             if (!copy_each && outer_reg >= 0)
                 emit_move(outer_reg, var_reg);
-            state_->emitter.patch_jump(prep);
+            if (to_else < 0)
+                state_->emitter.patch_jump(prep);
 
             state_->loop_depth--;
             leave_loop_regs();
             leave_reserve_region();
             end_scope();
             release_regs_to(top_before);
+            if (to_else >= 0)
+                loop_else(to_else);
             return;
         }
 
@@ -2967,7 +3308,7 @@ namespace zen
         {
             /* Iterable expression — R[iter_reg] */
             iter_reg = alloc_reg();
-            int iter_result = expression(iter_reg);
+            int iter_result = tuple_expression(iter_reg);
             if (iter_result != iter_reg) emit_move(iter_reg, iter_result);
             /* Whatever the iterable expression allocated above iter_reg (an
             ** array literal's element temps, for one) is dead now; the index
@@ -3028,6 +3369,7 @@ namespace zen
         loop.break_count = 0;
         loop.continue_count = 0;
         loop.continue_forward = false;
+        loop.scoped = true;
         loop.scope_depth = state_->scope_depth;
 
         /* The step lives at the bottom (OP_FOR_NEXT): enter through a jump
@@ -3052,12 +3394,13 @@ namespace zen
             bool declared = false;
             star_index_ = -1;
             const int count = scan_target_list(kTargetsKeep, &declared);
+            const bool comma_ended = previous_.type == TOK_COMMA;
             const int star = star_index_;
             star_index_ = -1;
             lexer_.restore_state(tgt_lex);
             current_ = tgt_cur;
             previous_ = tgt_prev;
-            store_target_list(count == 1 && star < 0 ? var_reg : unpack_to_temps(var_reg, count, star));
+            store_target_list(count == 1 && star < 0 && !comma_ended ? var_reg : unpack_to_temps(var_reg, count, star));
             state_->next_reg = top;
             lexer_.restore_state(after_lex);
             current_ = after_cur;
@@ -3072,12 +3415,14 @@ namespace zen
                                          previous_.line);
             if (unpack_copy) /* registers not consecutive: unpacked to the loop's own, copied out */
                 for (int vi = 0; vi < var_count; vi++)
+                {
                     if (unpack_outer[vi] >= 0)
                         emit_move(unpack_outer[vi], var_reg + 1 + vi);
                     else if (var_names[vi].type != TOK_UNDERSCORE) /* declared global */
                         state_->emitter.emit_abx(OP_SETGLOBAL, var_reg + 1 + vi,
                                                  find_or_add_global(var_names[vi].start, var_names[vi].length),
                                                  previous_.line);
+                }
             if (unpack_globals)
                 for (int vi = 0; vi < var_count; vi++)
                     if (var_names[vi].type != TOK_UNDERSCORE)
@@ -3102,6 +3447,7 @@ namespace zen
         }
         else
             state_->emitter.emit_for_next(var_reg, iter_reg, loop_start, for_line);
+        const int to_else = check(TOK_ELSE) ? loop_ended() : -1;
 
         /* Patch breaks */
         for (int i = 0; i < loop.break_count; i++)
@@ -3112,6 +3458,8 @@ namespace zen
         leave_reserve_region();
         end_scope();
         release_regs_to(top_before);
+        if (to_else >= 0)
+            loop_else(to_else);
     }
 
     /* =========================================================
@@ -3128,13 +3476,7 @@ namespace zen
                 state_->emitter.emit_abc(OP_LOADNIL, ctx.val_reg, 0, 0, previous_.line);
             else
             {
-                int reg = expression(-1);
-                if (check(TOK_COMMA))
-                {
-                    error("A return of several values inside try/finally is not supported: return a list.");
-                    while (match(TOK_COMMA))
-                        expression(-1);
-                }
+                int reg = tuple_expression(-1);
                 emit_move(ctx.val_reg, reg);
                 free_reg(reg);
             }
@@ -3142,7 +3484,14 @@ namespace zen
             finally_jump(2, previous_.line);
             return;
         }
-        if (check(TOK_NEWLINE) || check(TOK_EOF) || check(TOK_DEDENT) || check(TOK_SEMICOLON))
+        const bool bare = check(TOK_NEWLINE) || check(TOK_EOF) || check(TOK_DEDENT) || check(TOK_SEMICOLON);
+        if (state_->is_init)
+        {
+            const int top = state_->next_reg;
+            emit_init_return(bare ? -1 : tuple_expression(-1), previous_.line);
+            state_->next_reg = top;
+        }
+        else if (bare)
         {
             /* return None */
             close_captured_locals();
@@ -3152,27 +3501,20 @@ namespace zen
         {
             int ret_rhs_start = state_->emitter.current_offset();
             int ret_jumps_before = state_->emitter.jump_count();
-            int reg = expression(-1);
+            static const int kMaxReturn = 8;
+            int reg = tuple_needs_list(kMaxReturn) ? tuple_expression(-1) : expression(-1);
 
             /* Tuple return: return a, b, c
                Evaluate all expressions into temps FIRST, then move to R[0..N-1]
                to avoid clobbering locals used in subsequent expressions. */
             if (check(TOK_COMMA))
             {
-                static const int kMaxReturn = 8;
                 int tmps[kMaxReturn];
                 int count = 0;
                 tmps[count++] = reg; /* first expr already evaluated */
 
-                while (match(TOK_COMMA))
-                {
-                    if (count == kMaxReturn)
-                    {
-                        error("A return takes at most 8 values: return a list or a tuple of them, return [a, b, ...].");
-                        break;
-                    }
+                while (count < kMaxReturn && match(TOK_COMMA)) /* more go in a list, see tuple_needs_list */
                     tmps[count++] = expression(-1);
-                }
 
                 close_captured_locals();
 
@@ -3337,8 +3679,22 @@ namespace zen
             finally_jump(2, line);
             return;
         }
+        if (state_->is_init)
+        {
+            emit_init_return(val_reg, line);
+            return;
+        }
         close_captured_locals();
         emit_move(0, val_reg);
+        state_->emitter.emit_abc(OP_RETURN, 0, 1, 0, line);
+    }
+
+    /* `return` in __init__: the call gives the new object. A value other than None is an error when it runs. */
+    void Compiler::emit_init_return(int val_reg, int line)
+    {
+        if (val_reg >= 0)
+            state_->emitter.emit_abc(OP_COLD, val_reg, 0, COLD_INIT_RETURN, line);
+        close_captured_locals();
         state_->emitter.emit_abc(OP_RETURN, 0, 1, 0, line);
     }
 
@@ -3937,17 +4293,16 @@ namespace zen
             container = parse_precedence(PREC_CALL + 1, -1);
 
         consume(TOK_LBRACKET, "Expected '[' after 'del' target.");
+        int key = check(TOK_COLON) ? -1 : expression(-1);
         if (check(TOK_COLON))
         {
-            error_at_current("'del' of a slice is not supported; use pop() in a loop or build a new list.");
+            const int base = slice_operands(key);
+            state_->emitter.emit_abc(OP_COLD, container, base, COLD_DEL_SLICE, previous_.line);
+            state_->next_reg = base;
+            free_reg(container);
             return;
         }
-        int key = subscript_tuple_tail(expression(-1));
-        if (check(TOK_COLON))
-        {
-            error_at_current("'del' of a slice is not supported; use pop() in a loop or build a new list.");
-            return;
-        }
+        key = subscript_tuple_tail(key);
         consume(TOK_RBRACKET, "Expected ']' after index.");
         state_->emitter.emit_abc(OP_DELINDEX, container, key, 0, previous_.line);
         free_reg(key);
@@ -3957,6 +4312,40 @@ namespace zen
     /* =========================================================
     ** print(args) — built-in statement (temporary)
     ** ========================================================= */
+
+    static bool is_open_bracket(TokenType t)
+    {
+        return t == TOK_LPAREN || t == TOK_LBRACKET || t == TOK_LBRACE;
+    }
+
+    static bool is_close_bracket(TokenType t)
+    {
+        return t == TOK_RPAREN || t == TOK_RBRACKET || t == TOK_RBRACE;
+    }
+
+    /* `print(...)` and nothing after it, with print still the builtin. Otherwise it is a name: `print(x) or f()`. */
+    bool Compiler::print_statement_ahead()
+    {
+        Token name = current_;
+        name.type = TOK_IDENTIFIER;
+        /* a slot that does not hold the builtin was made by `print = f` */
+        const int slot = find_global_slot(name.start, name.length);
+        if (name_is_rebound(name) || (slot >= 0 && !vm_->is_late_builtin(vm_->get_global(slot))))
+            return false;
+        const LexerState ls = lexer_.save_state();
+        int depth = 0;
+        TokenType t;
+        do
+        {
+            t = lexer_.next_token().type;
+            depth += is_open_bracket(t) ? 1 : is_close_bracket(t) ? -1 : 0;
+        } while (depth > 0 && t != TOK_EOF && t != TOK_ERROR);
+        if (depth == 0)
+            t = lexer_.next_token().type;
+        lexer_.restore_state(ls);
+        /* an error in the arguments is best told by the statement */
+        return t == TOK_NEWLINE || t == TOK_SEMICOLON || t == TOK_EOF || t == TOK_ERROR || t == TOK_DEDENT;
+    }
 
     void Compiler::print_statement()
     {
@@ -3995,8 +4384,10 @@ namespace zen
                     end_reg = r;
                 else if (kw.length == 4 && memcmp(kw.start, "file", 4) == 0)
                     file_reg = r;
+                else if (kw.length == 5 && memcmp(kw.start, "flush", 5) == 0)
+                    continue; /* the output is not held back */
                 else
-                    error("print() only accepts the keywords sep=, end= and file=.");
+                    error("print() only accepts the keywords sep=, end=, file= and flush=.");
                 continue;
             }
             if (nvals >= kMaxPrintArgs)
@@ -4156,16 +4547,6 @@ namespace zen
                t == TOK_IN || t == TOK_NEWLINE || t == TOK_EOF || t == TOK_SEMICOLON;
     }
 
-    static bool is_open_bracket(TokenType t)
-    {
-        return t == TOK_LPAREN || t == TOK_LBRACKET || t == TOK_LBRACE;
-    }
-
-    static bool is_close_bracket(TokenType t)
-    {
-        return t == TOK_RPAREN || t == TOK_RBRACKET || t == TOK_RBRACE;
-    }
-
     bool Compiler::assignment_ahead()
     {
         const LexerState ls = lexer_.save_state();
@@ -4190,7 +4571,7 @@ namespace zen
     }
 
     /* 0: not a chain, or one the single-assignment code handles; 1: a chain of plain names; 2: a chain with a
-    ** subscript or attribute target; 3: a chain with a list of targets and a tuple for value */
+    ** subscript, an attribute or a list of names for a target */
     int Compiler::chain_assign_kind(int *equals_out)
     {
         const LexerState ls = lexer_.save_state();
@@ -4245,7 +4626,8 @@ namespace zen
             else if (depth == 0 && t.type == TOK_COMMA)
                 comma = true;
             else if (depth == 0 && t.type != TOK_IDENTIFIER && t.type != TOK_SELF && t.type != TOK_DOT &&
-                     t.type != TOK_UNDERSCORE)
+                     t.type != TOK_UNDERSCORE &&
+                     !(t.type == TOK_STAR && (segment_tokens == 0 || last.type == TOK_COMMA)))
                 malformed = true;
             segment_tokens++;
         }
@@ -4258,9 +4640,7 @@ namespace zen
             return 2;
         if (equals < 2)
             return 0;
-        if (listed)
-            return comma ? 3 : 0;
-        return complex ? 2 : 1;
+        return complex || listed ? 2 : 1;
     }
 
     /* `t1 = t2 = value`: the value first, then the targets left to right, as CPython does */
@@ -4271,11 +4651,14 @@ namespace zen
         const Token start_cur = current_;
         const Token start_prev = previous_;
         bool declared = false;
+        bool listed = false;
         for (int k = 0; k < equals && !abort_parse_; k++)
         {
             star_index_ = -1;
             target_depth_ = 0;
-            scan_target_list(kTargetsFunctionLocals, &declared);
+            const bool bracketed = target_group_ahead();
+            listed = scan_target_list(kTargetsFunctionLocals, &declared) > 1 || bracketed ||
+                     previous_.type == TOK_COMMA || listed;
             consume(TOK_EQ, "Expected '=' in chained assignment.");
         }
         if (abort_parse_)
@@ -4285,7 +4668,14 @@ namespace zen
         }
         if (declared)
             saved = state_->next_reg;
-        const int value = expression(-1);
+        int value = tuple_expression(-1);
+        if (listed && is_local_reg(value))
+        {
+            /* `a, b = c = a`: the first targets may write the variable the value is read from */
+            const int held = alloc_reg();
+            emit_move(held, value);
+            value = held;
+        }
         const LexerState end_lex = lexer_.save_state();
         const Token end_cur = current_;
         const Token end_prev = previous_;
@@ -4294,13 +4684,60 @@ namespace zen
         previous_ = start_prev;
         for (int k = 0; k < equals && !abort_parse_; k++)
         {
-            store_target(value);
+            const LexerState target_lex = lexer_.save_state();
+            const Token target_cur = current_;
+            const Token target_prev = previous_;
+            star_index_ = -1;
+            target_depth_ = 0;
+            const int count = scan_target_list(kTargetsKeep, &declared);
+            const int star = star_index_;
+            const bool lone = count == 1 && star < 0 && previous_.type != TOK_COMMA;
+            star_index_ = -1;
+            lexer_.restore_state(target_lex);
+            current_ = target_cur;
+            previous_ = target_prev;
+            if (abort_parse_)
+                break;
+            const int top = state_->next_reg;
+            store_target_list(lone ? value : unpack_to_temps(value, count, star));
+            state_->next_reg = top;
             consume(TOK_EQ, "Expected '=' in chained assignment.");
         }
         lexer_.restore_state(end_lex);
         current_ = end_cur;
         previous_ = end_prev;
         state_->next_reg = saved;
+    }
+
+    /* The values ahead, up to the end of the statement, cannot each go to a register of their own: one of them is
+    ** starred, there is a comma after the last, or they are more than max_items. */
+    bool Compiler::tuple_needs_list(int max_items)
+    {
+        if (check(TOK_STAR))
+            return true;
+        const LexerState ls = lexer_.save_state();
+        int depth = 0, commas = 0;
+        bool needs = false;
+        TokenType last = TOK_EOF;
+        for (Token t = current_; !needs; last = t.type, t = lexer_.next_token())
+        {
+            if (t.type == TOK_EOF || t.type == TOK_ERROR ||
+                (depth == 0 && (t.type == TOK_NEWLINE || t.type == TOK_SEMICOLON || t.type == TOK_EQ)))
+            {
+                needs = depth == 0 && last == TOK_COMMA;
+                break;
+            }
+            if (is_open_bracket(t.type))
+                depth++;
+            else if (is_close_bracket(t.type))
+                depth--;
+            else if (depth == 0 && t.type == TOK_COMMA)
+                needs = ++commas >= max_items;
+            else if (depth == 0 && t.type == TOK_STAR && last == TOK_COMMA)
+                needs = true;
+        }
+        lexer_.restore_state(ls);
+        return needs;
     }
 
     Token Compiler::peek_token()
@@ -4424,6 +4861,8 @@ namespace zen
                                    is_target_end(peek_token().type);
                 if (plain && declare == kTargetsFunctionLocals && declare_function_local(first))
                     *declared = true;
+                else if (plain && declare == kTargetsFresh)
+                    add_local(first);
                 else if (plain && declare == kTargetsLoopLocals)
                 {
                     /* in a function the names outlive the loop: function locals, not the loop's own */
@@ -4463,11 +4902,14 @@ namespace zen
     {
         const LexerState ls = lexer_.save_state();
         int depth = 0;
+        int commas = 0;
         bool complex = false;
         for (Token t = current_;; t = lexer_.next_token())
         {
             if (t.type == TOK_EOF || t.type == TOK_ERROR || t.type == TOK_NEWLINE || t.type == TOK_COLON)
                 break;
+            if (t.type == TOK_COMMA && ++commas == 8)
+                complex = true; /* the tables of plain names hold 8 */
             if (t.type == TOK_IN && depth == 0)
                 break;
             if (t.type == TOK_DOT || t.type == TOK_LBRACKET || t.type == TOK_STAR || t.type == TOK_LPAREN)
@@ -4595,11 +5037,6 @@ namespace zen
 
         int chain_equals = 0;
         const int chain_kind = chain_assign_kind(&chain_equals);
-        if (chain_kind == 3)
-        {
-            error_at_current("A chained assignment with a list of targets takes a parenthesised tuple.");
-            return;
-        }
         if (chain_kind == 2)
         {
             chain_assignment(chain_equals);
@@ -4655,7 +5092,9 @@ namespace zen
             if (state_->next_reg > state_->max_reg) state_->max_reg = state_->next_reg;
             bool saved_multi_rhs = multi_assign_rhs_;
             multi_assign_rhs_ = true; /* keep the call patchable: see patch_c_at below */
-            int r0 = chain_expression(rhs_base);
+            /* a star or a trailing comma among the values: they are one list, taken apart below */
+            const bool gathered = tuple_needs_list(0x7FFFFFFF);
+            int r0 = gathered ? tuple_expression(-1) : parse_precedence(PREC_ASSIGNMENT, rhs_base);
             multi_assign_rhs_ = saved_multi_rhs;
 
             int src_base = rhs_base;
@@ -4669,11 +5108,7 @@ namespace zen
                     state_->emitter.emit_abc(OP_NEWARRAY, holder, 0, 0, previous_.line);
                     state_->emitter.emit_abc(OP_APPEND, holder, r0, 0, previous_.line);
                     while (match(TOK_COMMA))
-                    {
-                        int e = expression(-1);
-                        state_->emitter.emit_abc(OP_APPEND, holder, e, 0, previous_.line);
-                        free_reg(e);
-                    }
+                        display_item(holder);
                 }
                 else
                     holder = r0;
@@ -4684,8 +5119,6 @@ namespace zen
             }
             else if (check(TOK_COMMA))
             {
-                if (lhs_count == 1)
-                    error_at_current("A tuple needs parentheses here: write (a, b).");
                 /* Tuple RHS */
                 if (r0 != rhs_base) emit_move(rhs_base, r0);
                 int rhs_count = 1;
@@ -4757,7 +5190,7 @@ namespace zen
                         }
                     }
                 }
-                if (lhs_count < 2)
+                if (lhs_count < 2 || gathered)
                     call_offset = -1; /* `a, = f()`: one result, a sequence of one */
                 if (call_offset < 0)
                 {

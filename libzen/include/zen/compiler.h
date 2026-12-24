@@ -130,6 +130,7 @@ namespace zen
         /* A numeric for's step instruction sits after the body, so its
         ** `continue` is a forward jump patched once the body is done. */
         bool continue_forward;
+        bool scoped; /* a `for`: its variables are a scope of their own */
         int continues[64];
         int continue_count;
     };
@@ -173,7 +174,12 @@ namespace zen
         ** and so is the body's final statement. Lets `a.m().n()` keep the
         ** receiver's static class across the chain. */
         bool returns_self;
+        uint8_t decorated; /* kSigStatic... */
     };
+
+    /* What stands over a def, as the pre-scan sees it. Behind a decorator of the program the name holds whatever that
+    ** decorator returned, so nothing about the parameters is known at the call. */
+    enum : uint8_t { kSigStatic = 1, kSigClassMethod = 2, kSigDecorator = 4, kSigProperty = 8 };
 
     /* Class → parent, so `self.method()` can find a method the class
     ** inherited rather than declared. */
@@ -266,6 +272,7 @@ namespace zen
         bool had_eval_return;       /* expression_statement emitted a return in eval mode */
         bool is_generator;          /* function contains yield → mark as generator */
         bool calls_super_init = false; /* the body has super().__init__(...) */
+        bool is_init = false; /* the body of __init__: every return gives self, and `return x` is a TypeError */
         bool receiver_not_self = false; /* @staticmethod/@classmethod: R0 is not an instance of the class */
         /* For the error that names the function: its name ("Class.method", "<lambda>",
         ** null at the top level of a file) and the line where its def starts. */
@@ -416,10 +423,39 @@ namespace zen
             int default_count = 0;
             DynamicDefault dyn[kMaxDynamicDefaults];
             int dyn_count = 0;
+            /* Parameters only a keyword reaches that cannot be plain ones: after *args, or a required one after a
+            ** default. They are locals the function fills from the names of its call (emit_parameters). */
+            struct KeywordOnly
+            {
+                Token name;
+                int reg;
+                Value value;
+                bool is_strk;
+                bool required;
+            };
+            static const int kMaxKeywordOnly = 32;
+            KeywordOnly kwonly[kMaxKeywordOnly];
+            int kwonly_count = 0;
         };
-        void parameter_list(ParamList &p);
-        void store_parameters(ObjFunc *fn, const ParamList &p);
+        void parameter_list(ParamList &p, bool lambda = false);
+        void emit_parameters(ParamList &p, int line);
+        /* receiver: the method becomes a function that takes it as its first parameter, of that name. */
+        void store_parameters(ObjFunc *fn, const ParamList &p, const Token *receiver = nullptr);
+        Token hidden_name(char kind);
         void class_declaration();
+        int class_parent(Token &parent_name);
+        void skip_brackets();
+        struct MethodDecorators
+        {
+            int kind = 0;     /* 1 @staticmethod, 2 @classmethod */
+            int property = 0; /* 1 @property, 2 @name.setter */
+            Token property_name;
+            int regs[8]; /* the decorators of the program, in a row */
+            int count = 0;
+            int arg = -1; /* where the innermost takes the function */
+        };
+        bool method_decorators(MethodDecorators &d);
+        bool method_alias(const Token &name, int class_reg);
         void decorated_class();
         void struct_declaration();
         void enum_declaration();
@@ -437,6 +473,8 @@ namespace zen
         void if_statement();
         void match_statement();
         void while_statement();
+        int loop_ended();
+        void loop_else(int to_else);
         void for_statement();
         /* True when the tokens ahead are `range(` naming the builtin (no
         ** local, `global`, def or class shadows it) with positional
@@ -459,6 +497,7 @@ namespace zen
         void emit_break(int line);
         void emit_continue(int line);
         void emit_return_value(int val_reg, int line);
+        void emit_init_return(int val_reg, int line);
         void break_statement();
         void continue_statement();
         void pass_statement();
@@ -466,6 +505,7 @@ namespace zen
         void del_statement();
         const char *del_stop_at_ = nullptr; /* `del a.b` / `del a[k]`: the parse of `a` stops at this `.` or `[` */
         void print_statement();
+        bool print_statement_ahead();
         void expression_statement();
         void assignment_or_expr();
 
@@ -477,14 +517,16 @@ namespace zen
         int fresh_local_reg_ = -1; /* the register of a new local whose first value is being compiled: a call may use it as its base */
         int chain_assign_kind(int *equals_out);
         void chain_assignment(int equals);
+        bool tuple_needs_list(int max_items);
         Token peek_token();
         bool target_group_ahead();
         bool group_assign_ahead();
         void skip_target();
         /* declare: kTargetsKeep leaves the names alone, kTargetsFunctionLocals
         ** makes new names inside a function locals (assignment),
-        ** kTargetsLoopLocals gives every name a fresh local (for loop). */
-        enum { kTargetsKeep, kTargetsFunctionLocals, kTargetsLoopLocals };
+        ** kTargetsLoopLocals gives every name a fresh local (for loop),
+        ** kTargetsFresh makes every name a new local (comprehension). */
+        enum { kTargetsKeep, kTargetsFunctionLocals, kTargetsLoopLocals, kTargetsFresh };
         int scan_target_list(int declare, bool *declared);
         int star_index_ = -1; /* position of the starred target found by the last scan_target_list, or -1 */
         int target_depth_ = 0;
@@ -498,6 +540,13 @@ namespace zen
         int assigned_value();
         bool match_name_assign(const Token &name, AssignLevel can_assign, bool &walrus);
         int chain_expression(int dest);
+        int tuple_expression(int dest);
+        int tuple_items(int first, int dest, int lit_start, bool parens);
+        bool tuple_ends() const;
+        int display_item(int list);
+        int list_items(int list);
+        void dict_items(int map);
+        void set_items(int set);
         int statement_expression(int dest);
 
         /* --- Block parsing --- */
@@ -579,9 +628,12 @@ namespace zen
         int subscript_tuple_tail(int index);
         int result_reg(int dest, int left);
         int result_reg_after(int dest, int left, int right);
-        int refuse_slice_store(int reg, AssignLevel can_assign);
-        int slice_expr(int obj, int dest, int start_reg);
+        int slice_operands(int start_reg);
+        int slice_expr(int obj, int dest, int start_reg, AssignLevel can_assign);
         int array_literal(int dest);
+        int paren_expr(int dest);
+        int generator_expression(int dest, bool as_list, const LexerState &body_lex, Token body_cur, Token body_prev);
+        bool reads_all_of_argument(const Token &callee);
         int map_literal(int dest);
         int lambda_expr(int dest);
         bool function_nesting_too_deep();
@@ -613,7 +665,14 @@ namespace zen
         /* --- Keyword arguments (compile-time, see FuncSig) --- */
         void prescan_signatures(const char *source, const char *filename);
         Token scan_signature(Lexer &scan, const char *owner, int owner_len,
-                             const Token &name, bool static_method = false);
+                             const Token &name, uint8_t decorated = 0);
+        /* The decorator that starts at the '@' just read: a kSig flag. On return t is the first token after what was read. */
+        uint8_t scan_decorator(Lexer &scan, Token &t);
+        static bool token_is(const Token &t, const char *text);
+        static bool is_marker_decorator(const Token &t);
+        static bool is_marker_base(const Token &name, const Token &next);
+        void scan_parent(Lexer &scan, Token &t, const char *&parent, int32_t &parent_len);
+        void alias_signature(const char *owner, int owner_len, const Token &alias, const Token &method);
         bool sig_reserve(int extra_sigs, int extra_params);
         void free_signatures();
         const FuncSig *find_signature(const char *owner, int owner_len,
@@ -713,6 +772,8 @@ namespace zen
         void store_locvars(ObjFunc *fn);
         int named_variable(const Token &name, int dest, AssignLevel can_assign);
         bool sandbox_refuses(const Token &name) const;
+        bool augmented_ahead() const { return current_.type >= TOK_PLUS_EQ && current_.type <= TOK_RSHIFT_EQ; }
+        bool augment_unbound(const Token &name);
 
         /* --- Scope management --- */
         void begin_scope();
@@ -758,7 +819,9 @@ namespace zen
         /* Branch-on-condition for if/while: fuses a trailing LT/LE into the
         ** two-word compare-and-jump. Returns the offset to patch; `fused`
         ** says which patch routine to use. */
-        void comprehension_into(int reg, int kind, const LexerState &body_lex, Token body_cur, Token body_prev, int line);
+        void comprehension_into(int reg, int kind, const LexerState &body_lex, Token body_cur, Token body_prev, int line,
+                                const OperandSnapshot *first_iter = nullptr);
+        void comprehension_targets(const LexerState &lex, Token cur, Token prev, int src);
         int emit_cond_jump(int cond, bool &fused);
         void patch_cond_jump(int offset, bool fused);
         /* emit_cond_jump plus: a condition that is exactly `not x` branches
@@ -801,6 +864,10 @@ namespace zen
         /* Expression nesting depth — the recursive-descent parser otherwise
         ** turns `((((...` into a C stack overflow. See parse_precedence. */
         int expr_depth_ = 0;
+        /* Set for the argument list about to be read: its callee reads an iterable to the end at once, so a generator
+        ** expression may be the list of its items; and the '(' of such an argument, when it is written in parentheses. */
+        bool eager_args_ = false;
+        const char *eager_generator_at_ = nullptr;
         const char *minus_operand_ = nullptr; /* the token right after a unary minus: 2**63 may stand there */
         bool int_min_pending_ = false;        /* that 2**63 was loaded as INT64_MIN: the minus has to fold it */
         bool silent_;          /* suppress error output (for try-compile) */
@@ -824,6 +891,8 @@ namespace zen
         int       err_count_;
 
         /* Class compilation context */
+        /* A class inside a method, a function in a class body...: its fields are put away while the inner class compiles. */
+        class ClassTables;
         Token current_class_;       /* name token of class being compiled */
         Token current_class_parent_; /* parent class name token (if any) */
         bool in_class_;             /* true while compiling a class body */
@@ -847,7 +916,6 @@ namespace zen
         static const int kMaxDecorators = 8;
         int pending_decorator_regs_[kMaxDecorators];
         int pending_decorator_count_;
-        int pending_method_kind_ = 0; /* @staticmethod (1) / @classmethod (2) before the next method */
 
         /* Class field index table — built as we see self.field = ... in methods.
         ** Enables OP_GETFIELD_IDX / OP_SETFIELD_IDX (O(1) field access).
@@ -961,6 +1029,7 @@ namespace zen
         int tuple_lit_start_;
         int tuple_lit_end_;
         OpCode add_aug_opcode(int rhs_start) const;
+        OpCode augmented_opcode(TokenType op, int rhs_start) const;
         /* The shape of the most recent simple comparison, left by
         ** comparison() for emit_cond_jump(): valid only while nothing else
         ** has been emitted since (end_offset == current offset). Lets

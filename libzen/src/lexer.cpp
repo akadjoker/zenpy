@@ -666,7 +666,133 @@ namespace zen
             return make_token(TOK_UNDERSCORE);
 
         TokenType type = check_keyword(start_, length);
+        switch (type)
+        {
+        case TOK_MATCH:
+        case TOK_RECORD:
+        case TOK_ENUM:
+        case TOK_CONST:
+        case TOK_USING:
+        case TOK_PRINT:
+            if (!soft_keyword_here(type))
+                type = TOK_IDENTIFIER;
+            break;
+        default:
+            break;
+        }
         return make_token(type);
+    }
+
+    /* Only blanks between start_ and the end of the statement before it. */
+    bool Lexer::statement_starts_here() const
+    {
+        if (bracket_level_ > 0)
+            return false;
+        const char *p = start_;
+        while (p > source_ && (p[-1] == ' ' || p[-1] == '\t'))
+            p--;
+        if (p == source_ || p[-1] == ';' || p[-1] == ':')
+            return true;
+        if (p[-1] != '\n')
+            return false;
+        p--;
+        if (p > source_ && p[-1] == '\r')
+            p--;
+        return p == source_ || p[-1] != '\\';
+    }
+
+    static const char *skip_blanks(const char *p)
+    {
+        while (*p == ' ' || *p == '\t')
+            p++;
+        return p;
+    }
+
+    /* Python has no such keywords, so the word is a name wherever its statement cannot start (`re.match`, `const = 3`,
+    ** `def record(...)`): the statements are `match value:`, `record Name`, `enum Name`, `const name`, `using name` and
+    ** `print(...)`. current_ is right after the word. */
+    bool Lexer::soft_keyword_here(TokenType type) const
+    {
+        if (!statement_starts_here())
+            return false;
+        const char *p = skip_blanks(current_);
+        if (type == TOK_PRINT)
+            return *p == '(';
+        if (isalpha((unsigned char)*p) || *p == '_')
+        {
+            const char *e = p;
+            while (isalnum((unsigned char)*e) || *e == '_')
+                e++;
+            const int len = (int)(e - p);
+            if (type == TOK_MATCH && len == 3 && memcmp(p, "not", 3) == 0)
+            {
+                /* `match not x:` but `match not in xs` */
+                const char *q = skip_blanks(e);
+                return !(q[0] == 'i' && q[1] == 'n' && !isalnum((unsigned char)q[2]) && q[2] != '_');
+            }
+            static const char *const operators[] = {"in", "is", "if", "and", "or", "not", "else", "for"};
+            for (const char *w : operators)
+                if ((int)strlen(w) == len && memcmp(p, w, (size_t)len) == 0)
+                    return false;
+            return true;
+        }
+        if (type != TOK_MATCH || *p == '\0')
+            return false;
+        /* `match (x):` and `match [a, b]:` look like a call and an index until the end of the line */
+        return (isdigit((unsigned char)*p) || strchr("\"'([{-~*", *p)) && line_ends_in_colon(p);
+    }
+
+    bool Lexer::line_ends_in_colon(const char *p) const
+    {
+        int depth = 0;
+        char last = 0;
+        for (; *p; p++)
+        {
+            if (*p == '#')
+            {
+                while (*p && *p != '\n')
+                    p++;
+                if (!*p)
+                    break;
+            }
+            if (*p == '\n')
+            {
+                if (depth <= 0)
+                    break;
+                continue;
+            }
+            if (*p == '\\' && p[1])
+            {
+                p++;
+                continue;
+            }
+            if (*p == '"' || *p == '\'')
+            {
+                const char q = *p;
+                const bool triple = p[1] == q && p[2] == q;
+                p += triple ? 3 : 1;
+                while (*p && !(*p == q && (!triple || (p[1] == q && p[2] == q))))
+                {
+                    if (*p == '\\' && p[1])
+                        p++;
+                    else if (*p == '\n' && !triple)
+                        return false;
+                    p++;
+                }
+                if (!*p)
+                    return false;
+                p += triple ? 2 : 0;
+                last = q;
+                continue;
+            }
+            if (strchr("([{", *p))
+                depth++;
+            else if (strchr(")]}", *p))
+                depth--;
+            if (*p != ' ' && *p != '\t' && *p != '\r')
+                last = *p;
+        }
+        return last == ':';
     }
 
     /* =========================================================

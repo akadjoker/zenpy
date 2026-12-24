@@ -210,6 +210,9 @@ namespace zen
         Token scan_number();
         Token scan_string(char quote);
         Token scan_identifier();
+        bool statement_starts_here() const;
+        bool soft_keyword_here(TokenType type) const;
+        bool line_ends_in_colon(const char *p) const;
 
         /* Indentation engine */
         int count_indent();

@@ -2582,6 +2582,69 @@ namespace zen
         }
     }
 
+    /* obj.__dict__ is a copy. What a script writes through it goes to the object here: `obj.__dict__.update(d)` (one dict,
+    ** or `**d`) and `obj.__dict__[k] = v`. False: neither, nothing was read. */
+    bool Compiler::write_through_dict(int obj, int reg)
+    {
+        const LexerState ls = lexer_.save_state();
+        const Token cur = current_, prev = previous_;
+        const int line = previous_.line;
+        const int saved = state_->next_reg;
+        if (match(TOK_DOT))
+        {
+            if (match(TOK_IDENTIFIER) && previous_.length == 6 && !memcmp(previous_.start, "update", 6) && match(TOK_LPAREN) &&
+                !check(TOK_RPAREN) && peek_token().type != TOK_EQ)
+            {
+                match(TOK_DSTAR);
+                const int from = expression(-1);
+                consume(TOK_RPAREN, "obj.__dict__.update() takes one dict: update(d) or update(**d).");
+                state_->emitter.emit_abc(OP_COLD, obj, from, COLD_VARS_UPDATE, line);
+                state_->next_reg = saved;
+                state_->emitter.emit_abc(OP_LOADNIL, reg, 0, 0, line);
+                if (obj != reg)
+                    free_reg(obj);
+                return true;
+            }
+        }
+        else
+        {
+            int depth = 0;
+            Token t = current_;
+            do
+            {
+                if (t.type == TOK_LBRACKET || t.type == TOK_LPAREN || t.type == TOK_LBRACE)
+                    depth++;
+                else if (t.type == TOK_RBRACKET || t.type == TOK_RPAREN || t.type == TOK_RBRACE)
+                    depth--;
+                t = lexer_.next_token();
+            } while (depth > 0 && t.type != TOK_EOF && t.type != TOK_ERROR);
+            lexer_.restore_state(ls);
+            if (t.type == TOK_EQ)
+            {
+                advance(); /* [ */
+                const int pair = alloc_reg(), value = alloc_reg();
+                const int key = expression(pair);
+                if (key != pair)
+                    emit_move(pair, key);
+                consume(TOK_RBRACKET, "Expected ']' after index.");
+                consume(TOK_EQ, "Expected '='.");
+                const int got = expression(value);
+                if (got != value)
+                    emit_move(value, got);
+                state_->emitter.emit_abc(OP_COLD, obj, pair, COLD_VARS_SET, line);
+                state_->next_reg = saved;
+                state_->emitter.emit_abc(OP_LOADNIL, reg, 0, 0, line);
+                if (obj != reg)
+                    free_reg(obj);
+                return true;
+            }
+        }
+        lexer_.restore_state(ls);
+        current_ = cur;
+        previous_ = prev;
+        return false;
+    }
+
     int Compiler::dot_expr(int obj, int dest, AssignLevel can_assign)
     {
         /* Before anything is emitted: where was `obj` read from? */
@@ -2618,6 +2681,10 @@ namespace zen
                 free_reg(obj);
             return reg;
         }
+
+        if (field.length == 8 && memcmp(field.start, "__dict__", 8) == 0 && (check(TOK_DOT) || check(TOK_LBRACKET)) &&
+            write_through_dict(obj, reg))
+            return reg;
 
         /* Resolved once, reused by both generic_call_ahead() checks below —
         ** a null sig (method name not seen by the pre-scan, or `obj` isn't

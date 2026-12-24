@@ -1083,6 +1083,7 @@ namespace zen
         emit_parameters(params, previous_.line);
 
         /* Body: colon + indented block */
+        state_->reads_doc = true;
         colon_block();
 
         /* Implicit return None */
@@ -1093,6 +1094,7 @@ namespace zen
         ObjFunc *fn = state_->emitter.end(state_->max_reg);
         fn->is_generator = state_->is_generator;
         fn->calls_super_init = state_->calls_super_init;
+        fn->doc = state_->doc;
         fn->generic_arity = generic_count;
         store_parameters(fn, params);
 
@@ -1714,6 +1716,7 @@ namespace zen
                 }
 
                 /* Body */
+                state_->reads_doc = true;
                 colon_block();
 
                 /* Implicit return None (or self for __init__) */
@@ -1731,6 +1734,7 @@ namespace zen
                 ObjFunc *fn = state_->emitter.end(state_->max_reg);
                 fn->is_generator = state_->is_generator;
                 fn->calls_super_init = state_->calls_super_init;
+                fn->doc = state_->doc;
                 fn->generic_arity = generic_count;
                 const Token receiver = state_->locals[0].name;
                 store_parameters(fn, params, wrapped && !no_receiver ? &receiver : nullptr);
@@ -4182,8 +4186,10 @@ namespace zen
         int reg = expression(-1);
         if (match(TOK_FROM))
         {
-            int cause = expression(-1); /* evaluated for its effects; no chaining */
-            free_reg(cause);
+            const int raised = alloc_reg(); /* not a variable: a class becomes its instance there */
+            emit_move(raised, reg);
+            reg = raised;
+            state_->emitter.emit_abc(OP_COLD, reg, expression(-1), COLD_CAUSE, line);
         }
         state_->emitter.emit_abc(OP_RAISE, reg, 0, 0, line);
         state_->next_reg = top;
@@ -4591,11 +4597,52 @@ namespace zen
     }
 
     /* =========================================================
-    ** del expr[key]
+    ** del expr[key], obj.name, name
     ** ========================================================= */
 
     void Compiler::del_statement()
     {
+        do
+            del_target();
+        while (match(TOK_COMMA) && !check(TOK_NEWLINE) && !check(TOK_SEMICOLON) && !check(TOK_EOF));
+    }
+
+    /* `del x`: the variable has no value from here on. A read below asks (need_value); a global always does. */
+    bool Compiler::del_name()
+    {
+        if (!check(TOK_IDENTIFIER))
+            return false;
+        const TokenType next = peek_token().type;
+        if (next != TOK_NEWLINE && next != TOK_SEMICOLON && next != TOK_COMMA && next != TOK_EOF && next != TOK_DEDENT)
+            return false;
+        advance();
+        const Token name = previous_;
+        const int reg = is_declared_global(name) ? -1 : resolve_local(state_, name);
+        if (reg >= 0)
+        {
+            state_->emitter.emit_abc(OP_COLD, reg, 0, COLD_UNSET, name.line);
+            has_nested_ = true; /* named_variable looks at `unset` */
+            for (int i = 0; i < state_->local_count; i++)
+                if (state_->locals[i].reg == reg)
+                    state_->locals[i].unset = true;
+            return true;
+        }
+        if (state_->parent != nullptr && !is_declared_global(name))
+        {
+            error("'del' of a name takes a variable of the function itself, or one it declares global.");
+            return true;
+        }
+        const int none = alloc_reg();
+        state_->emitter.emit_abc(OP_COLD, none, 0, COLD_UNSET, name.line);
+        state_->emitter.emit_abx(OP_SETGLOBAL, none, find_or_add_global(name.start, name.length), name.line);
+        free_reg(none);
+        return true;
+    }
+
+    void Compiler::del_target()
+    {
+        if (del_name())
+            return;
         /* `del obj.name` ends in `. identifier` and `del a[k]` in `[ ... ]`: found by a scan ahead. */
         const char *last_dot = nullptr;
         const char *last_open = nullptr;
@@ -4610,7 +4657,7 @@ namespace zen
             bool closes_target = false;
             for (Token t = current_; t.type != TOK_EOF; t = lexer_.next_token())
             {
-                if (depth == 0 && (t.type == TOK_NEWLINE || t.type == TOK_SEMICOLON))
+                if (depth == 0 && (t.type == TOK_NEWLINE || t.type == TOK_SEMICOLON || t.type == TOK_COMMA))
                     break;
                 const int before = depth;
                 if (t.type == TOK_LPAREN || t.type == TOK_LBRACKET || t.type == TOK_LBRACE)
@@ -5618,6 +5665,8 @@ namespace zen
     void Compiler::colon_block()
     {
         consume(TOK_COLON, "Expected ':' before block.");
+        const bool body = state_->reads_doc;
+        state_->reads_doc = false;
 
         /* Single-line block: `if cond: stmt` or `if cond: stmt; stmt2` */
         if (!check(TOK_NEWLINE) && !check(TOK_EOF))
@@ -5632,6 +5681,8 @@ namespace zen
 
         consume(TOK_NEWLINE, "Expected newline after ':'.");
         consume(TOK_INDENT, "Expected indented block.");
+        if (body && check(TOK_STRING) && peek_token().type == TOK_NEWLINE)
+            state_->doc = string_token_constant(current_) + 1;
 
         begin_scope();
 

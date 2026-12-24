@@ -215,6 +215,8 @@ namespace zen
     int zen_isinstance(VM *vm, Value obj, Value cls); /* 1, 0, or -1: cls is no type and no tuple of types (no error set) */
     /* builtin_methods.cpp: self.name(args) for a builtin type, where OP_INVOKE has no case of its own. 1: done, the result
     ** in *out; 0: the type has no such method; -1: the error is set. It may run script code. */
+    /* vars(x): a new dict with what the object holds; false with the error set. */
+    bool zen_vars(VM *vm, Value subject, Value *out);
     int zen_extra_method(VM *vm, Value self, const char *name, Value *args, int nargs, Value *out);
     /* Does zen_extra_method know the name, for a value or for the type function itself (str, dict)? */
     bool zen_has_extra_method(Value self, const char *name);

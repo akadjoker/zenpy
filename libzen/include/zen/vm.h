@@ -106,6 +106,19 @@ namespace zen
     /* stack_bounds.cpp: this thread's C stack is nearly used up. */
     bool c_stack_low();
 
+/*
+** Dispatch mode — seleccionado em compile-time:
+**   -DZEN_COMPUTED_GOTO   → computed goto (GCC/Clang, ~45% mais rápido)
+**   default               → switch (portável, MSVC)
+**
+** Detecção automática se não definido explicitamente:
+*/
+#ifndef ZEN_DISPATCH_MODE
+#if defined(__GNUC__) || defined(__clang__)
+#define ZEN_COMPUTED_GOTO
+#endif
+#endif
+
     /*
     ** VM — estado completo do interpretador.
     **
@@ -117,6 +130,12 @@ namespace zen
     */
     class VM
     {
+#ifdef ZEN_COMPUTED_GOTO
+        /* execute_plain's table of labels, filled when it first runs. First, so that its address is `this`: the loop keeps
+        ** one register for both. */
+        const void *dispatch_[OP_LAST + 1] = {};
+#endif
+
     public:
         VM();
         ~VM();
@@ -549,19 +568,6 @@ namespace zen
         ZEN_FAILURE void raise_iteration_end(Value it, Value returned);
 
     private:
-/*
-** Dispatch mode — seleccionado em compile-time:
-**   -DZEN_COMPUTED_GOTO   → computed goto (GCC/Clang, ~45% mais rápido)
-**   default               → switch (portável, MSVC)
-**
-** Detecção automática se não definido explicitamente:
-*/
-#ifndef ZEN_DISPATCH_MODE
-#if defined(__GNUC__) || defined(__clang__)
-#define ZEN_COMPUTED_GOTO
-#endif
-#endif
-
         /* --- Dispatch (hot path) — implementado em vm_dispatch.cpp --- */
         void execute(ObjFiber *fiber);
         /* A native calling back into scripts (an operator, __eq__, __repr__, a sort key) nests execute() on the C
@@ -990,10 +996,6 @@ namespace zen
         ZEN_COLD_CALL void gc_poll();
 
         NameIndex global_index_, selector_index_;
-
-#ifdef ZEN_COMPUTED_GOTO
-        const void *dispatch_[OP_LAST + 1] = {}; /* execute_plain's table of labels, filled when it first runs */
-#endif
     };
 
     /* =========================================================

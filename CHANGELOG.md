@@ -20,6 +20,9 @@ All notable changes to Zen are documented in this file.
   `ZEN_PACK_MODULES`, `ZEN_COLD_SMALL`, `ZEN_NO_UNWIND` and `ZEN_EXPORT_LIST` are in `docs/README.md`.
 - **Breaking for hosts:** `ZenIO::seek` takes and returns `int64_t`, not `long` (32 bits on Windows and in wasm: `seek` and
   `tell` past 2 GB were cut). A host with its own `seek` changes the two types. `tests/340_file_past_2gb.py`.
+- Windows: a text file translates line ends as in CPython, `tell()` and `seek()` agree also in a file with plain `\n`, and a Ctrl-Z ends
+  nothing. A file that is still open can be removed and renamed, `os.replace` takes the place of a file that is there, and local time
+  works before 1970. A host's `ZenIO::open` always gets a binary mode there. `tests/347_text_line_ends.py`.
 - Windows: a path is UTF-8 in `open`, `os` and `import` (names with accents failed), and the console shows UTF-8.
 - Numbers are read and written with `.` in a host that called `setlocale` for a language with a decimal comma.
 - **Breaking:** `*` of two ints past 64 bits raises `OverflowError`; it wrapped around without a word. `+` and `-` still

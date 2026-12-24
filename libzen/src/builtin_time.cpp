@@ -5,13 +5,21 @@
 **   time.time()      → float seconds since epoch (wall clock)
 **   time.monotonic() → float seconds monotonic (for benchmarks)
 **   time.sleep(s)    → sleep s seconds (float ok)
+**   time.localtime([s]), gmtime([s]) → struct_time: t.tm_year, t[0]
+**   time.mktime(t), strftime(fmt[, t]), asctime([t]), ctime([s])
+**   time.time_ns(), monotonic_ns(), perf_counter_ns(), process_time()
 ** ========================================================= */
 
 #include "module.h"
 #include "vm.h"
 #include "memory.h"
 #include "platform_time.h"
+#include "text_internal.h"
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
 
 namespace zen
 {
@@ -31,16 +39,35 @@ namespace zen
         return 1;
     }
 
-    /* time.perf_counter() → alias for monotonic */
-    static int nat_time_perf_counter(VM *vm, Value *args, int nargs)
+    /* The same clocks as integers of nanoseconds; they step as finely as a double of seconds does. */
+    static int nat_time_time_ns(VM *, Value *args, int)
     {
-        return nat_time_monotonic(vm, args, nargs);
+        args[0] = val_int((int64_t)(platform_wall_seconds() * 1e9));
+        return 1;
+    }
+
+    static int nat_time_monotonic_ns(VM *, Value *args, int)
+    {
+        args[0] = val_int((int64_t)(platform_monotonic_seconds() * 1e9));
+        return 1;
+    }
+
+    /* time.process_time() → float: processor time of the whole program */
+    static int nat_time_process_time(VM *, Value *args, int)
+    {
+        args[0] = val_float((double)clock() / (double)CLOCKS_PER_SEC);
+        return 1;
     }
 
     /* time.sleep(seconds) → nil */
     static int nat_time_sleep(VM *vm, Value *args, int nargs)
     {
-        (void)nargs;
+        if (nargs < 1 || !(is_int(args[0]) || is_float(args[0]) || is_bool(args[0])))
+        {
+            vm->runtime_error("TypeError: '%s' object cannot be interpreted as an integer",
+                              nargs < 1 ? "NoneType" : zen_type_name(args[0]));
+            return -1;
+        }
         double secs = to_number(args[0]);
         if (secs <= 0.0)
             return 0;
@@ -60,20 +87,453 @@ namespace zen
         }
     }
 
+    /* ---- broken-down time ---- */
+
+    static const char *const kStructClass = "time.struct_time"; /* a hidden global: one class per VM */
+    static const char *const kDays[] = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"};
+    static const char *const kMonths[] = {"January", "February", "March", "April", "May", "June", "July", "August",
+                                          "September", "October", "November", "December"};
+    static const char *const kFields[] = {"tm_year", "tm_mon", "tm_mday", "tm_hour", "tm_min", "tm_sec", "tm_wday",
+                                          "tm_yday", "tm_isdst", "tm_zone", "tm_gmtoff"};
+    static constexpr int kItems = 9; /* what t[i] and len(t) see; tm_zone and tm_gmtoff are only attributes */
+    static constexpr int kZone = 9, kOffset = 10;
+
+    /* Python's numbering: month 1..12, Monday 0, day of the year from 1 */
+    struct BrokenTime
+    {
+        int64_t item[kItems];
+        int64_t offset = 0;
+        ct::String zone;
+    };
+
+    static int64_t days_from_civil(int64_t y, int64_t m, int64_t d) /* days since 1970-01-01 */
+    {
+        y -= m <= 2;
+        const int64_t era = (y >= 0 ? y : y - 399) / 400;
+        const int64_t yoe = y - era * 400;
+        const int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+        return era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+    }
+
+    static int64_t seconds_as_utc(const tm &t)
+    {
+        return days_from_civil((int64_t)t.tm_year + 1900, t.tm_mon + 1, t.tm_mday) * 86400 + t.tm_hour * 3600 +
+               t.tm_min * 60 + t.tm_sec;
+    }
+
+    static bool split_time(time_t at, bool local, tm *out)
+    {
+#if defined(_WIN32)
+        return (local ? localtime_s(out, &at) : gmtime_s(out, &at)) == 0;
+#else
+        return (local ? localtime_r(&at, out) : gmtime_r(&at, out)) != nullptr;
+#endif
+    }
+
+    /* The seconds of an optional argument (None and nothing: now); false with the error set. */
+    static bool seconds_arg(VM *vm, const Value *args, int nargs, time_t *out)
+    {
+        double s = platform_wall_seconds();
+        if (nargs >= 1 && !is_nil(args[0]))
+        {
+            if (!(is_int(args[0]) || is_float(args[0]) || is_bool(args[0])))
+            {
+                vm->runtime_error("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name(args[0]));
+                return false;
+            }
+            s = to_number(args[0]);
+        }
+        s = floor(s);
+        const time_t t = s > -1e15 && s < 1e15 ? (time_t)s : 0;
+        if (!((double)t == s))
+        {
+            vm->runtime_error("OverflowError: timestamp out of range for platform time_t");
+            return false;
+        }
+        *out = t;
+        return true;
+    }
+
+    static int give_struct(VM *vm, Value *args, int nargs, bool local)
+    {
+        time_t at;
+        if (!seconds_arg(vm, args, nargs, &at))
+            return -1;
+        tm t;
+        memset(&t, 0, sizeof t);
+        const int global = vm->find_global(kStructClass);
+        if (global < 0 || !split_time(at, local, &t))
+        {
+            vm->runtime_error("OSError: the system cannot split this time into a date");
+            return -1;
+        }
+        char zone[64] = "GMT"; /* as CPython names it on Linux */
+        if (local && strftime(zone, sizeof zone, "%Z", &t) == 0)
+            zone[0] = '\0';
+        const int64_t v[kItems] = {(int64_t)t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec,
+                                   (t.tm_wday + 6) % 7, t.tm_yday + 1, t.tm_isdst > 0 ? 1 : t.tm_isdst};
+        ObjInstance *inst = new_instance(&vm->get_gc(), as_class(vm->get_global(global)));
+        for (int i = 0; i < kItems; i++)
+            inst->fields[i] = val_int(v[i]);
+        inst->fields[kZone] = val_obj((Obj *)vm->make_string(zone));
+        inst->fields[kOffset] = val_int(seconds_as_utc(t) - (int64_t)at);
+        args[0] = val_obj((Obj *)inst);
+        return 1;
+    }
+
+    static int nat_time_localtime(VM *vm, Value *args, int nargs) { return give_struct(vm, args, nargs, true); }
+    static int nat_time_gmtime(VM *vm, Value *args, int nargs) { return give_struct(vm, args, nargs, false); }
+
+    static bool is_struct_time(VM *vm, Value v)
+    {
+        const int global = is_instance(v) ? vm->find_global(kStructClass) : -1;
+        return global >= 0 && as_instance(v)->klass == as_class(vm->get_global(global));
+    }
+
+    /* A struct_time or a tuple of nine ints; zone and offset are known only for a struct_time. */
+    static bool read_time(VM *vm, Value v, BrokenTime *out, bool *has_zone)
+    {
+        *has_zone = is_struct_time(vm, v);
+        const Value *items = *has_zone ? as_instance(v)->fields : is_array(v) ? as_array(v)->data : nullptr;
+        if (!items)
+        {
+            vm->runtime_error("TypeError: Tuple or struct_time argument required");
+            return false;
+        }
+        if (!*has_zone && arr_count(as_array(v)) != kItems)
+        {
+            vm->runtime_error("TypeError: time tuple must have 9 items, not %d", (int)arr_count(as_array(v)));
+            return false;
+        }
+        for (int i = 0; i < kItems; i++)
+        {
+            if (!is_int(items[i]) && !is_bool(items[i]))
+            {
+                vm->runtime_error("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name(items[i]));
+                return false;
+            }
+            out->item[i] = to_integer(items[i]);
+            if (out->item[i] < -1000000000 || out->item[i] > 1000000000)
+            {
+                vm->runtime_error("OverflowError: a field of the time tuple is out of range");
+                return false;
+            }
+        }
+        if (*has_zone && is_string(items[kZone]) && is_int(items[kOffset]))
+        {
+            out->zone = as_string(items[kZone])->chars;
+            out->offset = items[kOffset].as.integer;
+        }
+        else
+            *has_zone = false;
+        return true;
+    }
+
+    static tm as_tm(const BrokenTime &b)
+    {
+        tm t;
+        memset(&t, 0, sizeof t);
+        t.tm_year = (int)(b.item[0] - 1900);
+        t.tm_mon = (int)b.item[1] - 1;
+        t.tm_mday = (int)b.item[2];
+        t.tm_hour = (int)b.item[3];
+        t.tm_min = (int)b.item[4];
+        t.tm_sec = (int)b.item[5];
+        t.tm_isdst = (int)b.item[8];
+        return t;
+    }
+
+    /* time.mktime(t) → float: the local time t as seconds since the epoch */
+    static int nat_time_mktime(VM *vm, Value *args, int)
+    {
+        BrokenTime b;
+        bool has_zone;
+        if (!read_time(vm, args[0], &b, &has_zone))
+            return -1;
+        tm t = as_tm(b);
+        t.tm_wday = -1; /* mktime sets it on success: -1 is also the second before the epoch */
+        const time_t at = mktime(&t);
+        if (at == (time_t)-1 && t.tm_wday == -1)
+        {
+            vm->runtime_error("OverflowError: mktime argument out of range");
+            return -1;
+        }
+        args[0] = val_float((double)at);
+        return 1;
+    }
+
+    /* The bounds CPython checks before it formats; 0 stands for the first month, day and day of the year. */
+    static bool check_time(VM *vm, BrokenTime *b)
+    {
+        static const struct { const char *name; int low, high; } kRange[] = {
+            {"month", 0, 12}, {"day of month", 0, 31}, {"hour", 0, 23}, {"minute", 0, 59},
+            {"seconds", 0, 61}, {"day of week", 0, INT32_MAX}, {"day of year", 0, 366}};
+        for (int i = 0; i < 7; i++)
+            if (b->item[i + 1] < kRange[i].low || b->item[i + 1] > kRange[i].high)
+            {
+                vm->runtime_error("ValueError: %s out of range", kRange[i].name);
+                return false;
+            }
+        for (int i : {1, 2, 7})
+            if (b->item[i] == 0)
+                b->item[i] = 1;
+        b->item[6] %= 7;
+        return true;
+    }
+
+    /* The argument at args[at], or the local time now when there is none. */
+    static bool time_or_now(VM *vm, Value *args, int nargs, int at, BrokenTime *b, bool *has_zone)
+    {
+        Value now[1] = {val_nil()};
+        if (nargs <= at && give_struct(vm, now, 0, true) < 0)
+            return false;
+        return read_time(vm, nargs > at ? args[at] : now[0], b, has_zone) && check_time(vm, b);
+    }
+
+    static void put_number(ct::String &out, int64_t v, int width, char fill = '0')
+    {
+        char buf[32];
+        snprintf(buf, sizeof buf, fill == ' ' ? "%*lld" : "%0*lld", width, (long long)v);
+        out += buf;
+    }
+
+    /* Week 1..53 of the ISO year, and that year: the year that holds the week's Thursday. */
+    static int iso_week(const BrokenTime &b, int64_t *year)
+    {
+        auto leap = [](int64_t y) { return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0; };
+        int64_t thursday = b.item[7] - b.item[6] + 3; /* its day of the year, 1 = January 1st */
+        *year = b.item[0];
+        if (thursday < 1)
+            thursday += leap(--*year) ? 366 : 365;
+        else if (thursday > (leap(*year) ? 366 : 365))
+        {
+            ++*year;
+            thursday = 1;
+        }
+        return (int)((thursday - 1) / 7 + 1);
+    }
+
+    /* Written here and not with the C library's strftime: the same codes and the same (English) names on every system,
+    ** and an unknown code ends a Windows program. */
+    static bool format_time(VM *vm, ct::String &out, const char *f, const char *end, const BrokenTime &b, bool has_zone)
+    {
+        const int64_t *t = b.item;
+        const int64_t hour12 = (t[3] + 11) % 12 + 1;
+        int64_t iso_year;
+        const int week = iso_week(b, &iso_year);
+        for (; f < end; f++)
+        {
+            if (*f != '%' || f + 1 >= end)
+            {
+                out += *f;
+                continue;
+            }
+            if (f[1] == '-' && f + 2 < end) /* %-d: the number without its padding */
+            {
+                const char code[2] = {'%', f[2]};
+                ct::String padded;
+                if (!format_time(vm, padded, code, code + 2, b, has_zone))
+                    return false;
+                const char *digits = padded.c_str();
+                while ((*digits == '0' || *digits == ' ') && digits[1])
+                    digits++;
+                out += digits;
+                f += 2;
+                continue;
+            }
+            const char *whole = nullptr; /* a code that stands for others */
+            switch (*++f)
+            {
+            case 'a': out.append(kDays[t[6]], 3); break;
+            case 'A': out += kDays[t[6]]; break;
+            case 'b': case 'h': out.append(kMonths[t[1] - 1], 3); break;
+            case 'B': out += kMonths[t[1] - 1]; break;
+            case 'C': put_number(out, t[0] / 100, 2); break;
+            case 'd': put_number(out, t[2], 2); break;
+            case 'e': put_number(out, t[2], 2, ' '); break;
+            case 'g': put_number(out, iso_year % 100, 2); break;
+            case 'G': put_number(out, iso_year, 1); break;
+            case 'H': put_number(out, t[3], 2); break;
+            case 'I': put_number(out, hour12, 2); break;
+            case 'j': put_number(out, t[7], 3); break;
+            case 'm': put_number(out, t[1], 2); break;
+            case 'M': put_number(out, t[4], 2); break;
+            case 'n': out += '\n'; break;
+            case 'p': out += t[3] < 12 ? "AM" : "PM"; break;
+            case 'S': put_number(out, t[5], 2); break;
+            case 't': out += '\t'; break;
+            case 'u': put_number(out, t[6] + 1, 1); break;
+            case 'U': put_number(out, (t[7] + 6 - (t[6] + 1) % 7) / 7, 2); break;
+            case 'V': put_number(out, week, 2); break;
+            case 'w': put_number(out, (t[6] + 1) % 7, 1); break;
+            case 'W': put_number(out, (t[7] + 6 - t[6]) / 7, 2); break;
+            case 'y': put_number(out, ((t[0] % 100) + 100) % 100, 2); break;
+            case 'Y': put_number(out, t[0], 1); break;
+            case '%': out += '%'; break;
+            case 'c': whole = "%a %b %e %H:%M:%S %Y"; break;
+            case 'D': case 'x': whole = "%m/%d/%y"; break;
+            case 'F': whole = "%Y-%m-%d"; break;
+            case 'r': whole = "%I:%M:%S %p"; break;
+            case 'R': whole = "%H:%M"; break;
+            case 'T': case 'X': whole = "%H:%M:%S"; break;
+            case 'z': case 'Z':
+            {
+                int64_t offset = b.offset;
+                ct::String zone = b.zone;
+                if (!has_zone) /* a plain tuple is local time */
+                {
+                    tm local = as_tm(b);
+                    const time_t at = mktime(&local);
+                    char name[64];
+                    offset = seconds_as_utc(local) - (int64_t)at;
+                    name[strftime(name, sizeof name, "%Z", &local)] = '\0';
+                    zone = name;
+                }
+                if (*f == 'Z')
+                {
+                    out += zone;
+                    break;
+                }
+                const int64_t minutes = (offset < 0 ? -offset : offset) / 60;
+                out += offset < 0 ? '-' : '+';
+                put_number(out, minutes / 60, 2);
+                put_number(out, minutes % 60, 2);
+                break;
+            }
+            default:
+                vm->runtime_error("ValueError: strftime() does not know the code '%%%c'", *f);
+                return false;
+            }
+            if (whole && !format_time(vm, out, whole, whole + strlen(whole), b, has_zone))
+                return false;
+        }
+        return true;
+    }
+
+    /* time.strftime(format[, t]) → str */
+    static int nat_time_strftime(VM *vm, Value *args, int nargs)
+    {
+        if (nargs < 1 || !is_string(args[0]))
+        {
+            vm->runtime_error("TypeError: strftime() argument 1 must be str, not %s", nargs < 1 ? "nothing" : zen_type_name(args[0]));
+            return -1;
+        }
+        BrokenTime b;
+        bool has_zone;
+        ct::String out;
+        const ObjString *f = as_string(args[0]);
+        if (!time_or_now(vm, args, nargs, 1, &b, &has_zone) ||
+            !format_time(vm, out, f->chars, f->chars + f->length, b, has_zone))
+            return -1;
+        args[0] = val_obj((Obj *)vm->make_string(out.c_str(), (int)out.size()));
+        return 1;
+    }
+
+    /* time.asctime([t]) → "Sun Jun 20 23:21:05 1993" */
+    static int nat_time_asctime(VM *vm, Value *args, int nargs)
+    {
+        static const char kForm[] = "%a %b %e %H:%M:%S %Y";
+        BrokenTime b;
+        bool has_zone;
+        ct::String out;
+        if (!time_or_now(vm, args, nargs, 0, &b, &has_zone) ||
+            !format_time(vm, out, kForm, kForm + sizeof kForm - 1, b, has_zone))
+            return -1;
+        args[0] = val_obj((Obj *)vm->make_string(out.c_str(), (int)out.size()));
+        return 1;
+    }
+
+    /* time.ctime([seconds]) is asctime(localtime(seconds)) */
+    static int nat_time_ctime(VM *vm, Value *args, int nargs)
+    {
+        return give_struct(vm, args, nargs, true) < 0 ? -1 : nat_time_asctime(vm, args, 1);
+    }
+
+    /* ---- struct_time ---- */
+
+    static int struct_time_getitem(VM *vm, Value *args, int nargs)
+    {
+        if (nargs != 1 || !(is_int(args[0]) || is_bool(args[0])))
+        {
+            vm->runtime_error("TypeError: tuple indices must be integers or slices, not %s",
+                              nargs < 1 ? "nothing" : zen_type_name(args[0]));
+            return -1;
+        }
+        int64_t i = to_integer(args[0]);
+        i += i < 0 ? kItems : 0;
+        if (i < 0 || i >= kItems)
+        {
+            vm->runtime_error("IndexError: tuple index out of range");
+            return -1;
+        }
+        args[0] = as_instance(args[-1])->fields[i];
+        return 1;
+    }
+
+    static int struct_time_len(VM *, Value *args, int)
+    {
+        args[0] = val_int(kItems);
+        return 1;
+    }
+
+    static int struct_time_repr(VM *vm, Value *args, int)
+    {
+        const ObjInstance *self = as_instance(args[-1]);
+        ct::String out;
+        for (int i = 0; i < kItems; i++)
+        {
+            out += i ? ", " : "time.struct_time(";
+            out += kFields[i];
+            out += '=';
+            zen_append_value(vm, out, self->fields[i], true);
+        }
+        out += ')';
+        args[0] = val_obj((Obj *)vm->make_string(out.c_str(), (int)out.size()));
+        return 1;
+    }
+
+    static void time_init(VM *vm)
+    {
+        if (vm->find_global(kStructClass) < 0)
+        {
+            VM::ClassBuilder b = vm->def_class("struct_time");
+            for (const char *field : kFields)
+                b.field(field);
+            ObjClass *klass = b.constructable(false)
+                                  .method("__getitem__", struct_time_getitem, 1)
+                                  .method("__len__", struct_time_len, 0)
+                                  .method("__repr__", struct_time_repr, 0)
+                                  .end(false);
+            vm->def_global(kStructClass, val_obj((Obj *)klass));
+        }
+        if (vm->importing_module())
+            vm->module_define("struct_time", vm->get_global(vm->find_global(kStructClass)));
+    }
+
     static const NativeReg time_functions[] = {
-        {"time",         nat_time_time,         0},
-        {"monotonic",    nat_time_monotonic,     0},
-        {"perf_counter", nat_time_perf_counter,  0},
-        {"sleep",        nat_time_sleep,         1},
+        {"time",            nat_time_time,         0},
+        {"monotonic",       nat_time_monotonic,    0},
+        {"perf_counter",    nat_time_monotonic,    0},
+        {"sleep",           nat_time_sleep,        1},
+        {"time_ns",         nat_time_time_ns,      0},
+        {"monotonic_ns",    nat_time_monotonic_ns, 0},
+        {"perf_counter_ns", nat_time_monotonic_ns, 0},
+        {"process_time",    nat_time_process_time, 0},
+        {"localtime",       nat_time_localtime,    -1, ZEN_NATIVE_MAX(1)},
+        {"gmtime",          nat_time_gmtime,       -1, ZEN_NATIVE_MAX(1)},
+        {"mktime",          nat_time_mktime,       1},
+        {"strftime",        nat_time_strftime,     -1, ZEN_NATIVE_MAX(2)},
+        {"asctime",         nat_time_asctime,      -1, ZEN_NATIVE_MAX(1)},
+        {"ctime",           nat_time_ctime,        -1, ZEN_NATIVE_MAX(1)},
     };
 
     const NativeLib zen_lib_time = {
         "time",
         time_functions,
-        4,
+        (int)(sizeof(time_functions) / sizeof(time_functions[0])),
         nullptr,
         0,
-        nullptr,
+        time_init,
     };
 
 } /* namespace zen */

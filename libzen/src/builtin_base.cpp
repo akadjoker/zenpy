@@ -39,6 +39,7 @@ namespace zen
         bool closed;
         bool readable;
         bool writable;
+        bool binary;
     };
 
     /* open() may collect and try again when the descriptors are used up; see nat_open */
@@ -78,6 +79,7 @@ namespace zen
         fd->closed = false;
         fd->readable = strchr(mode, 'r') || strchr(mode, '+');
         fd->writable = strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, 'x') || strchr(mode, '+');
+        fd->binary = strchr(mode, 'b') != nullptr;
         return fd;
     }
 
@@ -137,6 +139,24 @@ namespace zen
         }
         free(raw);
         return 1;
+    }
+
+    /* f.readline(size?) → str */
+    static int base_file_readline(VM *vm, Value *args, int nargs)
+    {
+        BaseFileData *fd = zen_instance_data<BaseFileData>(args[-1]);
+        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.readline)"); return -1; }
+        if (!fd->readable) { vm->runtime_error("OSError: File.readline: file not open for reading"); return -1; }
+        return file_readline_result(vm, args, nargs, fd->handle, fd->binary);
+    }
+
+    /* f.writelines(lines) */
+    static int base_file_writelines(VM *vm, Value *args, int nargs)
+    {
+        BaseFileData *fd = zen_instance_data<BaseFileData>(args[-1]);
+        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.writelines)"); return -1; }
+        if (!fd->writable) { vm->runtime_error("OSError: File.writelines: file not open for writing"); return -1; }
+        return file_writelines_result(vm, args, nargs, fd->handle);
     }
 
     static int base_file_write(VM *vm, Value *args, int nargs)
@@ -2361,7 +2381,8 @@ namespace zen
         bool has_key = kwarg_get(vm, "key", &keyfn) && !is_nil(keyfn);
         Value best = items[0];
         Value best_key = best;
-        if (has_key) { best_key = vm->call_fn(keyfn, &best, 1); if (vm->had_error()) return -1; }
+        /* a native key leaves its result in its argument: it gets a copy */
+        if (has_key) { Value arg = best; best_key = vm->call_fn(keyfn, &arg, 1); if (vm->had_error()) return -1; }
         for (size_t i = 1; i < items.size(); i++)
         {
             Value k = items[i];
@@ -2415,7 +2436,7 @@ namespace zen
                 if (r * 2 > p || (r * 2 == p && (q & 1)))
                     q++;
                 int64_t out;
-                if (__builtin_mul_overflow(q, p, &out))
+                if (mul_overflow_i64(q, p, &out))
                 {
                     vm->runtime_error("OverflowError: round() result does not fit in a 64-bit integer");
                     return -1;
@@ -2750,9 +2771,9 @@ namespace zen
             bool overflow = false;
             while (e > 0 && !overflow)
             {
-                if ((e & 1) && __builtin_mul_overflow(r, b, &r)) overflow = true;
+                if ((e & 1) && mul_overflow_i64(r, b, &r)) overflow = true;
                 e >>= 1;
-                if (e > 0 && __builtin_mul_overflow(b, b, &b)) overflow = true;
+                if (e > 0 && mul_overflow_i64(b, b, &b)) overflow = true;
             }
             if (!overflow)
             {
@@ -2888,18 +2909,11 @@ namespace zen
             args[0] = val_int(ih);
             return 1;
         }
-        uint32_t h;
-        bool identity = is_obj(v) && !is_string(v) && !is_array(v);
-        if (identity)
-            h = (uint32_t)((uintptr_t)v.as.obj >> 4) * 2654435761u;
-        else
+        const uint32_t h = value_key_hash(v);
+        if (vm->key_error_)
         {
-            h = value_key_hash(v);
-            if (vm->key_error_)
-            {
-                vm->key_error_ = false;
-                return -1;
-            }
+            vm->key_error_ = false;
+            return -1;
         }
         args[0] = val_int((int64_t)(h & 0x3fffffffu));
         return 1;
@@ -3159,7 +3173,7 @@ namespace zen
         {"setattr", nat_setattr, 3},
         {"delattr", nat_delattr, 2},
         {"issubclass", nat_issubclass, 2},
-        {"int", nat_int, 2, ZEN_NATIVE_GC_SAFE},
+        {"int", nat_int, -1, ZEN_NATIVE_GC_SAFE | ZEN_NATIVE_MAX(2)},
         {"float", nat_float, 1, ZEN_NATIVE_GC_SAFE},
         {"char", nat_char, 1},
         {"ord", nat_ord, 1},
@@ -3334,6 +3348,8 @@ namespace zen
             .dtor(base_file_dtor)
             .method("read",      base_file_read,      -1)
             .method("readlines", base_file_readlines,  0)
+            .method("readline",  base_file_readline,  -1)
+            .method("writelines", base_file_writelines, 1)
             .method("write",     base_file_write,      1)
             .method("close",     base_file_close,      0)
             .method("__enter__", base_file_enter,      0)

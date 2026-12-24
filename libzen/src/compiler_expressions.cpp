@@ -1165,6 +1165,62 @@ namespace zen
     ** Comparison operators
     ** ========================================================= */
 
+    /* The next token is a comparison operator (`not` only as `not in`): `a op1 b` goes on as a chain. */
+    bool Compiler::comparison_follows()
+    {
+        switch (current_.type)
+        {
+        case TOK_LT:
+        case TOK_GT:
+        case TOK_LTEQ:
+        case TOK_GTEQ:
+        case TOK_EQEQ:
+        case TOK_BANGEQ:
+        case TOK_IS:
+        case TOK_IN:
+            return true;
+        case TOK_NOT:
+            return peek_token().type == TOK_IN;
+        default:
+            return false;
+        }
+    }
+
+    /* reg = lhs op rhs; `negated` is `is not` / `not in`. */
+    void Compiler::emit_comparison(TokenType t, bool negated, int reg, int lhs, int rhs, int line)
+    {
+        switch (t)
+        {
+        case TOK_EQEQ:
+            state_->emitter.emit_abc(OP_EQ, reg, lhs, rhs, line);
+            break;
+        case TOK_BANGEQ:
+            state_->emitter.emit_abc(OP_EQ, reg, lhs, rhs, line);
+            state_->emitter.emit_abc(OP_NOT, reg, reg, 0, line);
+            break;
+        case TOK_LT:
+            state_->emitter.emit_abc(OP_LT, reg, lhs, rhs, line);
+            break;
+        case TOK_GT:
+            state_->emitter.emit_abc(OP_LT, reg, rhs, lhs, line);
+            break;
+        case TOK_LTEQ:
+            state_->emitter.emit_abc(OP_LE, reg, lhs, rhs, line);
+            break;
+        case TOK_GTEQ:
+            state_->emitter.emit_abc(OP_LE, reg, rhs, lhs, line);
+            break;
+        case TOK_IS:
+        case TOK_IN:
+            state_->emitter.emit_abc(t == TOK_IS ? OP_IS : OP_CONTAINS, reg, lhs, rhs, line);
+            if (negated)
+                state_->emitter.emit_abc(OP_NOT, reg, reg, 0, line);
+            break;
+        default:
+            break;
+        }
+    }
+
     int Compiler::comparison(Token op, int left, int dest)
     {
         /* 'not in' — consume 'in' first, then parse RHS */
@@ -1176,6 +1232,17 @@ namespace zen
                 return left;
             }
             int right = parse_precedence(PREC_COMPARISON + 1, -1);
+            if (comparison_follows())
+            {
+                const int chain_reg = dest >= 0 ? dest : alloc_reg();
+                const int first = state_->emitter.current_offset();
+                emit_comparison(TOK_IN, true, chain_reg, left, right, op.line);
+                last_cmp_.valid = false;
+                if (left != chain_reg && left != right)
+                    free_reg(left);
+                chain_comparisons(chain_reg, right, op.line, first, false);
+                return chain_reg;
+            }
             int reg = right == left ? (dest >= 0 ? dest : alloc_reg()) : result_reg_after(dest, left, right);
             state_->emitter.emit_abc(OP_CONTAINS, reg, left, right, op.line);
             state_->emitter.emit_abc(OP_NOT, reg, reg, 0, op.line);
@@ -1229,9 +1296,7 @@ namespace zen
         ** does not use a register per term. A chained comparison reads its right operand again. */
         int reg;
         {
-            const TokenType nt = current_.type;
-            const bool chained = nt == TOK_LT || nt == TOK_GT || nt == TOK_LTEQ || nt == TOK_GTEQ || nt == TOK_EQEQ ||
-                                 nt == TOK_BANGEQ;
+            const bool chained = comparison_follows();
             int reuse = -1;
             if (dest < 0 && !chained && right != left)
             {
@@ -1250,48 +1315,9 @@ namespace zen
             reg = dest >= 0 ? dest : (reuse >= 0 ? reuse : alloc_reg());
         }
 
-        /* Helper: emit a single comparison op into reg */
-        auto emit_cmp = [&](TokenType t, int lhs, int rhs)
-        {
-            switch (t)
-            {
-            case TOK_EQEQ:
-                state_->emitter.emit_abc(OP_EQ, reg, lhs, rhs, op.line);
-                break;
-            case TOK_BANGEQ:
-                state_->emitter.emit_abc(OP_EQ, reg, lhs, rhs, op.line);
-                state_->emitter.emit_abc(OP_NOT, reg, reg, 0, op.line);
-                break;
-            case TOK_LT:
-                state_->emitter.emit_abc(OP_LT, reg, lhs, rhs, op.line);
-                break;
-            case TOK_GT:
-                state_->emitter.emit_abc(OP_LT, reg, rhs, lhs, op.line);
-                break;
-            case TOK_LTEQ:
-                state_->emitter.emit_abc(OP_LE, reg, lhs, rhs, op.line);
-                break;
-            case TOK_GTEQ:
-                state_->emitter.emit_abc(OP_LE, reg, rhs, lhs, op.line);
-                break;
-            case TOK_IS:
-                state_->emitter.emit_abc(OP_IS, reg, lhs, rhs, op.line);
-                if (is_not)
-                    state_->emitter.emit_abc(OP_NOT, reg, reg, 0, op.line);
-                break;
-            case TOK_IN:
-                state_->emitter.emit_abc(OP_CONTAINS, reg, lhs, rhs, op.line);
-                break;
-            default:
-                break;
-            }
-        };
-
         const int first_cmp_off = state_->emitter.current_offset();
-        emit_cmp(op.type, left, right);
+        emit_comparison(op.type, is_not, reg, left, right, op.line);
         const bool first_cmp_single = state_->emitter.current_offset() == first_cmp_off + 1;
-        int chain_links = 0;
-        int chain_jump = -1;
         last_cmp_.valid = lit_kind != 0;
         if (lit_kind != 0)
         {
@@ -1308,34 +1334,39 @@ namespace zen
         if (left != reg && left != right)
             free_reg(left);
 
-        /* Chained comparisons: 0 < x < 10 → (0 < x) and (x < 10) */
-        static const TokenType chain_ops[] = {
-            TOK_LT, TOK_GT, TOK_LTEQ, TOK_GTEQ, TOK_EQEQ, TOK_BANGEQ};
-        while (true)
-        {
-            TokenType next = current_.type;
-            bool is_chain = false;
-            for (auto ct : chain_ops)
-                if (next == ct)
-                {
-                    is_chain = true;
-                    break;
-                }
-            if (!is_chain)
-                break;
+        chain_comparisons(reg, right, op.line, first_cmp_off, first_cmp_single);
+        return reg;
+    }
 
+    /* The rest of a chain: 0 < x < 10 → (0 < x) and (x < 10), x read once. reg has the first result, right its right
+    ** operand, freed here; `first` is where the first compare is, `first_single` whether it is one instruction. */
+    void Compiler::chain_comparisons(int reg, int right, int line, int first, bool first_single)
+    {
+        int chain_links = 0;
+        int chain_jump = -1;
+        while (comparison_follows())
+        {
             /* Short-circuit: if first comparison false, skip rest */
             int and_jump = state_->emitter.emit_jump(OP_JMPIFNOT, reg, previous_.line);
             if (chain_links++ == 0)
                 chain_jump = and_jump;
 
             /* Advance past the operator */
-            Token chain_op = current_;
+            TokenType chain_op = current_.type;
             advance();
+            bool negated = false;
+            if (chain_op == TOK_NOT) /* `not in` */
+            {
+                advance();
+                chain_op = TOK_IN;
+                negated = true;
+            }
+            else if (chain_op == TOK_IS)
+                negated = match(TOK_NOT);
 
             /* Parse next operand; keep right alive as new left */
             int new_right = parse_precedence(PREC_COMPARISON + 1, -1);
-            emit_cmp(chain_op.type, right, new_right);
+            emit_comparison(chain_op, negated, reg, right, new_right, line);
 
             /* Free old right, new left for next iteration */
             if (right != reg)
@@ -1347,14 +1378,13 @@ namespace zen
         }
 
         /* `a <= b < c` with exactly two links: where its two compares are, for chain_cond_jumps() */
-        cmp_chain_.valid = chain_links == 1 && first_cmp_single && chain_jump == first_cmp_off + 1;
-        cmp_chain_.first = first_cmp_off;
+        cmp_chain_.valid = chain_links == 1 && first_single && chain_jump == first + 1;
+        cmp_chain_.first = first;
         cmp_chain_.end = cmp_chain_end_;
         cmp_chain_.reg = reg;
 
         if (right != reg)
             free_reg(right);
-        return reg;
     }
 
     /* =========================================================
@@ -3221,8 +3251,16 @@ namespace zen
         static const int kMaxClauses = 4;
         Clause clauses[kMaxClauses];
         int nc = 0;
+        /* In a class body only the first iterable sees the names of the class, as in Python. */
+        struct Hide
+        {
+            bool &flag;
+            const bool before;
+            ~Hide() { flag = before; }
+        } hide{class_names_hidden_, class_names_hidden_};
         while (check(TOK_FOR))
         {
+            class_names_hidden_ = nc > 0 || hide.before;
             if (nc >= kMaxClauses)
             {
                 error("Too many 'for' clauses in a comprehension.");
@@ -3295,6 +3333,7 @@ namespace zen
                 int idx_reg = alloc_reg();
                 state_->emitter.emit_asbx(OP_LOADI, idx_reg, 0, line);
             }
+            class_names_hidden_ = true;
             if (!unpack)
                 c.var_reg = add_local(names[0]);
             else

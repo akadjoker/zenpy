@@ -81,6 +81,82 @@ namespace zen
         return buf;
     }
 
+    /* File.readline: the next line with its "\n", nothing at the end of the file; `limit` >= 0 stops after that many
+    ** bytes. Text mode reads "\r\n" and "\r" as "\n" (CPython's universal newlines), binary mode ends at "\n" only.
+    ** false when the line is over 100 MB. */
+    inline bool read_line(const ZenCallbacks &cb, ZenFile h, bool binary, long limit, ct::String &out)
+    {
+        char c;
+        while ((limit < 0 || (long)out.size() < limit) && cb.io.read(h, &c, 1, cb.userdata) == 1)
+        {
+            if (c == '\r' && !binary)
+            {
+                char next;
+                if (cb.io.read(h, &next, 1, cb.userdata) != 1 || next == '\n' || cb.io.seek(h, -1, 1, cb.userdata) >= 0)
+                {
+                    out += '\n';
+                    return true;
+                }
+                /* a pipe cannot take the byte back: the "\r" stays as it is and nothing is lost */
+                out += '\r';
+                c = next;
+            }
+            out += c;
+            if (c == '\n')
+                return true;
+            if (out.size() > 100u * 1024 * 1024)
+                return false;
+        }
+        return true;
+    }
+
+    /* File.readline([size]) on an open, readable file */
+    inline int file_readline_result(VM *vm, Value *args, int nargs, ZenFile h, bool binary)
+    {
+        if (nargs > 1 || (nargs == 1 && !is_int(args[0]) && !is_nil(args[0])))
+        {
+            vm->runtime_error("TypeError: File.readline: expected an optional int size");
+            return -1;
+        }
+        const long limit = nargs == 1 && is_int(args[0]) ? (long)args[0].as.integer : -1;
+        ct::String line;
+        if (!read_line(vm->callbacks(), h, binary, limit, line))
+        {
+            vm->runtime_error("OSError: File.readline: the line is over 100 MB");
+            return -1;
+        }
+        args[0] = val_obj((Obj *)vm->make_string(line.c_str(), (int)line.size()));
+        return 1;
+    }
+
+    /* File.writelines(lines) on an open, writable file: each str as write() would, one at a time, nothing between */
+    inline int file_writelines_result(VM *vm, Value *args, int nargs, ZenFile h)
+    {
+        if (nargs != 1)
+        {
+            vm->runtime_error("TypeError: File.writelines: expected one iterable of str");
+            return -1;
+        }
+        const ZenCallbacks &cb = vm->callbacks();
+        Value src = args[0], pos = val_int(0), item;
+        for (;;)
+        {
+            const int step = vm->iter_step(&src, &pos, &item);
+            if (step < 0 || vm->had_error())
+                return -1;
+            if (step == 0)
+                return 0;
+            if (step == 2)
+                continue;
+            if (!is_string(item))
+            {
+                vm->runtime_error("TypeError: File.writelines: every item must be str");
+                return -1;
+            }
+            cb.io.write(h, as_string(item)->chars, (long)as_string(item)->length, cb.userdata);
+        }
+    }
+
     /* buf needs 21 bytes; returns the length. */
     inline int int_to_cstr(int64_t n, char *buf)
     {

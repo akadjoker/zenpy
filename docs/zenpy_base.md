@@ -202,8 +202,10 @@ Opened via `open()`.
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `read` | `read([size])` | Read remaining contents as string, or up to `size` bytes. |
+| `readline` | `readline([size])` | Read one line with its `"\n"`, at most `size` bytes; `""` at the end of the file. |
 | `readlines` | `readlines()` | Read all lines as array. |
 | `write` | `write(text)` | Write string to file. Returns bytes written. |
+| `writelines` | `writelines(lines)` | Write each string of an iterable, with nothing between them. |
 | `close` | `close()` | Close file handle. |
 
 **Example:**

@@ -16,6 +16,11 @@
 namespace zen
 {
 
+    static bool name_eq(const char *a, int32_t alen, const char *b, int32_t blen)
+    {
+        return alen == blen && memcmp(a, b, (size_t)alen) == 0;
+    }
+
     /* =========================================================
     ** Top-level: compile source → ObjFunc*
     ** ========================================================= */
@@ -97,6 +102,8 @@ namespace zen
         in_class_ = false;
         class_has_parent_ = false;
         class_layout_open_ = false;
+        class_body_state_ = nullptr;
+        class_names_hidden_ = false;
         pending_decorator_count_ = 0;
         class_field_count_ = 0;
         class_field_default_count_ = 0;
@@ -219,6 +226,8 @@ namespace zen
         in_class_ = false;
         class_has_parent_ = false;
         class_layout_open_ = false;
+        class_body_state_ = nullptr;
+        class_names_hidden_ = false;
         pending_decorator_count_ = 0;
         pending_callee_valid_ = false;
         pending_receiver_valid_ = false;
@@ -396,6 +405,34 @@ namespace zen
             if (c->methods)
                 map_get(c->methods, key, &found);
             if (found)
+                return true;
+        }
+        return false;
+    }
+
+    /* In a class body, a name the body already gave a value or a `def` comes before a local or a global of that name, as
+    ** in Python; not inside a lambda, a method or a comprehension. The last value given to the name, or -1. */
+    int Compiler::class_body_field(const Token &name)
+    {
+        if (state_ != class_body_state_ || class_names_hidden_)
+            return -1;
+        const ObjString *text = token_string(name);
+        for (int i = class_field_default_count_ - 1; i >= 0; i--)
+            if (class_field_table_[class_field_defaults_[i].field_index] == text)
+                return i;
+        return -1;
+    }
+
+    bool Compiler::class_body_method(const Token &name) const
+    {
+        if (state_ != class_body_state_ || class_names_hidden_)
+            return false;
+        for (int i = 0; i < sig_count_; i++)
+        {
+            const FuncSig &s = sigs_[i];
+            if (s.owner && s.name > current_class_.start && s.name < class_body_done_ &&
+                name_eq(s.name, s.name_len, name.start, name.length) &&
+                name_eq(s.owner, s.owner_len, current_class_.start, current_class_.length))
                 return true;
         }
         return false;
@@ -1515,6 +1552,28 @@ namespace zen
     int Compiler::named_variable(const Token &name, int dest, AssignLevel can_assign)
     {
         bool walrus = false;
+        if (state_ == class_body_state_ && name.type == TOK_IDENTIFIER && !check(TOK_WALRUS))
+        {
+            const int field = class_body_field(name);
+            if (field >= 0)
+            {
+                const ClassFieldDefault &def = class_field_defaults_[field];
+                const int r = dest >= 0 ? dest : alloc_reg();
+                if (def.reg >= 0)
+                    emit_move(r, def.reg);
+                else
+                    state_->emitter.emit_abx(OP_LOADK, r, def.const_index, name.line);
+                return r;
+            }
+            if (class_body_method(name))
+            {
+                const int r = dest >= 0 ? dest : alloc_reg();
+                const int name_ki = state_->emitter.add_string_constant(name.start, name.length);
+                const int operand = name_operand(name_ki, name.line);
+                state_->emitter.emit_abc(OP_GETFIELD, r, class_body_reg_, operand, name.line);
+                return r;
+            }
+        }
         int reg = resolve_local(state_, name);
 
         if (reg != -1)
@@ -2298,11 +2357,6 @@ namespace zen
         sig_count_ = sig_cap_ = 0;
         sig_param_count_ = sig_param_cap_ = 0;
         sig_class_count_ = sig_class_cap_ = 0;
-    }
-
-    static bool name_eq(const char *a, int32_t alen, const char *b, int32_t blen)
-    {
-        return alen == blen && memcmp(a, b, (size_t)alen) == 0;
     }
 
     const FuncSig *Compiler::find_signature(const char *owner, int owner_len,
@@ -3281,7 +3335,7 @@ namespace zen
 
         /* A local or upvalue of the same name shadows the declaration the
         ** pre-scan saw, and we cannot know what it holds. */
-        if (resolve_local(state_, n) != -1)
+        if (resolve_local(state_, n) != -1 || class_body_field(n) >= 0 || class_body_method(n))
             return nullptr;
 
         const FuncSig *s = find_signature(nullptr, 0, n.start, n.length);
@@ -3360,8 +3414,10 @@ namespace zen
 
     /* A bare name that is a class declared in this file, shadowed by no
     ** local or enclosing local, and not also the name of a free def. */
-    bool Compiler::known_script_class(const Token &name) const
+    bool Compiler::known_script_class(const Token &name)
     {
+        if (class_body_field(name) >= 0 || class_body_method(name))
+            return false;
         for (CompilerState *s = state_; s != nullptr; s = s->parent)
         {
             for (int i = s->local_count - 1; i >= 0; i--)

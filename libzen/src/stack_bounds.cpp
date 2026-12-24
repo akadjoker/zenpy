@@ -14,11 +14,16 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#elif defined(__EMSCRIPTEN__)
+#include <emscripten/stack.h>
 #elif defined(__APPLE__) || defined(__linux__) || defined(__ANDROID__)
 #include <pthread.h>
 #endif
 #include <cstddef>
 #include <cstdint>
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#endif
 
 namespace zen
 {
@@ -32,6 +37,11 @@ namespace zen
             lo = (uintptr_t)mbi.AllocationBase;
             hi = (uintptr_t)&mbi;
         }
+#elif defined(__EMSCRIPTEN__)
+        /* only the part of the stack that is in the module's memory: the engine keeps return addresses and locals
+        ** in a stack of its own that a program cannot measure */
+        lo = emscripten_stack_get_end();
+        hi = emscripten_stack_get_base();
 #elif defined(__APPLE__)
         hi = (uintptr_t)pthread_get_stackaddr_np(pthread_self());
         lo = hi - (uintptr_t)pthread_get_stacksize_np(pthread_self());
@@ -58,11 +68,22 @@ namespace zen
         return floor;
     }
 
+    static inline uintptr_t stack_position()
+    {
+#if defined(__EMSCRIPTEN__)
+        return emscripten_stack_get_current();
+#elif defined(_MSC_VER) && !defined(__clang__)
+        return (uintptr_t)_AddressOfReturnAddress();
+#else
+        return (uintptr_t)__builtin_frame_address(0);
+#endif
+    }
+
     bool c_stack_low()
     {
         static thread_local uintptr_t floor = UINTPTR_MAX;
         if (floor == UINTPTR_MAX)
             floor = thread_stack_floor();
-        return floor != 0 && (uintptr_t)__builtin_frame_address(0) < floor;
+        return floor != 0 && stack_position() < floor;
     }
 }

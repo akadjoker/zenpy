@@ -158,10 +158,20 @@ namespace zen
                         sigset_t set;
                         sigemptyset(&set);
                         sigaddset(&set, SIGPIPE);
+#if defined(__APPLE__) || defined(__OpenBSD__)
+                        /* no sigtimedwait: sigwait would wait for ever if the program ignores SIGPIPE, so ask first */
+                        sigset_t pend;
+                        sigemptyset(&pend);
+                        sigpending(&pend);
+                        int got = 0;
+                        if (sigismember(&pend, SIGPIPE) == 1)
+                            sigwait(&set, &got);
+#else
                         struct timespec zero = {0, 0};
                         while (sigtimedwait(&set, nullptr, &zero) < 0 && errno == EINTR)
                         {
                         }
+#endif
                     }
                     pthread_sigmask(SIG_SETMASK, &old, nullptr);
                     active = false;

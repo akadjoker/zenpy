@@ -18,13 +18,17 @@ if(NOT WIN32 AND NOT EMSCRIPTEN AND NOT ANDROID)
     target_link_options(zen PRIVATE -rdynamic)
 endif()
 
-if(MSVC)
+if(WIN32)
     # Windows defaults to a 1 MiB thread stack; Linux/macOS default to 8 MiB.
     # VM::execute() recurses into itself on each nested fiber resume (see
     # vm.cpp), so deep fiber/async chains overflow the smaller Windows stack
     # — same root cause as the wasm STACK_SIZE fix below, just a different
     # platform default. Match the 8 MiB Linux/macOS gets for free.
-    target_link_options(zen PRIVATE /STACK:8388608)
+    if(MSVC)
+        target_link_options(zen PRIVATE /STACK:8388608)
+    else()
+        target_link_options(zen PRIVATE -Wl,--stack,8388608)
+    endif()
 endif()
 
 if(EMSCRIPTEN)

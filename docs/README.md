@@ -35,6 +35,7 @@ Always available in the `zen` binary.
 | [**deque**](zenpy_deque.md) | `from collections import deque`: a list with two ends | 1 class |
 | [**itertools**](zenpy_itertools.md) | Python's `itertools`, lazy | |
 | [**functools**](zenpy_functools.md) | `reduce`, `partial`, `cmp_to_key`, `lru_cache`, `cache` | |
+| [**dataclasses, enum, contextlib, abc, errno**](zenpy_python_compat.md) | The usual part of Python's modules; the page says what is missing | |
 | [**operator**](zenpy_operator.md) | The operators as functions, `itemgetter`, `attrgetter` | |
 | [**copy**](zenpy_copy.md) | `copy` and `deepcopy` | 2 functions |
 | [**bisect**](zenpy_bisect.md) | Search and insert in a sorted list | |

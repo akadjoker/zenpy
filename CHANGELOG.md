@@ -4,6 +4,22 @@ All notable changes to Zen are documented in this file.
 
 ## Unreleased
 
+- **Breaking:** a tuple prints as a tuple (`(1, 2)`, `(1,)`), `type(t).__name__` is `"tuple"` and `isinstance` tells it from a
+  list; `t += u` on one makes a new one, and `xs += (a, b)` extends the list `xs`. The library gives tuples where Python
+  does (`divmod`, `zip`, `items`, `groups`, `args`...). A tuple is still a list for everything else (`==`, `append`).
+  `tests/264_tuples.py`.
+- **Breaking:** `d[k]` of a missing key is a `KeyError` without `set_strict` too (it gave `None`); use `d.get(k)`.
+- **Breaking:** `File.readlines()` and `io.readlines()` keep the `"\n"` of each line. `tests/263_readlines.py`.
+- **Breaking:** `with` gives `__exit__` the exception that is leaving, and a true answer stops it.
+- A class variable written through its class (`Account.count += 1`, `cls.count = 0`, `type(self).n += 1`) is one variable
+  for the class and its instances; it was a compile error. `tests/265_class_variables.py`.
+- `StopIteration.value`: what the generator returned. `tests/266_stop_iteration_value.py`.
+- `match` takes sequences with a star, dicts, classes and `as`. `tests/262_match_patterns.py`.
+- `@property`, `yield from`, `f(*a, *b)`, `[*a, 3]`, `{**d}`, `xs[a:b] = ys`, `for ... else`, keyword-only parameters,
+  generators as values, `obj()` through `__call__`, `a @ b`, unions and subscripts of types. `tests/240` to `255`.
+- New modules `abc`, `contextlib`, `dataclasses`, `enum`, `errno` and `typing`, and `io.StringIO`. What each one has is in
+  `docs/zenpy_python_compat.md`; `tests/256` to `261`.
+- **Breaking:** `n += 1` in a function on a name that is only global is an `UnboundLocalError`, as in Python.
 - Modules written in zenpy are inside the binary, with no file on disk: `bisect`, `collections`, `csv`,
   `datetime`, `functools`, `itertools`, `logging`, `operator`, `statistics`, `string`, `textwrap`. A host turns them on
   with `vm.set_script_libs(zen_script_libs)`. `tests/341_script_modules.py`.

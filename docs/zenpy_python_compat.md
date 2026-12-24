@@ -39,10 +39,9 @@ raise                                   # inside an except clause: the same exce
 - Errors the host forces (instruction budget, stop request, memory limit) cannot be caught by the
   script, so a `while True: try: ... except: pass` does not hold the host.
 - `with a as x, b as y: ...` runs `x = a.__enter__()` and, however the block ends (end, `return`, `break`,
-  `continue`, an exception), `a.__exit__(None, None, None)`; the files `open()` and `io.File` return have both
-  methods (`__exit__` closes the file). Not as in Python: `__exit__` gets three `None` also when an
-  exception is leaving (the exception is not passed) and what it returns does not swallow the exception;
-  the name after `as` must be a plain name (no tuple, attribute or index); `with` is now a reserved word.
+  `continue`, an exception), `a.__exit__(type, exc, trace)`, with three `None` when no exception is leaving; a true
+  answer stops the exception. The files `open()` and `io.File` return have both methods (`__exit__` closes the file).
+  The name after `as` must be a plain name (no tuple, attribute or index); `with` is a reserved word.
 - A file or directory that cannot be opened is the class Python picks (`FileNotFoundError`, `FileExistsError`,
   `IsADirectoryError`, `NotADirectoryError`, `PermissionError`, else `OSError`), with its text: `[Errno 2] No such file or
   directory: 'x'`. A closed file is a `RuntimeError`, not a `ValueError`.

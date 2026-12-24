@@ -43,6 +43,9 @@ Constructor: `File(path[, mode])` → File instance
 
 `f.closed` says whether it is. A file is iterable: `for line in f` gives each line with its `"\n"`.
 
+`io.StringIO(text="")` is a file in memory: `read`, `readline`, `readlines`, `write`, `writelines`, `seek`, `tell`,
+`truncate`, `getvalue`, `close`, `with` and `for line in s`. Positions count bytes.
+
 ---
 
 ## Module-Level Functions

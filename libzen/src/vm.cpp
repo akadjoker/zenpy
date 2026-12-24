@@ -250,6 +250,11 @@ namespace zen
         fiber->error = nullptr;
 
 
+#ifdef ZEN_SMALL_FIBERS
+        /* The registers of a call start at least one slot above those of its caller: no more calls than slots. */
+        if (max_frames > stack_size + 1)
+            max_frames = stack_size + 1;
+#endif
         /* Allocate stack and frames (GC suppressed — safe) */
         fiber->stack_capacity = stack_size;
         fiber->stack = (Value *)zen_alloc(&gc_, stack_size * sizeof(Value));

@@ -110,6 +110,7 @@ namespace zen
         gc->collections = 0;
         gc->min_threshold = kGCDefaultMinThreshold;
         gc->grow_factor = kGCDefaultGrowFactor;
+        gc->fixed_bytes = 0;
         gc->next_gc = gc->min_threshold;
         gc->pause_saved_next_gc = gc->min_threshold;
         gc->pause_depth = 0;
@@ -2681,9 +2682,10 @@ namespace zen
         /* Adjust next threshold. Under a pause (collect() from a script is a native call) next_gc is the "never"
         ** sentinel and the resume restores the saved slot: the new threshold goes there. */
         size_t &next = gc->pause_depth > 0 ? gc->pause_saved_next_gc : gc->next_gc;
-        next = (size_t)((double)gc->bytes_allocated * (double)gc->grow_factor);
+        next = (size_t)((double)(gc->bytes_allocated - gc->fixed_bytes) * (double)gc->grow_factor);
         if (next < gc->min_threshold)
             next = gc->min_threshold;
+        next += gc->fixed_bytes;
         while (next <= gc->bytes_allocated)
             next *= 2;
         if (gc->limit)

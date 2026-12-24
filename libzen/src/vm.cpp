@@ -136,7 +136,14 @@ namespace zen
         init_builtin_selectors();
 
         /* Criar main fiber */
+#ifdef ZEN_GC_SKIP_MAIN_FIBER
+        const size_t before = gc_.bytes_allocated;
+#endif
         main_fiber_ = new_fiber(nullptr, kMaxFrames * 16);
+#ifdef ZEN_GC_SKIP_MAIN_FIBER
+        gc_.fixed_bytes = gc_.bytes_allocated - before;
+        gc_.next_gc += gc_.fixed_bytes;
+#endif
         current_fiber_ = main_fiber_;
     }
 

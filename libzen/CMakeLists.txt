@@ -169,10 +169,14 @@ if(ZEN_BUILD_DEBUG_LIBRARY)
 endif()
 
 # --- Memory options, for both libraries ---
+option(ZEN_GC_SKIP_MAIN_FIBER "The collector paces itself by the heap without the main fiber (625 KB, above the first threshold)" OFF)
 option(ZEN_SMALL_FIBERS "A coroutine or an imported module takes as many call frames as its stack can hold, not 2000 (112 KB)" OFF)
 foreach(lib zen_static zen_debug)
     if(TARGET ${lib} AND ZEN_SMALL_FIBERS)
         target_compile_definitions(${lib} PRIVATE ZEN_SMALL_FIBERS)
+    endif()
+    if(TARGET ${lib} AND ZEN_GC_SKIP_MAIN_FIBER)
+        target_compile_definitions(${lib} PRIVATE ZEN_GC_SKIP_MAIN_FIBER)
     endif()
 endforeach()
 

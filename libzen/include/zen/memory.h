@@ -47,6 +47,7 @@ namespace zen
         int in_destructor;
         size_t min_threshold; /* smallest heap that triggers a collection */
         float grow_factor;    /* next_gc = live bytes * grow_factor (>= 1.0) */
+        size_t fixed_bytes;   /* part of bytes_allocated that lives as long as the VM: the threshold is above it */
 
         /* Tri-color epoch flip: the numeric values meaning "white" and
         ** "black" swap after every collection, so all survivors become

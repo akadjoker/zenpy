@@ -12,7 +12,7 @@ on:
         description: "for the job points: a JSON list of commits, each with an optional ' ;; shell command' run on its files before the build"
         default: '[]'
       only:
-        description: jobs (tests, sanitizers, gc-stress, measure, size), one or several with commas, or all but size
+        description: jobs (tests, sanitizers, gc-stress, measure, size, msvc, web), one or several with commas, or all but size, msvc and web
         default: all
 
 concurrency:
@@ -121,6 +121,31 @@ jobs:
           done; done
 
   # What the binary weighs, profile by profile and option by option, and what starting it costs. The table is in the job "size-table".
+  # the jobs windows-msvc and web of ci.yml
+  msvc:
+    if: contains(inputs.only, 'msvc')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -A x64
+      - run: cmake --build build --config Release
+      - shell: bash
+        run: ZEN_BIN=bin bash ./run_tests.sh --verbose
+
+  web:
+    if: contains(inputs.only, 'web')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build
+      - uses: mymindstorm/setup-emsdk@v14
+        with: { version: latest, actions-cache-folder: emsdk-cache }
+      - run: emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release -DZEN_BIN_DIR=${{ github.workspace }}/out
+      - run: cmake --build build-web
+      - run: ZEN_BIN=out ZEN_RUNNER=node bash ./run_tests.sh --verbose --without=subprocess
+
   size:
     if: contains(inputs.only, 'size')
     runs-on: ubuntu-latest

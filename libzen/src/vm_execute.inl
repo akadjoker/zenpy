@@ -499,6 +499,8 @@
             &&lbl_OP_MULI, &&lbl_OP_MODI, &&lbl_OP_IDIVI, &&lbl_OP_ADDK, &&lbl_OP_SUBK, &&lbl_OP_MULK, &&lbl_OP_MODK, &&lbl_OP_IDIVK, &&lbl_OP_DIVK, &&lbl_OP_RSUBK, &&lbl_OP_DELFIELD, &&lbl_OP_CALLMOD, &&lbl_OP_LTKJMPIFNOT, &&lbl_OP_LEKJMPIFNOT, &&lbl_OP_GTKJMPIFNOT, &&lbl_OP_GEKJMPIFNOT,
             &&lbl_OP_SUB, &&lbl_OP_BAND, &&lbl_OP_BOR, &&lbl_OP_BXOR, /* OP_SUB_AUG, OP_BAND_AUG, OP_BOR_AUG, OP_BXOR_AUG */
             &&lbl_OP_ZIPNEXT,
+            &&lbl_OP_MUL, &&lbl_OP_DIV, &&lbl_OP_IDIV, &&lbl_OP_MOD, &&lbl_OP_POW, &&lbl_OP_SHL, &&lbl_OP_SHR, &&lbl_OP_ADDI, &&lbl_OP_SUBI, /* OP_MUL_AUG .. OP_SUBI_AUG */
+            &&lbl_OP_COLD,
         };
 
         /* Same rule as s_opnames in debug.cpp, and worse when it breaks: a
@@ -834,7 +836,7 @@
             {
                 Value result;
                 SAVE_IP();
-                if (try_binary_operator(this, vb, vc, SLOT_ADD, SLOT_RADD, &result))
+                if (instance_operator(this, ZEN_OP(i), vb, vc, SLOT_ADD, SLOT_RADD, &result))
                 {
                     if (had_error_) ERROR_EXIT();
                     LOAD_STATE();
@@ -991,7 +993,7 @@
             {
                 Value result;
                 SAVE_IP();
-                if (try_binary_operator(this, vb, vc, SLOT_SUB, SLOT_RSUB, &result))
+                if (instance_operator(this, ZEN_OP(i), vb, vc, SLOT_SUB, SLOT_RSUB, &result))
                 {
                     if (had_error_)
                         ERROR_EXIT();
@@ -1014,6 +1016,9 @@
             }
             NEXT();
         }
+#ifndef ZEN_COMPUTED_GOTO
+        case OP_MUL_AUG:
+#endif
         CASE(OP_MUL_OBJ) /* never emitted; a loaded .zbc may still carry it */
         CASE(OP_MUL)
         {
@@ -1093,7 +1098,7 @@
             {
                 Value result;
                 SAVE_IP();
-                if (try_binary_operator(this, vb, vc, SLOT_MUL, SLOT_RMUL, &result))
+                if (instance_operator(this, ZEN_OP(i), vb, vc, SLOT_MUL, SLOT_RMUL, &result))
                 {
                     if (had_error_)
                         ERROR_EXIT();
@@ -1116,6 +1121,9 @@
             }
             NEXT();
         }
+#ifndef ZEN_COMPUTED_GOTO
+        case OP_DIV_AUG:
+#endif
         CASE(OP_DIV_OBJ) /* never emitted; a loaded .zbc may still carry it */
         CASE(OP_DIV)
         {
@@ -1139,7 +1147,7 @@
             {
                 Value result;
                 SAVE_IP();
-                if (!try_binary_operator(this, vb, vc, SLOT_DIV, SLOT_RDIV, &result))
+                if (!instance_operator(this, ZEN_OP(i), vb, vc, SLOT_DIV, SLOT_RDIV, &result))
                     BAD_OPERANDS("/");
                 if (had_error_)
                     ERROR_EXIT();
@@ -1156,6 +1164,9 @@
             }
             NEXT();
         }
+#ifndef ZEN_COMPUTED_GOTO
+        case OP_IDIV_AUG:
+#endif
         CASE(OP_IDIV)
         {
             uint32_t i = *ip;
@@ -1206,7 +1217,7 @@
             {
                 Value result;
                 SAVE_IP();
-                if (!try_binary_operator(this, vb, vc, SLOT_IDIV, -1, &result))
+                if (!instance_operator(this, ZEN_OP(i), vb, vc, SLOT_IDIV, -1, &result))
                     BAD_OPERANDS("//");
                 if (had_error_)
                     ERROR_EXIT();
@@ -1215,6 +1226,9 @@
             }
             NEXT();
         }
+#ifndef ZEN_COMPUTED_GOTO
+        case OP_MOD_AUG:
+#endif
         CASE(OP_MOD_OBJ) /* never emitted; a loaded .zbc may still carry it */
         CASE(OP_MOD)
         {
@@ -1265,7 +1279,7 @@
                 ** as in Python: the right operand's __rmod__ is never asked ("%r" % obj is obj's repr). */
                 if (is_string(vb))
                     result = zen_percent_format(this, vb, vc);
-                else if (!try_binary_operator(this, vb, vc, SLOT_MOD, SLOT_RMOD, &result))
+                else if (!instance_operator(this, ZEN_OP(i), vb, vc, SLOT_MOD, SLOT_RMOD, &result))
                     BAD_OPERANDS("%");
                 if (had_error_)
                     ERROR_EXIT();
@@ -1274,6 +1288,9 @@
             }
             NEXT();
         }
+#ifndef ZEN_COMPUTED_GOTO
+        case OP_POW_AUG:
+#endif
         CASE(OP_POW)
         {
             uint32_t i = *ip;
@@ -1305,7 +1322,7 @@
             {
                 Value result;
                 SAVE_IP();
-                if (!try_binary_operator(this, vb, vc, SLOT_POW, -1, &result))
+                if (!instance_operator(this, ZEN_OP(i), vb, vc, SLOT_POW, -1, &result))
                     BAD_OPERANDS("** or pow()");
                 if (had_error_)
                     ERROR_EXIT();
@@ -1366,6 +1383,9 @@
         }
 
         /* --- Superinstructions (immediate) --- */
+#ifndef ZEN_COMPUTED_GOTO
+        case OP_ADDI_AUG:
+#endif
         CASE(OP_ADDI)
         {
             /* R[A] = R[B] + imm. The compiler folds `x + <small int literal>`
@@ -1390,7 +1410,7 @@
             {
                 Value result;
                 SAVE_IP();
-                if (!try_binary_operator(this, vb, val_int((int64_t)imm), SLOT_ADD, SLOT_RADD, &result))
+                if (!instance_operator(this, ZEN_OP(i), vb, val_int((int64_t)imm), SLOT_ADD, SLOT_RADD, &result))
                     RT_ERROR("TypeError: unsupported operand type(s) for +: '%s' and 'int'", zen_type_name_of(vb));
                 if (had_error_) ERROR_EXIT();
                 LOAD_STATE();
@@ -1416,6 +1436,9 @@
             }
             NEXT();
         }
+#ifndef ZEN_COMPUTED_GOTO
+        case OP_SUBI_AUG:
+#endif
         CASE(OP_SUBI)
         {
             /* R[A] = R[B] - imm — same contract as OP_ADDI: must equal
@@ -1436,7 +1459,7 @@
             {
                 Value result;
                 SAVE_IP();
-                if (!try_binary_operator(this, vb, val_int((int64_t)imm), SLOT_SUB, SLOT_RSUB, &result))
+                if (!instance_operator(this, ZEN_OP(i), vb, val_int((int64_t)imm), SLOT_SUB, SLOT_RSUB, &result))
                     RT_ERROR("unsupported operand type(s) for -: '%s' and 'int'", zen_type_name_of(vb));
                 if (had_error_) ERROR_EXIT();
                 LOAD_STATE();
@@ -1572,7 +1595,16 @@
             if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))
                 R[ZEN_A(i)] = val_int(vb.as.integer & vc.as.integer);
             else if (!bitwise_slow(&gc_, vb, vc, 1, &R[ZEN_A(i)], ZEN_OP(i) == OP_BAND_AUG))
-                RT_ERROR("TypeError: unsupported operand type(s) for &: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
+            {
+                Value result;
+                SAVE_IP();
+                if (!instance_operator(this, ZEN_OP(i), vb, vc, -1, -1, &result))
+                    RT_ERROR("TypeError: unsupported operand type(s) for &: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
+                if (had_error_)
+                    ERROR_EXIT();
+                LOAD_STATE();
+                R[ZEN_A(i)] = result;
+            }
             NEXT();
         }
 #ifndef ZEN_COMPUTED_GOTO
@@ -1585,7 +1617,16 @@
             if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))
                 R[ZEN_A(i)] = val_int(vb.as.integer | vc.as.integer);
             else if (!bitwise_slow(&gc_, vb, vc, 0, &R[ZEN_A(i)], ZEN_OP(i) == OP_BOR_AUG))
-                RT_ERROR("TypeError: unsupported operand type(s) for |: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
+            {
+                Value result;
+                SAVE_IP();
+                if (!instance_operator(this, ZEN_OP(i), vb, vc, -1, -1, &result))
+                    RT_ERROR("TypeError: unsupported operand type(s) for |: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
+                if (had_error_)
+                    ERROR_EXIT();
+                LOAD_STATE();
+                R[ZEN_A(i)] = result;
+            }
             NEXT();
         }
 #ifndef ZEN_COMPUTED_GOTO
@@ -1598,7 +1639,16 @@
             if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))
                 R[ZEN_A(i)] = val_int(vb.as.integer ^ vc.as.integer);
             else if (!bitwise_slow(&gc_, vb, vc, 3, &R[ZEN_A(i)], ZEN_OP(i) == OP_BXOR_AUG))
-                RT_ERROR("TypeError: unsupported operand type(s) for ^: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
+            {
+                Value result;
+                SAVE_IP();
+                if (!instance_operator(this, ZEN_OP(i), vb, vc, -1, -1, &result))
+                    RT_ERROR("TypeError: unsupported operand type(s) for ^: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
+                if (had_error_)
+                    ERROR_EXIT();
+                LOAD_STATE();
+                R[ZEN_A(i)] = result;
+            }
             NEXT();
         }
         CASE(OP_BNOT)
@@ -1606,16 +1656,40 @@
             uint32_t i = *ip;
             const Value vb = R[ZEN_B(i)];
             if (__builtin_expect(vb.type != VAL_INT && vb.type != VAL_BOOL, 0))
-                RT_ERROR("TypeError: bad operand type for unary ~: '%s'", zen_type_name(vb));
+            {
+                Value fn;
+                if (!find_instance_method(vb, "__invert__", &fn))
+                    RT_ERROR("TypeError: bad operand type for unary ~: '%s'", zen_type_name(vb));
+                SAVE_IP();
+                const Value result = call_method(vb, fn, nullptr, 0);
+                LOAD_STATE();
+                if (had_error_)
+                    ERROR_EXIT();
+                R[ZEN_A(i)] = result;
+                NEXT();
+            }
             R[ZEN_A(i)] = val_int(~to_integer(vb));
             NEXT();
         }
+#ifndef ZEN_COMPUTED_GOTO
+        case OP_SHL_AUG:
+#endif
         CASE(OP_SHL)
         {
             uint32_t i = *ip;
             const Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
             if (__builtin_expect((vb.type != VAL_INT && vb.type != VAL_BOOL) || (vc.type != VAL_INT && vc.type != VAL_BOOL), 0))
-                RT_ERROR("TypeError: unsupported operand type(s) for <<: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
+            {
+                Value result;
+                SAVE_IP();
+                if (!instance_operator(this, ZEN_OP(i), vb, vc, -1, -1, &result))
+                    RT_ERROR("TypeError: unsupported operand type(s) for <<: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
+                if (had_error_)
+                    ERROR_EXIT();
+                LOAD_STATE();
+                R[ZEN_A(i)] = result;
+                NEXT();
+            }
             int64_t val = to_integer(vb);
             int64_t raw = to_integer(vc);
             if (raw < 0 || raw >= 64)
@@ -1633,12 +1707,25 @@
             R[ZEN_A(i)] = val_int(shifted);
             NEXT();
         }
+#ifndef ZEN_COMPUTED_GOTO
+        case OP_SHR_AUG:
+#endif
         CASE(OP_SHR)
         {
             uint32_t i = *ip;
             const Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
             if (__builtin_expect((vb.type != VAL_INT && vb.type != VAL_BOOL) || (vc.type != VAL_INT && vc.type != VAL_BOOL), 0))
-                RT_ERROR("TypeError: unsupported operand type(s) for >>: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
+            {
+                Value result;
+                SAVE_IP();
+                if (!instance_operator(this, ZEN_OP(i), vb, vc, -1, -1, &result))
+                    RT_ERROR("TypeError: unsupported operand type(s) for >>: '%s' and '%s'", zen_type_name(vb), zen_type_name(vc));
+                if (had_error_)
+                    ERROR_EXIT();
+                LOAD_STATE();
+                R[ZEN_A(i)] = result;
+                NEXT();
+            }
             int64_t val = to_integer(vb);
             int64_t raw = to_integer(vc);
             if (raw < 0 || raw >= 64)
@@ -2032,18 +2119,36 @@
                     if (is_closure(kinit))
                         kcl = as_closure(kinit);
                 }
-                if (!kcl)
+                /* a class whose __init__ or constructor is native takes the map there, as a native does */
+                const bool native_class = kclass && !kcl && class_is_native_made(kclass, init_selector_);
+                if (!kcl && !native_class)
                 {
+                    int count;
+                    SAVE_IP();
+                    if (prepare_call(callee, nullptr, &R[a], nargs, kwmap, fiber->stack_end, &count))
+                    {
+                        call_a = a;
+                        call_nargs = count;
+                        call_nresults = nresults;
+                        goto op_call_shared;
+                    }
+                    if (had_error_)
+                        ERROR_EXIT();
                     if (is_undefined_global(callee) && ZEN_OP(ip[-1]) == OP_CALLGLOBAL && (int)ZEN_A(ip[-1]) == a)
                         UNDEFINED_GLOBAL_ERROR(ZEN_BX(*ip));
                     if (!is_class(callee) && !is_bound_method(callee))
                         RT_ERROR("TypeError: '%s' object is not callable", zen_type_name_of(callee));
+                    if (is_class(callee))
+                        RT_ERROR("TypeError: %s() takes no arguments", kclass->name->chars);
                     RT_ERROR("TypeError: keyword arguments need a function the compiler can see (or a native function)");
                 }
-                SAVE_IP();
-                if (!bind_keyword_args(kcl->func, &R[a + 1], &nargs, kwmap, fiber->stack_end))
-                    ERROR_EXIT();
-                kwmap = nullptr;
+                if (kcl)
+                {
+                    SAVE_IP();
+                    if (!bind_keyword_args(kcl->func, &R[a + 1], &nargs, kwmap, fiber->stack_end))
+                        ERROR_EXIT();
+                    kwmap = nullptr;
+                }
             }
             /* Mark string args as shared — protects against in-place
                mutation in the callee corrupting the caller's copies. */
@@ -2245,9 +2350,21 @@
                     ** failure stops here rather than continuing into __init__
                     ** with null data. */
                     SAVE_IP();
+                    const bool ctor_kw = __builtin_expect(kwmap != nullptr, 0) && !found;
+                    if (ctor_kw)
+                    {
+                        kwargs_ = kwmap;
+                        kwargs_taken_ = false;
+                    }
                     gc_pause(&gc_);
                     inst->native_data = ctor_src->native_ctor(this, nargs, &R[a + 1]);
                     gc_resume(&gc_);
+                    if (ctor_kw)
+                    {
+                        kwargs_ = nullptr;
+                        if (!had_error_ && !kwargs_taken_)
+                            RT_ERROR("TypeError: %s() takes no keyword arguments", klass->name->chars);
+                    }
                     if (had_error_)
                         ERROR_EXIT();
                 }
@@ -2339,7 +2456,10 @@
                     /* Native __init__ — call it directly with self at R[a] */
                     ObjNative *nat = as_native(init_method);
                     SAVE_IP();
-                    call_native(this, nat, &R[a + 1], nargs);
+                    if (__builtin_expect(kwmap != nullptr, 0))
+                        call_native_kw(this, nat, &R[a + 1], nargs, kwmap, fiber->stack_end);
+                    else
+                        call_native(this, nat, &R[a + 1], nargs);
                     if (had_error_)
                         ERROR_EXIT();
                     /* Result is still R[a] = the instance */
@@ -2380,7 +2500,22 @@
                 if (ZEN_OP(ip[-1]) == OP_CALLGLOBAL && (int)ZEN_A(ip[-1]) == a)
                     UNDEFINED_GLOBAL_ERROR(ZEN_BX(*ip));
             }
-            RT_ERROR("'%s' object is not callable", zen_type_name_of(R[a]));
+            /* an instance with __call__, a decorated method: laid out again as a call this opcode takes */
+            {
+                const Value self = R[a];
+                int count;
+                SAVE_IP();
+                if (prepare_call(callee, so ? &self : nullptr, &R[a], nargs, nullptr, fiber->stack_end, &count))
+                {
+                    call_a = a;
+                    call_nargs = count;
+                    call_nresults = nresults;
+                    goto op_call_shared;
+                }
+                if (had_error_)
+                    ERROR_EXIT();
+            }
+            RT_ERROR("'%s' object is not callable", zen_type_name_of(callee));
         }
 
         CASE(OP_CALL_GENERIC)
@@ -2744,6 +2879,7 @@
                     Value rv = nresults > 0 ? R[a] : val_nil_bare();
                     if (__builtin_expect(is_string(rv), 0))
                         rv.as.obj->flags |= OBJ_FLAG_SHARED;
+                    fiber->transfer_value = rv; /* yield from and StopIteration.value read it */
                     fiber->caller->transfer_value = rv;
                     fiber->caller->state = FIBER_RUNNING;
                     current_fiber_ = fiber->caller;
@@ -3559,6 +3695,7 @@
                         Value pv;
                         if (!property_get(this, prop, receiver, &pv))
                             ERROR_EXIT();
+                        LOAD_STATE();
                         R[ZEN_A(i)] = pv;
                         goto getfield_done;
                     }
@@ -3567,10 +3704,12 @@
                 ** method {receiver, method} (`f = obj.m; f(x)`). */
                 {
                     Value method;
-                    if (find_method_in_chain(klass, name, &method) &&
-                        (is_closure(method) || is_native(method)))
+                    if (find_method_in_chain(klass, name, &method))
                     {
-                        R[ZEN_A(i)] = val_obj((Obj *)new_bound_method(&gc_, receiver, method));
+                        if (is_closure(method) || is_native(method))
+                            R[ZEN_A(i)] = val_obj((Obj *)new_bound_method(&gc_, receiver, method));
+                        else
+                            R[ZEN_A(i)] = is_free_method(method) ? free_method_value(receiver, method) : method;
                         goto getfield_done;
                     }
                 }
@@ -3650,7 +3789,8 @@
                 if (find_method_in_chain(klass, name, &method))
                 {
                     SAVE_IP();
-                    R[ZEN_A(i)] = is_closure(method) || is_native(method) ? unbound_method_value(klass, name) : method;
+                    R[ZEN_A(i)] = is_closure(method) || is_native(method) ? unbound_method_value(klass, name)
+                                  : is_free_method(method) ? free_method_value(receiver, method) : method;
                     goto getfield_done;
                 }
                 RT_ERROR("class '%s' has no attribute '%s'", klass->name->chars, name->chars);
@@ -3798,6 +3938,7 @@
                 SAVE_IP();
                 if (instance_set_attr(receiver, name, val) < 0)
                     ERROR_EXIT();
+                LOAD_STATE();
                 goto setfield_done;
             }
             if (is_vec(receiver))
@@ -3979,7 +4120,18 @@
             {
                 if (!is_int(key))
                 {
-                    RT_ERROR("list indices must be integers or slices, not %s", zen_type_name_of(key));
+                    if (key.type == VAL_BOOL)
+                        key = val_int(key.as.boolean);
+                    else
+                    {
+                        SAVE_IP();
+                        const int sliced = get_by_slice(container, key, &R[ZEN_A(i)]);
+                        if (sliced < 0)
+                            ERROR_EXIT();
+                        if (sliced > 0)
+                            NEXT();
+                        RT_ERROR("list indices must be integers or slices, not %s", zen_type_name_of(key));
+                    }
                 }
                 int64_t idx = key.as.integer; /* stays 64-bit: a 32-bit cast would wrap 2^32 to index 0 */
                 ObjArray *arr = as_array(container);
@@ -4033,6 +4185,12 @@
             {
                 if (!is_int(key))
                 {
+                    SAVE_IP();
+                    const int sliced = get_by_slice(container, key, &R[ZEN_A(i)]);
+                    if (sliced < 0)
+                        ERROR_EXIT();
+                    if (sliced > 0)
+                        NEXT();
                     RT_ERROR("string indices must be integers, not '%s'", zen_type_name_of(key));
                 }
                 ObjString *s = as_string(container);
@@ -4347,7 +4505,14 @@
             }
             else
             {
-                RT_ERROR("del: cannot delete from this type");
+                Value fn;
+                if (!find_instance_method(container, "__delitem__", &fn))
+                    RT_ERROR("TypeError: '%s' object doesn't support item deletion", zen_type_name_of(container));
+                SAVE_IP();
+                call_method(container, fn, &key, 1);
+                LOAD_STATE();
+                if (had_error_)
+                    ERROR_EXIT();
             }
             NEXT();
         }
@@ -4365,7 +4530,16 @@
             Value vstep = R[base + 2];
 
             if (__builtin_expect(!((is_int(vstart) || is_nil(vstart)) && (is_int(vstop) || is_nil(vstop)) && (is_int(vstep) || is_nil(vstep))), 0))
-                RT_ERROR("TypeError: slice indices must be integers or None");
+            {
+                /* an instance takes any bounds in its __getitem__; for the rest this is the error */
+                Value result;
+                SAVE_IP();
+                if (!get_slice(container, &R[base], &result))
+                    ERROR_EXIT();
+                LOAD_STATE();
+                R[dst] = result;
+                NEXT();
+            }
             if (is_int(vstep) && vstep.as.integer == 0)
             {
                 RT_ERROR("slice step cannot be zero");
@@ -4467,7 +4641,12 @@
             }
             else
             {
-                RT_ERROR("TypeError: '%s' object is not subscriptable", zen_type_name_of(container));
+                Value result;
+                SAVE_IP();
+                if (!get_slice(container, &R[base], &result))
+                    ERROR_EXIT();
+                LOAD_STATE();
+                R[dst] = result;
             }
             NEXT();
         }
@@ -4523,7 +4702,18 @@
                     ** op_call_shared with the callee in the receiver slot
                     ** and the arguments already after it. */
                     Value fval;
-                    int fk = instance_field_callee(inst, method, &fval);
+                    int fk = instance_field_callee(this, inst, method, &fval);
+                    if (fk == 0)
+                    {
+                        /* a property whose value is called: `obj.handler(x)` */
+                        SAVE_IP();
+                        fk = instance_attr(receiver, method, &fval);
+                        if (fk < 0)
+                            ERROR_EXIT();
+                        LOAD_STATE();
+                        if (fk > 0 && !is_callable(fval))
+                            fk = -1;
+                    }
                     if (fk < 0)
                         RT_ERROR("'%s.%s' is not callable (it holds %s)", klass->name->chars, mname,
                                  zen_type_name_of(fval));
@@ -4533,7 +4723,7 @@
                         call_a = base;
                         /* the keyword map still sits in args[arg_count]; only
                         ** a native callee accepts it, op_call_shared checks */
-                        call_nargs = kwmap ? ((arg_count + 1) | 0x40) : arg_count;
+                        call_nargs = encode_call(args, arg_count, kwmap);
                         call_nresults = nresults;
                         goto op_call_shared;
                     }
@@ -4682,6 +4872,18 @@
                 }
                 else
                 {
+                    int count;
+                    SAVE_IP();
+                    if (prepare_call(mval, &receiver, &R[base], arg_count, kwmap, fiber->stack_end, &count))
+                    {
+                        /* a method a decorator made */
+                        call_a = base;
+                        call_nargs = count;
+                        call_nresults = nresults;
+                        goto op_call_shared;
+                    }
+                    if (had_error_)
+                        ERROR_EXIT();
                     RT_ERROR("'%s.%s' is not callable", klass->name->chars, mname);
                 }
                 NEXT(); /* a script instance, or an instance native */
@@ -5241,7 +5443,9 @@
                 ObjNative *nat = as_native(mval);
                 /* ClassBuilder convention: args[-1]=self, args[0..n-1]=arguments */
                 SAVE_IP();
-                int nret = call_native(this, nat, &R[base + 1], arg_count);
+                int nret = __builtin_expect(skw != nullptr, 0)
+                               ? call_native_kw(this, nat, &R[base + 1], arg_count, skw, fiber->stack_end)
+                               : call_native(this, nat, &R[base + 1], arg_count);
                 if (__builtin_expect(had_error_, 0))
                     ERROR_EXIT();
                 if (nret > 0)
@@ -5256,6 +5460,19 @@
             }
             else
             {
+                const Value self = R[base];
+                int count;
+                SAVE_IP();
+                if (prepare_call(mval, &self, &R[base], arg_count, skw, fiber->stack_end, &count))
+                {
+                    ip += 2;
+                    call_a = base;
+                    call_nargs = count;
+                    call_nresults = 1;
+                    goto op_call_shared;
+                }
+                if (had_error_)
+                    ERROR_EXIT();
                 const char *mname = as_string(frame->func->constants[name_ki])->chars;
                 RT_ERROR("super.%s is not callable", mname);
             }
@@ -6466,7 +6683,11 @@
             if (!unwind_to_handler(fiber))
             {
                 if (fiber != main_fiber_)
+                {
+                    if (external_call_stop_depth_ < 0)
+                        generator_stop_error(fiber);
                     fiber->state = FIBER_ERROR;
+                }
                 if (!fatal_error_ && !is_nil(pending_exception_) && !handler_in_reach())
                 {
                     report_uncaught(pending_exception_);
@@ -6514,6 +6735,16 @@
             ERROR_EXIT();
         }
 
+        CASE(OP_COLD)
+        {
+            const uint32_t i = *ip;
+            SAVE_IP();
+            if (!cold_op(ZEN_C(i), &R[ZEN_A(i)], &R[ZEN_B(i)]))
+                ERROR_EXIT();
+            LOAD_STATE();
+            NEXT();
+        }
+
         CASE(OP_KWTAKE)
         {
             if (kw_extras_)
@@ -6521,6 +6752,12 @@
                 R[ZEN_A(*ip)] = val_obj((Obj *)kw_extras_);
                 kw_extras_ = nullptr;
             }
+            else if (frame->func->is_generator && is_map(R[ZEN_A(*ip)]))
+            {
+                /* make_generator put the names of the call there: the body starts long after it */
+            }
+            else if (ZEN_C(*ip)) /* only keyword-only parameters look at it */
+                R[ZEN_A(*ip)] = val_nil();
             else
             {
                 gc_pause(&gc_);

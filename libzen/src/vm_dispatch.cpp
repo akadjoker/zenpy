@@ -253,8 +253,13 @@ namespace zen
     ** sc[1..] = the argument / result slot. */
     static ZEN_NOINLINE bool property_get(VM *vm, const NativeProperty *prop, Value self, Value *out)
     {
+        if (prop->getter->type != OBJ_NATIVE) /* @property of a script class */
+        {
+            *out = vm->call_method(self, val_obj(prop->getter), nullptr, 0);
+            return !vm->had_error();
+        }
         Value sc[2] = {self, val_nil()};
-        int nret = call_native(vm, prop->getter, &sc[1], 0);
+        int nret = call_native(vm, (ObjNative *)prop->getter, &sc[1], 0);
         if (nret < 0 || vm->had_error()) /* raised and returned a count: failed all the same (bug 173) */
         {
             if (!vm->had_error())
@@ -267,8 +272,13 @@ namespace zen
 
     static ZEN_NOINLINE bool property_set(VM *vm, const NativeProperty *prop, Value self, Value val)
     {
+        if (prop->setter->type != OBJ_NATIVE)
+        {
+            vm->call_method(self, val_obj(prop->setter), &val, 1);
+            return !vm->had_error();
+        }
         Value sc[2] = {self, val};
-        int nret = call_native(vm, prop->setter, &sc[1], 1);
+        int nret = call_native(vm, (ObjNative *)prop->setter, &sc[1], 1);
         if (nret < 0 || vm->had_error()) /* raised and returned a count: failed all the same (bug 173) */
         {
             if (!vm->had_error())
@@ -725,7 +735,7 @@ namespace zen
     ** bound method; *out), -1 = it holds a non-callable value (*out). Kept
     ** out of line: it is the rare path of OP_INVOKE and must not change how
     ** the dispatch loop is compiled. */
-    static ZEN_NOINLINE int instance_field_callee(ObjInstance *inst, ObjString *name, Value *out)
+    static ZEN_NOINLINE int instance_field_callee(VM *vm, ObjInstance *inst, ObjString *name, Value *out)
     {
         ObjClass *klass = inst->klass;
         for (int32_t fi = 0; fi < inst->num_fields && fi < klass->num_fields; fi++)
@@ -733,7 +743,7 @@ namespace zen
             if (klass->field_names[fi] != name || is_missing_field(inst->fields[fi]))
                 continue;
             *out = inst->fields[fi];
-            return (is_closure(*out) || is_native(*out) || is_bound_method(*out)) ? 1 : -1;
+            return vm->is_callable(*out) ? 1 : -1;
         }
         return 0;
     }
@@ -846,6 +856,12 @@ namespace zen
         }
         if (!is_bit_operand(b) || !is_bit_operand(c))
             return false;
+        if (b.type == VAL_BOOL && c.type == VAL_BOOL) /* True & False is a bool, not 0 */
+        {
+            const bool p = b.as.boolean, q = c.as.boolean;
+            *out = val_bool(kind == 0 ? p || q : kind == 1 ? p && q : p != q);
+            return true;
+        }
         const int64_t x = to_integer(b), y = to_integer(c);
         *out = val_int(kind == 0 ? x | y : kind == 1 ? x & y : x ^ y);
         return true;
@@ -1181,16 +1197,81 @@ namespace zen
         {
             Value args[1] = {rhs};
             *out = vm->invoke_operator(lhs, slot, args, 1);
-            return true;
+            if (__builtin_expect(!vm->is_not_implemented(*out), 1))
+                return true;
+            if (vm->had_error())
+                return true;
         }
 
         if (reflected_slot >= 0 && instance_has_method_slot(rhs, reflected_slot))
         {
             Value args[1] = {lhs};
             *out = vm->invoke_operator(rhs, reflected_slot, args, 1);
-            return true;
+            return vm->had_error() || !vm->is_not_implemented(*out);
         }
 
+        return false;
+    }
+
+    /* The dunders of an arithmetic opcode: the in-place one (null for the plain operator), the plain one and the
+    ** reflected one, for the operators and the names that have no slot. */
+    struct OperatorNames { const char *in_place, *plain, *reflected; };
+
+    static OperatorNames operator_names(int op)
+    {
+        switch (op)
+        {
+        case OP_ADD_AUG: case OP_ADDI_AUG: return {"__iadd__", nullptr, nullptr};
+        case OP_SUB_AUG: case OP_SUBI_AUG: return {"__isub__", nullptr, nullptr};
+        case OP_MUL_AUG: return {"__imul__", nullptr, nullptr};
+        case OP_DIV_AUG: return {"__itruediv__", nullptr, "__rtruediv__"};
+        case OP_DIV: return {nullptr, nullptr, "__rtruediv__"};
+        case OP_IDIV_AUG: return {"__ifloordiv__", nullptr, "__rfloordiv__"};
+        case OP_IDIV: return {nullptr, nullptr, "__rfloordiv__"};
+        case OP_MOD_AUG: return {"__imod__", nullptr, nullptr};
+        case OP_POW_AUG: return {"__ipow__", nullptr, "__rpow__"};
+        case OP_POW: return {nullptr, nullptr, "__rpow__"};
+        case OP_BAND_AUG: return {"__iand__", "__and__", "__rand__"};
+        case OP_BAND: return {nullptr, "__and__", "__rand__"};
+        case OP_BOR_AUG: return {"__ior__", "__or__", "__ror__"};
+        case OP_BOR: return {nullptr, "__or__", "__ror__"};
+        case OP_BXOR_AUG: return {"__ixor__", "__xor__", "__rxor__"};
+        case OP_BXOR: return {nullptr, "__xor__", "__rxor__"};
+        case OP_SHL_AUG: return {"__ilshift__", "__lshift__", "__rlshift__"};
+        case OP_SHL: return {nullptr, "__lshift__", "__rlshift__"};
+        case OP_SHR_AUG: return {"__irshift__", "__rshift__", "__rrshift__"};
+        case OP_SHR: return {nullptr, "__rshift__", "__rrshift__"};
+        default: return {nullptr, nullptr, nullptr};
+        }
+    }
+
+    /* An arithmetic opcode with an instance operand: the in-place method for `a += b`, then the operator method, then
+    ** the reflected one. slot and reflected_slot are -1 for an operator that has no slot. False: the instance takes no
+    ** part in it. Only the branch that already failed for numbers, strings and lists comes here. */
+    static ZEN_NOINLINE bool instance_operator(VM *vm, int op, Value lhs, Value rhs, int slot, int reflected_slot,
+                                               Value *out)
+    {
+        const OperatorNames names = operator_names(op);
+        Value fn;
+        if (names.in_place && vm->find_instance_method(lhs, names.in_place, &fn))
+        {
+            *out = vm->call_method(lhs, fn, &rhs, 1);
+            if (vm->had_error() || !vm->is_not_implemented(*out))
+                return true;
+        }
+        if (try_binary_operator(vm, lhs, rhs, slot, reflected_slot, out))
+            return true;
+        if (names.plain && vm->find_instance_method(lhs, names.plain, &fn))
+        {
+            *out = vm->call_method(lhs, fn, &rhs, 1);
+            if (vm->had_error() || !vm->is_not_implemented(*out))
+                return true;
+        }
+        if (names.reflected && vm->find_instance_method(rhs, names.reflected, &fn))
+        {
+            *out = vm->call_method(rhs, fn, &lhs, 1);
+            return vm->had_error() || !vm->is_not_implemented(*out);
+        }
         return false;
     }
 
@@ -1560,9 +1641,14 @@ namespace zen
             return property_get(this, prop, receiver, out) ? 1 : -1;
         }
         Value method;
-        if (find_method_in_chain(klass, name, &method) && (is_closure(method) || is_native(method)))
+        if (find_method_in_chain(klass, name, &method))
         {
-            *out = val_obj((Obj *)new_bound_method(&gc_, receiver, method));
+            if (is_free_method(method))
+                *out = free_method_value(receiver, method);
+            else if (is_closure(method) || is_native(method))
+                *out = val_obj((Obj *)new_bound_method(&gc_, receiver, method));
+            else
+                return 0;
             return 1;
         }
         return 0;
@@ -1590,7 +1676,9 @@ namespace zen
             }
         if (!find_method_in_chain(klass, name, out))
             return 0;
-        if (is_closure(*out) || is_native(*out))
+        if (is_free_method(*out))
+            *out = free_method_value(val_obj((Obj *)klass), *out);
+        else if (is_closure(*out) || is_native(*out))
             *out = unbound_method_value(klass, name);
         return 1;
     }
@@ -1618,7 +1706,8 @@ namespace zen
         if (const NativeProperty *prop = class_find_property(klass, name))
             return prop->getter != nullptr;
         Value method;
-        return find_method_in_chain(klass, name, &method) && (is_closure(method) || is_native(method));
+        return find_method_in_chain(klass, name, &method) &&
+               (is_closure(method) || is_native(method) || is_free_method(method));
     }
 
     static void grow_field_defaults(GC *gc, ObjClass *klass, int32_t count)
@@ -1718,6 +1807,12 @@ namespace zen
             {
                 if (!prop->setter)
                 {
+                    if (prop->getter && prop->getter->type != OBJ_NATIVE)
+                    {
+                        runtime_error("AttributeError: property '%s' of '%s' object has no setter", name->chars,
+                                      klass->name->chars);
+                        return -1;
+                    }
                     runtime_error("'%s.%s' is read-only", klass->name->chars, name->chars);
                     return -1;
                 }
@@ -1773,6 +1868,8 @@ namespace zen
         inst->num_fields = new_n;
         return 1;
     }
+
+#include "vm_cold.inl"
 
     /* OP_EVAL compilation, out of line. A Compiler is ~82 KB and eval needs two
     ** of them; as locals of execute() they inflated its frame to ~170 KB, and
@@ -1851,6 +1948,8 @@ namespace zen
             vm->key_error_ = true;
             return false;
         }
+        if (vm->is_not_implemented(r)) /* neither side knows: the same object or not */
+            return is_obj(other) && other.as.obj == (Obj *)a;
         return is_truthy_full(r);
     }
 

@@ -40,6 +40,22 @@
                 Value fn;
                 if (!find_method_in_chain(as_class(receiver), method, &fn))
                     RT_ERROR("class '%s' has no method '%s'", as_class(receiver)->name->chars, mname);
+                if (is_free_method(fn)) /* made by a decorator: called with the arguments as they are */
+                {
+                    int count;
+                    SAVE_IP();
+                    if (!prepare_call(fn, free_method_kind(fn) == 2 ? &receiver : nullptr, &R[base], arg_count, kwmap,
+                                      fiber->stack_end, &count))
+                    {
+                        if (had_error_)
+                            ERROR_EXIT();
+                        RT_ERROR("'%s.%s' is not callable", as_class(receiver)->name->chars, mname);
+                    }
+                    call_a = base;
+                    call_nargs = count;
+                    call_nresults = nresults;
+                    goto op_call_shared;
+                }
                 if (is_closure(fn) && as_closure(fn)->func->method_kind != 0)
                 {
                     /* @staticmethod / @classmethod: the class goes in R0, every argument is an argument */

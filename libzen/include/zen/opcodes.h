@@ -359,9 +359,46 @@ namespace zen
         ** 3n slots (n sources, n positions, n items), C: n | ZIP_COUNTS | ZIP_SPREAD, A: the pair, or with ZIP_SPREAD
         ** the first of n names. The arguments are stepped as the loop runs, so a list the body changes is seen. */
         OP_ZIPNEXT,
-        OP_LAST = OP_ZIPNEXT, /* s_opnames (debug.cpp) and dispatch_table (vm_execute.inl) are sized
+        /* `*=`, `/=`, `//=`, `%=`, `**=`, `<<=`, `>>=`, `x += 7` and `x -= 7`: the handlers of the plain operators. Only
+        ** an instance on the left tells them apart: its __imul__ and friends are asked before __mul__. */
+        OP_MUL_AUG,
+        OP_DIV_AUG,
+        OP_IDIV_AUG,
+        OP_MOD_AUG,
+        OP_POW_AUG,
+        OP_SHL_AUG,
+        OP_SHR_AUG,
+        OP_ADDI_AUG,
+        OP_SUBI_AUG,
+        /* One opcode for the rare work that needs the VM but no speed: C is a ColdOp, A and B its registers. */
+        OP_COLD,
+        OP_LAST = OP_COLD, /* s_opnames (debug.cpp) and dispatch_table (vm_execute.inl) are sized
                             ** against this one and static_assert on it. Add new opcodes above,
                             ** and their entry to both tables. */
+    };
+
+    /* What OP_COLD does (VM::cold_op). The numbers are saved in .zbc files: add at the end. */
+    enum ColdOp
+    {
+        COLD_INIT_RETURN, /* `return R[A]` in an __init__: only None may be returned */
+        COLD_EXTEND,      /* list R[A] takes the items of the iterable R[B] */
+        COLD_SET_UPDATE,  /* set R[A] takes the items of the iterable R[B] */
+        COLD_MAP_UPDATE,  /* dict R[A] takes the pairs of the mapping R[B] */
+        COLD_SET_SLICE,   /* R[A][R[B]:R[B+1]:R[B+2]] = R[B+3] */
+        COLD_DEL_SLICE,   /* del R[A][R[B]:R[B+1]:R[B+2]] */
+        COLD_PROP_GET,    /* class R[A]: R[B+1] is the getter of the property named R[B] */
+        COLD_PROP_SET,    /* class R[A]: R[B+1] is the setter of the property named R[B] */
+        COLD_FREE_METHOD, /* R[B] = what a decorator returned, as a method: the receiver is its first argument */
+        COLD_FREE_STATIC, /* the same under @staticmethod: no receiver */
+        COLD_FREE_CLASSMETHOD, /* the same under @classmethod: the class first */
+        COLD_DELEGATE,    /* yield from: one step of the iterable R[B] (position R[B+1], value sent R[B+2]) into R[B+3];
+                          ** R[A] = whether there was one, and if not R[B+3] is what the generator returned */
+        COLD_KW_TAKE,     /* a keyword-only parameter: R[A] = the entry R[B] of the dict (or None) R[B+2], which loses it;
+                          ** without one, the default R[B+1] */
+        COLD_KW_NEED,     /* the same for one without a default: a TypeError when it is not there */
+        COLD_KW_END,      /* the dict (or None) R[B] must have no entry left: a keyword no parameter has */
+        COLD_SUPER_GET,   /* R[A] = super().name: R[A] is self, R[B] the parent class, R[B+1] the name */
+        COLD_COUNT
     };
 
     enum ZipFlags

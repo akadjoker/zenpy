@@ -761,7 +761,8 @@ namespace zen
         if (!attr_arguments(vm, "hasattr", args, nargs, 2)) return -1;
         args[0] = val_bool(vm->instance_has_attr(args[0], as_string(args[1])) ||
                            (is_obj(args[0]) && !is_instance(args[0]) && !is_class(args[0]) &&
-                            vm->builtin_type_has_method(args[0], as_string(args[1])->chars)));
+                            vm->builtin_type_has_method(args[0], as_string(args[1])->chars)) ||
+                           (!is_instance(args[0]) && zen_has_extra_method(args[0], as_string(args[1])->chars)));
         return 1;
     }
     static int nat_setattr(VM *vm, Value *args, int nargs)
@@ -1492,7 +1493,7 @@ namespace zen
         (void)nargs;
         GC *gc = &vm->get_gc();
         size_t before = gc->bytes_allocated;
-        gc_collect(vm);
+        vm->collect_from_script();
         int64_t freed = (int64_t)(before - gc->bytes_allocated);
         args[0] = val_int(freed);
         return 1;

@@ -530,9 +530,9 @@ namespace zen
                 return val_nil();
             }
         }
-        else if (nargs < (-func->arity) - 1)
+        else if (nargs < (-func->arity) - 1 - func->default_count)
         {
-            runtime_error("TypeError: expected at least %d args but got %d", (-func->arity) - 1, nargs);
+            runtime_error("TypeError: expected at least %d args but got %d", (-func->arity) - 1 - func->default_count, nargs);
             return val_nil();
         }
 
@@ -744,8 +744,7 @@ namespace zen
         }
         if (is_class(callee))
             return call_class(as_class(callee), args, nargs);
-        runtime_error("value is not callable");
-        return val_nil();
+        return call_other(callee, bound, bound_self, args, nargs);
     }
 
     /* A class called by a native (`map(P, xs)`, `sorted(xs, key=P)`): a new instance, as OP_CALL makes it. */
@@ -1698,6 +1697,18 @@ namespace zen
         return var && frame ? frame->base[var->reg] : val_nil();
     }
 
+    bool VM::debug_set_local(int depth, int index, Value v)
+    {
+        const LocVar *var = debug_local(depth, index);
+        const CallFrame *frame = debug_frame(depth);
+        if (!var || !frame)
+            return false;
+        if (is_string(v))
+            v.as.obj->flags |= OBJ_FLAG_SHARED; /* the host may hold it too: `s += x` must not change it in place */
+        frame->base[var->reg] = v; /* an open upvalue points at the register */
+        return true;
+    }
+
     ObjString *VM::make_string(const char *str, int length)
     {
         if (length < 0)
@@ -1712,6 +1723,17 @@ namespace zen
     void VM::collect()
     {
         gc_collect(this);
+    }
+
+    /* `collect()` in a script. One pause is that call's own; more means a native further out (map, sort, a
+    ** __hash__ inside a dict) holds objects only in C++ variables, which a collection would free under it: the
+    ** collection waits for the first safe point after the pauses end. */
+    void VM::collect_from_script()
+    {
+        if (gc_.pause_depth > 1)
+            gc_.pause_saved_next_gc = 0;
+        else
+            gc_collect(this);
     }
 
     void VM::set_gc_tuning(size_t min_threshold_bytes, float grow_factor)
@@ -1851,6 +1873,7 @@ namespace zen
                 gc_mark_obj(gc, (Obj *)exception_classes_[i]);
         if (iterator_class_)
             gc_mark_obj(gc, (Obj *)iterator_class_);
+        mark_late_builtins();
 
         /* 1. Mark globals (values and names) */
         for (int i = 0; i < num_globals_; i++)
@@ -1958,7 +1981,7 @@ namespace zen
         else
         {
             /* variadic: minimum required = (-arity - 1) */
-            int min_args = (-func->arity) - 1;
+            int min_args = (-func->arity) - 1 - func->default_count;
             if (nargs < min_args)
             {
                 runtime_error("TypeError: expected at least %d args but got %d", min_args, nargs);
@@ -2164,11 +2187,16 @@ namespace zen
             base[so + min_args] = val_obj((Obj *)rest);
             gc_resume(&gc_);
         }
+        if (kw_extras_ && func->has_kwargs) /* the first instruction is OP_KWTAKE: left where it would put them */
+        {
+            base[ZEN_A(func->code[0])] = val_obj((Obj *)kw_extras_);
+            kw_extras_ = nullptr;
+        }
         gen->state = FIBER_SUSPENDED;
         return gen;
     }
 
-    bool VM::generator_next(ObjFiber *gen, Value *out)
+    bool VM::generator_next(ObjFiber *gen, Value *out, Value sent)
     {
         if (gen->state == FIBER_DONE || gen->state == FIBER_ERROR)
             return false;
@@ -2193,7 +2221,7 @@ namespace zen
         if (gen->yield_dest >= 0)
         {
             CallFrame &tf = gen->frames[gen->frame_count - 1];
-            tf.base[gen->yield_dest] = val_nil();
+            tf.base[gen->yield_dest] = sent;
             gen->yield_dest = -1;
         }
 
@@ -2326,13 +2354,11 @@ namespace zen
         NativeProperty &p = klass_->props[idx];
         if (getter)
         {
-            p.getter = new_native(&vm_->gc_, getter, 0, s);
-            p.getter->flags = flags;
+            p.getter = (Obj *)new_native(&vm_->gc_, getter, 0, s, flags);
         }
         if (setter)
         {
-            p.setter = new_native(&vm_->gc_, setter, 1, s);
-            p.setter->flags = flags;
+            p.setter = (Obj *)new_native(&vm_->gc_, setter, 1, s, flags);
         }
         return *this;
     }
@@ -2536,12 +2562,6 @@ namespace zen
         int init_slot = init_selector_;
         if (init_slot >= 0 && init_slot < klass->vtable_size && !is_nil(klass->vtable[init_slot]))
         {
-            /* Set up args: [self, arg0, arg1, ...] on stack */
-            Value call_args[17]; /* self + max 16 args */
-            call_args[0] = self;
-            for (int i = 0; i < nargs && i < 16; i++)
-                call_args[i + 1] = args[i];
-
             Value method = klass->vtable[init_slot];
             if (is_native(method))
             {
@@ -2569,33 +2589,8 @@ namespace zen
                     gc_resume(&gc_);
                     return self;
                 }
-                /* Push args to fiber stack and call */
-                ObjFiber *fiber = current_fiber_;
-                Value *base = fiber->stack_top;
-                for (int i = 0; i <= nargs; i++)
-                    base[i] = call_args[i];
-                fiber->stack_top = base + cl->func->num_regs;
-                /* the GC scans every register of the frame: none may hold what a call before left (bug 174) */
-                for (int i = 1 + nargs; i < cl->func->num_regs; i++)
-                    base[i] = val_nil();
-
-                const int depth = fiber->frame_count;
-                CallFrame *frame = &fiber->frames[fiber->frame_count++];
-                frame->closure = cl;
-                frame->constants = cl->func->constants;
-                frame->upvalues = cl->upvalues;
-                frame->func = cl->func;
-                frame->ip = cl->func->code;
-                frame->base = base;
-                frame->ret_reg = depth > 0 ? (int)(base - fiber->frames[depth - 1].base) : 0;
-                frame->ret_count = 0;
-                int prev_stop_depth = external_call_stop_depth_;
-                external_call_stop_depth_ = fiber->frame_count - 1;
-                execute(fiber);
-                external_call_stop_depth_ = prev_stop_depth;
-                drop_failed_frames(fiber, depth, base);
-                fiber->stack_top = base; /* restore stack */
-                fiber->state = FIBER_RUNNING; /* reset after FIBER_DONE */
+                /* as a call from script: any number of arguments, defaults, *args, and the arity error */
+                call_fn_bound(method, true, self, args, nargs);
             }
         }
         gc_resume(&gc_);
@@ -2944,8 +2939,7 @@ namespace zen
             return result;
         }
 
-        runtime_error("operator slot %d is not callable", slot);
-        return val_nil();
+        return call_other(method, true, instance, args, nargs); /* a decorated __add__ and friends */
     }
  
 
@@ -3412,13 +3406,21 @@ namespace zen
                 if (strncmp(gname, file, (size_t)file_len) != 0 || gname[file_len] != ':')
                     continue;
                 gname += file_len + 1;
-                if (gname[0] == '_' || is_undefined_global(globals_[gi]))
+                if (is_undefined_global(globals_[gi]))
                     continue;
+                if (gname[0] == '_')
+                {
+                    /* `mod._helper` works by name; `import *` and the list of names in an error leave it out */
+                    const int len = (int)strlen(gname);
+                    map_set(&gc_, mod->slots, val_obj((Obj *)intern_string(&gc_, gname, len, hash_string(gname, len))),
+                            val_int(gi));
+                    continue;
+                }
             }
             else
             {
-                /* Skip private names (start with _) */
-                if (gname[0] == '_')
+                /* Skip private names (start with _) and the ones the compiler makes (\x01) */
+                if (gname[0] == '_' || gname[0] == '\x01')
                     continue;
 
                 bool is_new = (gi >= saved_globals);

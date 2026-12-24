@@ -148,6 +148,8 @@ namespace zen
         "ADD_AUG",
         "MULI", "MODI", "IDIVI", "ADDK", "SUBK", "MULK", "MODK", "IDIVK", "DIVK", "RSUBK", "DELFIELD", "CALLMOD", "LTKJMPIFNOT", "LEKJMPIFNOT", "GTKJMPIFNOT", "GEKJMPIFNOT", "SUB_AUG", "BAND_AUG", "BOR_AUG", "BXOR_AUG",
         "ZIPNEXT",
+        "MUL_AUG", "DIV_AUG", "IDIV_AUG", "MOD_AUG", "POW_AUG", "SHL_AUG", "SHR_AUG", "ADDI_AUG", "SUBI_AUG",
+        "COLD",
     };
 
     /* Indexed by OpCode: opcode_name() reads it as s_opnames[(int)op], so an
@@ -402,6 +404,25 @@ namespace zen
         case OP_ADD_AUG: printf("R[%d] = R[%d] += R[%d]", a, b, c); break;
         case OP_SUB:  printf("R[%d] = R[%d] - R[%d]", a, b, c); break;
         case OP_SUB_AUG: printf("R[%d] = R[%d] -= R[%d]", a, b, c); break;
+        case OP_MUL_AUG: printf("R[%d] = R[%d] *= R[%d]", a, b, c); break;
+        case OP_DIV_AUG: printf("R[%d] = R[%d] /= R[%d]", a, b, c); break;
+        case OP_IDIV_AUG: printf("R[%d] = R[%d] //= R[%d]", a, b, c); break;
+        case OP_MOD_AUG: printf("R[%d] = R[%d] %%= R[%d]", a, b, c); break;
+        case OP_POW_AUG: printf("R[%d] = R[%d] **= R[%d]", a, b, c); break;
+        case OP_SHL_AUG: printf("R[%d] = R[%d] <<= R[%d]", a, b, c); break;
+        case OP_SHR_AUG: printf("R[%d] = R[%d] >>= R[%d]", a, b, c); break;
+        case OP_ADDI_AUG: printf("R[%d] = R[%d] += %d", a, b, (int8_t)c); break;
+        case OP_SUBI_AUG: printf("R[%d] = R[%d] -= %d", a, b, (int8_t)c); break;
+        case OP_COLD:
+        {
+            static const char *const kinds[COLD_COUNT] = {"init return", "extend", "set update", "dict update", "set slice",
+                                                          "del slice", "property getter", "property setter",
+                                                          "free method", "free static method", "free class method",
+                                                          "yield from step", "keyword-only", "keyword-only required",
+                                                          "keywords end", "super attribute"};
+            printf("%s R[%d], R[%d]", c < COLD_COUNT ? kinds[c] : "?", a, b);
+            break;
+        }
         case OP_BAND_AUG: printf("R[%d] = R[%d] &= R[%d]", a, b, c); break;
         case OP_BOR_AUG: printf("R[%d] = R[%d] |= R[%d]", a, b, c); break;
         case OP_BXOR_AUG: printf("R[%d] = R[%d] ^= R[%d]", a, b, c); break;
@@ -1035,7 +1056,7 @@ namespace zen
             break;
 
         case OP_KWTAKE:
-            printf("R[%d] = **kwargs", a);
+            printf(c ? "R[%d] = **kwargs or None" : "R[%d] = **kwargs", a);
             break;
 
         case OP_RAISE:

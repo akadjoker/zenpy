@@ -822,7 +822,7 @@ namespace
                     return false;
                 }
 
-                int idx = vm->def_global(name->chars, val_undefined_global());
+                int idx = vm->def_global(name->chars, vm->late_builtin(name->chars));
                 if (idx != (int)i)
                 {
                     set_error(err, err_len, "global slot mismatch for '%s'", name->chars);

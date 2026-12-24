@@ -1,0 +1,827 @@
+/*
+** vm_cold.inl — the rare work of the VM: OP_COLD, callables that are not functions, properties and decorated methods of
+** script classes, slices as values, and the builtin names made on first use. Included once by vm_dispatch.cpp, before
+** the interpreter loops. Nothing here is on a path that works without it: the opcodes come after their own cases failed.
+*/
+
+    /* ---- slices ---- */
+
+    /* start:stop:step on a sequence of len items, as CPython adjusts them. False with the error set. */
+    static bool slice_bounds(VM *vm, int64_t len, Value vstart, Value vstop, Value vstep, int64_t *start, int64_t *stop,
+                             int64_t *step)
+    {
+        const Value given[3] = {vstart, vstop, vstep};
+        for (const Value &v : given)
+            if (!is_nil(v) && v.type != VAL_INT && v.type != VAL_BOOL)
+            {
+                vm->runtime_error("TypeError: slice indices must be integers or None");
+                return false;
+            }
+        *step = is_nil(vstep) ? 1 : to_integer(vstep);
+        if (*step == 0)
+        {
+            vm->runtime_error("ValueError: slice step cannot be zero");
+            return false;
+        }
+        if (*step < -INT64_MAX) /* its negative must fit */
+            *step = -INT64_MAX;
+        const int64_t low = *step < 0 ? -1 : 0, high = *step < 0 ? len - 1 : len;
+        const auto adjust = [&](Value v, int64_t missing) -> int64_t {
+            if (is_nil(v))
+                return missing;
+            int64_t i = to_integer(v);
+            if (i < 0)
+            {
+                i += len;
+                return i < 0 ? low : i;
+            }
+            return i >= len ? high : i;
+        };
+        *start = adjust(vstart, *step < 0 ? len - 1 : 0);
+        *stop = adjust(vstop, *step < 0 ? -1 : len);
+        return true;
+    }
+
+    static int64_t slice_length(int64_t start, int64_t stop, int64_t step)
+    {
+        if (step < 0)
+            return stop < start ? (start - stop - 1) / -step + 1 : 0;
+        return start < stop ? (stop - start - 1) / step + 1 : 0;
+    }
+
+    /* container[a:b:c] for a list, a str or a range. */
+    static bool slice_value(VM *vm, Value container, Value a, Value b, Value c, Value *out)
+    {
+        GC *gc = &vm->get_gc();
+        int64_t start, stop, step;
+        if (is_array(container))
+        {
+            ObjArray *src = as_array(container);
+            if (!slice_bounds(vm, arr_count(src), a, b, c, &start, &stop, &step))
+                return false;
+            const int64_t n = slice_length(start, stop, step);
+            gc_pause(gc);
+            ObjArray *r = new_array(gc);
+            for (int64_t k = 0; k < n; k++)
+                array_push(gc, r, src->data[start + k * step]);
+            *out = val_obj((Obj *)r);
+            gc_resume(gc);
+            return true;
+        }
+        if (is_string(container))
+        {
+            const ObjString *src = as_string(container);
+            if (!slice_bounds(vm, src->length, a, b, c, &start, &stop, &step))
+                return false;
+            const int64_t n = slice_length(start, stop, step);
+            ct::String text;
+            text.resize((size_t)n);
+            for (int64_t k = 0; k < n; k++)
+                text[(size_t)k] = src->chars[start + k * step];
+            *out = val_obj((Obj *)create_string(gc, n > 0 ? text.data() : "", (int)n));
+            return true;
+        }
+        if (is_range(container))
+        {
+            const ObjRange *r = as_range(container);
+            const uint64_t count = range_count(r);
+            int64_t new_step;
+            if (count > (uint64_t)INT64_MAX || !slice_bounds(vm, (int64_t)count, a, b, c, &start, &stop, &step))
+            {
+                if (!vm->had_error())
+                    vm->runtime_error("OverflowError: the range is too long to slice");
+                return false;
+            }
+            if (mul_overflow_i64(r->step, step, &new_step))
+            {
+                vm->runtime_error("OverflowError: the step of the slice does not fit in a 64-bit integer");
+                return false;
+            }
+            /* wraps like the items of the range do: start and stop are positions inside it or one past an end */
+            const auto at = [&](int64_t pos) { return (int64_t)((uint64_t)r->start + (uint64_t)pos * (uint64_t)r->step); };
+            *out = val_obj((Obj *)new_range(gc, at(start), at(stop), new_step));
+            return true;
+        }
+        vm->runtime_error("TypeError: '%s' object is not subscriptable", zen_type_name(container));
+        return false;
+    }
+
+    /* slice(stop) and slice(start, stop[, step]) */
+    static int slice_init(VM *vm, Value *args, int nargs)
+    {
+        if (nargs < 1 || nargs > 3)
+        {
+            vm->runtime_error("TypeError: slice expected 1 to 3 arguments, got %d", nargs);
+            return -1;
+        }
+        ObjInstance *self = as_instance(args[-1]);
+        self->fields[0] = nargs > 1 ? args[0] : val_nil();
+        self->fields[1] = nargs > 1 ? args[1] : args[0];
+        self->fields[2] = nargs > 2 ? args[2] : val_nil();
+        return 0;
+    }
+
+    /* s.indices(len): (start, stop, step) for a sequence of that length */
+    static int slice_indices(VM *vm, Value *args, int nargs)
+    {
+        if (nargs != 1 || !is_int(args[0]) || args[0].as.integer < 0)
+        {
+            vm->runtime_error("TypeError: indices() takes a length");
+            return -1;
+        }
+        const ObjInstance *self = as_instance(args[-1]);
+        int64_t v[3];
+        if (!slice_bounds(vm, args[0].as.integer, self->fields[0], self->fields[1], self->fields[2], &v[0], &v[1], &v[2]))
+            return -1;
+        GC *gc = &vm->get_gc();
+        ObjArray *r = new_array(gc);
+        for (const int64_t x : v)
+            array_push_int(gc, r, (int32_t)x);
+        for (int i = 0; i < 3; i++)
+            r->data[i] = val_int(v[i]);
+        args[0] = val_obj((Obj *)r);
+        return 1;
+    }
+
+    static int slice_str(VM *vm, Value *args, int)
+    {
+        const ObjInstance *self = as_instance(args[-1]);
+        ct::String text = "slice(";
+        for (int i = 0; i < 3; i++)
+        {
+            if (i)
+                text += ", ";
+            zen_append_value(vm, text, self->fields[i], true);
+        }
+        text += ')';
+        args[0] = val_obj((Obj *)vm->make_string(text.c_str(), (int)text.size()));
+        return 1;
+    }
+
+    static int ellipsis_str(VM *vm, Value *args, int)
+    {
+        args[0] = val_obj((Obj *)vm->make_string("Ellipsis"));
+        return 1;
+    }
+
+    static int not_implemented_str(VM *vm, Value *args, int)
+    {
+        args[0] = val_obj((Obj *)vm->make_string("NotImplemented"));
+        return 1;
+    }
+
+    static int late_iter(VM *vm, Value *args, int nargs)
+    {
+        if (nargs != 1)
+        {
+            vm->runtime_error("TypeError: iter(callable, sentinel) is not supported; use a while loop");
+            return -1;
+        }
+        Value it;
+        if (!vm->iter_of(args[0], &it))
+            return -1;
+        args[0] = it;
+        return 1;
+    }
+
+    static int late_next(VM *vm, Value *args, int nargs)
+    {
+        if (nargs < 1 || nargs > 2)
+        {
+            vm->runtime_error("TypeError: next expected 1 or 2 arguments, got %d", nargs);
+            return -1;
+        }
+        Value it = args[0], pos = val_int(-1), item;
+        if (!is_fiber(it) && !is_instance(it))
+        {
+            vm->runtime_error("TypeError: '%s' object is not an iterator", zen_type_name(it));
+            return -1;
+        }
+        const int step = vm->iter_step(&it, &pos, &item);
+        if (step < 0)
+            return -1;
+        if (step == 0)
+        {
+            if (nargs < 2)
+            {
+                vm->runtime_error("StopIteration: ");
+                return -1;
+            }
+            item = args[1];
+        }
+        args[0] = item;
+        return 1;
+    }
+
+    /* print as a value: `log = print`, `for_each(print, xs)`, `cb or print`. A plain print(...) statement is OP_PRINT. */
+    static int late_print(VM *vm, Value *args, int nargs)
+    {
+        ct::String sep = " ", end = "\n";
+        Value file = val_nil();
+        if (const ObjMap *kw = vm->kwargs())
+            for (int32_t i = 0; i < kw->capacity; i++)
+            {
+                if (kw->nodes[i].hash == 0xFFFFFFFFu)
+                    continue;
+                const char *name = as_string(kw->nodes[i].key)->chars;
+                const Value v = kw->nodes[i].value;
+                const bool is_sep = !strcmp(name, "sep");
+                if (!strcmp(name, "file"))
+                    file = v;
+                else if ((is_sep || !strcmp(name, "end")) && !is_nil(v))
+                {
+                    if (!is_string(v))
+                    {
+                        vm->runtime_error("TypeError: %s must be None or a string, not %s", name, zen_type_name(v));
+                        return -1;
+                    }
+                    (is_sep ? sep : end) = as_string(v)->chars;
+                }
+            }
+        ct::String text;
+        for (int i = 0; i < nargs; i++)
+        {
+            if (i)
+                text += sep;
+            zen_append_value(vm, text, args[i], false);
+            if (vm->had_error())
+                return -1;
+        }
+        text += end;
+        if (is_nil(file))
+        {
+            zen_write(text.c_str(), text.size());
+            return 0;
+        }
+        Value out[2] = {val_obj((Obj *)vm->make_string(text.c_str(), (int)text.size())), file};
+        vm->call_fn(vm->get_global(vm->find_global("__print_to__")), out, 2);
+        return vm->had_error() ? -1 : 0;
+    }
+
+    /* A native method put in a class by hand: interning a selector for it would move the slots a .zbc file numbers. */
+    static void add_hidden_method(VM *vm, ObjClass *k, const char *name, NativeFn fn, int arity)
+    {
+        GC *gc = &vm->get_gc();
+        const int len = (int)strlen(name);
+        gc_pause(gc);
+        ObjString *s = intern_string(gc, name, len, hash_string(name, len));
+        const Value nat = val_obj((Obj *)new_native(gc, fn, arity, s));
+        map_set(gc, k->methods, val_obj((Obj *)s), nat);
+        const int slot = operator_slot_for_name(name, len);
+        if (slot >= 0)
+            k->operator_slots[slot] = nat;
+        gc_resume(gc);
+    }
+
+    ObjClass *VM::slice_class()
+    {
+        if (!slice_class_)
+        {
+            slice_class_ = def_class("slice").field("start").field("stop").field("step").method("__init__", slice_init, -1).end(false);
+            add_hidden_method(this, slice_class_, "indices", slice_indices, 1);
+            add_hidden_method(this, slice_class_, "__str__", slice_str, 0);
+        }
+        return slice_class_;
+    }
+
+    /* Builtin names that are not globals until a script reads them: a native takes a global slot, and the slots a .zbc
+    ** file holds are numbered. Undefined for any other name. */
+    Value VM::late_builtin(const char *name)
+    {
+        const auto singleton = [&](Value *held, const char *type, NativeFn text) {
+            if (is_nil(*held))
+            {
+                ObjClass *k = def_class(type).constructable(false).end(false);
+                add_hidden_method(this, k, "__str__", text, 0);
+                *held = val_obj((Obj *)new_instance(&gc_, k));
+            }
+            return *held;
+        };
+        if (!strcmp(name, "slice"))
+            return val_obj((Obj *)slice_class());
+        if (!strcmp(name, "object"))
+        {
+            if (!object_class_)
+                object_class_ = def_class("object").end(false);
+            return val_obj((Obj *)object_class_);
+        }
+        if (!strcmp(name, "Ellipsis"))
+            return singleton(&ellipsis_, "ellipsis", ellipsis_str);
+        if (!strcmp(name, "NotImplemented"))
+            return singleton(&not_implemented_, "NotImplementedType", not_implemented_str);
+        static const struct { const char *name; NativeFn fn; } kNatives[kLateNatives] = {
+            {"iter", late_iter}, {"next", late_next}, {"print", late_print}};
+        for (int i = 0; i < kLateNatives; i++)
+        {
+            if (strcmp(name, kNatives[i].name) != 0)
+                continue;
+            Value &held = late_natives_[i];
+            if (is_nil(held))
+            {
+                const int len = (int)strlen(name);
+                held = val_obj((Obj *)new_native(&gc_, kNatives[i].fn, -1,
+                                                 intern_string(&gc_, name, len, hash_string(name, len))));
+            }
+            return held;
+        }
+        return val_undefined_global();
+    }
+
+    bool VM::is_late_builtin(Value v) const
+    {
+        for (const Value &held : late_natives_)
+            if (is_obj(v) && is_obj(held) && v.as.obj == held.as.obj)
+                return true;
+        return false;
+    }
+
+    void VM::mark_late_builtins()
+    {
+        if (slice_class_)
+            gc_mark_obj(&gc_, (Obj *)slice_class_);
+        if (object_class_)
+            gc_mark_obj(&gc_, (Obj *)object_class_);
+        gc_mark_value(&gc_, ellipsis_);
+        gc_mark_value(&gc_, not_implemented_);
+        for (const Value &v : late_natives_)
+            gc_mark_value(&gc_, v);
+    }
+
+    static Value make_slice(VM *vm, Value a, Value b, Value c)
+    {
+        ObjInstance *s = new_instance(&vm->get_gc(), vm->slice_class());
+        s->fields[0] = a;
+        s->fields[1] = b;
+        s->fields[2] = c;
+        return val_obj((Obj *)s);
+    }
+
+    /* `container[key]` where key is no index: a slice object, as a __getitem__ that hands its argument on gives. 0: the
+    ** key is something else; -1: the error is set. */
+    int VM::get_by_slice(Value container, Value key, Value *out)
+    {
+        if (!slice_class_ || !is_instance(key) || as_instance(key)->klass != slice_class_)
+            return 0;
+        const ObjInstance *s = as_instance(key);
+        return slice_value(this, container, s->fields[0], s->fields[1], s->fields[2], out) ? 1 : -1;
+    }
+
+    /* OP_GETSLICE on what is neither a list nor a str: a range, or an instance through __getitem__(slice(a, b, c)). */
+    bool VM::get_slice(Value container, const Value *bounds, Value *out)
+    {
+        Value fn;
+        if (find_instance_method(container, "__getitem__", &fn))
+        {
+            Value key = make_slice(this, bounds[0], bounds[1], bounds[2]);
+            *out = call_method(container, fn, &key, 1);
+            return !had_error_;
+        }
+        return slice_value(this, container, bounds[0], bounds[1], bounds[2], out);
+    }
+
+    /* xs[a:b:c] = values, or del with values null. The registers hold every value while script code runs. */
+    static bool store_slice(VM *vm, Value container, const Value *bounds, const Value *values)
+    {
+        GC *gc = &vm->get_gc();
+        if (is_instance(container))
+        {
+            Value fn;
+            const char *hook = values ? "__setitem__" : "__delitem__";
+            if (!vm->find_instance_method(container, hook, &fn))
+            {
+                vm->runtime_error("TypeError: '%s' object does not support item %s", zen_type_name(container),
+                                  values ? "assignment" : "deletion");
+                return false;
+            }
+            Value args[2] = {make_slice(vm, bounds[0], bounds[1], bounds[2]), values ? *values : val_nil()};
+            vm->call_method(container, fn, args, values ? 2 : 1);
+            return !vm->had_error();
+        }
+        if (!is_array(container))
+        {
+            vm->runtime_error("TypeError: '%s' object does not support slice %s", zen_type_name(container),
+                              values ? "assignment" : "deletion");
+            return false;
+        }
+        ct::Vector<Value> items;
+        if (values)
+        {
+            Value list = *values;
+            if (!is_array(list) && !(is_string(list) || is_map(list) || is_set(list) || is_range(list) || is_fiber(list) ||
+                                     is_instance(list)))
+            {
+                vm->runtime_error("TypeError: can only assign an iterable");
+                return false;
+            }
+            if (!is_array(list) && !zen_spread_to_array(vm, list, &list))
+                return false;
+            const ObjArray *from = as_array(list);
+            for (int32_t i = 0; i < arr_count(from); i++)
+                items.push_back(from->data[i]);
+        }
+        /* measured after the values ran: a generator may have changed the list */
+        ObjArray *xs = as_array(container);
+        const int64_t len = arr_count(xs);
+        int64_t start, stop, step;
+        if (!slice_bounds(vm, len, bounds[0], bounds[1], bounds[2], &start, &stop, &step))
+            return false;
+        if (values && step != 1)
+        {
+            const int64_t n = slice_length(start, stop, step);
+            if ((int64_t)items.size() != n)
+            {
+                vm->runtime_error("ValueError: attempt to assign sequence of size %lld to extended slice of size %lld",
+                                  (long long)items.size(), (long long)n);
+                return false;
+            }
+            for (int64_t k = 0; k < n; k++)
+                xs->data[start + k * step] = items[(size_t)k];
+            return true;
+        }
+        if (step == 1)
+        {
+            if (stop < start)
+                stop = start;
+            const int64_t removed = stop - start, added = (int64_t)items.size(), tail = len - stop;
+            if (len - removed + added > 0x7FFFFFFF)
+            {
+                vm->runtime_error("MemoryError: list too large");
+                return false;
+            }
+            gc_pause(gc); /* the items may be only in C++ until they are in the list */
+            if (added > removed)
+                array_reserve(gc, xs, (int32_t)(len - removed + added));
+            if (tail > 0 && added != removed)
+                memmove(xs->data + start + added, xs->data + stop, sizeof(Value) * (size_t)tail);
+            for (int64_t k = 0; k < added; k++)
+                xs->data[start + k] = items[(size_t)k];
+            xs->end = xs->data + (len - removed + added);
+            gc_resume(gc);
+            return true;
+        }
+        /* del xs[a:b:c]: what stays moves down over what goes */
+        const int64_t n = slice_length(start, stop, step);
+        if (n == 0)
+            return true;
+        const int64_t first = step > 0 ? start : start + (n - 1) * step, stride = step > 0 ? step : -step;
+        int64_t next = first, gone = 0, to = first;
+        for (int64_t i = first; i < len; i++)
+        {
+            if (gone < n && i == next)
+            {
+                gone++;
+                next += gone < n ? stride : 0;
+                continue;
+            }
+            xs->data[to++] = xs->data[i];
+        }
+        xs->end = xs->data + to;
+        return true;
+    }
+
+    /* ---- callables that are not functions ---- */
+
+    const char kFreeMethodTag[3] = {0, 0, 0};
+
+    /* The class builds its instances with a native __init__ or, without any __init__, a native constructor: both read
+    ** their keyword arguments themselves. */
+    static bool class_is_native_made(const ObjClass *k, int init_slot)
+    {
+        const Value init = init_slot >= 0 && init_slot < k->vtable_size ? k->vtable[init_slot] : val_nil();
+        if (!is_nil(init))
+            return is_native(init);
+        while (k && !k->native_ctor)
+            k = k->parent;
+        return k != nullptr;
+    }
+
+    /* What `obj.m` or `Cls.m` gives for a method a decorator made. */
+    Value VM::free_method_value(Value receiver, Value marker)
+    {
+        const int kind = free_method_kind(marker);
+        if (kind == 1 || (kind == 0 && is_class(receiver)))
+            return as_bound_method(marker)->method;
+        return val_obj((Obj *)new_bound_method(&gc_, receiver, marker));
+    }
+
+    /* Lays out the call of a callee no call path takes as it is: an instance with __call__, a method a decorator made.
+    ** slot[0] takes the callable, slot[1..] hold nargs arguments and are followed by the keyword map if there is one;
+    ** *count is the B operand of OP_CALL for the result. self: the receiver, for a decorated method found in its class.
+    ** False without an error: not callable, or a callable that gains nothing here. */
+    ZEN_NOINLINE bool VM::prepare_call(Value callee, const Value *self_in, Value *slot, int nargs, ObjMap *kw,
+                                       const Value *stack_end, int *count)
+    {
+        Value self = self_in ? *self_in : val_nil();
+        bool has_self = self_in != nullptr, moved = false;
+        for (int hop = 0; hop < 32; hop++)
+        {
+            if (is_free_method(callee))
+            {
+                const int kind = free_method_kind(callee);
+                if (has_self && kind != 1)
+                {
+                    if (slot + nargs + 3 > stack_end)
+                    {
+                        runtime_error("stack overflow (data)");
+                        return false;
+                    }
+                    for (int k = nargs; k > 0; k--)
+                        slot[k + 1] = slot[k];
+                    slot[1] = kind == 2 && is_instance(self) ? val_obj((Obj *)as_instance(self)->klass) : self;
+                    nargs++;
+                }
+                callee = as_bound_method(callee)->method;
+                has_self = false;
+                moved = true;
+                continue;
+            }
+            if (is_bound_method(callee))
+            {
+                ObjBoundMethod *bm = as_bound_method(callee);
+                if (is_closure(bm->method) || is_native(bm->method))
+                    break;
+                self = bm->receiver;
+                has_self = true;
+                callee = bm->method;
+                moved = true;
+                continue;
+            }
+            if (is_instance(callee))
+            {
+                Value fn;
+                if (!find_instance_method(callee, "__call__", &fn))
+                    return false;
+                callee = val_obj((Obj *)new_bound_method(&gc_, callee, fn));
+                has_self = false;
+                moved = true;
+                continue;
+            }
+            break;
+        }
+        if (!moved || !(is_closure(callee) || is_native(callee) || is_class(callee) || is_bound_method(callee) ||
+                        is_struct_def(callee) || is_native_struct_def(callee)))
+            return false;
+        slot[0] = callee;
+        *count = encode_call(&slot[1], nargs, kw);
+        return true;
+    }
+
+    /* The B operand for nargs arguments at args and a keyword map: past what the operand can count they go in one list,
+    ** as `f(*xs)` passes them. */
+    int VM::encode_call(Value *args, int nargs, ObjMap *kw)
+    {
+        int count = nargs;
+        if (nargs > 0x3E)
+        {
+            args[0] = pack_results(&gc_, args, nargs);
+            nargs = 1;
+            count = 0x81;
+        }
+        if (!kw)
+            return count;
+        args[nargs] = val_obj((Obj *)kw);
+        return (count & 0x80) | 0x40 | (nargs + 1);
+    }
+
+    bool VM::is_callable(Value v)
+    {
+        Value fn;
+        return is_closure(v) || is_native(v) || is_class(v) || is_bound_method(v) || is_struct_def(v) ||
+               is_native_struct_def(v) || find_instance_method(v, "__call__", &fn);
+    }
+
+    /* call_fn for the same callables. */
+    Value VM::call_other(Value callee, bool bound, Value self, const Value *args, int nargs)
+    {
+        if (is_free_method(callee))
+        {
+            const int kind = free_method_kind(callee);
+            ct::Vector<Value> all;
+            if (bound && kind != 1)
+                all.push_back(kind == 2 && is_instance(self) ? val_obj((Obj *)as_instance(self)->klass) : self);
+            for (int i = 0; i < nargs; i++)
+                all.push_back(args[i]);
+            return call_fn(as_bound_method(callee)->method, all.data(), (int)all.size());
+        }
+        Value fn;
+        if (find_instance_method(callee, "__call__", &fn))
+            return call_fn_bound(fn, true, callee, const_cast<Value *>(args), nargs);
+        if (is_bound_method(callee))
+            return call_fn(callee, const_cast<Value *>(args), nargs);
+        runtime_error("TypeError: '%s' object is not callable", zen_type_name(callee));
+        return val_nil();
+    }
+
+    /* ---- properties and decorated methods of script classes ---- */
+
+    static void set_script_property(GC *gc, ObjClass *k, ObjString *name, Value fn, bool setter)
+    {
+        int32_t idx = 0;
+        while (idx < k->num_props && k->props[idx].name != name)
+            idx++;
+        if (idx == k->num_props)
+        {
+            gc_pause(gc);
+            k->props = (NativeProperty *)zen_realloc(gc, k->props, sizeof(NativeProperty) * (size_t)idx,
+                                                     sizeof(NativeProperty) * (size_t)(idx + 1));
+            gc_resume(gc);
+            /* `@Base.x.setter`-less setter in a subclass: the getter stays the inherited one */
+            const NativeProperty *inherited = k->parent ? class_find_property(k->parent, name) : nullptr;
+            k->props[idx].name = name;
+            k->props[idx].getter = inherited ? inherited->getter : nullptr;
+            k->props[idx].setter = inherited && setter ? inherited->setter : nullptr;
+            k->num_props = idx + 1;
+        }
+        (setter ? k->props[idx].setter : k->props[idx].getter) = fn.as.obj;
+    }
+
+    /* A StopIteration that leaves a generator would end the loop over it in silence: it becomes a RuntimeError. */
+    void VM::generator_stop_error(ObjFiber *fiber)
+    {
+        const ObjFunc *body = fiber->frame_capacity > 0 ? fiber->frames[0].func : nullptr;
+        if (fatal_error_ || !body || !body->is_generator || is_nil(pending_exception_) ||
+            !exception_classes_[EXC_STOP_ITERATION] ||
+            !exception_matches(pending_exception_, val_obj((Obj *)exception_classes_[EXC_STOP_ITERATION])))
+            return;
+        const Value exc = make_exception(EXC_RUNTIME, "generator raised StopIteration");
+        if (is_nil(exc))
+            return;
+        /* field 1 of an exception is where it was raised (builtin_exceptions.cpp) */
+        const ObjInstance *stop = as_instance(pending_exception_);
+        if (is_instance(pending_exception_) && stop->num_fields > 1 && as_instance(exc)->num_fields > 1)
+            as_instance(exc)->fields[1] = stop->fields[1];
+        pending_exception_ = exc;
+    }
+
+    bool VM::cold_op(int kind, Value *a, Value *b)
+    {
+        switch (kind)
+        {
+        case COLD_INIT_RETURN:
+            if (is_nil(*a))
+                return true;
+            runtime_error("TypeError: __init__() should return None, not '%s'", zen_type_name(*a));
+            return false;
+        case COLD_EXTEND:
+        {
+            Value src = *b;
+            if (!is_array(src) && !is_string(src))
+            {
+                if (!(is_fiber(src) || is_range(src) || is_set(src) || is_map(src) ||
+                      (is_instance(src) && instance_iterable(src))))
+                {
+                    runtime_error("TypeError: Value after * must be an iterable, not %s", zen_type_name(src));
+                    return false;
+                }
+                if (!zen_spread_to_array(this, src, &src))
+                    return false;
+            }
+            list_extend(&gc_, as_array(*a), src);
+            return true;
+        }
+        case COLD_SET_UPDATE:
+        {
+            Value src = *b;
+            if (!is_array(src))
+            {
+                if (!(is_string(src) || is_fiber(src) || is_range(src) || is_set(src) || is_map(src) ||
+                      (is_instance(src) && instance_iterable(src))))
+                {
+                    runtime_error("TypeError: '%s' object is not iterable", zen_type_name(src));
+                    return false;
+                }
+                if (!zen_spread_to_array(this, src, &src))
+                    return false;
+            }
+            gc_pause(&gc_); /* src may be a list only C++ holds */
+            const ObjArray *from = as_array(src);
+            for (int32_t i = 0; i < arr_count(from) && !key_error_; i++)
+                set_add(&gc_, as_set(*a), from->data[i]);
+            gc_resume(&gc_);
+            break;
+        }
+        case COLD_MAP_UPDATE:
+        {
+            if (!is_map(*b))
+            {
+                runtime_error("TypeError: '%s' object is not a mapping", zen_type_name(*b));
+                return false;
+            }
+            const ObjMap *from = as_map(*b);
+            for (int32_t i = 0; i < from->capacity && !key_error_; i++)
+                if (from->nodes[i].hash != 0xFFFFFFFFu)
+                    map_set(&gc_, as_map(*a), from->nodes[i].key, from->nodes[i].value);
+            break;
+        }
+        case COLD_SET_SLICE:
+            return store_slice(this, *a, b, b + 3);
+        case COLD_DEL_SLICE:
+            return store_slice(this, *a, b, nullptr);
+        case COLD_PROP_GET:
+        case COLD_PROP_SET:
+            set_script_property(&gc_, as_class(*a), as_string(b[0]), b[1], kind == COLD_PROP_SET);
+            return true;
+        case COLD_FREE_METHOD:
+        case COLD_FREE_STATIC:
+        case COLD_FREE_CLASSMETHOD:
+            if (!is_callable(*b) && !is_instance(*b))
+            {
+                runtime_error("TypeError: a method decorator must return a callable, not %s", zen_type_name(*b));
+                return false;
+            }
+            *b = val_obj((Obj *)new_bound_method(&gc_, val_ptr((void *)&kFreeMethodTag[kind - COLD_FREE_METHOD]), *b));
+            return true;
+        case COLD_DELEGATE:
+        {
+            int step;
+            const bool ended_before = is_fiber(b[0]) && as_fiber(b[0])->state == FIBER_DONE;
+            if (is_fiber(b[0]) && !is_nil(b[2]))
+                step = generator_next(as_fiber(b[0]), &b[3], b[2]) ? 1 : had_error_ ? -1 : 0;
+            else
+                while ((step = iter_step(&b[0], &b[1], &b[3])) == 2)
+                    ;
+            if (step < 0)
+                return false;
+            *a = val_bool(step > 0);
+            b[2] = val_nil();
+            if (step == 0)
+                b[3] = is_fiber(b[0]) && !ended_before ? as_fiber(b[0])->transfer_value : val_nil();
+            return true;
+        }
+        case COLD_SUPER_GET:
+        {
+            if (!is_class(b[0]))
+            {
+                runtime_error("TypeError: the parent of a class must be a class, not %s", zen_type_name(b[0]));
+                return false;
+            }
+            ObjClass *parent = as_class(b[0]);
+            ObjString *name = as_string(b[1]);
+            Value found;
+            const NativeProperty *prop = class_find_property(parent, name);
+            if (prop && prop->getter)
+                return property_get(this, prop, *a, a);
+            if (!find_method_in_chain(parent, name, &found))
+            {
+                runtime_error("AttributeError: 'super' object has no attribute '%s'", name->chars);
+                return false;
+            }
+            *a = is_free_method(found) ? free_method_value(*a, found)
+                                       : val_obj((Obj *)new_bound_method(&gc_, *a, found));
+            return true;
+        }
+        case COLD_KW_TAKE:
+        case COLD_KW_NEED:
+        {
+            bool found = false;
+            if (is_map(b[2]))
+            {
+                const Value v = map_get(as_map(b[2]), b[0], &found);
+                if (found)
+                {
+                    *a = v;
+                    map_delete(as_map(b[2]), b[0]);
+                }
+            }
+            if (found)
+                return true;
+            if (kind == COLD_KW_TAKE)
+            {
+                *a = b[1];
+                return true;
+            }
+            const ObjFiber *f = current_fiber_;
+            const ObjFunc *fn = f->frames[f->frame_count - 1].func;
+            runtime_error("TypeError: %s() missing 1 required keyword-only argument: '%s'",
+                          fn->name ? fn->name->chars : "function", as_string(b[0])->chars);
+            return false;
+        }
+        case COLD_KW_END:
+        {
+            if (!is_map(*b) || as_map(*b)->count == 0)
+                return true;
+            const ObjMap *left = as_map(*b);
+            const char *name = "?";
+            for (int32_t i = 0; i < left->capacity; i++)
+                if (left->nodes[i].hash != 0xFFFFFFFFu && is_string(left->nodes[i].key))
+                {
+                    name = as_string(left->nodes[i].key)->chars;
+                    break;
+                }
+            const ObjFiber *f = current_fiber_;
+            const ObjFunc *fn = f->frames[f->frame_count - 1].func;
+            runtime_error("TypeError: %s() got an unexpected keyword argument '%s'",
+                          fn->name ? fn->name->chars : "function", name);
+            return false;
+        }
+        default:
+            runtime_error("SystemError: unknown helper %d in the bytecode", kind);
+            return false;
+        }
+        if (key_error_) /* a __hash__ or __eq__ raised inside the table (ZEN_KEY_CHECK) */
+        {
+            key_error_ = false;
+            return !(had_error_ || !is_nil(pending_exception_));
+        }
+        return true;
+    }

@@ -307,6 +307,23 @@ namespace zen
     inline bool is_bound_method(Value v) { return is_obj_type(v, OBJ_BOUND_METHOD); }
     inline ObjBoundMethod *as_bound_method(Value v) { return (ObjBoundMethod *)v.as.obj; }
 
+    /* What a decorator left as a method of a script class: a callable that takes the receiver as its first argument, or
+    ** nothing (@staticmethod) or the class (@classmethod). It sits in the class as a bound method whose receiver is a
+    ** pointer into this tag, which is no closure, so the call paths of plain methods never look at it. */
+    extern const char kFreeMethodTag[3];
+    inline bool is_free_method(Value v)
+    {
+        if (!is_bound_method(v) || as_bound_method(v)->receiver.type != VAL_PTR)
+            return false;
+        const char *p = (const char *)as_bound_method(v)->receiver.as.pointer;
+        return p == &kFreeMethodTag[0] || p == &kFreeMethodTag[1] || p == &kFreeMethodTag[2];
+    }
+    /* 0 plain, 1 static, 2 class: the numbers of ObjFunc::method_kind */
+    inline int free_method_kind(Value v)
+    {
+        return (int)((const char *)as_bound_method(v)->receiver.as.pointer - kFreeMethodTag);
+    }
+
     /* =========================================================
     ** ObjFiber — Coroutine/Fiber (stack próprio, yield/resume).
     **
@@ -621,8 +638,8 @@ namespace zen
     struct NativeProperty
     {
         ObjString *name;
-        ObjNative *getter;
-        ObjNative *setter;
+        Obj *getter; /* an ObjNative (ClassBuilder), or what `@property` was written over */
+        Obj *setter;
     };
 
     struct ObjClass

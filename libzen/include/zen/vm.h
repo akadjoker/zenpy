@@ -384,7 +384,7 @@ namespace zen
         /* One step of a generator, as next() takes it: true with the
         ** yielded value, false when it has finished or failed (had_error()
         ** tells which). Natives use it to consume a generator. */
-        bool generator_next(ObjFiber *gen, Value *out);
+        bool generator_next(ObjFiber *gen, Value *out, Value sent = val_nil());
         /* The call of a function with `yield` in it: a suspended fiber whose first
         ** frame holds `self` (null: a plain function) and the arguments, with
         ** defaults filled and *args packed as for any other call. Every path that
@@ -439,6 +439,8 @@ namespace zen
         int debug_local_count(int depth) const;
         const char *debug_local_name(int depth, int index) const;
         Value debug_local_value(int depth, int index) const;
+        /* Changes the variable the two above show; closures that hold it see the change. False: no such variable. */
+        bool debug_set_local(int depth, int index, Value v);
         /* The value as repr() writes it, cut to fit capacity (with its
         ** terminator); the length written. */
         int debug_value_text(Value value, char *out, int capacity);
@@ -454,6 +456,7 @@ namespace zen
         ** (with a runtime error raised) if the fiber stack is full. */
         Value *root(Value v);
         void collect();
+        void collect_from_script(); /* the script's collect(): waits when a native further out is running */
 
         /* --- Collector tuning ---
         ** min_threshold_bytes: the heap size below which no collection runs
@@ -518,6 +521,13 @@ namespace zen
         void define_exceptions();
         /* The class of the objects iter() makes over a list, string, dict, set or range. */
         void define_iterator();
+        ObjClass *slice_class(); /* the class of slice(1, 5): what __getitem__ gets for obj[1:5] */
+        /* The builtin names made when a script first reads them (slice, object, Ellipsis, NotImplemented, and iter and
+        ** next as values); undefined for any other name. */
+        Value late_builtin(const char *name);
+        bool is_late_builtin(Value v) const; /* iter, next, print: the compiler does their calls itself */
+        bool is_not_implemented(Value v) const { return is_obj(v) && is_obj(not_implemented_) && v.as.obj == not_implemented_.as.obj; }
+        bool is_callable(Value v);
         ObjClass *exception_class(ExcKind kind) const { return exception_classes_[kind]; }
         /* With it on, an uncaught SystemExit (sys.exit, raise SystemExit) ends the run as in CPython: no traceback, a
         ** code that is not a number written to stderr, exit_requested() true, and exit_status() what the process
@@ -663,6 +673,20 @@ namespace zen
         bool take_exception(ExcKind a, ExcKind b);
         Value call_fn_bound(Value callee, bool bound, Value bound_self, Value *args, int nargs);
         Value call_class(ObjClass *klass, Value *args, int nargs);
+        /* vm_cold.inl */
+        Value call_other(Value callee, bool bound, Value self, const Value *args, int nargs);
+        bool prepare_call(Value callee, const Value *self, Value *slot, int nargs, ObjMap *kw, const Value *stack_end, int *count);
+        int encode_call(Value *args, int nargs, ObjMap *kw);
+        Value free_method_value(Value receiver, Value marker);
+        bool cold_op(int kind, Value *a, Value *b);
+        void generator_stop_error(ObjFiber *fiber);
+        bool get_slice(Value container, const Value *bounds, Value *out);
+        int get_by_slice(Value container, Value key, Value *out);
+        void mark_late_builtins();
+        ObjClass *slice_class_ = nullptr, *object_class_ = nullptr;
+        Value ellipsis_ = val_nil(), not_implemented_ = val_nil();
+        static const int kLateNatives = 3;
+        Value late_natives_[kLateNatives] = {val_nil(), val_nil(), val_nil()}; /* iter, next, print */
         bool fatal_error_ = false; /* the error in flight cannot be caught (instruction budget, stop request) */
         bool handler_in_reach();
         bool unwind_to_handler(ObjFiber *fiber);

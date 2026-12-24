@@ -664,7 +664,7 @@ namespace zen
             state_->next_reg = state_->max_reg;
     }
 
-    static bool is_constant_arith(OpCode op) { return op >= OP_MULI && op <= OP_RSUBK; }
+    static bool is_constant_arith(OpCode op) { return (op >= OP_MULI && op <= OP_RSUBK) || (op >= OP_BANDK && op <= OP_BXORK); }
 
     bool Compiler::number_load(int start, int reg, Value *out) const
     {
@@ -696,6 +696,9 @@ namespace zen
         case OP_MOD: constant = OP_MODK; literal = OP_MODI; if (k_left || !divisor_ok) return false; break;
         case OP_IDIV: constant = OP_IDIVK; literal = OP_IDIVI; if (k_left || !divisor_ok) return false; break;
         case OP_DIV: constant = OP_DIVK; if (k_left || to_number(k) == 0.0) return false; break;
+        case OP_BAND: case OP_BAND_AUG: constant = OP_BANDK; if (!is_int(k)) return false; break;
+        case OP_BOR: case OP_BOR_AUG: constant = OP_BORK; if (!is_int(k)) return false; break;
+        case OP_BXOR: case OP_BXOR_AUG: constant = OP_BXORK; if (!is_int(k)) return false; break;
         default: return false;
         }
         if (imm && literal != OP_HALT)

@@ -2381,7 +2381,8 @@ namespace zen
         bool has_key = kwarg_get(vm, "key", &keyfn) && !is_nil(keyfn);
         Value best = items[0];
         Value best_key = best;
-        if (has_key) { best_key = vm->call_fn(keyfn, &best, 1); if (vm->had_error()) return -1; }
+        /* a native key leaves its result in its argument: it gets a copy */
+        if (has_key) { Value arg = best; best_key = vm->call_fn(keyfn, &arg, 1); if (vm->had_error()) return -1; }
         for (size_t i = 1; i < items.size(); i++)
         {
             Value k = items[i];
@@ -2908,18 +2909,11 @@ namespace zen
             args[0] = val_int(ih);
             return 1;
         }
-        uint32_t h;
-        bool identity = is_obj(v) && !is_string(v) && !is_array(v);
-        if (identity)
-            h = (uint32_t)((uintptr_t)v.as.obj >> 4) * 2654435761u;
-        else
+        const uint32_t h = value_key_hash(v);
+        if (vm->key_error_)
         {
-            h = value_key_hash(v);
-            if (vm->key_error_)
-            {
-                vm->key_error_ = false;
-                return -1;
-            }
+            vm->key_error_ = false;
+            return -1;
         }
         args[0] = val_int((int64_t)(h & 0x3fffffffu));
         return 1;

@@ -594,7 +594,7 @@ namespace zen
         ** stack. Keep the public native-call convention in one place. */
         Value call_native_from_cpp(ObjNative *native, Value receiver,
                                    Value *args, int nargs, bool has_receiver,
-                                   bool check_arity = true);
+                                   bool check_arity = true, ObjMap *keywords = nullptr);
         /* `self` != nullptr: a bound-method call, *self becomes parameter 0. */
         Value call_closure_from_cpp(ObjClosure *closure, Value *args, int nargs,
                                     const Value *self = nullptr);

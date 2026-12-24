@@ -1888,10 +1888,20 @@ namespace zen
         VM *const outer = active_depth > 0 ? active_vm : nullptr;
         active_vm = this;
         active_depth++;
+        /* The keywords of the native this runs under (`sorted(xs, key=f)`) are not for the natives f calls. */
+        ObjMap *const outer_kwargs = kwargs_;
+        const bool outer_taken = kwargs_taken_;
+        if (__builtin_expect(outer_kwargs != nullptr, 0))
+            kwargs_ = nullptr;
         if (__builtin_expect(metered_, 0))
             execute_metered(fiber);
         else
             execute_plain(fiber);
+        if (__builtin_expect(outer_kwargs != nullptr, 0))
+        {
+            kwargs_ = outer_kwargs;
+            kwargs_taken_ = outer_taken;
+        }
         active_depth--;
         if (outer)
             active_vm = outer;

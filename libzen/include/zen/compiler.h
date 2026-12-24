@@ -420,6 +420,7 @@ namespace zen
         void parameter_list(ParamList &p);
         void store_parameters(ObjFunc *fn, const ParamList &p);
         void class_declaration();
+        void decorated_class();
         void struct_declaration();
         void enum_declaration();
         void const_declaration();
@@ -534,6 +535,9 @@ namespace zen
         int unary(Token token, int dest);
         int binary(Token op, int left, int dest);
         int comparison(Token op, int left, int dest);
+        bool comparison_follows();
+        void chain_comparisons(int reg, int right, int line, int first, bool first_single);
+        void emit_comparison(TokenType op, bool negated, int reg, int lhs, int rhs, int line);
         int logical_and(int left, int dest);
         int logical_or(int left, int dest);
         int ternary_expr(int true_val, int dest, const OperandSnapshot *snap);

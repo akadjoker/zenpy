@@ -406,7 +406,7 @@ namespace zen
 
     Value VM::call_native_from_cpp(ObjNative *nat, Value receiver,
                                    Value *args, int nargs, bool has_receiver,
-                                   bool check_arity)
+                                   bool check_arity, ObjMap *keywords)
     {
         if (nargs < 0 || (nargs > 0 && !args))
         {
@@ -446,7 +446,13 @@ namespace zen
         /* This is C++ storage, not a VM root. Even a GC_SAFE native must run
         ** paused through an embedding entry point. */
         gc_pause(&gc_);
+        /* Its own keywords, not those of the native that is calling it (`sorted(xs, key=max)`). */
+        ObjMap *const outer_kwargs = kwargs_;
+        const bool outer_taken = kwargs_taken_;
+        kwargs_ = keywords;
         int nret = nat->fn(this, call_args.data() + offset, nargs);
+        kwargs_ = outer_kwargs;
+        kwargs_taken_ = outer_taken;
         gc_resume(&gc_);
         /* Preserve the long-standing free-function embedding convention:
         ** callers that supplied args also receive the first native result in
@@ -754,7 +760,14 @@ namespace zen
         const Value self = val_obj((Obj *)inst);
         const int alive = ref(self); /* __init__ may collect */
         if (ctor_src && !(is_closure(init) && as_closure(init)->func->calls_super_init))
+        {
+            ObjMap *const outer_kwargs = kwargs_; /* the caller's keywords (`map`, `sorted`) are not the class's */
+            const bool outer_taken = kwargs_taken_;
+            kwargs_ = nullptr;
             inst->native_data = ctor_src->native_ctor(this, nargs, args);
+            kwargs_ = outer_kwargs;
+            kwargs_taken_ = outer_taken;
+        }
         gc_resume(&gc_);
         if (!had_error_ && !is_nil(init))
             call_fn_bound(init, true, self, args, nargs);

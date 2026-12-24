@@ -130,9 +130,12 @@ namespace zen
             if (match(TOK_DEF))
                 fun_declaration();
             else if (match(TOK_CLASS))
-                class_declaration();
+                decorated_class();
             else
+            {
+                pending_decorator_count_ = 0;
                 error("Expected 'def' or 'class' after decorator.");
+            }
         }
         else if (check(TOK_IMPORT))
         {
@@ -722,8 +725,42 @@ namespace zen
         }
     }
 
+    /* The class after its decorators: `C = d1(d2(C))` once the class is made. The decorators are taken off the pending
+    ** list first, or the first def inside the class (or after it) would get them. */
+    void Compiler::decorated_class()
+    {
+        const Token name = current_;
+        const int count = pending_decorator_count_;
+        int regs[kMaxDecorators];
+        for (int i = 0; i < count; i++)
+            regs[i] = pending_decorator_regs_[i];
+        pending_decorator_count_ = 0;
+        class_declaration();
+        if (had_error_ || count == 0)
+            return;
+        const int gidx = find_or_add_global(name.start, name.length);
+        /* The registers are in a row, so each result is already where the next call reads its argument. */
+        const int arg = alloc_reg();
+        state_->emitter.emit_abx(OP_GETGLOBAL, arg, gidx, name.line);
+        free_reg(arg);
+        for (int i = count - 1; i >= 0; i--)
+        {
+            state_->emitter.emit_abc(OP_CALL, regs[i], 1, 1, name.line);
+            if (i > 0)
+                free_reg(regs[i]);
+        }
+        state_->emitter.emit_abx(OP_SETGLOBAL, regs[0], gidx, name.line);
+        free_reg(regs[0]);
+    }
+
     void Compiler::fun_declaration(bool force_async)
     {
+        /* This def's own decorators: a def inside its body must not take them. */
+        const int decorator_count = pending_decorator_count_;
+        int decorator_regs[kMaxDecorators];
+        for (int i = 0; i < decorator_count; i++)
+            decorator_regs[i] = pending_decorator_regs_[i];
+        pending_decorator_count_ = 0;
         if (function_nesting_too_deep())
             return;
         consume(TOK_IDENTIFIER, "Expected function name.");
@@ -858,9 +895,9 @@ namespace zen
             state_->emitter.emit_abx(OP_CLOSURE, reg, ki, name.line);
 
             /* Apply decorators (innermost first, i.e. reverse order) */
-            for (int di = pending_decorator_count_ - 1; di >= 0; di--)
+            for (int di = decorator_count - 1; di >= 0; di--)
             {
-                int dec_reg = pending_decorator_regs_[di];
+                int dec_reg = decorator_regs[di];
                 /* reg = dec_reg(reg): CALL dec_reg, reg, 1 result */
                 /* Shift fn to dec_reg+1 so CALL base=dec_reg, args=[fn] */
                 int tmp = alloc_reg();
@@ -871,7 +908,6 @@ namespace zen
                 free_reg(tmp);
                 free_reg(dec_reg);
             }
-            pending_decorator_count_ = 0;
         }
         else
         {
@@ -881,9 +917,9 @@ namespace zen
             state_->emitter.emit_abx(OP_CLOSURE, reg, ki, name.line);
 
             /* Apply decorators (innermost first, i.e. reverse order) */
-            for (int di = pending_decorator_count_ - 1; di >= 0; di--)
+            for (int di = decorator_count - 1; di >= 0; di--)
             {
-                int dec_reg = pending_decorator_regs_[di];
+                int dec_reg = decorator_regs[di];
                 /* OP_CALL: base=dec_reg, arg in dec_reg+1 */
                 emit_move(dec_reg + 1, reg);
                 state_->emitter.emit_abc(OP_CALL, dec_reg, 1, 1, name.line);
@@ -891,7 +927,6 @@ namespace zen
                 emit_move(reg, dec_reg);
                 free_reg(dec_reg);
             }
-            pending_decorator_count_ = 0;
 
             if (state_->parent != nullptr)
                 note_global_written_in_function(gidx);

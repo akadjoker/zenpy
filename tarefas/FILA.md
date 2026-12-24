@@ -21,6 +21,10 @@ Push do ramo depois de cada commit. Sem force, sem tags, sem releases, sem mudar
   erros com `tools/check_syntax.sh <ficheiro.cpp>` (só no fim de cada passo, um ficheiro de cada vez). Ninguém corre `tools/build.sh`,
   `ninja`, `clang` ou medições. Os scripts de teste escrevem-se já, com o valor esperado tirado do `python3`, e correm amanhã.
   Um commit por passo, para amanhã se achar depressa o passo que falhar; a mensagem diz "not built yet". Passo com risco: dizer qual.
+- **Testar e medir faz-se na nuvem** (pedido do utilizador, 24/12 20h37: é preciso testar e medir de alguma forma): `tools/cloud_check.sh
+  <ramo> <base>` compila, testa, corre ASAN e recolha forçada, e conta instruções e tempo contra a base nas máquinas do GitHub. Só o
+  chefe o lança, uma vez por lote e não por alteração. Põe um commit em `wip/check-*`, que nunca se junta. Localmente só binários que já existem,
+  por `tools/run_capped.sh`, um de cada vez.
 - **O PC não pode cair** (24/12 20:26: o systemd-oomd matou o VS Code, com 15 GB no grupo dele). Build só com `tools/build.sh`
   (lock da máquina, `-j2`, grupo próprio com teto de 2,5 GB, só arranca com 6 GB livres). Programas, testes, valgrind e compilações
   soltas só com `tools/run_capped.sh <comando>`, um de cada vez. Nunca `ninja`, `clang` ou `zen` diretos. Um só agente a compilar.
@@ -76,10 +80,11 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
 ## Estado
 - [x] T1 feita e com push às 18:05 (51914d1..09a5547): 372 testes passam, instruções -2,1 % em média; acima do limite só
   `method_call` +1,26 % e `call_m_typed` +1,21 % (registos do clang), aceite; `.text` +15 KB
-- [ ] **T2 (J59) escrita, por provar**, 20:38, só no ramo `j59-paginas` (260ff56); a J62 **não** parte dela. A 1.ª versão cortou falhas
-  de cache (objs 29,9 -> 21,0 M) mas não deu ganho claro de tempo e piorou `selffield` +7,8 %, `for_loop_local` +4,2 %, `method_call`
-  +3,6 %. A 2.ª versão tenta corrigir isso e nunca correu. Amanhã: medir pelos comandos de `tarefas/J59/log.md`; se passar de +1 % nesses
-  três ou não ganhar tempo, não entra. Não correr `run_tests.sh --stress-gc` sem o adaptar: recompila `build/` sem limite nem lock.
+- [ ] **T2 (J59)**, só no ramo `j59-paginas`; a J62 **não** parte dela. Medida às 20:40 com o binário das 20:31 contra `zen.09a5547`:
+  `selffield`, `for_loop_local`, `method_call`, `objects` a 0,00 % de instruções (a 1.ª versão piorava até +7,8 %); `objs` -3,6 % e -12 %
+  de tempo; `strings_many` -2,6 % e +2,6 %; `bigheap` -1,8 % e +9,4 %, por faltas de página (26,6 k -> 56,9 k); memória de pico +3 a 7 %.
+  hard.py, masmorra e os três de objetos iguais ao python3. Causa das faltas corrigida a seguir (guardar as páginas até à próxima
+  recolha), ainda por medir: corrida na nuvem 51663550754
 - [x] T5b escrita e revista: `string`, `operator`, `functools`, `itertools`, `bisect`, `textwrap`, `statistics` (11 programas iguais ao
   CPython, `tests/manual/modapps/run.sh`). Falta embutir (T5a). O `copy.py` é provisório: o `deepcopy` marca as listas de origem
   enquanto corre e não copia instâncias; refazer em C++ (tabela por endereço, sem tocar na origem) antes de embutir.

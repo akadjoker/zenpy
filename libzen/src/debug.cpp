@@ -421,7 +421,8 @@ namespace zen
                                                           "yield from step", "keyword-only", "keyword-only required",
                                                           "keywords end", "super attribute", "matrix product",
                                                           "unbound local", "method of a class", "no value yet",
-                                                          "local with a value", "free variable with a value"};
+                                                          "local with a value", "free variable with a value",
+                                                          "abstract method", "docstring of a class", "exception for __exit__"};
             printf("%s R[%d], R[%d]", c < COLD_COUNT ? kinds[c] : "?", a, b);
             break;
         }

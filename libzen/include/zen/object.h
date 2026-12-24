@@ -686,6 +686,7 @@ namespace zen
         int32_t vtable_used_count;
         int32_t vtable_used_cap;
         int32_t *vtable_used;
+        ObjString *doc; /* the string the class body begins with, or null */
     };
 
     struct ObjInstance

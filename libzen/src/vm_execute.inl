@@ -3758,6 +3758,8 @@
                                   : free_method_value(receiver, method);
                     goto getfield_done;
                 }
+                if (class_own_attr(klass, name, &R[ZEN_A(i)]))
+                    goto getfield_done;
                 RT_ERROR("class '%s' has no attribute '%s'", klass->name->chars, name->chars);
             }
             {

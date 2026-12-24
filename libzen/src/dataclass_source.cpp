@@ -127,6 +127,7 @@ namespace zen
             size_t class_header(size_t at, bool decorated, const Class &asked, const char *decorator_begin, const char *decorator_end);
             size_t field(size_t at, Class &c);
             void field_call(size_t open, Field &f);
+            void skip_to(const char *to, int before);
             void close(Class &c, const char *end);
             void methods(Class &c);
             void def(const Class &c, const char *head);
@@ -286,6 +287,18 @@ namespace zen
                 fail(open, "ValueError: cannot specify both default and default_factory");
         }
 
+        /* Leaves out the source up to `to`, the end of a statement; `before` is the line of what comes out before it. */
+        void Writer::skip_to(const char *to, int before)
+        {
+            done_ = to;
+            const int after = line_at(to);
+            if (after == before)
+                return;
+            copy_to(line_end(to));
+            out_ += '\n';
+            put_line_number(after + 1);
+        }
+
         /* `name: type = value` at the level of the class body. */
         size_t Writer::field(size_t at, Class &c)
         {
@@ -328,26 +341,25 @@ namespace zen
                 if (!f.value.empty() && (*f.value.begin == '[' || *f.value.begin == '{'))
                     fail(i, "ValueError: a list, dict or set is not allowed as the default of a dataclass field, every "
                             "instance would share it: use field(default_factory=...)");
-                if (described || c.frozen)
+                if (described && !c.frozen) /* the value alone stays in the class */
                 {
-                    /* the value alone stays in the class; a frozen class has the property there */
-                    const char *const last = span(toks_[end - 1]).end;
                     copy_to(span(toks_[i - 1]).end);
-                    const int before = line_at(done_), after = line_at(last);
-                    if (!c.frozen && !f.value.empty())
+                    const int before = line_at(done_);
+                    if (!f.value.empty())
                     {
                         out_ += " = (";
                         put(f.value);
                         out_ += ')';
                     }
-                    done_ = last;
-                    if (after != before)
-                    {
-                        copy_to(line_end(last));
-                        out_ += '\n';
-                        put_line_number(after + 1);
-                    }
+                    skip_to(span(toks_[end - 1]).end, before);
                 }
+            }
+            if (c.frozen) /* the class has the property there */
+            {
+                copy_to(toks_[at].start);
+                const int before = line_at(done_);
+                out_ += "pass";
+                skip_to(span(toks_[end - 1]).end, before);
             }
             for (Field &known : c.fields)
                 if (known.name.same(f.name)) /* written again: the place of the base's */

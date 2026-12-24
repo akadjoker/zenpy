@@ -1855,6 +1855,7 @@ namespace zen
         cls->vtable = nullptr;
         cls->vtable_size = 0;
         cls->vtable_used = nullptr;
+        cls->doc = nullptr;
         cls->vtable_used_count = 0;
         cls->vtable_used_cap = 0;
         for (int i = 0; i < kOperatorSlotCount; i++)
@@ -2174,6 +2175,7 @@ namespace zen
             ObjClass *cls = (ObjClass *)obj;
             gc_mark_obj(gc, (Obj *)cls->name);
             gc_mark_obj(gc, (Obj *)cls->parent);
+            if (cls->doc) gc_mark_obj(gc, (Obj *)cls->doc);
             if (cls->methods) gc_mark_obj(gc, (Obj *)cls->methods);
             /* Field names are interned strings compared by pointer in
             ** OP_GETFIELD/OP_SETFIELD. A class built from C++ (ClassBuilder)

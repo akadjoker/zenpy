@@ -209,6 +209,8 @@ namespace zen
 
         free(globals_);
         free(global_names_);
+        global_index_.clear();
+        selector_index_.clear();
         free(script_module_slots_);
         script_module_slots_ = nullptr;
         script_module_count_ = 0;
@@ -791,19 +793,68 @@ namespace zen
     ** Globals
     ** ========================================================= */
 
-    int VM::find_global(const char *name) const
+    int VM::NameIndex::find(ObjString *const *names, int count, const char *name, int len, uint32_t hash) const
     {
-        int len = (int)strlen(name);
-        for (int i = 0; i < num_globals_; i++)
+        if (!slots)
+            return -1;
+        const uint32_t mask = (uint32_t)capacity - 1;
+        for (uint32_t i = hash & mask; slots[i]; i = (i + 1) & mask)
         {
-            if (global_names_[i] &&
-                global_names_[i]->length == len &&
-                memcmp(global_names_[i]->chars, name, len) == 0)
-            {
-                return i;
-            }
+            const int at = slots[i] - 1;
+            if (at >= count)
+                continue;
+            const ObjString *s = names[at];
+            if (s && s->obj.hash == hash && s->length == len && memcmp(s->chars, name, (size_t)len) == 0)
+                return at;
         }
         return -1;
+    }
+
+    bool VM::NameIndex::add(ObjString *const *names, int index)
+    {
+        if ((used + 1) * 2 > capacity)
+        {
+            int32_t cap = capacity ? capacity : 1024; /* the same size again when most of it is names since dropped */
+            while ((index + 1) * 4 > cap)
+                cap *= 2;
+            int32_t *grown = (int32_t *)calloc((size_t)cap, sizeof(int32_t));
+            if (!grown)
+                return false;
+            const uint32_t mask = (uint32_t)cap - 1;
+            for (int at = 0; at < index; at++) /* in order: the first of two equal names stays the one found */
+            {
+                if (!names[at])
+                    continue;
+                uint32_t i = names[at]->obj.hash & mask;
+                while (grown[i])
+                    i = (i + 1) & mask;
+                grown[i] = at + 1;
+            }
+            free(slots);
+            slots = grown;
+            capacity = cap;
+            used = index;
+        }
+        const uint32_t mask = (uint32_t)capacity - 1;
+        uint32_t i = names[index]->obj.hash & mask;
+        while (slots[i])
+            i = (i + 1) & mask;
+        slots[i] = index + 1;
+        used++;
+        return true;
+    }
+
+    void VM::NameIndex::clear()
+    {
+        free(slots);
+        slots = nullptr;
+        capacity = used = 0;
+    }
+
+    int VM::find_global(const char *name) const
+    {
+        const int len = (int)strlen(name);
+        return global_index_.find(global_names_, num_globals_, name, len, hash_string(name, len));
     }
 
     int VM::def_global(const char *name, Value val)
@@ -817,8 +868,14 @@ namespace zen
         if (!grow_globals(num_globals_ + 1))
             return -1;
         int idx = num_globals_++;
-        global_names_[idx] = intern_string(&gc_, name, (int)strlen(name),
-                                           hash_string(name, (int)strlen(name)));
+        const int len = (int)strlen(name);
+        global_names_[idx] = intern_string(&gc_, name, len, hash_string(name, len));
+        if (!global_index_.add(global_names_, idx))
+        {
+            num_globals_--;
+            runtime_error("out of memory growing globals");
+            return -1;
+        }
         globals_[idx] = val;
         return idx;
     }
@@ -904,13 +961,7 @@ namespace zen
 
     int VM::find_selector(const char *name, int len) const
     {
-        for (int i = 0; i < num_selectors_; i++)
-        {
-            if (selectors_[i]->length == len &&
-                memcmp(selectors_[i]->chars, name, len) == 0)
-                return i;
-        }
-        return -1;
+        return selector_index_.find(selectors_, num_selectors_, name, len, hash_string(name, len));
     }
 
     /* The class iter() makes has its two methods in `methods` only: giving them
@@ -928,7 +979,8 @@ namespace zen
 
     int VM::intern_selector(const char *name, int len)
     {
-        int idx = find_selector(name, len);
+        const uint32_t hash = hash_string(name, len);
+        int idx = selector_index_.find(selectors_, num_selectors_, name, len, hash);
         if (idx >= 0) return idx;
 
         /* Grow if full. The pointer array may move; previously-returned
@@ -952,7 +1004,13 @@ namespace zen
         }
 
         idx = num_selectors_++;
-        selectors_[idx] = intern_string(&gc_, name, len, hash_string(name, len));
+        selectors_[idx] = intern_string(&gc_, name, len, hash);
+        if (!selector_index_.add(selectors_, idx))
+        {
+            num_selectors_--;
+            runtime_error("out of memory growing selector table");
+            return -1;
+        }
         if (len == 8 && memcmp(name, "__init__", 8) == 0)
             init_selector_ = idx; /* constructors are found through this slot */
         if (len == 8 && iterator_class_ &&
@@ -1341,6 +1399,12 @@ namespace zen
             ObjNative *nat = new_native(&gc_, lib->functions[i].fn, lib->functions[i].arity, s, nat_flags);
             global_names_[idx] = s;
             globals_[idx] = val_obj((Obj *)nat);
+            if (!global_index_.add(global_names_, idx))
+            {
+                num_globals_--;
+                runtime_error("out of memory growing globals");
+                return base;
+            }
         }
         for (int i = 0; i < lib->num_constants; i++)
         {
@@ -2313,19 +2377,20 @@ namespace zen
 
     VM::ClassBuilder &VM::ClassBuilder::method(const char *name, NativeFn fn, int arity, int flags)
     {
-        ObjString *s = intern_string(&vm_->gc_, name, (int)strlen(name),
-                                     hash_string(name, (int)strlen(name)));
+        const int name_len = (int)strlen(name);
+        ObjString *s = intern_string(&vm_->gc_, name, name_len, hash_string(name, name_len));
         ObjNative *nat = new_native(&vm_->gc_, fn, arity, s);
         nat->flags = flags;
         map_set(&vm_->gc_, klass_->methods, val_obj((Obj *)s), val_obj((Obj *)nat));
 
-        int name_len = (int)strlen(name);
-        int op_slot = operator_slot_for_name(name, name_len);
+        const int op_slot = name[0] == '_' ? operator_slot_for_name(name, name_len) : -1;
         if (op_slot >= 0)
             klass_->operator_slots[op_slot] = val_obj((Obj *)nat);
 
         /* Also register in vtable: `e.__str__()` and `super().__str__()` call it by name */
-        int slot = vm_->intern_selector(name, name_len);
+        const int slot = vm_->intern_selector(name, name_len);
+        if (slot >= klass_->vtable_size)
+            class_vtable_grow(&vm_->gc_, klass_, slot + 12); /* the next methods are new names too: one copy for them all */
         class_vtable_set(&vm_->gc_, klass_, slot, val_obj((Obj *)nat));
         return *this;
     }

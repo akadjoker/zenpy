@@ -498,6 +498,7 @@ namespace zen
         void return_statement();
         void try_statement();
         void with_statement();
+        void class_docstring(int class_reg);
         void type_alias_statement();
         void with_item(int line);
         void emit_invoke_named(int base, int nargs, const char *name, int line);
@@ -887,6 +888,8 @@ namespace zen
         bool int_min_pending_ = false;        /* that 2**63 was loaded as INT64_MIN: the minus has to fold it */
         bool silent_;          /* suppress error output (for try-compile) */
         int error_count_;      /* number of reported compile errors */
+        Token module_doc_ = {}; /* the string the file begins with, what `__doc__` reads; no text: None */
+        bool module_doc_read_ = false; /* the file does not assign __doc__ itself so far */
         bool abort_parse_;     /* stop parsing early after too many errors */
         static const int kMaxCompileErrors = 12;
         const char *current_file_;

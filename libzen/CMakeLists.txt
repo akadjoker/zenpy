@@ -119,6 +119,11 @@ if(NOT MSVC)
     # change can move a benchmark by 20%.
     if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         set_source_files_properties(src/vm_dispatch.cpp PROPERTIES COMPILE_OPTIONS "-fno-gcse;-fno-crossjumping")
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        # Each handler jumps to every other one, so ip, R and the rest are one long interval with a copy per handler.
+        # LLVM gives up joining such an interval after 256 copies: past that, one more opcode puts a register move in
+        # front of handlers that have nothing to do with it.
+        set_source_files_properties(src/vm_dispatch.cpp PROPERTIES COMPILE_OPTIONS "SHELL:-mllvm -large-interval-freq-threshold=1000000")
     endif()
 endif()
 target_compile_definitions(zen_static PRIVATE $<$<CONFIG:Release>:NDEBUG>)

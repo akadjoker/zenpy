@@ -1384,6 +1384,17 @@ namespace zen
         return true;
     }
 
+    /* The string a class body begins with, for Cls.__doc__; the body reads past it as past any other string. */
+    void Compiler::class_docstring(int class_reg)
+    {
+        if (!check(TOK_STRING))
+            return;
+        const int text = alloc_reg();
+        state_->emitter.emit_abx(OP_LOADK, text, string_token_constant(current_), current_.line);
+        state_->emitter.emit_abc(OP_COLD, class_reg, text, COLD_CLASS_DOC, current_.line);
+        free_reg(text);
+    }
+
     /* `__rmul__ = __mul__` in a class body, with a method defined above it: the class has it under both names. */
     bool Compiler::method_alias(const Token &name, int class_reg)
     {
@@ -1495,6 +1506,7 @@ namespace zen
         /* Parse colon + block of methods */
         consume(TOK_COLON, "Expected ':' after class name.");
         /* `class Empty: pass` (or a docstring) on one line has no body block. */
+        class_docstring(class_reg);
         const bool one_line = match(TOK_PASS) || match(TOK_STRING) || match(TOK_ELLIPSIS);
         if (one_line)
         {
@@ -1505,6 +1517,7 @@ namespace zen
         {
             consume(TOK_NEWLINE, "Expected newline after ':'.");
             consume(TOK_INDENT, "Expected indented class body.");
+            class_docstring(class_reg);
         }
 
         while (!one_line && !check(TOK_DEDENT) && !check(TOK_EOF))
@@ -5467,11 +5480,11 @@ namespace zen
     /* =========================================================
     ** with <expr> [as name] [, <expr> [as name]]: <block>
     **
-    ** mgr = <expr>; name = mgr.__enter__(); try: <block> finally: mgr.__exit__(None, None, None)
+    ** mgr = <expr>; name = mgr.__enter__(); <block>; mgr.__exit__(None, None, None)
     **
-    ** Built over the machinery of try/finally, so `return`, `break`, `continue` and an exception in the
-    ** block all run __exit__. __exit__ gets three Nones (the exception is not passed) and what it returns
-    ** does not suppress the exception. The name after `as` must be a plain name.
+    ** Built over the machinery of try/finally, so `return`, `break` and `continue` in the block run __exit__ too. An
+    ** exception goes to a handler of its own: mgr.__exit__(type, exc, trace), and a true answer ends it there.
+    ** The name after `as` must be a plain name.
     ** ========================================================= */
 
     /* R[base].name(R[base+1] .. R[base+nargs]) -> R[base] */
@@ -5602,9 +5615,20 @@ namespace zen
         state_->finally_depth--;
         const int to_finally = state_->emitter.emit_jump(OP_JMP, 0, line);
         const int catch_all = state_->emitter.current_offset();
-        state_->emitter.emit_asbx(OP_LOADI, act_reg, 1, line);
-        state_->emitter.patch_jump(to_finally);
         add_handler(body_start, protected_end, catch_all, val_reg, close_reg);
+        int suppressed;
+        {
+            const int told = alloc_reg();
+            for (int j = 0; j < 3; j++)
+                alloc_reg();
+            emit_move(told, mgr);
+            state_->emitter.emit_abc(OP_COLD, told + 1, val_reg, COLD_EXC_INFO, line);
+            emit_invoke_named(told, 3, "__exit__", line);
+            suppressed = state_->emitter.emit_jump(OP_JMPIF, told, line);
+            state_->emitter.emit_abc(OP_RAISE, val_reg, 1, 0, line);
+            release_regs_to(close_reg);
+        }
+        state_->emitter.patch_jump(to_finally);
         for (int i = 0; i < ctx.jump_count; i++)
             state_->emitter.patch_jump(ctx.jumps[i]);
 
@@ -5617,6 +5641,7 @@ namespace zen
         release_regs_to(close_reg);
 
         finally_dispatch(ctx, act_reg, val_reg, line);
+        state_->emitter.patch_jump(suppressed);
         leave_reserve_region();
         release_regs_to(keep_reg);
     }

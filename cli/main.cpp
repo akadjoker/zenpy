@@ -112,6 +112,9 @@ static const NativeLib *const g_native_libs[] = {
 #ifndef ZEN_NO_MODULE_TIME
     &zen_lib_time,
 #endif
+#ifndef ZEN_NO_MODULE_ERRNO
+    &zen_lib_errno,
+#endif
 #ifndef ZEN_NO_MODULE_HEAPQ
     &zen_lib_heapq,
 #endif

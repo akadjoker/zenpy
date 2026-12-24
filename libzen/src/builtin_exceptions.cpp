@@ -294,7 +294,6 @@ namespace zen
             return 1;
         }
 
-
         /* The class for a runtime error's message and the text without any "Name: " prefix. */
         VM::ExcKind classify(const char *msg, const char **text)
         {

@@ -651,6 +651,17 @@ namespace zen
         int script_module_capacity_ = 0;
         void remember_script_module(int gidx);
         ObjString **global_names_;
+        /* Where a name is in a table of names that only grows: open addressing, slot = index + 1. A name in the table
+        ** twice is found at its first place. */
+        struct NameIndex
+        {
+            int32_t *slots = nullptr;
+            int32_t capacity = 0; /* a power of two */
+            int32_t used = 0;
+            int find(ObjString *const *names, int count, const char *name, int len, uint32_t hash) const;
+            bool add(ObjString *const *names, int index);
+            void clear();
+        };
         int num_globals_;
         int globals_capacity_;
         bool grow_globals(int required); /* internal — returns false on hard cap */
@@ -685,6 +696,7 @@ namespace zen
         int relay_a_ = 0, relay_nargs_ = 0, relay_nresults_ = 0; /* the call relay_call laid out, for call_relaid */
         ZEN_FAILURE bool index_other(Value container, Value key, Value *out);
         ZEN_FAILURE bool set_index_other(Value container, Value key, Value val);
+        int index_of(Value container, Value *key);
         ZEN_FAILURE bool del_index_other(Value container, Value key);
         bool other_method(Value *slot, const char *name, int nargs);
         ZEN_FAILURE Value free_method_value(Value receiver, Value marker);
@@ -941,6 +953,7 @@ namespace zen
         ** same lookup without calling a getter. */
         int instance_attr(Value receiver, ObjString *name, Value *out);
         int class_attr(ObjClass *klass, ObjString *name, Value *out);
+        int class_own_attr(ObjClass *klass, const ObjString *name, Value *out);
         bool instance_has_attr(Value receiver, ObjString *name);
         /* `obj.name = val` on an instance, as OP_SETFIELD stores it: an
         ** existing field, else a native property's setter, else a new field.
@@ -968,6 +981,8 @@ namespace zen
         int exit_status_ = 0;
 
         ZEN_COLD_CALL void gc_poll();
+
+        NameIndex global_index_, selector_index_;
 
 #ifdef ZEN_COMPUTED_GOTO
         const void *dispatch_[OP_LAST + 1] = {}; /* execute_plain's table of labels, filled when it first runs */

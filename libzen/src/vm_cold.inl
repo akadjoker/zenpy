@@ -366,6 +366,39 @@
         return slice_value(this, container, s->fields[0], s->fields[1], s->fields[2], out) ? 1 : -1;
     }
 
+    /* An instance as an index of a list, str, range or buffer: 1 when its __index__() gave one, put in *key counted from
+    ** the start (past the end when it is out of range); 0 without __index__; -1 with the error set. */
+    int VM::index_of(Value container, Value *key)
+    {
+        int64_t n;
+        if (is_array(container))
+            n = arr_count(as_array(container));
+        else if (is_string(container))
+            n = as_string(container)->length;
+        else if (is_buffer(container))
+            n = as_buffer(container)->count;
+        else if (is_range(container))
+            n = (int64_t)range_count(as_range(container));
+        else
+            return 0;
+        Value fn;
+        if (!find_instance_method(*key, "__index__", &fn))
+            return 0;
+        const Value at = call_method(*key, fn, nullptr, 0);
+        if (had_error_)
+            return -1;
+        if (!is_int(at))
+        {
+            runtime_error("TypeError: __index__ returned non-int (type %s)", zen_type_name(at));
+            return -1;
+        }
+        int64_t i = at.as.integer < 0 ? at.as.integer + n : at.as.integer;
+        if (i < 0 || i > INT32_MAX)
+            i = INT32_MAX;
+        *key = val_int(i);
+        return 1;
+    }
+
     /* container[key] for a key that is no int: True and False are 1 and 0, a slice object, a type between the brackets of
     ** a type. False: the error is set. */
     bool VM::index_other(Value container, Value key, Value *out)
@@ -375,9 +408,12 @@
             *out = container; /* list[int], Stack[str]: only annotations tell it from the type */
             return true;
         }
-        if (key.type == VAL_BOOL)
+        const int own = is_instance(key) ? index_of(container, &key) : 0;
+        if (own < 0)
+            return false;
+        if (key.type == VAL_BOOL || own)
         {
-            const int32_t at = key.as.boolean;
+            const int32_t at = own ? (int32_t)key.as.integer : key.as.boolean;
             if (is_array(container) && at < arr_count(as_array(container)))
             {
                 *out = as_array(container)->data[at];
@@ -435,7 +471,10 @@
     /* container[key] = val for the same keys, a list or a buffer. */
     bool VM::set_index_other(Value container, Value key, Value val)
     {
-        if (key.type != VAL_BOOL)
+        const int own = is_instance(key) ? index_of(container, &key) : 0;
+        if (own < 0)
+            return false;
+        if (key.type != VAL_BOOL && !own)
         {
             if (is_array(container))
                 runtime_error("list indices must be integers or slices, not %s", zen_type_name(key));
@@ -443,7 +482,7 @@
                 runtime_error("buffer index must be integer");
             return false;
         }
-        const int32_t at = key.as.boolean;
+        const int32_t at = own ? (int32_t)key.as.integer : key.as.boolean;
         if (at >= (is_array(container) ? arr_count(as_array(container)) : as_buffer(container)->count))
         {
             runtime_error("IndexError: %s index out of range", is_array(container) ? "list assignment" : "buffer");
@@ -1564,6 +1603,19 @@
                 fn.as.obj->flags |= OBJ_FLAG_ABSTRACT;
             return true;
         }
+        case COLD_EXC_INFO:
+        {
+            const Value exc = *b;
+            const ObjInstance *inst = is_instance(exc) ? as_instance(exc) : nullptr;
+            a[0] = inst ? val_obj((Obj *)inst->klass) : val_nil();
+            a[1] = exc;
+            a[2] = inst && inst->num_fields > 1 ? inst->fields[1] : val_nil(); /* kFieldTrace */
+            return true;
+        }
+        case COLD_CLASS_DOC:
+            if (is_class(*a) && is_string(*b))
+                as_class(*a)->doc = as_string(*b);
+            return true;
         case COLD_INIT_RETURN:
             if (is_nil(*a))
                 return true;

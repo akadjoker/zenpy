@@ -405,6 +405,8 @@ namespace zen
         COLD_NEED_LOCAL,  /* UnboundLocalError when R[A] has no value yet; R[B] is its name */
         COLD_NEED_FREE,   /* the same for a variable of a function around: NameError */
         COLD_ABSTRACT,    /* the method R[A] is under @abstractmethod */
+        COLD_CLASS_DOC,   /* the class R[A] begins with the string R[B] */
+        COLD_EXC_INFO,    /* R[A], R[A+1], R[A+2] = the class of the exception R[B], itself, its trace: what __exit__ gets */
         COLD_COUNT
     };
 

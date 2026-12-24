@@ -199,6 +199,11 @@ namespace zen
 
         /* Prime the parser */
         advance();
+        while (match(TOK_NEWLINE)) {}
+        module_doc_ = current_;
+        if (!check(TOK_STRING))
+            module_doc_.length = 0;
+        module_doc_read_ = true;
 
         /* Parse top-level declarations until EOF */
         while (!check(TOK_EOF))
@@ -295,6 +300,7 @@ namespace zen
         script_state.global_count = 0;
 
         script_state.emitter.begin("<eval>", 0, filename);
+        module_doc_read_ = false;
         state_ = &script_state;
 
         advance();
@@ -1623,6 +1629,19 @@ namespace zen
     int Compiler::named_variable(const Token &name, int dest, AssignLevel can_assign)
     {
         bool walrus = false;
+        if (module_doc_read_ && name.length == 7 && memcmp(name.start, "__doc__", 7) == 0)
+        {
+            if (!check(TOK_EQ))
+            {
+                const int r = dest >= 0 ? dest : alloc_reg();
+                if (module_doc_.length)
+                    state_->emitter.emit_abx(OP_LOADK, r, string_token_constant(module_doc_), name.line);
+                else
+                    state_->emitter.emit_abc(OP_LOADNIL, r, 0, 0, name.line);
+                return r;
+            }
+            module_doc_read_ = false;
+        }
         if (state_ == class_body_state_ && name.type == TOK_IDENTIFIER && !check(TOK_WALRUS))
         {
             const int field = class_body_field(name);

@@ -1782,6 +1782,35 @@ namespace zen
         return 0;
     }
 
+    /* What every class has beside __name__: __doc__, __bases__, __mro__, __qualname__. 0: not one of them. */
+    ZEN_FAILURE int VM::class_own_attr(ObjClass *klass, const ObjString *name, Value *out)
+    {
+        const auto is = [name](const char *s) { return strcmp(name->chars, s) == 0; };
+        if (is("__doc__"))
+            *out = klass->doc ? val_obj((Obj *)klass->doc) : val_nil();
+        else if (is("__qualname__"))
+            *out = val_obj((Obj *)klass->name);
+        else if (is("__bases__") || is("__mro__"))
+        {
+            const bool chain = is("__mro__");
+            gc_pause(&gc_);
+            ObjArray *list = new_array(&gc_);
+            ObjClass *const object = as_class(late_builtin("object"));
+            ObjClass *k = chain ? klass : klass->parent;
+            for (; k && k != object; k = chain ? k->parent : nullptr)
+                array_push(&gc_, list, val_obj((Obj *)k));
+            if (klass != object && (chain || arr_count(list) == 0))
+                array_push(&gc_, list, val_obj((Obj *)object));
+            else if (chain && klass == object)
+                array_push(&gc_, list, val_obj((Obj *)object));
+            gc_resume(&gc_);
+            *out = val_obj((Obj *)list);
+        }
+        else
+            return 0;
+        return 1;
+    }
+
     /* getattr/hasattr on a class, as `Cls.name` resolves: __name__, what the class body gave a variable, a method. */
     int VM::class_attr(ObjClass *klass, ObjString *name, Value *out)
     {
@@ -1803,7 +1832,7 @@ namespace zen
                 return 1;
             }
         if (!find_method_in_chain(klass, name, out))
-            return 0;
+            return class_own_attr(klass, name, out);
         if (is_free_method(*out))
             *out = free_method_value(val_obj((Obj *)klass), *out);
         else if (is_closure(*out) || is_native(*out))

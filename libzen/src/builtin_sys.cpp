@@ -4,6 +4,8 @@
 **   sys.argv              → list: the script, then its arguments
 **   sys.stdout            → write(str), flush()
 **   sys.stderr            → the same, where error messages go
+**   sys.stdin             → read(), readline(), readlines(), for line in sys.stdin
+**   sys.maxsize, platform, byteorder, version, version_info
 **   sys.exit([code])      → raises SystemExit(code)
 **
 ** Only the CLI registers it: a host that wants it calls register_lib(&zen_lib_sys).
@@ -13,6 +15,7 @@
 #include "vm.h"
 #include "memory.h"
 #include "zenconf.h"
+#include "text_internal.h"
 
 #include <cstdio>
 
@@ -24,6 +27,19 @@ namespace zen
         const char *const kArgv = "sys.argv";
         const char *const kStdout = "sys.stdout";
         const char *const kStderr = "sys.stderr";
+        const char *const kStdin = "sys.stdin";
+
+#if defined(__EMSCRIPTEN__)
+        const char *const kPlatform = "emscripten";
+#elif defined(_WIN32)
+        const char *const kPlatform = "win32";
+#elif defined(__APPLE__)
+        const char *const kPlatform = "darwin";
+#elif defined(__FreeBSD__)
+        const char *const kPlatform = "freebsd";
+#else
+        const char *const kPlatform = "linux";
+#endif
 
         int g_argc = 0;
         const char *const *g_argv = nullptr;
@@ -75,6 +91,74 @@ namespace zen
             return 0;
         }
 
+        /* One line of the standard input with its "\n" ("\r\n" read as "\n"); nothing at the end */
+        void stdin_line(ct::String &out)
+        {
+            int c;
+            while ((c = getc(stdin)) != EOF)
+            {
+                if (c == '\n' && !out.empty() && out[out.size() - 1] == '\r')
+                    out[out.size() - 1] = '\n';
+                else
+                    out += (char)c;
+                if (c == '\n')
+                    return;
+            }
+        }
+
+        int give_text(VM *vm, Value *args, const ct::String &text)
+        {
+            args[0] = val_obj((Obj *)create_string(&vm->get_gc(), text.c_str(), (int)text.size()));
+            return 1;
+        }
+
+        int stdin_readline(VM *vm, Value *args, int)
+        {
+            ct::String line;
+            stdin_line(line);
+            return give_text(vm, args, line);
+        }
+
+        int stdin_read(VM *vm, Value *args, int)
+        {
+            ct::String all;
+            for (;;)
+            {
+                const size_t before = all.size();
+                stdin_line(all);
+                if (all.size() == before)
+                    return give_text(vm, args, all);
+                if (all.size() > 100u * 1024 * 1024)
+                {
+                    vm->runtime_error("OSError: sys.stdin.read: the input is over 100 MB");
+                    return -1;
+                }
+            }
+        }
+
+        int stdin_self(VM *, Value *args, int)
+        {
+            args[0] = args[-1];
+            return 1;
+        }
+
+        int stdin_next(VM *vm, Value *args, int)
+        {
+            ct::String line;
+            stdin_line(line);
+            if (line.empty())
+            {
+                vm->runtime_error("StopIteration");
+                return -1;
+            }
+            return give_text(vm, args, line);
+        }
+
+        int stdin_readlines(VM *vm, Value *args, int)
+        {
+            return zen_spread_to_array(vm, args[-1], &args[0]) ? 1 : -1;
+        }
+
         int nat_exit(VM *vm, Value *args, int nargs)
         {
             if (nargs > 1)
@@ -110,10 +194,33 @@ namespace zen
                 vm->def_global(kArgv, val_obj((Obj *)argv));
                 vm->def_global(kStdout, make_stream(vm, "StdoutStream", stdout_write, stdout_flush));
                 vm->def_global(kStderr, make_stream(vm, "StderrStream", stderr_write, stderr_flush));
+                ObjClass *in = vm->def_class("StdinStream")
+                                   .constructable(false)
+                                   .method("read", stdin_read, 0)
+                                   .method("readline", stdin_readline, 0)
+                                   .method("readlines", stdin_readlines, 0)
+                                   .method("__iter__", stdin_self, 0)
+                                   .method("__next__", stdin_next, 0)
+                                   .end(false);
+                vm->def_global(kStdin, val_obj((Obj *)new_instance(&vm->get_gc(), in)));
             }
-            const char *const names[] = {kArgv, kStdout, kStderr};
+            const char *const names[] = {kArgv, kStdout, kStderr, kStdin};
             for (const char *name : names)
                 vm->module_define(name + 4, vm->get_global(vm->find_global(name)));
+
+            if (!vm->importing_module()) /* loading a .zbc: these would become globals called version and platform */
+                return;
+            GC *gc = &vm->get_gc();
+            const uint16_t probe = 1;
+            /* the Python whose behaviour zen follows: `sys.version_info >= (3, 8)` compares as a list */
+            ObjArray *version = new_array(gc);
+            for (int part : {3, 12, 0})
+                array_push(gc, version, val_int(part));
+            vm->module_define("version_info", val_obj((Obj *)version));
+            vm->module_define("version", val_obj((Obj *)vm->make_string("3.12.0 (zenpy)")));
+            vm->module_define("maxsize", val_int(INT64_MAX));
+            vm->module_define("platform", val_obj((Obj *)vm->make_string(kPlatform)));
+            vm->module_define("byteorder", val_obj((Obj *)vm->make_string(*(const uint8_t *)&probe ? "little" : "big")));
         }
 
         const NativeReg sys_functions[] = {

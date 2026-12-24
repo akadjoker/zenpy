@@ -33,6 +33,9 @@
 #include <clocale>
 #include <thread>
 #include <vector>
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+#endif
 
 using namespace zen;
 
@@ -3621,6 +3624,23 @@ static void test_add_module_source()
         /* compile errors go to the host's error stream (stderr here), as a file module's do */
         VM vm;
         vm.add_module_source("zmem_f", "x = 1\ny = (\n");
+        std::string text;
+#if defined(__EMSCRIPTEN__) /* there the error stream is console.error, not a file */
+        EM_ASM({
+            globalThis.zenConsoleError = console.error;
+            globalThis.zenErrors = "";
+            console.error = function(s) { globalThis.zenErrors += s; };
+        });
+        run_source(vm, "import zmem_f\n", mainp.c_str());
+        text.resize(4096);
+        EM_ASM({
+            console.error = globalThis.zenConsoleError;
+            const bytes = new TextEncoder().encode(globalThis.zenErrors).subarray(0, $1 - 1);
+            for (let i = 0; i < bytes.length; i++)
+                HEAPU8[$0 + i] = bytes[i];
+        }, &text[0], (int)text.size());
+        text.resize(strlen(text.c_str()));
+#else
         const std::string errfile = dir + "/err.txt";
         fflush(stderr);
         const int saved = test_dup(2);
@@ -3631,7 +3651,6 @@ static void test_add_module_source()
         fflush(stderr);
         test_dup2(saved, 2);
         test_close(saved);
-        std::string text;
         FILE *rf = fopen(errfile.c_str(), "r");
         char buf[512];
         size_t got;
@@ -3640,6 +3659,7 @@ static void test_add_module_source()
         if (rf)
             fclose(rf);
         remove(errfile.c_str());
+#endif
         TEST("a compile error says zmem_f.py, line 3");
         CHECK(text.find("zmem_f.py\", line 3") != std::string::npos, text.c_str());
     }
@@ -3938,18 +3958,19 @@ static void test_host_locale()
 {
     printf("\n--- Numbers in a host with a decimal comma ---\n");
     const char *found = nullptr;
+    char comma[16];
     for (const char *name : {"pt_PT.UTF-8", "pt_PT.utf8", "de_DE.UTF-8", "fr_FR.UTF-8", "pt-PT", "German"})
-        if (!found)
-            found = setlocale(LC_NUMERIC, name);
+        if (!found && setlocale(LC_NUMERIC, name))
+        {
+            snprintf(comma, sizeof comma, "%.1f", 1.5); /* musl takes any name and keeps the '.' */
+            found = strcmp(comma, "1,5") == 0 ? name : nullptr;
+        }
     if (!found)
     {
+        setlocale(LC_NUMERIC, "C");
         printf("  (no locale with a decimal comma here: not tested)\n");
         return;
     }
-    char comma[16];
-    snprintf(comma, sizeof comma, "%.1f", 1.5);
-    TEST("the locale is on");
-    CHECK(strcmp(comma, "1,5") == 0, comma);
     VM vm;
     vm.open_lib_globals(&zen_lib_base);
     vm.register_lib(&zen_lib_json);

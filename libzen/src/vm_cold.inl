@@ -740,7 +740,20 @@
             const uint32_t w = *ip;
             const int op = ZEN_OP(w), a = ZEN_A(w), b = ZEN_B(w), c = ZEN_C(w);
             int64_t k = 0, l = 0;
-            /* first what does not touch the wide value: the constants of the operations to come */
+            /* first what does not touch the wide value: the other operands of the operations to come */
+            if (op == OP_GETGLOBAL || op == OP_GETUPVAL || op == OP_GETFIELD_IDX)
+            {
+                if (op == OP_GETFIELD_IDX && (b == at || !is_instance(R[b]) || c >= as_instance(R[b])->num_fields))
+                    break;
+                const Value v = op == OP_GETGLOBAL ? globals_[ZEN_BX(w)]
+                                : op == OP_GETUPVAL ? *frame->upvalues[b]->location
+                                                    : as_instance(R[b])->fields[c];
+                if (!is_int(v) || a == at || held_count == 4 || is_variable(a))
+                    break;
+                held[held_count++] = {a, v.as.integer};
+                ip++;
+                continue;
+            }
             if (op == OP_LOADI || op == OP_LOADK || op == OP_MOVE ||
                 ((op == OP_SHL || op == OP_SUBI || op == OP_ADDI) && b != at && c != at))
             {

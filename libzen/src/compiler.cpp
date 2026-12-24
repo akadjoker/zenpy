@@ -150,9 +150,9 @@ namespace zen
         sigs_ = nullptr; sig_count_ = 0; sig_cap_ = 0;
         sig_params_ = nullptr; sig_param_count_ = 0; sig_param_cap_ = 0;
         sig_classes_ = nullptr; sig_class_count_ = 0; sig_class_cap_ = 0;
+        has_nested_ = false;
         prescan_signatures(source, filename);
         has_walrus_ = source && strstr(source, ":=") != nullptr;
-        has_nested_ = false; /* prescan_signatures finds them */
         src_begin_ = source;
         src_end_ = source ? source + strlen(source) : nullptr;
         current_fn_name_ = nullptr;
@@ -253,9 +253,9 @@ namespace zen
         sigs_ = nullptr; sig_count_ = 0; sig_cap_ = 0;
         sig_params_ = nullptr; sig_param_count_ = 0; sig_param_cap_ = 0;
         sig_classes_ = nullptr; sig_class_count_ = 0; sig_class_cap_ = 0;
+        has_nested_ = false;
         prescan_signatures(source, filename);
         has_walrus_ = source && strstr(source, ":=") != nullptr;
-        has_nested_ = false; /* prescan_signatures finds them */
         src_begin_ = source;
         src_end_ = source ? source + strlen(source) : nullptr;
         current_fn_name_ = nullptr;

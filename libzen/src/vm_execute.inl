@@ -6300,7 +6300,7 @@
                 if (vb.type == VAL_INT && vc.type == VAL_INT)
                 {
                     int64_t r;
-                    ZEN_CHECKED(mul_overflow_i64, "*", vb.as.integer, vc.as.integer, r);
+                    ZEN_CHECKED_WIDE(mul_overflow_i64, "*", vb.as.integer, vc.as.integer, r);
                     R[ZEN_A(i2)] = val_int(r);
                 }
                 else

@@ -19,7 +19,8 @@ namespace zen
     ** ========================================================= */
 
 #ifdef ZEN_DEBUG_STRESS_GC
-    /* ZEN_GC_STRESS_EVERY=N collects at one allocation in N, for scripts too big to collect at every one */
+    /* ZEN_GC_STRESS_EVERY=N collects at one allocation in N (and when the heap has grown, as always), for
+    ** scripts too big to collect at every one */
     bool gc_stress_due()
     {
         static long every = 0;
@@ -38,7 +39,7 @@ namespace zen
     void *zen_alloc(GC *gc, size_t size)
     {
 #ifdef ZEN_DEBUG_STRESS_GC
-        if (gc->pause_depth == 0 && gc->vm && gc_stress_due())
+        if (gc->pause_depth == 0 && gc->vm && (gc_stress_due() || gc->bytes_allocated > gc->next_gc))
             gc_collect((VM *)gc->vm);
 #else
         if (gc->pause_depth == 0 && gc->vm && gc->bytes_allocated > gc->next_gc)
@@ -62,7 +63,7 @@ namespace zen
     void *zen_realloc(GC *gc, void *ptr, size_t old_size, size_t new_size)
     {
 #ifdef ZEN_DEBUG_STRESS_GC
-        if (gc->pause_depth == 0 && gc->vm && gc_stress_due())
+        if (gc->pause_depth == 0 && gc->vm && (gc_stress_due() || gc->bytes_allocated > gc->next_gc))
             gc_collect((VM *)gc->vm);
 #else
         if (gc->pause_depth == 0 && gc->vm && gc->bytes_allocated > gc->next_gc)

@@ -76,6 +76,8 @@ Decide o chefe, com números, e anota aqui para o resumo. Cada uma num commit pr
 - `ZEN_NO_LIBSTDCXX` nos releases: só se passar com um plugin verdadeiro; senão fica desligado.
 - Tuplo escrito como tuplo, `d[k]` em falta com `KeyError`, variável de classe partilhada: medir o custo e correr os scripts dos projetos
   (`replay_scripts.py`). Adotar se o caminho quente não pagar e nenhum script partir; senão fica como está e diz-se porquê.
+- O `replay_scripts.py` do animator precisa do animator compilado com esta versão: é um build pesado no PC, fica para de manhã. Sem isso
+  os scripts dos projetos só ficam verificados na compilação.
 - `main`: juntar só se os testes, ASAN, recolha forçada, velocidade e o CI de todas as plataformas estiverem verdes e os scripts dos projetos
   derem igual. Guardar o antigo em `main-antes-2026-12-25`. Se algo falhar, não se junta. Sem force, sem tags e sem release público.
 
@@ -111,9 +113,10 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
   371 testes passam, ASAN também. Binário sem símbolos, contra 1 073 008 bytes em 09a5547: normal 1 204 048 (+12,2 %) com `re`, `deque`, `copy`,
   `base64`, `hashlib`, `zlib` (com `decompress`, sem miniz) e 13 módulos em zenpy; pequeno 789 552 (-26,4 %). Sem os cortes seria +46 %. Velocidade:
   -0,04 % em média de 39 programas; `lib_compile` +1,53 % de instruções, tempo -0,2 %: aceite, é só ao importar sete módulos.
-- [ ] **T4 (J61), CI de todas as plataformas**: lançado em `j62-lacunas` às 21:46, corrida 1 de 6 (51672613282): 13 de 15 verdes
-  (macOS, Android, mingw, fuzz, gcc, clang). MSVC: faltava um include, corrigido. Web: 2 casos do `test_embedding`. Corrida 2 (51675506483):
-  o MSVC já compila e passa 366, falham 6 (ficheiros abertos, fim de linha, hora local); web 2. Agente a5f215159fc985a5f a tratar desde as 22:25
+- [x] **T4 (J61), todas as plataformas**, 23:34: corrida 51685565070 verde em MSVC (382), web (381), Linux e ASAN; macOS, Android e mingw
+  verdes em 51672613282. Falta uma corrida final do `ci.yml` completo no fim da noite
+- [ ] **T6 e scripts dos projetos** desde as 23:45, agente a5f215159fc985a5f: compilar os scripts existentes com o binário novo
+  (`J62_scripts_dos_projetos.md`), 10 programas naturais novos (`tests/manual/natural3`, `J64_caca_2.md`)
 - Decisões do utilizador: ligar `ZEN_NO_LIBSTDCXX` nos releases (arranque com -73 % de instruções; falta experimentar com o plugin `zwv`);
   o `re` custa 103 KB no perfil normal (sem ele seria +2,6 %), fica dentro enquanto não disser o contrário.
 - Mudanças que se notam em scripts existentes, para dizer ao utilizador: `json.dumps` escapa os acentos como o CPython (`ensure_ascii=False`

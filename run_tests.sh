@@ -9,13 +9,14 @@
 #   ./run_tests.sh --filter 11  # run only tests matching "11"
 #   ./run_tests.sh --verbose    # show output of failing tests
 #   ./run_tests.sh --skip-missing  # a C++ test binary that is not built is skipped, not a failure
+#   ./run_tests.sh --without=net,http  # the build left these modules out: skip the scripts that import them
 #
-# Binaries: build-release/bin by default (ninja -C build-release); ZEN_BIN=dir picks another folder, and each
-# variable below still names one binary. --stress-gc and --switch-dispatch rebuild into build/, whose binaries go to
-# the root bin/, and test those. A binary older than the newest file in libzen/src, libzen/include or cli/ stops the
-# run before any test: rebuild first. A C++ test binary that is missing is a failure unless --skip-missing.
+# Binaries: build-release/bin by default (tools/build.sh); ZEN_BIN=dir picks another folder (CI builds into bin), and
+# each variable below still names one binary. --stress-gc and --switch-dispatch rebuild into build/, whose binaries go
+# to the root bin/, and test those. A binary older than the newest file in libzen (zen: also cli) stops the run
+# before any test: rebuild first. A C++ test binary that is missing is a failure unless --skip-missing.
 #
-# Environment overrides (used by CI to test non-native builds):
+# Environment overrides:
 #   ZEN=path/to/zen.exe         # interpreter binary to exercise
 #   EMBED=path/to/test_embedding
 #   ZEN_RUNNER=node             # launcher prefix, e.g. node for the wasm build
@@ -31,6 +32,7 @@ ZEN_RUNNER="${ZEN_RUNNER:-}"
 STRESS_GC=0
 SWITCH_DISPATCH=0
 SKIP_MISSING=0
+WITHOUT=""
 BYTECODE=0
 FILTER=""
 VERBOSE=0
@@ -42,6 +44,7 @@ for arg in "$@"; do
         --bytecode) BYTECODE=1 ;;
         --verbose|-v) VERBOSE=1 ;;
         --skip-missing) SKIP_MISSING=1 ;;
+        --without=*) WITHOUT="${arg#--without=}" ;;
         --filter=*) FILTER="${arg#--filter=}" ;;
         --filter) shift_next=1 ;;
         *)
@@ -59,15 +62,18 @@ if [[ "$STRESS_GC" == "1" || "$SWITCH_DISPATCH" == "1" ]]; then
 else
     BINDIR="${ZEN_BIN:-$ROOT/build-release/bin}"
 fi
-ZEN="${ZEN:-$BINDIR/zen}"
-EMBED="${EMBED:-$BINDIR/test_embedding}"
-DEBUGHOOK="${DEBUGHOOK:-$BINDIR/test_debug_hook}"
-INFO="${INFO:-$BINDIR/test_script_info}"
-GCNATIVE="${GCNATIVE:-$BINDIR/test_gc_native}"
-MULTIVM="${MULTIVM:-$BINDIR/test_multi_vm}"
-BINDTEST="${BINDTEST:-$BINDIR/test_bind}"
-NODEENG="${NODEENG:-$BINDIR/test_node_engine}"
-HOSTOUT="${HOSTOUT:-$BINDIR/test_host_output}"
+EXT="" # what the platform adds to a program's name
+if [[ -f "$BINDIR/zen.js" && -n "$ZEN_RUNNER" ]]; then EXT=".js"
+elif [[ -f "$BINDIR/zen.exe" ]]; then EXT=".exe"; fi
+ZEN="${ZEN:-$BINDIR/zen$EXT}"
+EMBED="${EMBED:-$BINDIR/test_embedding$EXT}"
+DEBUGHOOK="${DEBUGHOOK:-$BINDIR/test_debug_hook$EXT}"
+INFO="${INFO:-$BINDIR/test_script_info$EXT}"
+GCNATIVE="${GCNATIVE:-$BINDIR/test_gc_native$EXT}"
+MULTIVM="${MULTIVM:-$BINDIR/test_multi_vm$EXT}"
+BINDTEST="${BINDTEST:-$BINDIR/test_bind$EXT}"
+NODEENG="${NODEENG:-$BINDIR/test_node_engine$EXT}"
+HOSTOUT="${HOSTOUT:-$BINDIR/test_host_output$EXT}"
 
 # With a runner the artifacts are scripts, not executables (node zen.js ...).
 if [[ -n "$ZEN_RUNNER" ]]; then
@@ -79,46 +85,70 @@ else
 fi
 
 # --- Rebuild if needed ---
-rebuild() {
-    local extra_defs=""
-    if [[ "$STRESS_GC" == "1" ]]; then
-        extra_defs="-DCMAKE_CXX_FLAGS=-DZEN_DEBUG_STRESS_GC -DCMAKE_C_FLAGS=-DZEN_DEBUG_STRESS_GC"
-    fi
-    if [[ "$SWITCH_DISPATCH" == "1" ]]; then
-        extra_defs="-DCMAKE_CXX_FLAGS=-DZEN_DISPATCH_MODE=1 -DCMAKE_C_FLAGS=-DZEN_DISPATCH_MODE=1"
-    fi
+# On the shared machine every compiler runs in the machine's build turn, in a memory group of its own; elsewhere (CI)
+# there is no build-turn and the command runs as it is. A turn ends after 8 minutes (exit 124): ninja goes on from
+# where it was in the next one.
+BUILD_TURN="$HOME/.local/bin/build-turn"
+in_turn() {
+    if [[ ! -x "$BUILD_TURN" ]]; then "$@"; return; fi
+    local ret=0
+    for _ in 1 2 3 4 5 6; do
+        "$BUILD_TURN" zenpy-tests systemd-run --user --scope -q -p MemoryMax=2500M -p MemorySwapMax=0 \
+            -p CPUQuota=200% -p IOWeight=10 "$@" && return 0
+        ret=$?
+        [[ $ret -eq 124 ]] || return $ret
+    done
+    return $ret
+}
 
-    echo "=== Rebuilding (stress_gc=$STRESS_GC) ==="
-    rm -rf "$BUILD"
-    mkdir -p "$BUILD"
-    cd "$BUILD"
-    cmake .. -G Ninja $extra_defs -DCMAKE_BUILD_TYPE=Debug > /dev/null 2>&1
-    ninja 2>&1 | grep -E "error:|warning:|^\[" | tail -20
-    cd "$ROOT"
+rebuild() {
+    local flags="" jobs=()
+    if [[ "$STRESS_GC" == "1" ]]; then flags="-DZEN_DEBUG_STRESS_GC"; fi
+    if [[ "$SWITCH_DISPATCH" == "1" ]]; then flags="$flags -DZEN_DISPATCH_MODE=1"; fi
+    if [[ -x "$BUILD_TURN" ]]; then jobs=(-j2); fi
+
+    echo "=== Rebuilding (stress_gc=$STRESS_GC, switch_dispatch=$SWITCH_DISPATCH) ==="
+    mkdir -p "$ROOT/tmp"
+    local log="$ROOT/tmp/rebuild.log"
+    if in_turn cmake -S "$ROOT" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DZEN_BIN_DIR="$ROOT/bin" \
+            "-DCMAKE_CXX_FLAGS=$flags" "-DCMAKE_C_FLAGS=$flags" > "$log" 2>&1 &&
+        in_turn ninja -C "$BUILD" ${jobs[@]+"${jobs[@]}"} >> "$log" 2>&1; then
+        grep -E "warning:" "$log" | tail -20
+    else
+        local ret=$?
+        grep -E "error|Error|build-turn" "$log" | tail -20
+        echo "run_tests.sh: the rebuild failed (exit $ret), nothing was tested; log: $log" >&2
+        exit 1
+    fi
     echo ""
 }
 
 if [[ "$STRESS_GC" == "1" || "$SWITCH_DISPATCH" == "1" ]]; then
     rebuild
 elif ! have_zen; then
-    echo "run_tests.sh: no zen binary at $ZEN: build it first (nice ninja -C build-release)" >&2
+    echo "run_tests.sh: no zen binary at $ZEN: build it first (tools/build.sh, or ZEN_BIN=folder)" >&2
     exit 1
 fi
 
 # --- The binaries must be newer than the sources ---
-newest_src=$(find "$ROOT/libzen/src" "$ROOT/libzen/include" "$ROOT/cli" -type f -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -1)
-newest_t=${newest_src%% *}
-newest_t=${newest_t%.*}
-zen_t=$(stat -c %Y "$ZEN" 2>/dev/null || echo 0)
-echo "Binaries: $(dirname "$ZEN") (zen built $(date -d "@$zen_t" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo '?'))"
+# (`-nt` and `date -r`, not stat, find -printf and date -d: those are spelt differently on macOS)
+newest_in() { # folders: the newest file in them
+    local newest="" f
+    while IFS= read -r f; do
+        if [[ -z "$newest" || "$f" -nt "$newest" ]]; then newest="$f"; fi
+    done < <(find "$@" -type f)
+    echo "$newest"
+}
+newest_src=$(newest_in "$ROOT/libzen/src" "$ROOT/libzen/include" "$ROOT/libzen/stdlib")
+newest_cli=$(newest_in "$ROOT/cli")
+echo "Binaries: $(dirname "$ZEN") (zen built $(date -r "$ZEN" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo '?'))"
 stale=()
 for b in "$ZEN" "$EMBED" "$DEBUGHOOK" "$INFO" "$GCNATIVE" "$MULTIVM" "$BINDTEST" "$NODEENG" "$HOSTOUT"; do
     [[ -f "$b" ]] || continue
-    bt=$(stat -c %Y "$b")
-    if [[ -n "$newest_t" && "$bt" -lt "$newest_t" ]]; then stale+=("$b"); fi
+    if [[ "$newest_src" -nt "$b" || ( "$b" == "$ZEN" && "$newest_cli" -nt "$b" ) ]]; then stale+=("$b"); fi
 done
 if [[ ${#stale[@]} -gt 0 ]]; then
-    echo "run_tests.sh: these binaries are older than ${newest_src#* }: rebuild them (nice ninja -C build-release)" >&2
+    echo "run_tests.sh: these binaries are older than $newest_src or $newest_cli: rebuild them (tools/build.sh)" >&2
     for b in "${stale[@]}"; do echo "  $b" >&2; done
     exit 1
 fi
@@ -142,6 +172,10 @@ if [[ "$STRESS_GC" == "1" ]]; then
 fi
 echo ""
 
+imports_left_out() { # script: true when it imports a module of --without
+    [[ -n "$WITHOUT" ]] && grep -qE "^ *(import|from) +(${WITHOUT//,/|})( |,|$)" "$1"
+}
+
 for test_file in "$ROOT"/tests/[0-9]*.py; do
     name=$(basename "$test_file")
 
@@ -151,6 +185,11 @@ for test_file in "$ROOT"/tests/[0-9]*.py; do
     fi
 
     printf "  %-40s" "$name"
+    if imports_left_out "$test_file"; then
+        echo -e "${YELLOW}SKIPPED${NC} (imports a module left out of this build)"
+        skipped=$((skipped + 1))
+        continue
+    fi
 
     output=$("${ZEN_CMD[@]}" "$test_file" 2>&1) && ret=0 || ret=$?
 
@@ -306,7 +345,7 @@ echo -e "${BOLD}=== Results ===${NC}"
 echo -e "  Passed: ${GREEN}${passed}${NC}"
 echo -e "  Failed: ${RED}${failed}${NC}"
 echo -e "  Total:  ${total}"
-if [[ $skipped -gt 0 ]]; then echo -e "  Skipped: ${YELLOW}${skipped}${NC} (--skip-missing)"; fi
+if [[ $skipped -gt 0 ]]; then echo -e "  Skipped: ${YELLOW}${skipped}${NC}"; fi
 
 if [[ ${#failures[@]} -gt 0 ]]; then
     echo ""

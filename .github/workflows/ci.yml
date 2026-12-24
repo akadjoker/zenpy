@@ -35,7 +35,7 @@ jobs:
       - name: Build
         run: cmake --build build
       - name: Test
-        run: bash ./run_tests.sh --verbose
+        run: ZEN_BIN=bin bash ./run_tests.sh --verbose
       - name: Inspect binary
         run: file bin/zen
       - uses: actions/upload-artifact@v4
@@ -106,7 +106,7 @@ jobs:
       - name: Build
         run: cmake --build build
       - name: Test
-        run: bash ./run_tests.sh --verbose
+        run: ZEN_BIN=bin bash ./run_tests.sh --verbose
 
   # The embedder hook Kinetix2D and the other hosts build against.
   linux-host-output:
@@ -120,7 +120,7 @@ jobs:
       - name: Build
         run: cmake --build build
       - name: Test
-        run: bash ./run_tests.sh --verbose
+        run: ZEN_BIN=bin bash ./run_tests.sh --verbose
 
   # A host that trims modules it does not ship must still link and run — this is
   # the shape Radion builds. Keeping it in CI means adding a builtin_*.cpp
@@ -140,15 +140,12 @@ jobs:
       - name: The trimmed binary runs, and the dropped modules are gone
         run: |
           ./bin/zen -e 'import math'
-          ./bin/zen -e 'import numpy' 2>&1 | grep -q "module 'numpy' not found"
-          ./bin/zen -e 'import net'   2>&1 | grep -q "module 'net' not found"
-          ./bin/zen -e 'import http'  2>&1 | grep -q "module 'http' not found"
-      - name: The suite still passes for what is left
-        run: |
-          for t in tests/[0-9]*.py; do
-            case "$t" in *26_numpy*|*33_net*|*34_http*) continue ;; esac
-            ./bin/zen "$t" > /dev/null || { echo "::error::$t failed"; exit 1; }
+          for m in numpy net http; do
+            ./bin/zen -e "import $m" > out.txt 2>&1 && { echo "::error::import $m worked"; exit 1; }
+            grep -q "No module named '$m'" out.txt || { cat out.txt; exit 1; }
           done
+      - name: The suite still passes for what is left
+        run: ZEN_BIN=bin bash ./run_tests.sh --verbose --without=numpy,net,http
 
   macos:
     name: macos-arm64
@@ -161,7 +158,7 @@ jobs:
       - name: Build
         run: cmake --build build
       - name: Test
-        run: bash ./run_tests.sh --verbose
+        run: ZEN_BIN=bin bash ./run_tests.sh --verbose
       - name: Inspect binary
         run: file bin/zen
       - uses: actions/upload-artifact@v4
@@ -181,7 +178,7 @@ jobs:
         run: cmake --build build --config Release
       - name: Test
         shell: bash
-        run: ZEN=./bin/zen.exe EMBED=./bin/test_embedding.exe INFO=./bin/test_script_info.exe GCNATIVE=./bin/test_gc_native.exe bash ./run_tests.sh --verbose
+        run: ZEN_BIN=bin bash ./run_tests.sh --verbose
       - uses: actions/upload-artifact@v4
         with:
           name: zen-windows-msvc-x64
@@ -239,7 +236,7 @@ jobs:
           file out/zen.wasm | grep -q 'WebAssembly' \
             || { echo "::error::zen.wasm is not a WebAssembly binary"; exit 1; }
       - name: Test under node
-        run: ZEN=./out/zen.js EMBED=./out/test_embedding.js INFO=./out/test_script_info.js GCNATIVE=./out/test_gc_native.js ZEN_RUNNER=node bash ./run_tests.sh --verbose
+        run: ZEN_BIN=out ZEN_RUNNER=node bash ./run_tests.sh --verbose --without=subprocess # no processes in wasm
       - uses: actions/upload-artifact@v4
         with:
           name: zen-web-wasm

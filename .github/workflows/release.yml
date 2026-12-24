@@ -24,7 +24,7 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build
       - name: Test
-        run: bash ./run_tests.sh --verbose
+        run: ZEN_BIN=bin bash ./run_tests.sh --verbose
       - name: Package
         run: |
           strip bin/zen
@@ -43,7 +43,7 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build
       - name: Test
-        run: bash ./run_tests.sh --verbose
+        run: ZEN_BIN=bin bash ./run_tests.sh --verbose
       - name: Package
         run: |
           strip bin/zen
@@ -60,7 +60,7 @@ jobs:
         run: cmake -S . -B build -A x64 && cmake --build build --config Release
       - name: Test
         shell: bash
-        run: ZEN=./bin/zen.exe EMBED=./bin/test_embedding.exe INFO=./bin/test_script_info.exe bash ./run_tests.sh --verbose
+        run: ZEN_BIN=bin bash ./run_tests.sh --verbose
       - name: Package
         shell: bash
         run: |
@@ -84,7 +84,7 @@ jobs:
             -DZEN_BIN_DIR=${{ github.workspace }}/out
           cmake --build build-web
       - name: Test under node
-        run: ZEN=./out/zen.js EMBED=./out/test_embedding.js INFO=./out/test_script_info.js ZEN_RUNNER=node bash ./run_tests.sh --verbose
+        run: ZEN_BIN=out ZEN_RUNNER=node bash ./run_tests.sh --verbose --without=subprocess
       - name: Package
         run: |
           mkdir -p pkg && cp out/zen.js out/zen.wasm LICENSE README.md pkg/

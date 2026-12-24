@@ -109,6 +109,10 @@ O `zlib` inteiro tem 3 349 bytes, contra 5 415 antes de haver `decompress`, por 
 Corrida `51678593353` (trabalhos `msvc` e `web` do `cloud_check.sh`): passam 379 de 380 e 378 de 379; falha só o 258, da VM, já
 corrigido em `2a0cacc`.
 
+Corrida final `51685565070`: `msvc`, `web`, `tests` e `sanitizers` verdes. A `ci.yml` completa não voltou a correr.
+
+- `open` obedece ao `newline=` ao escrever, em todos os sistemas (era aceite e ignorado), e aceita `buffering`, `encoding`, `errors` e
+  `newline` por posição. Com `newline=""` a leitura por linhas ainda converte os fins; o CPython não.
 - Ficheiros em Windows: abertos com `FILE_SHARE_DELETE`, porque um registo antigo da VM pode manter vivo um `File` já largado e então uma
   recolha não chega. `remove`, `rename`, `replace` e `rmdir` recolhem uma vez e tentam de novo. Diferença para o CPython: remover um
   ficheiro ainda aberto funciona em vez de dar `PermissionError`.

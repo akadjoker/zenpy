@@ -194,7 +194,7 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -A x64
       - name: Build
-        run: cmake --build build --config Release
+        run: cmake --build build --config Release --parallel 4 -- -p:CL_MPCount=4 -p:UseMultiToolTask=true
       - name: Test
         shell: bash
         run: ZEN_BIN=bin bash ./run_tests.sh --verbose

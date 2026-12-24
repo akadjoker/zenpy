@@ -44,7 +44,7 @@ jobs:
           echo "== natural scripts, unchanged"
           cd tests/manual/natural2
           for f in *.first.py; do
-            if timeout 20 python3 -B "$f" > /tmp/e 2>&1; timeout 20 "$z" "$f" > /tmp/g 2>&1; cmp -s /tmp/e /tmp/g; then echo "SAME $f"; else echo "DIFF $f"; diff /tmp/e /tmp/g | head -6; fi
+            if timeout 20 python3 -B "$f" > /tmp/e 2>&1; timeout 20 "$z" "$f" > /tmp/g 2>&1; cmp -s /tmp/e /tmp/g; then echo "SAME $f"; else echo "DIFF $f"; diff /tmp/e /tmp/g | head -30; fi
           done
 
   sanitizers:
@@ -129,7 +129,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cmake -S . -B build -A x64
-      - run: cmake --build build --config Release
+      - run: cmake --build build --config Release --parallel 4 -- -p:CL_MPCount=4 -p:UseMultiToolTask=true
       - shell: bash
         run: ZEN_BIN=bin bash ./run_tests.sh --verbose
 

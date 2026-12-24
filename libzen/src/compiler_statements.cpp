@@ -548,6 +548,7 @@ namespace zen
         hidden.length = name_len;
 
         /* Evaluate in the function that holds the def, not in the one being built. */
+        const OtherFunction other(*this);
         CompilerState *child = state_;
         state_ = child->parent;
         int outer_reg = -1;
@@ -826,6 +827,7 @@ namespace zen
             }
         }
 
+        const OtherFunction other(*this);
         CompilerState *enclosing = state_;
         state_ = &fn_state;
 
@@ -1144,6 +1146,7 @@ namespace zen
                 fn_state.fn_name = fn_name;
                 fn_state.start_line = method_name.line;
 
+                const OtherFunction other(*this);
                 CompilerState *enclosing = state_;
                 state_ = &fn_state;
 

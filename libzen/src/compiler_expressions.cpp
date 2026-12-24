@@ -3736,6 +3736,7 @@ namespace zen
         fn_state.fn_name = "<lambda>";
         fn_state.start_line = previous_.line;
 
+        const OtherFunction other(*this);
         CompilerState *enclosing = state_;
         state_ = &fn_state;
 

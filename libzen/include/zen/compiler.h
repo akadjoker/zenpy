@@ -994,6 +994,56 @@ namespace zen
             int reg;
         };
         CmpChain cmp_chain_ = {false, 0, 0, 0};
+        /* What is remembered about the last code emitted is about one function: its offsets and registers mean
+        ** nothing in another. Live while another function's code is compiled, this puts it away, and brings it back. */
+        class OtherFunction
+        {
+        public:
+            explicit OtherFunction(Compiler &c)
+                : c_(c), last_cmp_(c.last_cmp_), cmp_chain_end_(c.cmp_chain_end_), cmp_chain_(c.cmp_chain_),
+                  tuple_lit_end_(c.tuple_lit_end_), tuple_lit_start_(c.tuple_lit_start_),
+                  tuple_lit_state_(c.tuple_lit_state_), typed_subscript_reg_(c.typed_subscript_reg_),
+                  typed_call_reg_(c.typed_call_reg_), fresh_local_reg_(c.fresh_local_reg_),
+                  last_expr_ctor_valid_(c.last_expr_ctor_valid_)
+            {
+                c.last_cmp_.valid = false;
+                c.cmp_chain_end_ = -1;
+                c.cmp_chain_.valid = false;
+                c.tuple_lit_end_ = -1;
+                c.typed_subscript_reg_ = -1;
+                c.typed_call_reg_ = -1;
+                c.fresh_local_reg_ = -1;
+                c.last_expr_ctor_valid_ = false;
+            }
+            ~OtherFunction()
+            {
+                c_.last_cmp_ = last_cmp_;
+                c_.cmp_chain_end_ = cmp_chain_end_;
+                c_.cmp_chain_ = cmp_chain_;
+                c_.tuple_lit_end_ = tuple_lit_end_;
+                c_.tuple_lit_start_ = tuple_lit_start_;
+                c_.tuple_lit_state_ = tuple_lit_state_;
+                c_.typed_subscript_reg_ = typed_subscript_reg_;
+                c_.typed_call_reg_ = typed_call_reg_;
+                c_.fresh_local_reg_ = fresh_local_reg_;
+                c_.last_expr_ctor_valid_ = last_expr_ctor_valid_;
+            }
+            OtherFunction(const OtherFunction &) = delete;
+            OtherFunction &operator=(const OtherFunction &) = delete;
+
+        private:
+            Compiler &c_;
+            LastCmp last_cmp_;
+            int cmp_chain_end_;
+            CmpChain cmp_chain_;
+            int tuple_lit_end_;
+            int tuple_lit_start_;
+            const CompilerState *tuple_lit_state_;
+            int typed_subscript_reg_;
+            int typed_call_reg_;
+            int fresh_local_reg_;
+            bool last_expr_ctor_valid_;
+        };
         /* Globals that `import name` bound in this unit: a call through one is a module call (OP_CALLMOD). */
         static const int kMaxImportedGlobals = 32;
         int imported_globals_[kMaxImportedGlobals] = {};

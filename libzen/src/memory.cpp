@@ -942,12 +942,23 @@ namespace zen
 
     static uint32_t array_key_hash(ObjArray *arr, int depth);
     static bool array_key_equal(ObjArray *a, ObjArray *b, int depth);
+    static bool keys_equal_objects(Value a, Value b);
 
     /* The key hash of an object that is not a string. */
     static ZEN_NOINLINE uint32_t object_key_hash(Obj *o)
     {
         if (o->type == OBJ_ARRAY)
             return array_key_hash((ObjArray *)o, 0); /* a list key is a tuple: by value */
+        if (o->type == OBJ_SET)
+        {
+            /* a set key is a frozenset: by value too, whatever the order of its members */
+            const ObjSet *s = (const ObjSet *)o;
+            uint32_t h = 0x9e3779b9u ^ (uint32_t)s->count;
+            for (int32_t i = 0; i < s->capacity; i++)
+                if (s->nodes[i].hash != 0xFFFFFFFFu)
+                    h += (s->nodes[i].hash ^ (s->nodes[i].hash >> 15)) * 0x85ebca6bu;
+            return h;
+        }
         if (o->type == OBJ_INSTANCE)
         {
             const Value *slots = ((ObjInstance *)o)->klass->operator_slots;
@@ -1079,7 +1090,12 @@ namespace zen
             if (values_equal(x, y))
                 continue;
             if (x.type == VAL_OBJ && y.type == VAL_OBJ && x.as.obj->type == OBJ_ARRAY &&
-                y.as.obj->type == OBJ_ARRAY && array_key_equal((ObjArray *)x.as.obj, (ObjArray *)y.as.obj, depth + 1))
+                y.as.obj->type == OBJ_ARRAY)
+            {
+                if (array_key_equal((ObjArray *)x.as.obj, (ObjArray *)y.as.obj, depth + 1))
+                    continue;
+            }
+            else if ((x.type == VAL_OBJ || y.type == VAL_OBJ) && keys_equal_objects(x, y))
                 continue;
             return false;
         }
@@ -1133,6 +1149,8 @@ namespace zen
     {
         if (a.type == VAL_OBJ && b.type == VAL_OBJ && a.as.obj->type == OBJ_ARRAY)
             return b.as.obj->type == OBJ_ARRAY && array_key_equal((ObjArray *)a.as.obj, (ObjArray *)b.as.obj, 0);
+        if (a.type == VAL_OBJ && b.type == VAL_OBJ && a.as.obj->type == OBJ_SET && b.as.obj->type == OBJ_SET)
+            return values_deep_equal(a, b);
         for (int k = 0; k < 2; k++)
         {
             const Value x = k ? b : a;

@@ -699,7 +699,7 @@ namespace zen
             if (!strcmp(type, "dict") && c.is("fromkeys"))
                 return dict_fromkeys(c);
             const bool known = !strcmp(type, "str") || !strcmp(type, "list") || !strcmp(type, "tuple") || !strcmp(type, "dict") ||
-                               !strcmp(type, "set") || !strcmp(type, "int") || !strcmp(type, "float");
+                               !strcmp(type, "set") || !strcmp(type, "frozenset") || !strcmp(type, "int") || !strcmp(type, "float");
             if (!known)
                 return 0;
             if (c.nargs < 1)
@@ -709,7 +709,7 @@ namespace zen
             }
             const Value self = c.args[0];
             const char *has = is_bool(self) ? "int" : zen_type_name(self);
-            if (strcmp(has, !strcmp(type, "tuple") ? "list" : type) != 0)
+            if (strcmp(has, !strcmp(type, "tuple") ? "list" : !strcmp(type, "frozenset") ? "set" : type) != 0)
             {
                 c.vm->runtime_error("TypeError: descriptor '%s' for '%s' objects doesn't apply to a '%s' object", c.name, type,
                                     zen_type_name(self));
@@ -738,7 +738,7 @@ namespace zen
                                    " isdecimal isnumeric "
             : !strcmp(type, "list") || !strcmp(type, "tuple") ? " index extend "
             : !strcmp(type, "dict") ? " fromkeys popitem "
-            : !strcmp(type, "set") ? " issubset issuperset isdisjoint pop union update intersection intersection_update difference"
+            : !strcmp(type, "set") || !strcmp(type, "frozenset") ? " issubset issuperset isdisjoint pop union update intersection intersection_update difference"
                                      " difference_update symmetric_difference symmetric_difference_update copy "
             : !strcmp(type, "int") ? " bit_length bit_count is_integer conjugate "
             : !strcmp(type, "float") ? " is_integer "

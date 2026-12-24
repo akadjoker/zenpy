@@ -668,6 +668,8 @@ namespace zen
                 r = py_isinstance_one(vm, obj, as_array(cls)->data[i], depth + 1);
             return r;
         }
+        if (is_nil(cls) && depth > 0) /* the None of `int | None` */
+            return is_nil(obj);
         if (is_class(cls))
         {
             ObjClass *target = as_class(cls);
@@ -686,7 +688,7 @@ namespace zen
             if (!strcmp(n, "bool")) return is_bool(obj);
             if (!strcmp(n, "list") || !strcmp(n, "tuple")) return is_array(obj);
             if (!strcmp(n, "dict")) return is_map(obj) && !as_map(obj)->is_module;
-            if (!strcmp(n, "set")) return is_set(obj);
+            if (!strcmp(n, "set") || !strcmp(n, "frozenset")) return is_set(obj);
             if (!strcmp(n, "range")) return is_range(obj);
             if (!strcmp(n, "object")) return 1;
             if (!strcmp(n, "NoneType")) return is_nil(obj);
@@ -3194,6 +3196,7 @@ namespace zen
         {"list", nat_list, -1, ZEN_NATIVE_MAX(1)},
         {"tuple", nat_list, -1, ZEN_NATIVE_MAX(1)},
         {"set", nat_set, -1, ZEN_NATIVE_MAX(1)},
+        {"frozenset", nat_set, -1, ZEN_NATIVE_MAX(1)}, /* a set, as a tuple is a list */
         {"dict", nat_dict, -1, ZEN_NATIVE_MAX(1)},
         {"bool", nat_bool, -1, ZEN_NATIVE_MAX(1)},
         {"chr", nat_char, 1},

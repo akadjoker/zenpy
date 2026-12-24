@@ -75,6 +75,30 @@
     UV = (cl_)->upvalues;                 \
     ZEN_GC_SAFEPOINT()
 
+/* The common call of a script function, its arguments counted and in place: filled_ registers from base_. */
+#define ENTER_PLAIN_CALL(cl_, fn_, base_, filled_, reg_, count_)           \
+    do                                                                     \
+    {                                                                      \
+        if (fiber->frame_count >= kMaxFrames)                              \
+            RT_ERROR("stack overflow");                                    \
+        CHECK_STACK_SPACE(fiber, (base_), (fn_)->num_regs);                \
+        CallFrame *new_frame = &fiber->frames[fiber->frame_count++];       \
+        new_frame->closure = (cl_);                                        \
+        new_frame->constants = (fn_)->constants;                           \
+        new_frame->upvalues = (cl_)->upvalues;                             \
+        new_frame->func = (fn_);                                           \
+        new_frame->ip = (fn_)->code;                                       \
+        new_frame->base = (base_);                                         \
+        new_frame->ret_reg = (reg_);                                       \
+        new_frame->ret_count = (count_);                                   \
+        fiber->stack_top = new_frame->base + (fn_)->num_regs;              \
+        clear_new_regs(new_frame->base, (filled_), (fn_)->num_regs);       \
+        ++ip;                                                              \
+        SAVE_IP();                                                         \
+        ENTER_FRAME(new_frame, (fn_), (cl_), (base_));                     \
+        DISPATCH();                                                        \
+    } while (0)
+
 /* `def f(a, b=2, *rest)`: the regular parameters the call left out take their defaults before the extras are packed. */
 #define FILL_VARARG_DEFAULTS(fn_, base_, nargs_, min_args_)                                              \
     do                                                                                                    \
@@ -545,8 +569,8 @@
         goto *table[ZEN_OP(*ip)];      \
     } while (0)
 #else
-/* The plain loop jumps through a copy of the table in the VM: at a constant offset from `this`, which every handler
-** has at hand, it needs no register and no address of its own (LuaJIT keeps its table beside the state for the same). */
+/* The plain loop jumps through a copy of the table at the start of the VM: its address is `this`, which every handler
+** has at hand, so it needs no register of its own (LuaJIT keeps its table beside the state for the same). */
 #if ZEN_METERED
 #define ZEN_DISPATCH_TABLE dispatch_table
 #else
@@ -2195,24 +2219,7 @@
                 if (__builtin_expect((fn->generic_arity | fn->default_count | (int32_t)fn->is_generator) == 0 &&
                                          fn->arity == nargs, 1))
                 {
-                    if (fiber->frame_count >= kMaxFrames)
-                        RT_ERROR("stack overflow");
-                    CHECK_STACK_SPACE(fiber, cbase, fn->num_regs);
-                    CallFrame *new_frame = &fiber->frames[fiber->frame_count++];
-                    new_frame->closure = cl;
-                    new_frame->constants = cl->func->constants;
-                    new_frame->upvalues = cl->upvalues;
-                    new_frame->func = fn;
-                    new_frame->ip = fn->code;
-                    new_frame->base = cbase;
-                    new_frame->ret_reg = a;
-                    new_frame->ret_count = nresults;
-                    fiber->stack_top = new_frame->base + fn->num_regs;
-                    clear_new_regs(new_frame->base, nargs + so, fn->num_regs);
-                    ++ip;
-                    SAVE_IP();
-                    ENTER_FRAME(new_frame, fn, cl, cbase);
-                    DISPATCH();
+                    ENTER_PLAIN_CALL(cl, fn, cbase, nargs + so, a, nresults);
                 }
 
                 /* A generic function called without <...> syntax must not
@@ -2639,6 +2646,23 @@
                             ERROR_EXIT();
                         COPY_NATIVE_RESULTS(&R[call_a], &R[call_a + 1], nret, call_nresults);
                         NEXT();
+                    }
+                }
+                /* The other common callee, a script function with its exact arguments: what op_call_shared would find
+                ** after ruling out the spread, the keywords and the bound method. */
+                if (is_closure(gcallee) && !(call_nargs & 0xC0))
+                {
+                    ObjClosure *cl = as_closure(gcallee);
+                    ObjFunc *fn = cl->func;
+                    const int nargs = call_nargs;
+                    if (__builtin_expect((fn->generic_arity | fn->default_count | (int32_t)fn->is_generator) == 0 &&
+                                             fn->arity == nargs, 1))
+                    {
+                        Value *cbase = &R[call_a + 1];
+                        for (int ai = 0; ai < nargs; ai++)
+                            if (__builtin_expect(is_string(cbase[ai]), 0))
+                                cbase[ai].as.obj->flags |= OBJ_FLAG_SHARED;
+                        ENTER_PLAIN_CALL(cl, fn, cbase, nargs, call_a, call_nresults);
                     }
                 }
             }

@@ -41,6 +41,9 @@ b) marcas e varrimento por bits; c) alocação por bits e varrimento preguiçoso
 Se (b) ou (c) não derem ganho: desfazer, escrever os números e seguir. Extra pequeno: `& | ^` com constante, se medir ganho.
 
 ### T3. J62 (`J62_lacunas_linguagem.md`), Opus nos bugs, Sonnet na biblioteca
+a0) **primeiro de tudo:** um `return` dentro de `__init__` faz o construtor devolver `None` (também no build de 24/12 17:38);
+instância com `__hash__`/`__eq__` não encontra chaves `str` nem lista (`{"s": 1}.get(N("s"))`); `del obj[k]` não chama
+`__delitem__`; `obj[1:2]` não chama `__getitem__`; `dict(obj)` parte strings de 2 letras em pares; `File.flush()`.
 a) bugs: `+=` sem `global`, `zip(it, it)`, `str(e)` sem `super()`, `True & True`, `class C(object)`, `in` gerador, ternário em várias
 linhas, `elif` 249 no topo; argumentos por nome a uma função decorada seguem a assinatura errada (`f(a=1)` chega ao decorador como
 `[1] {}`); `map`/`filter` sobre um gerador sem fim (no mínimo documentar); `StopIteration` que sai de um gerador.
@@ -77,4 +80,7 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
 - [x] T5b escrita e revista: `string`, `operator`, `functools`, `itertools`, `bisect`, `textwrap`, `statistics` (11 programas iguais ao
   CPython, `tests/manual/modapps/run.sh`). Falta embutir (T5a). O `copy.py` é provisório: o `deepcopy` marca as listas de origem
   enquanto corre e não copia instâncias; refazer em C++ (tabela por endereço, sem tocar na origem) antes de embutir.
+- [x] T5e/f em parte: `csv`, `datetime`, `logging`, `collections` (sem `deque`) escritos, 17 programas iguais ao CPython. Por fazer
+  em C++: hora local em `time` (`localtime`, `strftime`) para `datetime.now()`; `deque`; rever `collections` depois do `__delitem__`.
+- [ ] T6 adiantada: caça a bugs com scripts naturais em `tests/manual/natural2/`, sem builds (Sonnet), 17:55
 - [ ] T2  - [ ] T3  - [ ] T4  - [ ] T5  - [ ] T6

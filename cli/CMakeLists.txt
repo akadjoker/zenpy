@@ -20,6 +20,23 @@ endif()
 
 target_compile_options(zen PRIVATE ${ZEN_UNWIND_FLAGS})
 
+option(ZEN_NO_LIBSTDCXX "zen without the C++ runtime library: cxx_runtime.cpp has what it uses (needs ZEN_NO_UNWIND)" OFF)
+if(ZEN_NO_LIBSTDCXX)
+    if(NOT ZEN_UNWIND_FLAGS OR WIN32 OR EMSCRIPTEN OR ZEN_MODULE_IMAGE OR CMAKE_BUILD_TYPE STREQUAL "Debug")
+        message(FATAL_ERROR "ZEN_NO_LIBSTDCXX is for a Release build of Linux, macOS or Android with ZEN_NO_UNWIND=ON and no image module")
+    endif()
+    include(CheckCXXSourceCompiles)
+    set(CMAKE_REQUIRED_LINK_OPTIONS -nostdlib++)
+    check_cxx_source_compiles("int main() { return 0; }" ZEN_HAS_NOSTDLIBXX)
+    unset(CMAKE_REQUIRED_LINK_OPTIONS)
+    if(NOT ZEN_HAS_NOSTDLIBXX)
+        message(FATAL_ERROR "ZEN_NO_LIBSTDCXX: this compiler does not take -nostdlib++ (gcc 13, any clang)")
+    endif()
+    target_sources(zen PRIVATE cxx_runtime.cpp)
+    target_link_options(zen PRIVATE -nostdlib++)
+    target_link_libraries(zen m) # the C++ driver added it with libstdc++
+endif()
+
 option(ZEN_STRIP "Release: zen without its symbol table" OFF)
 if(ZEN_STRIP AND NOT MSVC AND NOT APPLE AND NOT EMSCRIPTEN)
     target_link_options(zen PRIVATE $<$<CONFIG:Release>:-s>)

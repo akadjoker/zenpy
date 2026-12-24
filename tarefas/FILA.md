@@ -24,10 +24,11 @@ Push do ramo depois de cada commit. Sem force, sem tags, sem releases, sem mudar
 - **Poucos builds** (pedido do utilizador): escrever e rever vários passos seguidos, conferir a sintaxe e só depois compilar tudo
   de uma vez. Nunca um build por correção. Enquanto se espera pela vez, avançar no passo seguinte, nos testes ou na documentação.
 - Correr zen com `timeout` e `ulimit -v 4000000`. Sem janelas. Toda a espera tem limite. Verificações até cerca de 1 minuto.
-- `run_tests.sh` completo uma vez por tarefa, no fim; nunca dois ao mesmo tempo. Antes disso, `--filter`.
+- **Sem baterias de testes esta noite** (pedido do utilizador, 24/12 20h): testar só a funcionalidade nova, em segundos, e seguir.
+  Nada de `run_tests.sh` completo, stress, ASAN ou TheAlgorithms. O que ficar por testar vai para a lista «Amanhã», em baixo.
 - Valores esperados saem sempre do `python3`. Sem atalhos para passar testes; o que não sair limpo desfaz-se e explica-se.
-- Velocidade: instruções no conjunto de `tarefas/J53_bench/gate_list.txt`, contra o binário do início da tarefa: média até
-  +0,2 %, nenhum acima de +1 %. Registar `.text`. No `build-release/bin`, só um binário antigo de comparação.
+- Velocidade: medir só quando a mudança toca no caminho quente, em 3 a 5 programas, contra o binário do início da tarefa.
+  A lista completa (`tarefas/J53_bench/gate_list.txt`: média até +0,2 %, nenhum acima de +1 %) fica para amanhã.
 - Diferença para o Python que fique: uma linha em `docs/zenpy_python_compat.md` e erro claro.
 
 ## Tarefas
@@ -44,7 +45,6 @@ Se (b) ou (c) não derem ganho: desfazer, escrever os números e seguir. Extra p
 Lotes A, B, C e D por esta ordem, como lá está escrito; commit e push por lote. Medida: quantos `tests/manual/natural2/*.first.py`
 correm sem mexer (hoje 0 de 8). Avisar o Animator e o cocoshape do commit do lote B (pediram `f(*a, 3)`, `class K(mod.Base)`,
 literais com `*`/`**`, geradores como valor, `mod._private()`, `__call__`).
-No fim: TheAlgorithms uma vez (`tests/manual/thealgorithms/run.py --stubs`, ~15 min, de noite) e comparar SAME com 542.
 
 ### T4. J61 (`J61_portabilidade_tamanho.md`), Opus na portabilidade, Sonnet no CI
 a) causas do CI vermelho, uma a uma; b) lançar o workflow `CI` à mão no ramo (`gh workflow run ci.yml --ref j61-portabilidade`;
@@ -59,6 +59,10 @@ a) infraestrutura (perfis, `xml` com opção, módulos na linguagem embutidos), 
 ### T6. Se sobrar tempo
 Dois programas reais novos em Python natural (ferramenta de linha de comandos com ficheiros; simulação com muitos objetos) contra o
 CPython; corrigir o que aparecer. Depois, perfil dos 3 programas pesados e atacar o maior custo sem JIT.
+
+## Amanhã (testar tudo, antes de juntar em `main`)
+`./run_tests.sh` completo; `--stress-gc`; ASAN; a lista de velocidade inteira contra `zen.45e63c1`; TheAlgorithms (`run.py --stubs`,
+comparar SAME com 542); `tests/apps`, `modapps`, `natural2`; os scripts do animator e do coco (`replay_scripts.py`).
 
 ## Às 07:30
 Parar de lançar trabalho, deixar a árvore limpa ou descrita, tudo com push. Resumo curto para o utilizador: feito, números antes e

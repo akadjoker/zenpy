@@ -152,7 +152,7 @@ jobs:
           cmake --build build --target zen
       - run: python3 /tmp/size_report.py ${{ matrix.leg }} bin/zen build
       - name: The tests with an option that is off
-        if: matrix.leg >= '14' && matrix.leg < '17'
+        if: contains('14-no-libstdcxx 15-gc-skip-main 16-small-fibers', matrix.leg)
         run: cmake --build build && mkdir -p build-release && ln -sfn "$PWD/bin" build-release/bin && ZEN_BIN="$PWD/bin" bash ./run_tests.sh
       - uses: actions/upload-artifact@v4
         with: { name: "size-${{ matrix.leg }}", path: "size-*.json", retention-days: 5 }

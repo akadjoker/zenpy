@@ -7,7 +7,8 @@ import os
 import random
 import zlib
 
-PY = hasattr("", "encode")
+import sys
+PY = hasattr(sys, "getrefcount")
 MAGIC = "ZARC1\n"
 
 

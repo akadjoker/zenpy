@@ -41,13 +41,14 @@ namespace zen
             return false;
         }
 
-        /* An instance that is its fields and nothing else: no C++ object behind it, none the class would expect. */
+        /* An instance that is its fields and nothing else: no C++ object behind it, none the class would free. The exceptions
+        ** have a constructor in C++ that leaves none. */
         bool plain_instance(const ObjInstance *inst)
         {
             if (inst->native_data || inst->klass->persistent || !inst->klass->constructable)
                 return false;
             for (const ObjClass *k = inst->klass; k; k = k->parent)
-                if (k->native_ctor || k->native_dtor)
+                if (k->native_dtor)
                     return false;
             return true;
         }

@@ -38,6 +38,9 @@ class _Mapping:
     def __iter__(self):
         return iter(self._d)
 
+    def __reversed__(self):
+        return reversed(list(self._d))
+
     def get(self, key, default=None):
         return self._d.get(key, default)
 

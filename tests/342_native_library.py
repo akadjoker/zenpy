@@ -66,7 +66,7 @@ assert other[0] is other[1] and other[0] is not rows and other[0] == rows
 
 assert text(base64.b64encode(raw("Hello, zen!"))) == "SGVsbG8sIHplbiE="
 assert text(base64.b64decode("SGVsbG8sIHplbiE=")) == "Hello, zen!"
-assert text(base64.urlsafe_b64encode(raw("\xfb\xff\xfe"))) == "w7vDv8O-"
+assert text(base64.urlsafe_b64encode(base64.b64decode("+//+"))) == "-__-"
 assert text(base64.b32encode(raw("zen"))) == "PJSW4==="
 
 assert hashlib.md5(raw("")).hexdigest() == "d41d8cd98f00b204e9800998ecf8427e"

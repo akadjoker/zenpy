@@ -31,7 +31,7 @@ namespace zen
             {"sum", "iterable,start=0"},
             {"str", "object"},
             {"pow", "base,exp,mod=None"},
-            {"open", "file,mode='r',buffering~,encoding~,errors~,newline~"},
+            {"open", "file,mode='r',buffering~,encoding~,errors~,newline=None"},
             {"sorted", "*key,reverse"},
             {"min", "*key,default"},
             {"max", "*key,default"},
@@ -234,6 +234,8 @@ namespace zen
                 continue;
             if (params[i].dflt)
                 args[i] = default_value(this, params[i]);
+            else if (params[i].dropped)
+                args[i] = val_nil();
             else
             {
                 runtime_error("TypeError: %s() missing required argument '%.*s'", shown, params[i].name_len, params[i].name);

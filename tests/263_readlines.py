@@ -1,7 +1,7 @@
 # readlines() keeps the "\n" of each line; "\r\n" and "\r" are one too in a file opened as text
 import os
 
-path = "/tmp/zen_263_lines.txt"
+path = "_zen_test_263.txt"  # beside the test run: Windows has no /tmp
 
 
 def lines(text, mode="r"):

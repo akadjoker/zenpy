@@ -68,6 +68,23 @@ with open(path) as f:
 with open(path, "rb") as f:
     check(f.read(), "a\nb\x1ac\n".encode())
 
+# newline= says what the disk gets
+for newline, want in ((None, os.linesep), ("", "\n"), ("\n", "\n"), ("\r", "\r"), ("\r\n", "\r\n")):
+    with open(path, "w", newline=newline) as f:
+        check(f.write("a\nb\n"), 4)
+        f.writelines(["c\n", "d"])
+    with open(path, "rb") as f:
+        check(f.read(), "a\nb\nc\nd".replace("\n", want).encode())
+with open(path, "w", encoding="utf-8", newline="", errors="strict", buffering=1) as f:
+    f.write("a\nb\r\n")
+check(os.path.getsize(path), 5)
+for mode, newline in (("w", "x"), ("wb", ""), ("w", 3)):
+    try:
+        open(path, mode, newline=newline)
+        raise AssertionError("newline=" + repr(newline))
+    except (ValueError, TypeError) as e:
+        print(type(e).__name__, e)
+
 # read and write in one file
 with open(path, "w+") as f:
     f.write("x\ny\n")

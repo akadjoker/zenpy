@@ -29,6 +29,8 @@ namespace zen
             bool readable;
             bool writable;
             bool binary;
+            bool joins_ends;       /* read() gives "\n" for the ends of the disk */
+            const char *write_end; /* what a "\n" becomes when it is written; nullptr: it stays */
         };
 
 #if defined(_WIN32)
@@ -91,6 +93,8 @@ namespace zen
             fd->readable = strchr(mode, 'r') || strchr(mode, '+');
             fd->writable = strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, 'x') || strchr(mode, '+');
             fd->binary = strchr(mode, 'b') != nullptr;
+            fd->joins_ends = kDiskHasCrLf && !fd->binary;
+            fd->write_end = fd->joins_ends ? "\r\n" : nullptr;
             return fd;
         }
 
@@ -154,7 +158,7 @@ namespace zen
                 vm->runtime_error("MemoryError: File.%s: out of memory", what);
             else if (!buf)
                 vm->runtime_error("OSError: File.%s: cannot read it (a directory%s", what, *n == -1 ? ", or over 100 MB)" : "?)");
-            else if (kDiskHasCrLf && !raw && !fd->binary)
+            else if (fd->joins_ends && !raw)
             {
                 const ZenCallbacks &cb = vm->callbacks();
                 *n = join_line_ends(cb, fd->handle, buf, 0, *n);
@@ -235,14 +239,15 @@ namespace zen
         long write_text(VM *vm, FileData *fd, const ObjString *s)
         {
             const ZenCallbacks &cb = vm->callbacks();
-            if (!kDiskHasCrLf || fd->binary || !memchr(s->chars, '\n', (size_t)s->length))
+            if (!fd->write_end || !memchr(s->chars, '\n', (size_t)s->length))
                 return cb.io.write(fd->handle, s->chars, (long)s->length, cb.userdata);
             ct::String out;
             for (int32_t i = 0; i < s->length; i++)
             {
                 if (s->chars[i] == '\n')
-                    out += '\r';
-                out += s->chars[i];
+                    out += fd->write_end;
+                else
+                    out += s->chars[i];
             }
             const long done = cb.io.write(fd->handle, out.c_str(), (long)out.size(), cb.userdata);
             return done == (long)out.size() ? (long)s->length : done;
@@ -379,12 +384,27 @@ namespace zen
         }
     }
 
+    /* open(file, mode="r", buffering, encoding, errors, newline=None): the middle three change nothing */
     int zen_open_file(VM *vm, Value *args, int nargs)
     {
-        if ((unsigned)(nargs - 1) > 1u || !is_string(args[0]) || (nargs == 2 && !is_string(args[1])))
+        if ((unsigned)(nargs - 1) > 5u || !is_string(args[0]) || (nargs >= 2 && !is_string(args[1])))
         {
             vm->runtime_error("TypeError: open() expects a path string and an optional mode string");
             return -1;
+        }
+        const Value newline = nargs == 6 ? args[5] : val_nil();
+        nargs = nargs > 2 ? 2 : nargs;
+        if (!is_nil(newline))
+        {
+            const char *text = is_string(newline) ? as_cstring(newline) : nullptr;
+            if (!text)
+                vm->runtime_error("TypeError: open() argument 'newline' must be str or None, not %s", zen_type_name(newline));
+            else if (strcmp(text, "") != 0 && strcmp(text, "\n") != 0 && strcmp(text, "\r") != 0 && strcmp(text, "\r\n") != 0)
+                vm->runtime_error("ValueError: illegal newline value: %s", text);
+            else if (nargs == 2 && strchr(as_cstring(args[1]), 'b'))
+                vm->runtime_error("ValueError: binary mode doesn't take a newline argument");
+            if (vm->had_error())
+                return -1;
         }
         const int file_idx = vm->find_global("File");
         const Value file_class = file_idx >= 0 ? vm->get_global(file_idx) : val_nil();
@@ -418,6 +438,13 @@ namespace zen
             g_open_defer_emfile = false;
             if (vm->had_error())
                 return -1;
+            if (!is_nil(newline) && ctor_src->native_ctor == file_ctor)
+            {
+                FileData *fd = (FileData *)inst->native_data;
+                const char *text = as_cstring(newline);
+                fd->joins_ends = false;
+                fd->write_end = strcmp(text, "\r") == 0 ? "\r" : strcmp(text, "\r\n") == 0 ? "\r\n" : nullptr;
+            }
         }
         args[0] = val_obj((Obj *)inst);
         return 1;

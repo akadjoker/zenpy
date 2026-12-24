@@ -443,7 +443,7 @@ namespace zen
                 ** above is garbage now), then make it again; a second failure raises as usual */
                 g_open_emfile_hit = false;
                 g_open_defer_emfile = false;
-                gc_collect(vm);
+                vm->collect_from_script(); /* not under map or sort: they may hold objects in C++ variables */
                 inst = new_instance(&vm->get_gc(), klass);
                 inst->native_data = ctor_src->native_ctor(vm, nargs, args);
             }

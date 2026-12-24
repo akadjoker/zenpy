@@ -29,7 +29,7 @@ namespace zen
             bool readable;
             bool writable;
             bool binary;
-            bool joins_ends;       /* read() gives "\n" for the ends of the disk */
+            LineEnds ends;
             const char *write_end; /* what a "\n" becomes when it is written; nullptr: it stays */
         };
 
@@ -93,8 +93,8 @@ namespace zen
             fd->readable = strchr(mode, 'r') || strchr(mode, '+');
             fd->writable = strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, 'x') || strchr(mode, '+');
             fd->binary = strchr(mode, 'b') != nullptr;
-            fd->joins_ends = kDiskHasCrLf && !fd->binary;
-            fd->write_end = fd->joins_ends ? "\r\n" : nullptr;
+            fd->ends = fd->binary ? ENDS_LF : ENDS_JOINED;
+            fd->write_end = kDiskHasCrLf && !fd->binary ? "\r\n" : nullptr;
             return fd;
         }
 
@@ -130,8 +130,11 @@ namespace zen
         ** the file, and when a pipe cannot take that byte back it goes into buf, which has room for one more. */
         long join_line_ends(const ZenCallbacks &cb, ZenFile h, char *buf, long from, long n)
         {
-            long out = from;
-            for (long i = from; i < n; i++)
+            const char *first = n > from ? (const char *)memchr(buf + from, '\r', (size_t)(n - from)) : nullptr;
+            if (!first)
+                return n;
+            long out = (long)(first - buf);
+            for (long i = out; i < n; i++)
             {
                 if (buf[i] != '\r')
                 {
@@ -158,16 +161,18 @@ namespace zen
                 vm->runtime_error("MemoryError: File.%s: out of memory", what);
             else if (!buf)
                 vm->runtime_error("OSError: File.%s: cannot read it (a directory%s", what, *n == -1 ? ", or over 100 MB)" : "?)");
-            else if (fd->joins_ends && !raw)
+            else if (fd->ends == ENDS_JOINED && !raw)
             {
                 const ZenCallbacks &cb = vm->callbacks();
-                *n = join_line_ends(cb, fd->handle, buf, 0, *n);
-                while (*n < want) /* the bytes that went give their place to the next ones */
+                long asked = want, got = *n, before = 0;
+                *n = join_line_ends(cb, fd->handle, buf, 0, got);
+                while (got == asked && *n < want) /* the bytes that went give their place to the next ones */
                 {
-                    const long got = cb.io.read(fd->handle, buf + *n, want - *n, cb.userdata);
-                    if (got <= 0)
-                        break;
-                    *n = join_line_ends(cb, fd->handle, buf, *n, *n + got);
+                    before = *n;
+                    asked = want - before;
+                    got = cb.io.read(fd->handle, buf + before, asked, cb.userdata);
+                    if (got > 0)
+                        *n = join_line_ends(cb, fd->handle, buf, before, before + got);
                 }
             }
             return buf;
@@ -202,6 +207,25 @@ namespace zen
         int file_readlines(VM *vm, Value *args, int)
         {
             FileData *fd = file_of(vm, args, "readlines", READ);
+            if (fd && fd->ends != ENDS_JOINED && fd->ends != ENDS_LF)
+            {
+                GC *gc = &vm->get_gc();
+                ObjArray *lines = new_array(gc);
+                args[0] = val_obj((Obj *)lines);
+                for (;;)
+                {
+                    ct::String line;
+                    if (!read_line(vm->callbacks(), fd->handle, fd->ends, -1, line))
+                    {
+                        vm->runtime_error("OSError: File.readlines: a line is over 100 MB");
+                        return -1;
+                    }
+                    if (line.empty())
+                        return 1;
+                    array_push(gc, lines, val_nil());
+                    lines->end[-1] = val_obj((Obj *)create_string(gc, line.c_str(), (int)line.size()));
+                }
+            }
             long n = 0;
             char *raw = fd ? file_bytes(vm, fd, "readlines", nullptr, &n) : nullptr;
             if (!raw)
@@ -214,7 +238,7 @@ namespace zen
         int file_readline(VM *vm, Value *args, int nargs)
         {
             FileData *fd = file_of(vm, args, "readline", READ);
-            return fd ? file_readline_result(vm, args, nargs, fd->handle, fd->binary) : -1;
+            return fd ? file_readline_result(vm, args, nargs, fd->handle, fd->ends) : -1;
         }
 
         /* `for line in f`: the file is its own iterator, as in Python */
@@ -227,7 +251,7 @@ namespace zen
         int file_next(VM *vm, Value *args, int)
         {
             FileData *fd = file_of(vm, args, "__next__", READ);
-            if (!fd || file_readline_result(vm, args, 0, fd->handle, fd->binary) < 0)
+            if (!fd || file_readline_result(vm, args, 0, fd->handle, fd->ends) < 0)
                 return -1;
             if (as_string(args[0])->length > 0)
                 return 1;
@@ -454,7 +478,7 @@ namespace zen
             {
                 FileData *fd = (FileData *)inst->native_data;
                 const char *text = as_cstring(newline);
-                fd->joins_ends = false;
+                fd->ends = !*text ? ENDS_ANY : *text == '\n' ? ENDS_LF : text[1] ? ENDS_CRLF : ENDS_CR;
                 fd->write_end = strcmp(text, "\r") == 0 ? "\r" : strcmp(text, "\r\n") == 0 ? "\r\n" : nullptr;
             }
         }

@@ -81,28 +81,40 @@ namespace zen
         return buf;
     }
 
-    /* File.readline: the next line with its "\n", nothing at the end of the file; `limit` >= 0 stops after that many
-    ** bytes. Text mode reads "\r\n" and "\r" as "\n" (CPython's universal newlines), binary mode ends at "\n" only.
+    /* Where a line of a file ends, the `newline` of CPython's open(): None reads "\r\n" and "\r" as "\n"; "" ends at the same
+    ** places and leaves them as they are; the others end only there. A binary file is ENDS_LF. */
+    enum LineEnds { ENDS_JOINED, ENDS_ANY, ENDS_LF, ENDS_CR, ENDS_CRLF };
+
+    /* File.readline: the next line with its end, nothing at the end of the file; `limit` >= 0 stops after that many bytes.
     ** false when the line is over 100 MB. */
-    inline bool read_line(const ZenCallbacks &cb, ZenFile h, bool binary, long limit, ct::String &out)
+    inline bool read_line(const ZenCallbacks &cb, ZenFile h, LineEnds ends, long limit, ct::String &out)
     {
         char c;
         while ((limit < 0 || (long)out.size() < limit) && cb.io.read(h, &c, 1, cb.userdata) == 1)
         {
-            if (c == '\r' && !binary)
+            if (c == '\r' && ends == ENDS_ANY && limit >= 0 && (long)out.size() + 1 == limit)
             {
-                char next;
+                out += c;
+                return true;
+            }
+            if (c == '\r' && ends <= ENDS_ANY)
+            {
+                char next = '\0';
                 if (cb.io.read(h, &next, 1, cb.userdata) != 1 || next == '\n' || cb.io.seek(h, -1, 1, cb.userdata) >= 0)
                 {
-                    out += '\n';
+                    if (ends == ENDS_ANY)
+                        out += c;
+                    if (ends == ENDS_JOINED || next == '\n')
+                        out += '\n';
                     return true;
                 }
                 /* a pipe cannot take the byte back: the "\r" stays as it is and nothing is lost */
                 out += '\r';
                 c = next;
             }
+            const bool after_cr = !out.empty() && out[out.size() - 1] == '\r';
             out += c;
-            if (c == '\n')
+            if (ends == ENDS_CR ? c == '\r' : c == '\n' && (ends != ENDS_CRLF || after_cr))
                 return true;
             if (out.size() > 100u * 1024 * 1024)
                 return false;
@@ -111,7 +123,7 @@ namespace zen
     }
 
     /* File.readline([size]) on an open, readable file */
-    inline int file_readline_result(VM *vm, Value *args, int nargs, ZenFile h, bool binary)
+    inline int file_readline_result(VM *vm, Value *args, int nargs, ZenFile h, LineEnds ends)
     {
         if (nargs > 1 || (nargs == 1 && !is_int(args[0]) && !is_nil(args[0])))
         {
@@ -120,7 +132,7 @@ namespace zen
         }
         const long limit = nargs == 1 && is_int(args[0]) ? (long)args[0].as.integer : -1;
         ct::String line;
-        if (!read_line(vm->callbacks(), h, binary, limit, line))
+        if (!read_line(vm->callbacks(), h, ends, limit, line))
         {
             vm->runtime_error("OSError: File.readline: the line is over 100 MB");
             return -1;

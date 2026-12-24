@@ -43,6 +43,9 @@ Constructor: `File(path[, mode])` → File instance
 
 `f.closed` says whether it is. A file is iterable: `for line in f` gives each line with its `"\n"`.
 
+A file opened as text reads `"\r\n"` and `"\r"` as `"\n"`, and on Windows writes `"\n"` as `"\r\n"`. `open(path, newline="")` and `"rb"` leave
+them as they are; `newline="\n"`, `"\r"` or `"\r\n"` is the only end of a line when reading, and what `"\n"` becomes when writing.
+
 `io.StringIO(text="")` is a file in memory: `read`, `readline`, `readlines`, `write`, `writelines`, `seek`, `tell`,
 `truncate`, `getvalue`, `close`, `with` and `for line in s`. Positions count bytes.
 

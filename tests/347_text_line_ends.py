@@ -62,6 +62,56 @@ for data in ("a\nbc\n\nd", "a\r\nbc\r\n\r\nd"):
         check(f.readline(), "bc\n")
         f.seek(here)
         check(f.readline(), "bc\n")
+# every mix of ends, read in every way
+class Sizes:
+    def __init__(self):
+        self.seed = 7
+
+    def next(self, n):
+        self.seed = (self.seed * 1103515245 + 12345) % 2147483648
+        return self.seed // 65536 % n
+
+
+def model(data, newline):
+    """The lines CPython gives."""
+    lines, line, i = [], "", 0
+    while i < len(data):
+        c = data[i]
+        i += 1
+        if c == "\r" and i < len(data) and data[i] == "\n" and newline != "\n" and newline != "\r":
+            c = "\r\n"
+            i += 1
+        ends = c == newline if newline else c in ("\n", "\r", "\r\n")
+        line += "\n" if ends and newline is None else c
+        if ends:
+            lines.append(line)
+            line = ""
+    return lines + [line] if line else lines
+
+
+sizes = Sizes()
+for turn in range(60):
+    data = "".join([("a", "\r", "\n", "\r\n", "bc")[sizes.next(5)] for i in range(turn)])
+    raw(data)
+    for newline in (None, "", "\n", "\r", "\r\n"):
+        want = model(data, newline)
+        with open(path, newline=newline) as f:
+            check([line for line in f], want)
+        with open(path, newline=newline) as f:
+            check(f.readlines(), want)
+        with open(path, newline=newline) as f:
+            got = f.readline()
+            check([got] + f.readlines() if got else [], want)
+        with open(path, newline=newline) as f:
+            check(f.read(), "".join(want))
+        with open(path, newline=newline) as f:
+            parts, part = [], "x"
+            while part:
+                part = f.read(1 + sizes.next(4))
+                parts.append(part)
+            check("".join(parts), "".join(want))
+    with open(path, "rb") as f:
+        check(f.read(), data.encode())
 raw("a\nb\x1ac\n")  # a Ctrl-Z ends nothing
 with open(path) as f:
     check(f.read(), "a\nb\x1ac\n")

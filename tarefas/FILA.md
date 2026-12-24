@@ -17,13 +17,14 @@ Push do ramo depois de cada commit. Sem force, sem tags, sem releases, sem mudar
 **`main`:** não se junta durante a noite; fica pronto para de manhã, com a lista do que entra.
 
 ## Regras fixas (copiar para cada agente)
-- Build: `flock -w 3600 /media/projectos/projects/cpp/.build.lock timeout -s INT 480 nice -n 19 ninja -C build-release -j4`.
-  Saída 124: passaram 8 minutos, larga a vez e pede outra. Um só pedido na fila por sessão, agentes incluídos. Nunca apagar o
-  ficheiro do lock. Lock só durante a
-  compilação. Nunca criar pastas de build, worktrees ou cópias. Não matar processos alheios. Disco com ~7 GB livres.
+- **O PC não pode cair** (24/12 20:26: o systemd-oomd matou o VS Code, com 15 GB no grupo dele). Build só com `tools/build.sh`
+  (lock da máquina, `-j2`, grupo próprio com teto de 2,5 GB, só arranca com 6 GB livres). Programas, testes, valgrind e compilações
+  soltas só com `tools/run_capped.sh <comando>`, um de cada vez. Nunca `ninja`, `clang` ou `zen` diretos. Um só agente a compilar.
+  Saída 124: a vez acabou, pede outra. Saída 75: não havia vez ou memória, espera uns minutos. Nunca apagar o ficheiro do lock.
+  Nunca criar pastas de build, worktrees ou cópias. Não matar processos alheios. Disco com ~7 GB livres.
 - **Poucos builds** (pedido do utilizador): escrever e rever vários passos seguidos, conferir a sintaxe e só depois compilar tudo
   de uma vez. Nunca um build por correção. Enquanto se espera pela vez, avançar no passo seguinte, nos testes ou na documentação.
-- Correr zen com `timeout` e `ulimit -v 4000000`. Sem janelas. Toda a espera tem limite. Verificações até cerca de 1 minuto.
+- Sem janelas. Toda a espera tem limite. Verificações até cerca de 1 minuto.
 - **Sem baterias de testes esta noite** (pedido do utilizador, 24/12 20h): testar só a funcionalidade nova, em segundos, e seguir.
   Nada de `run_tests.sh` completo, stress, ASAN ou TheAlgorithms. O que ficar por testar vai para a lista «Amanhã», em baixo.
 - Valores esperados saem sempre do `python3`. Sem atalhos para passar testes; o que não sair limpo desfaz-se e explica-se.

@@ -76,7 +76,10 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
 ## Estado
 - [x] T1 feita e com push às 18:05 (51914d1..09a5547): 372 testes passam, instruções -2,1 % em média; acima do limite só
   `method_call` +1,26 % e `call_m_typed` +1,21 % (registos do clang), aceite; `.text` +15 KB
-- [ ] **T2 (J59) a decorrer** desde as 18:06, ramo `j59-alocacao`, base `build-release/bin/zen.09a5547`
+- [ ] **T2 (J59) escrita, por provar**, 20:38, só no ramo `j59-paginas` (260ff56); a J62 **não** parte dela. A 1.ª versão cortou falhas
+  de cache (objs 29,9 -> 21,0 M) mas não deu ganho claro de tempo e piorou `selffield` +7,8 %, `for_loop_local` +4,2 %, `method_call`
+  +3,6 %. A 2.ª versão tenta corrigir isso e nunca correu. Amanhã: medir pelos comandos de `tarefas/J59/log.md`; se passar de +1 % nesses
+  três ou não ganhar tempo, não entra. Não correr `run_tests.sh --stress-gc` sem o adaptar: recompila `build/` sem limite nem lock.
 - [x] T5b escrita e revista: `string`, `operator`, `functools`, `itertools`, `bisect`, `textwrap`, `statistics` (11 programas iguais ao
   CPython, `tests/manual/modapps/run.sh`). Falta embutir (T5a). O `copy.py` é provisório: o `deepcopy` marca as listas de origem
   enquanto corre e não copia instâncias; refazer em C++ (tabela por endereço, sem tocar na origem) antes de embutir.
@@ -88,4 +91,6 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
   verificar o `obj_owns` novo da J59 com `Pattern` e `Match`
 - [x] T5c/e em C++ escritos e revistos por leitura: `deque`, `copy`, `base64`, `hashlib`, `zlib` (só crc32/adler32). **Nunca ligados nem
   corridos**, só verificados com `check_syntax.sh`. Integração e comandos de amanhã em `J60_cpp_log.md`
+- [ ] **T3 (J62) a decorrer** desde as 20:40, ramo `j62-lacunas`, três agentes a escrever sem compilar, cada um com os seus ficheiros:
+  VM e compilador (testes 240-299), biblioteca `builtin_*` (300-339), CI + embutir módulos (T4 e T5a, testes 340-369)
 - [ ] T3  - [ ] T4  - [ ] T5  - [ ] T6

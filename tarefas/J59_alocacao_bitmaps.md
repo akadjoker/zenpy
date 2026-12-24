@@ -27,3 +27,9 @@ Aceitar só com ganho em instruções ou ciclos nos programas pesados, sem perde
 
 ## Não repetir (não deu ganho no Zenc)
 `-fcf-protection=none`/`-fno-stack-protector` (ruído); limpar registos inline à entrada da função (melhora uns, piora outros).
+
+## Resultados (2026-12-24)
+Alocar + varrer: 27 % objs, 23 % strings, 21 % bigheap, 14 % softbody, 8 % masmorra, 7 % city (ciclos estimados pelo callgrind; 2-9 % em
+instruções). Bits de marca na página e alocação por `ctz` escritos: a primeira versão tirou 30-46 % das falhas L2 nos quatro
+programas pesados, mas o tempo não melhorou de forma clara e a lista de velocidade falhou. A segunda corrige as causas prováveis e
+**não foi medida**. Não juntar antes de correr a lista «Por fazer amanhã» do `J59/log.md`. `& | ^` com constante: retirado.

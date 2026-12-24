@@ -577,7 +577,7 @@ namespace zen
         {
             if (!is_int(args[i]) && !is_bool(args[i]))
             {
-                vm->runtime_error("%s() expects integers", who);
+                vm->runtime_error("TypeError: %s(): '%s' object cannot be interpreted as an integer", who, zen_type_name(args[i]));
                 return false;
             }
         }
@@ -761,15 +761,19 @@ namespace zen
         return 1;
     }
 
-    static bool math_iterable_items(VM *vm, const char *who, Value v, Value **items, int *count)
+    /* The numbers of any iterable: arg is replaced by the list they are in. */
+    static bool math_iterable_items(VM *vm, Value *arg, Value **items, int *count)
     {
-        if (!is_array(v))
-        {
-            vm->runtime_error("%s() expects a list", who);
+        if (!is_array(*arg) && !zen_spread_to_array(vm, *arg, arg))
             return false;
-        }
-        *items = as_array(v)->data;
-        *count = arr_count(as_array(v));
+        *items = as_array(*arg)->data;
+        *count = arr_count(as_array(*arg));
+        for (int i = 0; i < *count; i++)
+            if (!is_numeric_like((*items)[i]))
+            {
+                vm->runtime_error("TypeError: must be real number, not %s", zen_type_name((*items)[i]));
+                return false;
+            }
         return true;
     }
 
@@ -778,7 +782,7 @@ namespace zen
         (void)nargs;
         Value *items;
         int n;
-        if (!math_iterable_items(vm, "fsum", args[0], &items, &n))
+        if (!math_iterable_items(vm, &args[0], &items, &n))
             return 0;
         double partials[64];
         int np = 0;
@@ -810,14 +814,24 @@ namespace zen
             partials[m++] = x;
             np = m;
         }
-        double result;
-        if (special != 0.0 || zen_isnan(special))
-            result = special;
-        else
+        double result = special;
+        if (special == 0.0 && np > 0)
         {
-            result = 0.0;
-            for (int j = np - 1; j >= 0; j--)
-                result += partials[j];
+            /* from the largest down, until a part no longer fits; what is left only decides a tie (as CPython) */
+            double lo = 0.0;
+            result = partials[--np];
+            while (np > 0 && lo == 0.0)
+            {
+                const double x = result, y = partials[--np];
+                result = x + y;
+                lo = y - (result - x);
+            }
+            if (np > 0 && ((lo < 0.0 && partials[np - 1] < 0.0) || (lo > 0.0 && partials[np - 1] > 0.0)))
+            {
+                const double y = lo * 2.0, x = result + y;
+                if (y == x - result)
+                    result = x;
+            }
         }
         args[0] = val_float(result);
         return 1;
@@ -827,7 +841,7 @@ namespace zen
     {
         Value *items;
         int n;
-        if (!math_iterable_items(vm, "prod", args[0], &items, &n))
+        if (!math_iterable_items(vm, &args[0], &items, &n))
             return 0;
         Value acc = val_int(1);
         if (nargs > 1)
@@ -839,12 +853,17 @@ namespace zen
             if (found)
                 acc = v;
         }
+        if (!is_numeric_like(acc))
+        {
+            vm->runtime_error("TypeError: must be real number, not %s", zen_type_name(acc));
+            return -1;
+        }
         for (int i = 0; i < n; i++)
         {
-            if (is_int(acc) && is_int(items[i]))
+            if (!is_float(acc) && !is_float(items[i]))
             {
                 int64_t r;
-                if (mul_overflow_i64(acc.as.integer, items[i].as.integer, &r))
+                if (mul_overflow_i64(to_integer(acc), to_integer(items[i]), &r))
                 {
                     vm->runtime_error("OverflowError: prod() result does not fit in 64 bits");
                     return -1;
@@ -864,7 +883,7 @@ namespace zen
         Value *p;
         Value *q;
         int np, nq;
-        if (!math_iterable_items(vm, "dist", args[0], &p, &np) || !math_iterable_items(vm, "dist", args[1], &q, &nq))
+        if (!math_iterable_items(vm, &args[0], &p, &np) || !math_iterable_items(vm, &args[1], &q, &nq))
             return 0;
         if (np != nq)
         {
@@ -964,9 +983,9 @@ static const NativeReg math_functions[] = {
         {"factorial", nat_math_factorial, 1, ZEN_NATIVE_GC_SAFE},
         {"comb", nat_math_comb, 2, ZEN_NATIVE_GC_SAFE},
         {"perm", nat_math_perm, -1, ZEN_NATIVE_GC_SAFE},
-        {"fsum", nat_math_fsum, 1, ZEN_NATIVE_GC_SAFE},
-        {"prod", nat_math_prod, -1, ZEN_NATIVE_GC_SAFE},
-        {"dist", nat_math_dist, 2, ZEN_NATIVE_GC_SAFE},
+        {"fsum", nat_math_fsum, 1, 0},
+        {"prod", nat_math_prod, -1, 0},
+        {"dist", nat_math_dist, 2, 0},
     };
 
     /* ----- constants ----- */

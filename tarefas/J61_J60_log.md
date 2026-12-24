@@ -1,6 +1,6 @@
 # J61 e J60 (embebimento): log da noite de 24/12
 
-Ramo `j62-lacunas`. **Nada foi compilado nem ligado.** O C++ passou, onde se diz, só no `tools/check_syntax.sh`. Os `.py` da
+Ramo `j62-lacunas`. Na primeira parte **nada foi compilado nem ligado**: o C++ passou, onde se diz, só no `tools/check_syntax.sh`. Os `.py` da
 biblioteca correram no CPython 3.12 e, quando dava, no zen antigo (`zen.09a5547`).
 
 ## Passos
@@ -19,7 +19,7 @@ biblioteca correram no CPython 3.12 e, quando dava, no zen antigo (`zen.09a5547`
 | `4742bd5` | `datetime` e `logging` em hora local | precisa do `time.localtime` da J62 (a cópia de trabalho tem-no) |
 | `8553543` | `re` no build; `regex.hpp` com `long long` no `unroll` | ligação; `re.match` espera pela palavra `match` do compilador |
 | `0b3379c` | `test_platform.h` sem `process.h` | |
-| `19ff0c5` `41294b9` `a85e922` `d380710` `599c2b3` `78900c4` | seis opções de tamanho e memória, todas OFF | tudo: ver em baixo |
+| `19ff0c5` `41294b9` `a85e922` `d380710` `599c2b3` `78900c4` | seis opções de tamanho e memória | medidas: ver "Tamanho" |
 
 Comparado com o CPython: `fnmatch` 400 000 casos e `glob` 56 438 padrões sem diferenças; hora local em 6 fusos com
 mudanças de hora, 25 200 linhas iguais fora o `fold` (não existe) e o texto de erros com valores absurdos.
@@ -29,33 +29,80 @@ Verificação de sintaxe: passam todos os C++ destes commits em Linux, incluindo
 wasm os três primeiros e `re`. Os ramos das seis opções em `vm.cpp` não foram verificados ligados. Os CMakeLists correram só com as
 funções de alvos simuladas, com as opções OFF e ON.
 
-## Amanhã, por esta ordem
+## Tamanho (noite de 24/12, tudo compilado na nuvem)
 
-```bash
-tools/build.sh zen                                    # reconfigura sozinho; primeiro sinal de vida do CMake novo
-build-release/bin/zen --modules
-for n in 340 341 342 343 344 345; do build-release/bin/zen tests/${n}_*.py; done
-tests/manual/modapps/run.sh                           # todos SAME; app_re_* e edge_re precisam de `re`
-tools/build.sh && ./run_tests.sh
-```
+Corridas: `51669111466` (antes dos cortes), `51670243644` (cortes), `51670798788` (velocidade), `51672077510` (final, `12e7920`).
+Clang, binário sem símbolos. Alvo: `standard` até +15 % sobre 1 073 008 (`09a5547`) e `small` abaixo.
 
-Se falhar, `git bisect` nos commits de cima. Para os hosts: o `seek` de `ZenIO` passou a `int64_t` (prisma3d
-`ZenScripting.cpp:748` e zenforms `Script.cpp:436` usam `long`, que só em Windows deixa de servir).
+### Para onde foram os 491 KB (1 073 008 para 1 564 608, em `b293835`)
 
-Perfis: `cmake build-release -DZEN_MODULES_PROFILE=small && tools/build.sh zen`, e voltar com `=standard`.
-
-## Opções por medir (uma de cada vez, e voltar a OFF)
-
-| Opção | Comando depois de `cmake build-release -D<opção>=ON && tools/build.sh zen` |
+| O quê | KB |
 |---|---|
-| `ZEN_STRIP` | `ls -l build-release/bin/zen` |
-| `ZEN_NO_UNWIND` | `size build-release/bin/zen` e o `speed_gate.sh` |
-| `ZEN_NO_LIBSTDCXX` (com a anterior) | `ldd build-release/bin/zen`; `perf stat -r 200 build-release/bin/zen um.py` |
-| `ZEN_EXPORT_LIST` | `size`; e `import zwv` ainda funciona (a verificação dos símbolos está na mensagem do commit) |
-| `ZEN_SMALL_FIBERS` | RSS com 5000 corrotinas vivas; testes de fibers |
-| `ZEN_GC_SKIP_MAIN_FIBER` | `gc_stats()` no início; `speed_gate.sh` |
+| texto dos módulos `.py` | 166,6 |
+| `re` | 110,4 |
+| `deque` 26,5, `hashlib` 20,6, `copy` 15,3, `base64` 12,4, `zlib` 5,4 | 80,2 |
+| `time` 22,7, `builtin_methods` 19,6, `os` 9,8, `path` 5,9, `sys` 3,6, `json` 2, ficheiros 1,6 | 65,2 |
+| `vm_dispatch` 29,3, compilador 23, `memory` 5, `zen_arena` 3,1, `builtin_base` 2, `lexer` 1,7, exceções 0,9 | 65 |
 
-As frames de fiber crescerem mesmo a pedido obriga a mexer no intérprete; `ZEN_SMALL_FIBERS` tira quase tudo (112 KB para 14).
+Contado por ficheiro objeto, já com as tabelas de unwind, que passaram de 90 para 122 KB no total. As relocações subiram 12 KB e os
+símbolos exportados outros 12.
+
+### Resultado (`51672077510`)
+
+| Binário | Bytes | Face a `09a5547` | Instruções, programa vazio | `import functools, datetime` |
+|---|---|---|---|---|
+| `09a5547` | 1 073 008 | | 2 227 050 | |
+| **`standard`** | **1 204 048** | **+12,2 %** | 2 285 091 | 51,3 M |
+| **`small`** | **789 552** | **-26,4 %** | 2 273 741 | |
+| `full` | 1 318 816 | +22,9 % | 2 286 244 | 51,3 M |
+| `standard` sem nenhuma opção | 1 572 800 | +46,6 % | 2 288 048 | 47,9 M |
+| `standard` com gcc | 1 453 064 | +35,4 % | 2 403 221 | 67,2 M |
+
+O que cada opção tira ao `standard` (desligada uma de cada vez):
+
+| Opção | Tira | Por omissão no Release deste repositório | Testes com ela ligada |
+|---|---|---|---|
+| `ZEN_PACK_MODULES` | 122 880 | ON | passam |
+| `ZEN_NO_UNWIND` | 102 512 | ON (num host, OFF) | passam |
+| `ZEN_COLD_SMALL` | 86 000 | ON | passam |
+| `ZEN_EXPORT_LIST` | 40 960 | ON (num host, OFF) | passam |
+| `ZEN_NO_LIBSTDCXX` | 8 256 | OFF, por decidir | passam |
+| `ZEN_SMALL_FIBERS` | 0 (é memória) | OFF | passam |
+| `ZEN_GC_SKIP_MAIN_FIBER` | 0 (é memória) | OFF | falham `test_embedding` e `test_multi_vm` |
+| `ZEN_STRIP` | 0 aqui, a medição já tira os símbolos | OFF; o `release.yml` já faz `strip` | não corridos |
+
+As duas falhas do `ZEN_GC_SKIP_MAIN_FIBER`: os dois testes contam com o limiar antigo do coletor, que a opção muda. Lido no código,
+não depurado.
+
+### Velocidade (`51670798788`, o mesmo código com e sem as opções)
+
+39 programas, média -0,04 % em instruções. `json` -2,8 %, `sort` -0,3 %, `re` e strings iguais. **Um passa de +1 %:** `lib_compile`
+(importar sete módulos), +1,53 % em instruções e -0,2 % em tempo. Um `import functools, datetime` custa +7 % em instruções, quase tudo
+de desempacotar. O compilador a `-O3` custaria parte dos 86 KB; não está medido em separado.
+
+### Arranque
+
+Programa vazio: +58 000 instruções (+2,6 %) face a `09a5547`. O `small`, sem os módulos novos, já tem +46 700; os módulos novos
+custam cerca de 11 000 e o resto vem de fora deles. Com `ZEN_NO_LIBSTDCXX` o programa vazio desce para 599 353 (-73 %), porque o carregador
+deixa de tratar a libstdc++. Falta experimentá-la com um plugin a sério (`zwv`) antes de a ligar.
+
+### `zlib.decompress`
+
+O `zlib` inteiro tem 3 349 bytes, contra 5 415 antes de haver `decompress`, por partilhar a tabela do CRC e os argumentos e usar `-Os`. O
+`inflate` são 3 393 e já era preciso para os módulos. O custo isolado do `decompress` não foi medido. O `crc32` ficou mais lento.
+
+### Ainda se pode cortar
+
+- `VM::execute_plain` (111 581) e `execute_metered` (100 802) são duas cópias do intérprete. É da VM.
+- `re` tem 103 KB; é o módulo mais caro. Tirar da `standard` deixava-a perto de +2,5 %.
+- `-z pack-relative-relocs`: perto de 38 KB por estimativa, mas pede glibc 2.36.
+
+### Aplicações de `tests/manual/modapps` que não dão igual
+
+- `app_undo_history`: `Thing.made += 1` é erro de compilação. `edge_copy_random`: `hooks` lido numa função interior antes da
+  atribuição, também. São do compilador.
+- `edge_base64*` e `edge_datetime`: a nuvem tem o Python 3.12.16, mais rígido; no `base64` o 3.12.3 daqui responde como o zen.
+- Os oito `*.first.py` também não dão igual; são do lado da VM e do compilador.
 
 ## Limites conhecidos
 

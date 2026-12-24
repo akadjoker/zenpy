@@ -1553,20 +1553,19 @@ namespace zen
     }
 
     /* `n += 1` in a function that neither has a local `n` nor declares it `global`/`nonlocal`: Python makes `n` a local
-    ** without a value. True when the name is a local now: the loop or try around assigns it further down. */
-    bool Compiler::augment_unbound(const Token &name)
+    ** without a value, and the statement raises when it runs. (Unless the loop or try around assigns it further down.) */
+    void Compiler::augment_unbound(const Token &name)
     {
+        bool assigned_below = false;
         for (int i = 0; i < state_->reserved_count; i++)
-            if (identifiers_equal(state_->reserved[i].name, name))
-                return declare_function_local(name);
-        const int len = name.length < 100 ? name.length : 100;
-        char text[400];
-        snprintf(text, sizeof text,
-                 "UnboundLocalError: cannot access local variable '%.*s' where it is not associated with a value; to "
-                 "change the variable outside this function, write 'global %.*s' (or 'nonlocal %.*s') before it",
-                 len, name.start, len, name.start, len, name.start);
-        error_at(name, text);
-        return false;
+            assigned_below = assigned_below || identifiers_equal(state_->reserved[i].name, name);
+        declare_function_local(name);
+        if (assigned_below)
+            return;
+        const int text = alloc_reg();
+        state_->emitter.emit_abx(OP_LOADK, text, state_->emitter.add_string_constant(name.start, name.length), name.line);
+        state_->emitter.emit_abc(OP_COLD, 0, text, COLD_UNBOUND, name.line);
+        free_reg(text);
     }
 
     int Compiler::named_variable(const Token &name, int dest, AssignLevel can_assign)
@@ -1598,8 +1597,7 @@ namespace zen
         if (reg == -1 && can_assign == kStatementAssign && augmented_ahead() && state_->parent != nullptr &&
             !is_declared_global(name))
         {
-            if (!augment_unbound(name))
-                return dest >= 0 ? dest : alloc_reg();
+            augment_unbound(name);
             reg = resolve_local(state_, name);
         }
 

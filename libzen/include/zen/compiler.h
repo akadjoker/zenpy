@@ -779,7 +779,7 @@ namespace zen
         int named_variable(const Token &name, int dest, AssignLevel can_assign);
         bool sandbox_refuses(const Token &name) const;
         bool augmented_ahead() const { return current_.type >= TOK_PLUS_EQ && current_.type <= TOK_RSHIFT_EQ; }
-        bool augment_unbound(const Token &name);
+        void augment_unbound(const Token &name);
 
         /* --- Scope management --- */
         void begin_scope();

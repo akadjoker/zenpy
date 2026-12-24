@@ -45,6 +45,7 @@ namespace zen
             {VM::EXC_KEY, "KeyError", VM::EXC_LOOKUP},
             {VM::EXC_MEMORY, "MemoryError", VM::EXC_EXCEPTION},
             {VM::EXC_NAME, "NameError", VM::EXC_EXCEPTION},
+            {VM::EXC_UNBOUND_LOCAL, "UnboundLocalError", VM::EXC_NAME},
             {VM::EXC_OS, "OSError", VM::EXC_EXCEPTION},
             {VM::EXC_FILE_NOT_FOUND, "FileNotFoundError", VM::EXC_OS},
             {VM::EXC_PERMISSION, "PermissionError", VM::EXC_OS},

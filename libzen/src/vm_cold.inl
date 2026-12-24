@@ -798,6 +798,10 @@
                 b[3] = is_fiber(b[0]) && !ended_before ? as_fiber(b[0])->transfer_value : val_nil();
             return true;
         }
+        case COLD_UNBOUND:
+            runtime_error("UnboundLocalError: cannot access local variable '%s' where it is not associated with a value",
+                          as_string(*b)->chars);
+            return false;
         case COLD_MATMUL:
         {
             const Value lhs = b[0], rhs = b[1];

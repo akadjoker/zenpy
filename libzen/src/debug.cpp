@@ -419,7 +419,8 @@ namespace zen
                                                           "del slice", "property getter", "property setter",
                                                           "free method", "free static method", "free class method",
                                                           "yield from step", "keyword-only", "keyword-only required",
-                                                          "keywords end", "super attribute", "matrix product"};
+                                                          "keywords end", "super attribute", "matrix product",
+                                                          "unbound local"};
             printf("%s R[%d], R[%d]", c < COLD_COUNT ? kinds[c] : "?", a, b);
             break;
         }

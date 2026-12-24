@@ -13,7 +13,7 @@ class Thing:
     pass
 
 d = {"a": 1}
-assert refused(lambda: d | d, "unsupported operand type(s) for |: 'dict' and 'dict'")
+assert d | {"b": 2} == {"a": 1, "b": 2} and refused(lambda: d | 1, "for |: 'dict' and 'int'")
 assert refused(lambda: d & d, "for &")
 assert refused(lambda: d ^ 1, "for ^")
 assert refused(lambda: [1] | [2], "for |")

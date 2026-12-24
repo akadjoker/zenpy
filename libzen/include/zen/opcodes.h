@@ -399,6 +399,7 @@ namespace zen
         COLD_KW_END,      /* the dict (or None) R[B] must have no entry left: a keyword no parameter has */
         COLD_SUPER_GET,   /* R[A] = super().name: R[A] is self, R[B] the parent class, R[B+1] the name */
         COLD_MATMUL,      /* R[A] = R[B] @ R[B+1]: __matmul__, then __rmatmul__ */
+        COLD_UNBOUND,     /* UnboundLocalError: the local named R[B] has no value */
         COLD_COUNT
     };
 

@@ -46,6 +46,9 @@ linhas, `elif` 249 no topo; argumentos por nome a uma função decorada seguem a
 `[1] {}`); `map`/`filter` sobre um gerador sem fim (no mínimo documentar); `StopIteration` que sai de um gerador.
 b) compilador: `*a` em literais, `else` em ciclos, `yield from`, `yield a, b`, `t = 1, 2`, `...`, `__file__`, `typing`/`__future__`
 ignorados, `class C[T]` e alias de tipo, parâmetros só por nome, gerador como valor, `del`/atribuição a fatia.
+   **Primeiro estes cinco, pedidos pela sessão Animator** (2026-12-24, uso real; objetivo: um modelo escrever o script à primeira):
+   `f(*a, 3)` e `f(*a, *b)`; `class K(mod.Base)`; `[*a, 3]` e `{**d, "y": 2}`; `g = (x for x in xs)`; `mod._private()`.
+   Avisar o Animator do commit quando estiverem feitos.
 c) biblioteca: `set.update/pop`, `removeprefix/suffix`, `casefold`, `startswith` com tuplo e início, `popitem`, `fromkeys`,
 `bit_length`, `id`, `vars`, `map` com vários, `filter(None)`, `dict | dict`, `sys.maxsize/platform`, `for line in f`.
 d) estudo com medição, sem adotar sozinho se custar: bit de tuplo (`(1, 2)` escrito como tuplo); `@property` no ramo de falha.

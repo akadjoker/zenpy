@@ -75,6 +75,44 @@ namespace zen
 #endif
     }
 
+    /* Index of the lowest bit set; v is never 0. The _plain forms use nothing of the compiler. */
+    inline int ctz64_plain(uint64_t v)
+    {
+        int n = 0;
+        for (int half = 32; half; half >>= 1)
+            if ((v & ((1ull << half) - 1)) == 0)
+            {
+                v >>= half;
+                n += half;
+            }
+        return n;
+    }
+
+    inline int ctz64(uint64_t v)
+    {
+#if defined(__GNUC__) || defined(__clang__)
+        return __builtin_ctzll(v);
+#elif defined(_MSC_VER) && (defined(_M_X64) || defined(_M_ARM64))
+        unsigned long at;
+        _BitScanForward64(&at, v);
+        return (int)at;
+#else
+        return ctz64_plain(v);
+#endif
+    }
+
+    inline int popcount64(uint64_t v)
+    {
+#if defined(__GNUC__) || defined(__clang__)
+        return __builtin_popcountll(v);
+#else
+        v -= (v >> 1) & 0x5555555555555555ull;
+        v = (v & 0x3333333333333333ull) + ((v >> 2) & 0x3333333333333333ull);
+        v = (v + (v >> 4)) & 0x0F0F0F0F0F0F0F0Full;
+        return (int)((v * 0x0101010101010101ull) >> 56);
+#endif
+    }
+
     /* VM limits */
     constexpr int kMaxRegs = 250;                   /* registers per call frame */
     constexpr int kMaxFrames = 2000;                /* max call depth */

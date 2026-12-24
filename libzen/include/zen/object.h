@@ -6,6 +6,7 @@
 /* Flag bits for Obj::flags */
 #define OBJ_FLAG_SHARED 1 /* string has been stored in field/array/map/upvalue */
 #define OBJ_FLAG_RELEASE_DONE 2 /* fiber: its stack and frames are freed as soon as it finishes (generators) */
+#define OBJ_FLAG_ABSTRACT 8 /* function: abc.abstractmethod marked it */
 #define OBJ_FLAG_PAGED 4 /* lives in an ObjPage, whose bitmaps speak for it (not: big, persistent) */
 
 namespace zen

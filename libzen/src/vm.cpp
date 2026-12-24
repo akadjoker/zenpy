@@ -754,8 +754,8 @@ namespace zen
     {
         if (!klass->constructable)
         {
-            runtime_error("class '%s' cannot be instantiated from script", klass->name->chars);
-            return val_nil();
+            Value slot[2] = {val_nil(), nargs > 0 ? args[0] : val_nil()};
+            return construct_other(klass, slot, nargs) ? slot[0] : val_nil();
         }
         const Value init = (init_selector_ >= 0 && init_selector_ < klass->vtable_size) ? klass->vtable[init_selector_]
                                                                                          : val_nil();

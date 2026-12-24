@@ -497,6 +497,7 @@ namespace zen
         if (!has_nested_ || state_->parent == nullptr)
             return;
         ct::Vector<Token> early, bound, late; /* read by a nested function so far; assigned so far; both, in that order */
+        ct::Vector<Token> imported;           /* by a nested function: an import binds a global */
         auto has = [this](const ct::Vector<Token> &names, const Token &name) {
             for (const Token &t : names)
                 if (identifiers_equal(t, name))
@@ -520,7 +521,7 @@ namespace zen
         int nested = -1;            /* inside a nested def or class: the depth of its header */
         bool nested_entered = false, entered = false;
         bool in_lambda = false;     /* up to the end of the line: more than the lambda, which costs nothing */
-        bool line_start = true, in_for = false, in_scope_line = false, typed = false, except_line = false, header = false;
+        bool line_start = true, in_for = false, in_scope_line = false, import_line = false, typed = false, except_line = false, header = false;
         Token before = current_, prev = current_;
         for (;;)
         {
@@ -534,12 +535,14 @@ namespace zen
                 const bool keyword = brackets > 0 && t.type == TOK_EQ;
                 if (nested >= 0 || in_lambda)
                 {
-                    if (before.type == TOK_DEF && nested >= 0 && depth == nested && !nested_entered)
+                    if (import_line)
+                        imported.push_back(prev);
+                    else if (before.type == TOK_DEF && nested >= 0 && depth == nested && !nested_entered)
                         ; /* its own name, bound below */
                     else if (!keyword && !has(early, prev))
                         early.push_back(prev);
                 }
-                else if (in_scope_line) /* global x, nonlocal x */
+                else if (in_scope_line || import_line) /* global x, nonlocal x, import x */
                 {
                     if (!has(bound, prev))
                         bound.push_back(prev);
@@ -603,7 +606,7 @@ namespace zen
             if (new_line || (brackets == 0 && (t.type == TOK_SEMICOLON || (t.type == TOK_COLON && header && !in_lambda))))
             {
                 line_count = 0;
-                in_for = in_scope_line = typed = except_line = header = false;
+                in_for = in_scope_line = import_line = typed = except_line = header = false;
                 if (new_line)
                     in_lambda = false;
                 line_start = true;
@@ -622,6 +625,7 @@ namespace zen
             {
                 in_for = t.type == TOK_FOR;
                 in_scope_line = t.type == TOK_GLOBAL || t.type == TOK_NONLOCAL;
+                import_line = t.type == TOK_IMPORT || t.type == TOK_FROM;
                 except_line = t.type == TOK_EXCEPT;
                 header = t.type == TOK_FOR || t.type == TOK_IF || t.type == TOK_ELIF || t.type == TOK_ELSE ||
                          t.type == TOK_WHILE || t.type == TOK_TRY || t.type == TOK_EXCEPT || t.type == TOK_FINALLY ||
@@ -635,7 +639,7 @@ namespace zen
 
         for (const Token &name : late)
         {
-            if (!declare_function_local(name))
+            if (has(imported, name) || !declare_function_local(name))
                 continue;
             Local &local = state_->locals[state_->local_count - 1];
             local.late = local.unset = true;

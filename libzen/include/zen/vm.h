@@ -517,7 +517,7 @@ namespace zen
             EXC_MEMORY, EXC_NAME, EXC_UNBOUND_LOCAL, EXC_OS, EXC_FILE_NOT_FOUND, EXC_PERMISSION, EXC_FILE_EXISTS,
             EXC_IS_A_DIRECTORY, EXC_NOT_A_DIRECTORY, EXC_TIMEOUT, EXC_RUNTIME,
             EXC_NOT_IMPLEMENTED, EXC_RECURSION, EXC_STOP_ITERATION, EXC_SYNTAX, EXC_TYPE, EXC_VALUE,
-            EXC_KEYBOARD_INTERRUPT, EXC_SYSTEM_EXIT, EXC_COUNT
+            EXC_KEYBOARD_INTERRUPT, EXC_SYSTEM_EXIT, EXC_GENERATOR_EXIT, EXC_COUNT
         };
         void define_exceptions();
         /* The class of the objects iter() makes over a list, string, dict, set or range. */
@@ -689,6 +689,16 @@ namespace zen
         bool other_method(Value *slot, const char *name, int nargs);
         ZEN_FAILURE Value free_method_value(Value receiver, Value marker);
         bool cold_op(int kind, Value *a, Value *b);
+        ZEN_FAILURE bool seal_class(ObjClass *klass);
+        bool finish_enum(ObjClass *klass);
+        ObjMap *enum_members(Value v);
+        bool enum_list(Value v, Value *out);
+        ZEN_FAILURE bool construct_other(ObjClass *klass, Value *slot, int nargs);
+        ZEN_FAILURE int iter_other(Value *src, Value *idx);
+        ZEN_FAILURE bool len_other(Value v, Value *out);
+        ZEN_FAILURE int contains_other(Value haystack, Value needle);
+        int generator_throw(ObjFiber *gen, Value exc, Value *out);
+        bool generator_close(ObjFiber *gen);
         int generator_method(ObjFiber *gen, const char *name, const Value *args, int nargs, Value *out);
         void generator_stop_error(ObjFiber *fiber);
         ZEN_FAILURE bool get_slice(Value container, const Value *bounds, Value *out);
@@ -696,8 +706,8 @@ namespace zen
         void mark_late_builtins();
         ObjClass *slice_class_ = nullptr, *object_class_ = nullptr;
         Value ellipsis_ = val_nil(), not_implemented_ = val_nil();
-        static const int kLateNatives = 3;
-        Value late_natives_[kLateNatives] = {val_nil(), val_nil(), val_nil()}; /* iter, next, print */
+        static const int kLateNatives = 4;
+        Value late_natives_[kLateNatives] = {val_nil(), val_nil(), val_nil(), val_nil()}; /* iter, next, print, __mark_abstract__ */
         bool fatal_error_ = false; /* the error in flight cannot be caught (instruction budget, stop request) */
         bool handler_in_reach();
         bool unwind_to_handler(ObjFiber *fiber);

@@ -76,8 +76,8 @@ jobs:
           bad=0; ran=0
           ulimit -v 6000000
           for f in tests/[0-9]*.py; do
-            ZEN_GC_STRESS_EVERY=1000000000 timeout 60 ./bin/zen "$f" > /tmp/want 2>&1 < /dev/null; want=$?
-            ZEN_GC_STRESS_EVERY=20 timeout 60 ./bin/zen "$f" > /tmp/out 2>&1 < /dev/null; rc=$?
+            ZEN_GC_STRESS_EVERY=1000000000 timeout 60 ./bin/zen "$f" > /tmp/want 2>&1 < /dev/null && want=0 || want=$?
+            ZEN_GC_STRESS_EVERY=20 timeout 60 ./bin/zen "$f" > /tmp/out 2>&1 < /dev/null && rc=0 || rc=$?
             ran=$((ran + 1))
             if [ $rc -eq 124 ]; then echo "slow $f"
             elif [ $rc -ne $want ]; then bad=1; echo "::error::$f ended with $rc, not $want"; tail -3 /tmp/out

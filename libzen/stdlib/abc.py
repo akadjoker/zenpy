@@ -1,8 +1,10 @@
-# abc: the names an abstract class is written with. Nothing stops an instance of a class with abstract methods.
+# abc: a class with an @abstractmethod that nothing has written over makes no instances. The end of each class
+# statement checks it (VM::seal_class), for the classes under ABC.
 
 
 class ABC:
-    pass
+    def __abc__(self):
+        pass
 
 
 class ABCMeta:
@@ -10,4 +12,4 @@ class ABCMeta:
 
 
 def abstractmethod(function):
-    return function
+    return __mark_abstract__(function)

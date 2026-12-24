@@ -62,6 +62,7 @@ namespace zen
             {VM::EXC_VALUE, "ValueError", VM::EXC_EXCEPTION},
             {VM::EXC_KEYBOARD_INTERRUPT, "KeyboardInterrupt", VM::EXC_BASE},
             {VM::EXC_SYSTEM_EXIT, "SystemExit", VM::EXC_BASE},
+            {VM::EXC_GENERATOR_EXIT, "GeneratorExit", VM::EXC_BASE},
         };
 
         const int kFieldArgs = 0;

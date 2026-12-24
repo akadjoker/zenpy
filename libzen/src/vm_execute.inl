@@ -1963,17 +1963,14 @@
                     RT_ERROR("argument of type '%s' is not iterable", zen_type_name_of(haystack));
                 }
             }
-            else if (is_fiber(haystack))
-            {
-                SAVE_IP();
-                found = generator_contains(this, as_fiber(haystack), needle);
-                LOAD_STATE();
-                if (had_error_)
-                    ERROR_EXIT();
-            }
             else
             {
-                RT_ERROR("argument of type '%s' is not iterable", val_type_str(haystack));
+                SAVE_IP();
+                const int held = contains_other(haystack, needle);
+                LOAD_STATE();
+                if (held < 0)
+                    ERROR_EXIT();
+                found = held != 0;
             }
 
             R[ZEN_A(i)] = val_bool(found);
@@ -2306,7 +2303,12 @@
                 /* Check if script is allowed to instantiate this class */
                 if (!klass->constructable)
                 {
-                    RT_ERROR("class '%s' cannot be instantiated from script", klass->name->chars);
+                    SAVE_IP();
+                    if (!construct_other(klass, &R[a], nargs))
+                        ERROR_EXIT();
+                    LOAD_STATE();
+                    UNPACK_SINGLE_RESULT(a, nresults);
+                    NEXT();
                 }
 
                 ObjInstance *inst = new_instance(&gc_, klass);
@@ -3451,14 +3453,14 @@
                 }
                 DISPATCH();
             }
-            else if (is_instance(iterable))
+            else
             {
                 /* __iter__ / __next__ / __getitem__: R[b] becomes the iterator
                 ** on the first step, R[b+1] counts for __getitem__. */
                 Value src = iterable, idx = R[b + 1], item;
                 --ip;
                 SAVE_IP();
-                const int step = iter_instance_next(&src, &idx, &item);
+                const int step = is_instance(iterable) ? iter_instance_next(&src, &idx, &item) : iter_other(&src, &idx);
                 LOAD_STATE();
                 if (step < 0)
                     ERROR_EXIT();
@@ -3473,11 +3475,6 @@
                     DISPATCH();
                 }
                 R[a] = item;
-            }
-            else
-            {
-                --ip;
-                RT_ERROR("'for' requires an iterable (array, string, or generator)");
             }
             ip += offset; /* next element in R[a]: back to the body */
             DISPATCH();
@@ -5641,12 +5638,10 @@
         {
             uint32_t i = *ip;
             ObjClass *klass = as_class(R[ZEN_A(i)]);
-            if (ObjString *hidden = class_field_hiding_method(klass))
-            {
-                RT_ERROR("AttributeError: '%s.%s' is a method; zenpy instance attributes cannot hide methods",
-                         klass->name->chars, hidden->chars);
-            }
-            klass->sealed = true;
+            SAVE_IP();
+            if (!seal_class(klass))
+                ERROR_EXIT();
+            LOAD_STATE();
             NEXT();
         }
 
@@ -5905,7 +5900,11 @@
                 R[ZEN_A(i)] = val_int(0);
             }
             else
-                RT_ERROR("object of type '%s' has no len()", val_type_str(v));
+            {
+                SAVE_IP();
+                if (!len_other(v, &R[ZEN_A(i)]))
+                    ERROR_EXIT();
+            }
             NEXT();
         }
 

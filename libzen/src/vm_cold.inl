@@ -258,6 +258,14 @@
         return vm->had_error() ? -1 : 0;
     }
 
+    /* abc.abstractmethod: the function itself, marked for seal_class() */
+    static int late_mark_abstract(VM *, Value *args, int nargs)
+    {
+        if (nargs > 0 && is_obj(args[0]))
+            args[0].as.obj->flags |= OBJ_FLAG_ABSTRACT;
+        return nargs > 0 ? 1 : 0;
+    }
+
     /* A native method put in a class by hand: interning a selector for it would move the slots a .zbc file numbers. */
     static void add_hidden_method(VM *vm, ObjClass *k, const char *name, NativeFn fn, int arity)
     {
@@ -310,7 +318,7 @@
         if (!strcmp(name, "NotImplemented"))
             return singleton(&not_implemented_, "NotImplementedType", not_implemented_str);
         static const struct { const char *name; NativeFn fn; } kNatives[kLateNatives] = {
-            {"iter", late_iter}, {"next", late_next}, {"print", late_print}};
+            {"iter", late_iter}, {"next", late_next}, {"print", late_print}, {"__mark_abstract__", late_mark_abstract}};
         for (int i = 0; i < kLateNatives; i++)
         {
             if (strcmp(name, kNatives[i].name) != 0)
@@ -410,6 +418,15 @@
         const int sliced = get_by_slice(container, key, out);
         if (sliced != 0)
             return sliced > 0;
+        if (ObjMap *members = enum_members(container)) /* Color["RED"] */
+        {
+            bool found = false;
+            if (is_string(key))
+                *out = map_get(members, key, &found);
+            if (!found)
+                raise_key_error(key);
+            return found;
+        }
         if (is_array(container))
             runtime_error("list indices must be integers or slices, not %s", zen_type_name(key));
         else if (is_string(container))
@@ -974,10 +991,7 @@
     bool VM::construct_native_kw(ObjClass *klass, Value *slot, int nargs, ObjMap *kw)
     {
         if (!klass->constructable)
-        {
-            runtime_error("class '%s' cannot be instantiated from script", klass->name->chars);
-            return false;
-        }
+            return construct_other(klass, slot, nargs);
         ObjInstance *inst = new_instance(&gc_, klass);
         slot[0] = val_obj((Obj *)inst);
         const Value init = init_selector_ >= 0 && init_selector_ < klass->vtable_size ? klass->vtable[init_selector_]
@@ -1115,6 +1129,304 @@
         (setter ? k->props[idx].setter : k->props[idx].getter) = fn.as.obj;
     }
 
+    /* ---- what the end of a class statement checks and makes: enum and abc ---- */
+
+    static bool class_answers(GC *gc, ObjClass *k, const char *method)
+    {
+        Value v;
+        return find_method_in_chain(k, intern_string(gc, method, (int)strlen(method)), &v);
+    }
+
+    static bool is_abstract(Value v)
+    {
+        if (is_free_method(v))
+            v = as_bound_method(v)->method;
+        return is_obj(v) && v.as.obj && (v.as.obj->flags & OBJ_FLAG_ABSTRACT);
+    }
+
+    /* The abstract methods and properties that klass has not written over. */
+    static void abstract_names(ObjClass *klass, ct::Vector<const ObjString *> &out)
+    {
+        const auto add = [&](const ObjString *name) {
+            size_t at = 0;
+            for (; at < out.size(); at++)
+            {
+                const int order = strcmp(out[at]->chars, name->chars);
+                if (order == 0)
+                    return;
+                if (order > 0)
+                    break;
+            }
+            out.push_back(name);
+            for (size_t i = out.size() - 1; i > at; i--)
+            {
+                const ObjString *const moved = out[i];
+                out[i] = out[i - 1];
+                out[i - 1] = moved;
+            }
+        };
+        for (const ObjClass *k = klass; k; k = k->parent)
+        {
+            for (int32_t i = 0; k->methods && i < k->methods->capacity; i++)
+            {
+                const auto &node = k->methods->nodes[i];
+                Value now;
+                if (node.hash != 0xFFFFFFFFu && is_abstract(node.value) &&
+                    find_method_in_chain(klass, as_string(node.key), &now) && is_abstract(now))
+                    add(as_string(node.key));
+            }
+            for (int32_t i = 0; i < k->num_props; i++)
+            {
+                const NativeProperty *now = k->props[i].getter && is_abstract(val_obj(k->props[i].getter))
+                                                ? class_find_property(klass, k->props[i].name) : nullptr;
+                if (now && now->getter && is_abstract(val_obj(now->getter)))
+                    add(k->props[i].name);
+            }
+        }
+    }
+
+    static int32_t class_field_index(const ObjClass *k, const char *name)
+    {
+        for (int32_t i = 0; k && i < k->num_fields; i++)
+            if (k->field_names[i] && !strcmp(k->field_names[i]->chars, name))
+                return i;
+        return -1;
+    }
+
+    /* The dict name -> member of a class of enum.py, or nullptr. */
+    ObjMap *VM::enum_members(Value v)
+    {
+        if (!is_class(v) || !as_class(v)->parent || !as_class(v)->methods)
+            return nullptr;
+        bool found = false;
+        const Value members = map_get(as_class(v)->methods, val_obj((Obj *)intern_string(&gc_, "__members__", 11)), &found);
+        return found && is_map(members) ? as_map(members) : nullptr;
+    }
+
+    /* The members in the order they were written, without the second names of a value. */
+    bool VM::enum_list(Value v, Value *out)
+    {
+        ObjMap *members = enum_members(v);
+        if (!members)
+            return false;
+        const int32_t name_at = class_field_index(as_class(v), "name");
+        gc_pause(&gc_);
+        ObjArray *list = new_array(&gc_);
+        int64_t pos = 0;
+        bool found;
+        Value key;
+        while (iter_step_table(members, pos, key) > 0)
+        {
+            const Value member = map_get(members, key, &found);
+            const Value name = as_instance(member)->fields[name_at];
+            if (is_string(name) && values_equal(name, key))
+                array_push(&gc_, list, member);
+        }
+        gc_resume(&gc_);
+        *out = val_obj((Obj *)list);
+        return true;
+    }
+
+    /* class Color(Enum): RED = 1. Each value the class body gave becomes the one instance that carries it, with its name;
+    ** __init__, when the class has one, gets the value, or its items when it is a tuple. */
+    bool VM::finish_enum(ObjClass *klass)
+    {
+        const ObjClass *parent = klass->parent;
+        if (ObjMap *taken = enum_members(val_obj((Obj *)parent)))
+            if (taken->count > 0)
+            {
+                runtime_error("TypeError: <enum '%s'> cannot extend <enum '%s'>", klass->name->chars, parent->name->chars);
+                return false;
+            }
+        const int32_t name_at = class_field_index(klass, "name"), value_at = class_field_index(klass, "value");
+        if (name_at < 0 || value_at < 0)
+            return true;
+        const auto is_member = [&](int32_t fi) {
+            const ObjString *name = klass->field_names[fi];
+            const Value v = klass->field_defaults[fi];
+            const bool dunder = name->length > 2 && name->chars[0] == '_' && name->chars[name->length - 1] == '_';
+            return !dunder && !is_unset_default(v) && !is_missing_field(v) && !is_closure(v) && !is_native(v) &&
+                   class_field_index(parent, name->chars) < 0;
+        };
+        const int32_t field_count = klass->num_fields < klass->num_field_defaults ? klass->num_fields : klass->num_field_defaults;
+        int32_t member_count = 0;
+        for (int32_t fi = 0; fi < field_count; fi++)
+            member_count += klass->field_names[fi] && is_member(fi);
+        if (member_count == 0)
+            return true; /* a base of enums, with only methods */
+
+        gc_pause(&gc_);
+        ObjMap *members = new_map(&gc_);
+        map_set(&gc_, klass->methods, val_obj((Obj *)intern_string(&gc_, "__members__", 11)), val_obj((Obj *)members));
+        gc_resume(&gc_);
+        int64_t next_auto = 1;
+        for (int32_t fi = 0; fi < field_count; fi++)
+        {
+            if (!klass->field_names[fi] || !is_member(fi))
+                continue;
+            Value value = klass->field_defaults[fi];
+            if (is_instance(value) && class_answers(&gc_, as_instance(value)->klass, "__enum_auto__"))
+                value = val_int(next_auto);
+            if (is_int(value) && value.as.integer >= next_auto)
+                next_auto = value.as.integer + 1;
+            const Value name = val_obj((Obj *)klass->field_names[fi]);
+            Value same = val_nil();
+            for (int32_t i = 0; i < members->capacity && is_nil(same); i++)
+                if (members->nodes[i].hash != 0xFFFFFFFFu)
+                {
+                    const Value held = as_instance(members->nodes[i].value)->fields[value_at];
+                    if (held.type == value.type && (values_equal(held, value) || values_deep_equal(held, value)))
+                        same = members->nodes[i].value;
+                }
+            if (!is_nil(same))
+            {
+                klass->field_defaults[fi] = same;
+                map_set(&gc_, members, name, same);
+                continue;
+            }
+            ObjInstance *member = new_instance(&gc_, klass);
+            for (int32_t k = 0; k < field_count && k < member->num_fields; k++)
+                if (klass->field_names[k] && is_member(k))
+                    member->fields[k] = val_missing_field(); /* Color.RED.GREEN is read from the class */
+            member->fields[name_at] = name;
+            member->fields[value_at] = value;
+            klass->field_defaults[fi] = val_obj((Obj *)member);
+            map_set(&gc_, members, name, val_obj((Obj *)member));
+            const Value init = init_selector_ >= 0 && init_selector_ < klass->vtable_size ? klass->vtable[init_selector_]
+                                                                                          : val_nil_bare();
+            if (is_nil(init))
+                continue;
+            Value *args = is_array(value) ? as_array(value)->data : &value;
+            call_fn_bound(init, true, val_obj((Obj *)member), args, is_array(value) ? (int)arr_count(as_array(value)) : 1);
+            if (had_error_)
+                return false;
+        }
+        klass->constructable = false;
+        return true;
+    }
+
+    /* The last instruction of a class statement. */
+    bool VM::seal_class(ObjClass *klass)
+    {
+        if (const ObjString *hidden = class_field_hiding_method(klass))
+        {
+            runtime_error("AttributeError: '%s.%s' is a method; zenpy instance attributes cannot hide methods",
+                          klass->name->chars, hidden->chars);
+            return false;
+        }
+        klass->sealed = true;
+        if (!klass->parent)
+            return true;
+        if (class_answers(&gc_, klass, "__enum__"))
+            return finish_enum(klass);
+        if (class_answers(&gc_, klass, "__abc__"))
+        {
+            ct::Vector<const ObjString *> names;
+            abstract_names(klass, names);
+            if (!names.empty())
+                klass->constructable = false;
+        }
+        return true;
+    }
+
+    /* Cls(...) of a class that makes no instances: Color(2) is the member with that value; the rest is an error. */
+    bool VM::construct_other(ObjClass *klass, Value *slot, int nargs)
+    {
+        if (ObjMap *members = enum_members(val_obj((Obj *)klass)))
+        {
+            if (nargs != 1)
+            {
+                runtime_error("TypeError: %s() takes one argument, the value of a member (%d given)", klass->name->chars, nargs);
+                return false;
+            }
+            const Value value = slot[1];
+            const int32_t value_at = class_field_index(klass, "value");
+            for (int32_t i = 0; i < members->capacity; i++)
+            {
+                if (members->nodes[i].hash == 0xFFFFFFFFu)
+                    continue;
+                const Value member = members->nodes[i].value, held = as_instance(member)->fields[value_at];
+                if (values_equal(member, value) || values_equal(held, value) ||
+                    (is_obj(held) && is_obj(value) && values_deep_equal(held, value)))
+                {
+                    slot[0] = member;
+                    return true;
+                }
+            }
+            ct::String text;
+            zen_append_value(this, text, value, true);
+            if (!had_error_)
+                runtime_error("ValueError: %s is not a valid %s", text.c_str(), klass->name->chars);
+            return false;
+        }
+        ct::Vector<const ObjString *> names;
+        abstract_names(klass, names);
+        if (names.empty())
+        {
+            runtime_error("class '%s' cannot be instantiated from script", klass->name->chars);
+            return false;
+        }
+        ct::String text;
+        for (size_t i = 0; i < names.size(); i++)
+        {
+            text += i ? ", '" : "'";
+            text += names[i]->chars;
+            text += "'";
+        }
+        runtime_error("TypeError: Can't instantiate abstract class %s without an implementation for abstract method%s %s",
+                      klass->name->chars, names.size() > 1 ? "s" : "", text.c_str());
+        return false;
+    }
+
+    /* The step of a `for` over what is neither a container nor an instance: a class of enum.py. As iter_instance_next. */
+    int VM::iter_other(Value *src, Value *idx)
+    {
+        if (enum_list(*src, src))
+        {
+            *idx = val_int(0);
+            return 2;
+        }
+        runtime_error("TypeError: '%s' object is not iterable", zen_type_name(*src));
+        return -1;
+    }
+
+    /* len(x) of what has no length of its own. */
+    bool VM::len_other(Value v, Value *out)
+    {
+        Value list;
+        if (!enum_list(v, &list))
+        {
+            runtime_error("object of type '%s' has no len()", zen_type_name(v));
+            return false;
+        }
+        *out = val_int(arr_count(as_array(list)));
+        return true;
+    }
+
+    /* `needle in x` for what is no container. 1, 0, or -1: the error is set. */
+    int VM::contains_other(Value haystack, Value needle)
+    {
+        if (is_fiber(haystack))
+        {
+            const bool found = generator_contains(this, as_fiber(haystack), needle);
+            return had_error_ ? -1 : found;
+        }
+        Value list;
+        if (enum_list(haystack, &list))
+        {
+            const int32_t value_at = class_field_index(as_class(haystack), "value");
+            for (int32_t i = 0; i < arr_count(as_array(list)); i++)
+            {
+                const Value member = as_array(list)->data[i];
+                if (values_equal(member, needle) || values_equal(as_instance(member)->fields[value_at], needle))
+                    return 1;
+            }
+            return 0;
+        }
+        runtime_error("argument of type '%s' is not iterable", zen_type_name(haystack));
+        return -1;
+    }
+
     /* A StopIteration that leaves a generator would end the loop over it in silence: it becomes a RuntimeError. */
     void VM::generator_stop_error(ObjFiber *fiber)
     {
@@ -1133,50 +1445,116 @@
         pending_exception_ = exc;
     }
 
-    /* gen.send(v), gen.close() and gen.__next__(). 1: done; 0: a generator has no such method; -1: the error is set. */
+    /* gen.throw(exc): the generator goes on as if its yield had raised. 1: it yielded *out; 0: it ended; -1: the error is
+    ** set, exc itself when nothing in there caught it. */
+    int VM::generator_throw(ObjFiber *gen, Value exc, Value *out)
+    {
+        if (gen->state == FIBER_RUNNING)
+        {
+            runtime_error("ValueError: generator already executing");
+            return -1;
+        }
+        const bool inside = gen->state == FIBER_SUSPENDED && gen->yield_dest >= 0;
+        if (!inside)
+        {
+            if (gen->state == FIBER_SUSPENDED)
+                gen->state = FIBER_DONE; /* not started: it never will be */
+            raise_value(exc, false);
+            return -1;
+        }
+        ObjFiber *const caller = current_fiber_;
+        const int stop_depth = external_call_stop_depth_;
+        external_call_stop_depth_ = -1;
+        gen->caller = caller;
+        gen->state = FIBER_RUNNING;
+        if (caller)
+            caller->state = FIBER_SUSPENDED;
+        current_fiber_ = gen;
+        gen->frames[gen->frame_count - 1].ip--; /* the yield, not what follows it: its line, its try */
+        raise_value(exc, false);
+        const bool caught = !is_nil(pending_exception_) && unwind_to_handler(gen);
+        current_fiber_ = caller;
+        if (caller)
+            caller->state = FIBER_RUNNING;
+        external_call_stop_depth_ = stop_depth;
+        if (!caught)
+        {
+            gen->state = FIBER_DONE;
+            return -1;
+        }
+        gen->yield_dest = -1;
+        gen->state = FIBER_SUSPENDED;
+        return generator_next(gen, out) ? 1 : had_error_ ? -1 : 0;
+    }
+
+    /* gen.close(): GeneratorExit at the yield, so that the finally and the with around it run. False: the error is set. */
+    bool VM::generator_close(ObjFiber *gen)
+    {
+        if (gen->state != FIBER_RUNNING && (gen->state != FIBER_SUSPENDED || gen->yield_dest < 0))
+        {
+            gen->state = FIBER_DONE;
+            return true;
+        }
+        Value *const base = current_fiber_->stack_top;
+        const int frames = current_fiber_->frame_count;
+        const Value exc = gen->state == FIBER_RUNNING ? val_nil() : make_exception(EXC_GENERATOR_EXIT, "");
+        const int alive = ref(exc);
+        Value ignored = val_nil();
+        ++exception_probe_;
+        const int done = generator_throw(gen, exc, &ignored);
+        --exception_probe_;
+        unref(alive);
+        if (done == 1)
+        {
+            gen->state = FIBER_DONE;
+            runtime_error("RuntimeError: generator ignored GeneratorExit");
+            return false;
+        }
+        if (done < 0 && had_error_ && take_exception(EXC_GENERATOR_EXIT, EXC_STOP_ITERATION))
+        {
+            current_fiber_->frame_count = frames;
+            current_fiber_->stack_top = base;
+            current_fiber_->state = FIBER_RUNNING;
+        }
+        return !had_error_;
+    }
+
+    /* gen.send(v), gen.throw(exc), gen.close() and gen.__next__(). 1: done; 0: a generator has no such method; -1: the
+    ** error is set. */
     int VM::generator_method(ObjFiber *gen, const char *name, const Value *args, int nargs, Value *out)
     {
-        const bool send = !strcmp(name, "send"), close = !strcmp(name, "close");
-        if (!send && !close && strcmp(name, "__next__") != 0)
+        const bool send = !strcmp(name, "send"), close = !strcmp(name, "close"), raise = !strcmp(name, "throw");
+        if (!send && !close && !raise && strcmp(name, "__next__") != 0)
             return 0;
-        if (nargs != (send ? 1 : 0))
+        if (raise ? nargs < 1 || nargs > 3 : nargs != (send ? 1 : 0))
         {
-            runtime_error("TypeError: generator.%s() takes %s (%d given)", name, send ? "exactly one argument" : "no arguments", nargs);
+            runtime_error("TypeError: generator.%s() takes %s (%d given)", name,
+                          send ? "exactly one argument" : raise ? "from 1 to 3 arguments" : "no arguments", nargs);
             return -1;
         }
         if (close)
         {
             *out = val_nil();
-            if (gen->state == FIBER_RUNNING)
+            return generator_close(gen) ? 1 : -1;
+        }
+        int step;
+        if (raise)
+        {
+            Value exc = nargs > 1 && !is_nil(args[1]) ? args[1] : args[0]; /* throw(type, value, traceback), the old way */
+            step = generator_throw(gen, exc, out);
+        }
+        else
+        {
+            if (send && gen->yield_dest < 0 && gen->state == FIBER_SUSPENDED && !is_nil(args[0]))
             {
-                runtime_error("ValueError: generator already executing");
+                runtime_error("TypeError: can't send non-None value to a just-started generator");
                 return -1;
             }
-            /* The exception that would run the clauses of a try around the yield does not exist: better an error than
-            ** a finally that silently never runs. */
-            for (int i = 0; gen->state == FIBER_SUSPENDED && gen->yield_dest >= 0 && i < gen->frame_count; i++)
-            {
-                const ObjFunc *fn = gen->frames[i].func;
-                const int pc = (int)(gen->frames[i].ip - fn->code);
-                for (int h = 0; h < fn->handler_count; h++)
-                    if (pc >= fn->handlers[h].start && pc <= fn->handlers[h].end)
-                    {
-                        runtime_error("RuntimeError: generator.close() cannot stop a generator inside a try or a with; "
-                                      "run it to its end");
-                        return -1;
-                    }
-            }
-            gen->state = FIBER_DONE;
-            return 1;
+            if (send && is_string(args[0]) && is_obj(args[0]))
+                args[0].as.obj->flags |= OBJ_FLAG_SHARED;
+            step = generator_next(gen, out, send ? args[0] : val_nil()) ? 1 : 0;
         }
-        if (send && gen->yield_dest < 0 && gen->state == FIBER_SUSPENDED && !is_nil(args[0]))
-        {
-            runtime_error("TypeError: can't send non-None value to a just-started generator");
-            return -1;
-        }
-        if (send && is_string(args[0]) && is_obj(args[0]))
-            args[0].as.obj->flags |= OBJ_FLAG_SHARED;
-        if (generator_next(gen, out, send ? args[0] : val_nil()))
+        if (step == 1)
             return 1;
         if (!had_error_)
             runtime_error("StopIteration");

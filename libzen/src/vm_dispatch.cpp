@@ -484,8 +484,7 @@ namespace zen
             }
             return iter_instance_next(src, idx, out);
         }
-        runtime_error("TypeError: '%s' object is not iterable", zen_type_name(it));
-        return -1;
+        return iter_other(src, idx);
     }
 
     int VM::zip_next(Value *slots, int cfg, Value *dst)
@@ -576,7 +575,7 @@ namespace zen
                 return false;
             }
         }
-        else if (!(is_array(x) || is_string(x) || is_map(x) || is_set(x) || is_range(x)))
+        else if (!(is_array(x) || is_string(x) || is_map(x) || is_set(x) || is_range(x)) && !enum_list(x, &x))
         {
             runtime_error("TypeError: '%s' object is not iterable", zen_type_name(x));
             return false;
@@ -871,9 +870,7 @@ namespace zen
     static const char *missing_module_hint(const char *name)
     {
         static const char *const hints[][2] = {
-            {"enum", "; zenpy has no Enum: use a class with constants (class Kind: RED = 1)"},
             {"dataclasses", "; zenpy has no dataclasses: write the class with its __init__"},
-            {"contextlib", "; write a class with __enter__ and __exit__"},
             {"asyncio", "; a generator is the coroutine of zenpy"},
             {"threading", "; a script runs in one thread"},
             {"unittest", "; use assert"}};

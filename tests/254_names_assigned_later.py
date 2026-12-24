@@ -141,3 +141,17 @@ def counter():
 
 assert counter() == 23
 print("ok")
+
+
+# what a nested function imports is not the variable of the same name further down
+def own_import():
+    def f():
+        import math as mm
+        return mm.floor(2.5)
+
+    r = f()
+    mm = 8
+    return r, mm
+
+
+assert own_import() == (2, 8)

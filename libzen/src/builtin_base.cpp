@@ -1932,8 +1932,8 @@ namespace zen
             }
             return true;
         }
-        vm->runtime_error("TypeError: '%s' object is not iterable", zen_type_name(v));
-        return false;
+        Value idx = val_int(0);
+        return vm->iter_step(&v, &idx, &item) == 2 && py_collect(vm, v, out, who, limit); /* a class of enum.py */
     }
 
     bool zen_spread_to_array(VM *vm, Value v, Value *out)

@@ -1,0 +1,69 @@
+# FILA: trabalho sem parar até 2026-12-25 07:30
+
+Pedido do utilizador (2026-12-24, 16h): seguir a fila até às 07:30 sem parar e sem perguntas. Objetivo: Python compatível, mas
+primeiro **pequeno, rápido e portável**. Este ficheiro é a fonte da verdade: atualizar o **Estado** a cada passo.
+
+## Ciclo de cada tarefa
+1. O chefe (sessão «zenpy») lança **um** agente que mexe em `libzen/` e compila. Outro só em paralelo se não tocar nesses
+   ficheiros nem compilar. Trabalho mecânico: Sonnet. VM, GC, compilador delicado: Opus.
+2. O agente entrega; o chefe lê a diff toda, corre ele próprio os casos novos e um programa real contra o CPython, e só então
+   faz commit (um por passo, só com os ficheiros desse passo, sem assinaturas) e push do ramo.
+3. Marca o Estado, lança logo a tarefa seguinte. Uma tarefa bloqueada fica anotada com o motivo e passa-se à seguinte.
+
+**Ramos:** um por tarefa, empilhados: `j55-masmorra` -> `j59-alocacao` -> `j62-lacunas` -> `j61-portabilidade` -> `j60-modulos`.
+Push do ramo depois de cada commit. Sem force, sem tags, sem releases, sem mudar outros repositórios.
+**`main`:** não se junta durante a noite; fica pronto para de manhã, com a lista do que entra.
+
+## Regras fixas (copiar para cada agente)
+- Build: `flock -w 3600 /media/projectos/projects/cpp/.build.lock timeout -s INT 480 nice -n 19 ninja -C build-release -j4`.
+  Saída 124: passaram 8 minutos, larga a vez e pede outra. Um só pedido na fila por sessão, agentes incluídos. Nunca apagar o
+  ficheiro do lock. Lock só durante a
+  compilação. Nunca criar pastas de build, worktrees ou cópias. Não matar processos alheios. Disco com ~7 GB livres.
+- Correr zen com `timeout` e `ulimit -v 4000000`. Sem janelas. Toda a espera tem limite. Verificações até cerca de 1 minuto.
+- `run_tests.sh` completo uma vez por tarefa, no fim; nunca dois ao mesmo tempo. Antes disso, `--filter`.
+- Valores esperados saem sempre do `python3`. Sem atalhos para passar testes; o que não sair limpo desfaz-se e explica-se.
+- Velocidade: instruções no conjunto de `tarefas/J53_bench/gate_list.txt`, contra o binário do início da tarefa: média até
+  +0,2 %, nenhum acima de +1 %. Registar `.text`. No `build-release/bin`, só um binário antigo de comparação.
+- Diferença para o Python que fique: uma linha em `docs/zenpy_python_compat.md` e erro claro.
+
+## Tarefas
+### T1. J55 + J56 + J53 V1 + passo D (a decorrer)
+Fecha com commits separados e com os relatórios J57 e J58, `tests/manual/gaps` e `tests/manual/dungeon`.
+Trazer também `tests/apps/` de `origin/test/complex-apps` (só os programas).
+
+### T2. J59 (`J59_alocacao_bitmaps.md`), Opus
+a) medir alocar / `__init__` / marcar / varrer em `J59_bench/objs.py`, softbody e city. Alocar + varrer < 10 %: parar aqui.
+b) marcas e varrimento por bits; c) alocação por bits e varrimento preguiçoso. Commit só do que der ganho.
+Se (b) ou (c) não derem ganho: desfazer, escrever os números e seguir. Extra pequeno: `& | ^` com constante, se medir ganho.
+
+### T3. J62 (`J62_lacunas_linguagem.md`), Opus nos bugs, Sonnet na biblioteca
+a) bugs: `+=` sem `global`, `zip(it, it)`, `str(e)` sem `super()`, `True & True`, `class C(object)`, `in` gerador, ternário em várias
+linhas, `elif` 249 no topo.
+b) compilador: `*a` em literais, `else` em ciclos, `yield from`, `yield a, b`, `t = 1, 2`, `...`, `__file__`, `typing`/`__future__`
+ignorados, `class C[T]` e alias de tipo, parâmetros só por nome, gerador como valor, `del`/atribuição a fatia.
+c) biblioteca: `set.update/pop`, `removeprefix/suffix`, `casefold`, `startswith` com tuplo e início, `popitem`, `fromkeys`,
+`bit_length`, `id`, `vars`, `map` com vários, `filter(None)`, `dict | dict`, `sys.maxsize/platform`, `for line in f`.
+d) estudo com medição, sem adotar sozinho se custar: bit de tuplo (`(1, 2)` escrito como tuplo); `@property` no ramo de falha.
+No fim: TheAlgorithms uma vez (`tests/manual/thealgorithms/run.py --stubs`, ~15 min, de noite) e comparar SAME com 542.
+
+### T4. J61 (`J61_portabilidade_tamanho.md`), Opus na portabilidade, Sonnet no CI
+a) causas do CI vermelho, uma a uma; b) lançar o workflow `CI` à mão no ramo (`gh workflow run ci.yml --ref j61-portabilidade`;
+o repositório é público e só o `CI`, nunca o `Release`) e corrigir até ficar verde, no máximo 6 corridas;
+c) tamanho e arranque, uma mudança de cada vez, com números antes e depois.
+
+### T5. J60 (`J60_modulos.md` + `J43_modulos.md`)
+a) infraestrutura (perfis, `xml` com opção, módulos na linguagem embutidos), Opus; b) `string`, `operator`, `functools`, `itertools`,
+`bisect`, `copy`; c) `collections`; d) `re` sobre `ct::regex`, Opus; e) `base64`, `hashlib`, `csv`; f) `datetime`, `statistics`,
+`textwrap`, `logging`. Uma app real por grupo, igual no `python3`. O `zlib` fica para o fim: miniz é decisão do utilizador.
+
+### T6. Se sobrar tempo
+Dois programas reais novos em Python natural (ferramenta de linha de comandos com ficheiros; simulação com muitos objetos) contra o
+CPython; corrigir o que aparecer. Depois, perfil dos 3 programas pesados e atacar o maior custo sem JIT.
+
+## Às 07:30
+Parar de lançar trabalho, deixar a árvore limpa ou descrita, tudo com push. Resumo curto para o utilizador: feito, números antes e
+depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
+
+## Estado
+- [ ] T1 a decorrer (agente da VM), 2026-12-24 16:10
+- [ ] T2  - [ ] T3  - [ ] T4  - [ ] T5  - [ ] T6

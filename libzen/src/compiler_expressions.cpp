@@ -1459,7 +1459,19 @@ namespace zen
         const bool is_not = (op.type == TOK_IS) && match(TOK_NOT);
 
         int right_start = state_->emitter.current_offset();
+        const Token right_token = current_;
         int right = parse_precedence(get_precedence(op.type) + 1, -1);
+
+        /* `type(x) is int`: type() gives a name, which == compares with the type and `is` could not */
+        TokenType compare = op.type;
+        if (op.type == TOK_IS && right_token.length < 16 && !is_local_reg(right))
+        {
+            char name[16];
+            memcpy(name, right_token.start, (size_t)right_token.length);
+            name[right_token.length] = 0;
+            if (previous_.start == right_token.start ? is_builtin_type_name(name) : !strcmp(name, "type"))
+                compare = is_not ? TOK_BANGEQ : TOK_EQEQ;
+        }
 
         /* A literal right operand — a small int or None — loaded by exactly
         ** one instruction into its own temporary. Remembered for
@@ -1517,7 +1529,7 @@ namespace zen
         }
 
         const int first_cmp_off = state_->emitter.current_offset();
-        emit_comparison(op.type, is_not, reg, left, right, op.line);
+        emit_comparison(compare, is_not, reg, left, right, op.line);
         const bool first_cmp_single = state_->emitter.current_offset() == first_cmp_off + 1;
         last_cmp_.valid = lit_kind != 0;
         if (lit_kind != 0)

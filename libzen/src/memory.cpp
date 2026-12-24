@@ -2864,6 +2864,25 @@ namespace zen
         return false;
     }
 
+    bool is_builtin_type_name(const char *name)
+    {
+        static const char *const names[] = {"int", "float", "str", "bool", "list", "tuple", "dict", "set", "frozenset",
+                                            "range", "type"};
+        for (const char *n : names)
+            if (!strcmp(n, name))
+                return true;
+        return false;
+    }
+
+    /* type(x) == int: the first is a name, the second the function that makes one */
+    static bool type_name_equal(const Obj *name, const Obj *type)
+    {
+        if (name->type != OBJ_STRING || type->type != OBJ_NATIVE || !((const ObjNative *)type)->name)
+            return false;
+        const char *text = ((const ObjString *)name)->chars;
+        return !strcmp(text, ((const ObjNative *)type)->name->chars) && is_builtin_type_name(text);
+    }
+
     static bool deep_equal_step(Value a, Value b)
     {
         bool decided;
@@ -2901,7 +2920,8 @@ namespace zen
                 if (a.as.obj == b.as.obj)
                     return true;
                 if (a.as.obj->type != b.as.obj->type)
-                    return mixed_instance_equal(a, b, &decided);
+                    return type_name_equal(a.as.obj, b.as.obj) || type_name_equal(b.as.obj, a.as.obj) ||
+                           mixed_instance_equal(a, b, &decided);
 
                 switch (a.as.obj->type)
                 {

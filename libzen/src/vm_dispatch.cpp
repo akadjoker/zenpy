@@ -840,14 +840,7 @@ namespace zen
     {
         if (is_class(v))
             return true;
-        if (!is_native(v) || !as_native(v)->name)
-            return false;
-        static const char *const names[] = {"int", "float", "str", "bool", "list", "tuple", "dict", "set", "frozenset",
-                                            "range", "type"};
-        for (const char *n : names)
-            if (!strcmp(as_native(v)->name->chars, n))
-                return true;
-        return false;
+        return is_native(v) && as_native(v)->name && is_builtin_type_name(as_native(v)->name->chars);
     }
 
     /* What may stand between the brackets of a type: a type, None, `...`, or a list of these. Anything else (a number, a
@@ -1620,6 +1613,12 @@ namespace zen
             const ObjRange *r = (const ObjRange *)v.as.obj;
             if (r->step == 1) len = snprintf(buf, sizeof(buf), "range(%lld, %lld)", (long long)r->start, (long long)r->stop);
             else len = snprintf(buf, sizeof(buf), "range(%lld, %lld, %lld)", (long long)r->start, (long long)r->stop, (long long)r->step);
+        }
+        else if (is_native(v) && as_native(v)->name)
+        {
+            const char *name = as_native(v)->name->chars;
+            const bool type = is_builtin_type_name(name);
+            len = snprintf(buf, sizeof(buf), type ? "<class '%.40s'>" : "<built-in function %.40s>", name);
         }
         else
             len = snprintf(buf, sizeof(buf), "<object>");

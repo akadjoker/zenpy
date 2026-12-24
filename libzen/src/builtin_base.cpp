@@ -649,7 +649,7 @@ namespace zen
             break;
         default: name = "unknown"; break;
         }
-        args[0] = val_obj((Obj *)create_string(&vm->get_gc(), name, (int)strlen(name)));
+        args[0] = val_obj((Obj *)new_string(&vm->get_gc(), name, (int)strlen(name))); /* one object: type(a) is type(b) */
         return 1;
     }
 
@@ -2199,6 +2199,13 @@ namespace zen
             if (r->step == 1) snprintf(rb, sizeof rb, "range(%lld, %lld)", (long long)r->start, (long long)r->stop);
             else snprintf(rb, sizeof rb, "range(%lld, %lld, %lld)", (long long)r->start, (long long)r->stop, (long long)r->step);
             out += rb;
+        }
+        else if (is_native(v) && as_native(v)->name)
+        {
+            const char *name = as_native(v)->name->chars;
+            out += is_builtin_type_name(name) ? "<class '" : "<built-in function ";
+            out += name;
+            out += is_builtin_type_name(name) ? "'>" : ">";
         }
         else out += "<object>";
     }

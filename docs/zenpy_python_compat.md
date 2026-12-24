@@ -228,7 +228,7 @@ shows the file, the line, the function, the line of source and a caret under the
 - `map` and `filter` used as a value give a list, made when they are called: an endless generator as the only iterable does
   not end.
 - `set.pop()` takes some item, not the one CPython takes. `random.choice` and the others take a `range` too.
-- `obj.__class__` is a compile error: use `type(obj)` (`type(obj).__name__` for the name).
+- `obj.__class__` is `type(obj)`; it cannot be assigned.
 - `match`, `enum`, `const`, `record`, `using` and `print` are names wherever the line is not their statement.
 - The fill character of `center`, `ljust` and `rjust` must be one byte: `"ab".center(6, "é")` is a `TypeError`.
 - A generator expression that is the only argument of a builtin that reads all of it (`sum`, `list`, `join`...) is built as a
@@ -323,7 +323,8 @@ shows the file, the line, the function, the line of source and a caret under the
 - `hash(n)` of an int is `n` and `hash(obj)` is what `obj.__hash__()` returns, as in Python, so an instance that
   equals `2` and hashes as `hash(2)` finds the key `2` of a dict or set, and the other way round. CPython turns
   `hash(-1)` into `-2` (and reduces ints past 2**61); Zen does not. `hash` of a string or tuple is Zen's own number.
-- `type(x)` of a value that is not an instance is the type name as a string (`type([1]) == "list"`).
+- `type(x)` of a value that is not an instance is the type name as a string (`type([1]) == "list"`), and prints
+  as one: `list`, not `<class 'list'>`. `type(x) is int`, `== int` and `in (int, float)` answer as in Python.
   A range prints as `range(0, 5)`, `type(range(5)).__name__` is `"range"` and `isinstance(r, range)` works.
 - `dir(x)` lists the names the script gave (no dunders) and works only for modules, classes and instances.
 

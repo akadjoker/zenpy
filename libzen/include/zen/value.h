@@ -345,6 +345,7 @@ namespace zen
 
     /* Deep equality for == operator (compares array/map contents recursively) */
     bool values_deep_equal(Value a, Value b);
+    bool is_builtin_type_name(const char *name); /* a type that is a function here: int, str, list... */
 
 } /* namespace zen */
 

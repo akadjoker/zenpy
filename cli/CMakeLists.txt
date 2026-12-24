@@ -18,6 +18,8 @@ if(NOT WIN32 AND NOT EMSCRIPTEN AND NOT ANDROID)
     target_link_options(zen PRIVATE -rdynamic)
 endif()
 
+target_compile_options(zen PRIVATE ${ZEN_UNWIND_FLAGS})
+
 option(ZEN_STRIP "Release: zen without its symbol table" OFF)
 if(ZEN_STRIP AND NOT MSVC AND NOT APPLE AND NOT EMSCRIPTEN)
     target_link_options(zen PRIVATE $<$<CONFIG:Release>:-s>)

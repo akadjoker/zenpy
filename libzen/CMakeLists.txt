@@ -117,6 +117,19 @@ endif()
 target_compile_definitions(zen_static PRIVATE $<$<CONFIG:Release>:NDEBUG>)
 set_target_properties(zen_static PROPERTIES OUTPUT_NAME zen POSITION_INDEPENDENT_CODE ON)
 
+# Nothing in the VM throws and it has no virtual functions. A host whose native throws through a script call needs the
+# tables and keeps this OFF. Windows walks its stacks with them, so there they stay.
+option(ZEN_NO_UNWIND "Build the VM and zen without exceptions, RTTI and unwind tables" OFF)
+set(ZEN_UNWIND_FLAGS "" CACHE INTERNAL "What ZEN_NO_UNWIND adds, for the cli too")
+if(ZEN_NO_UNWIND AND NOT MSVC)
+    set(flags -fno-exceptions -fno-rtti)
+    if(NOT WIN32)
+        list(APPEND flags -fno-unwind-tables -fno-asynchronous-unwind-tables)
+    endif()
+    set(ZEN_UNWIND_FLAGS ${flags} CACHE INTERNAL "What ZEN_NO_UNWIND adds, for the cli too")
+    target_compile_options(zen_static PRIVATE ${ZEN_UNWIND_FLAGS})
+endif()
+
 # tests/fuzz forces a GC cycle on every allocation via ZEN_DEBUG_STRESS_GC —
 # but that macro is checked inside memory.cpp, which is compiled here, not in
 # fuzz_zen's own translation unit. Propagate it so stress mode actually takes

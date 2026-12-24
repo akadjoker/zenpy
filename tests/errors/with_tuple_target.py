@@ -1,3 +1,3 @@
-# expect: 'with ... as' takes a plain name
-with open('x') as (a, b):
+# expect: Cannot assign to this expression.
+with open('x') as f():
     pass

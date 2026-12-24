@@ -106,6 +106,10 @@
             op_invoke_extra:
                 SAVE_IP();
                 if (!other_method(&R[base], mname, arg_count))
+                {
+                    if (!had_error_ && relay_function_call(method, &R[base], base, arg_count, nresults, kwmap))
+                        goto call_relaid;
                     ERROR_EXIT();
+                }
                 LOAD_STATE();
             }

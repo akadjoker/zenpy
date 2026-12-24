@@ -20,6 +20,15 @@ namespace zen
     enum PathKind { PATH_NONE, PATH_FILE, PATH_DIR, PATH_OTHER };
     PathKind platform_path_kind(const char *path);
 
+    struct PathInfo
+    {
+        int64_t size;
+        double modified, accessed, changed; /* seconds since 1970 */
+        int mode;                           /* st_mode, as POSIX has it */
+        bool is_link;                       /* only when links are not followed */
+    };
+    bool platform_path_info(const char *path, bool follow_links, PathInfo *out); /* false: errno says why */
+
     /* The names in a folder, without "." and "..". */
     class PlatformDir
     {

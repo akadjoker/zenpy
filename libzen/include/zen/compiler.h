@@ -213,6 +213,8 @@ namespace zen
         int local_count;
         int scope_depth;
         LocVarRecord *locvar_records = nullptr;
+        bool reads_doc = false; /* the next block is the body of the function */
+        int doc = 0;            /* ObjFunc::doc */
         int locvar_record_count = 0;
         int locvar_record_capacity = 0;
 
@@ -467,6 +469,7 @@ namespace zen
             int arg = -1; /* where the innermost takes the function */
         };
         bool method_decorators(MethodDecorators &d);
+        bool several_fields(const Token &first);
         bool method_alias(const Token &name, int class_reg);
         void decorated_class();
         void struct_declaration();
@@ -500,7 +503,7 @@ namespace zen
         void with_statement();
         void class_docstring(int class_reg);
         void type_alias_statement();
-        void with_item(int line);
+        void with_item(int line, bool bracketed);
         void emit_invoke_named(int base, int nargs, const char *name, int line);
         void finally_dispatch(const CompilerState::FinallyCtx &ctx, int act_reg, int val_reg, int line);
         void raise_statement();
@@ -517,6 +520,9 @@ namespace zen
         void pass_statement();
         void assert_statement();
         void del_statement();
+        void del_target();
+        bool write_through_dict(int obj, int reg);
+        bool del_name();
         const char *del_stop_at_ = nullptr; /* `del a.b` / `del a[k]`: the parse of `a` stops at this `.` or `[` */
         void print_statement();
         bool print_statement_ahead();
@@ -546,6 +552,7 @@ namespace zen
         int target_depth_ = 0;
         int unpack_to_temps(int src, int count, int star = -1);
         void store_target_list(int src_base);
+        void store_one_target(int src); /* a name, an attribute, an index or a bracketed list of them */
         bool for_targets_complex();
         void skip_for_targets();
         void store_target(int src);

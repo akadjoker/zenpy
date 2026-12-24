@@ -220,6 +220,9 @@ namespace zen
     bool zen_set_fill(VM *vm, ObjSet *st, Value src);
     /* builtin_file.cpp: open(path, mode="r"), and the File class it makes, defined as the global File */
     int zen_open_file(VM *vm, Value *args, int nargs);
+    /* An object with __fspath__ (a pathlib.Path) becomes its path in *v, which must be a rooted slot. True: *v is a string. */
+    bool zen_fspath(VM *vm, Value *v);
+    inline bool zen_path_arg(VM *vm, Value *v) { return is_string(*v) || zen_fspath(vm, v); }
     void zen_define_file_class(VM *vm);
     /* The lines of raw[0..n), each with its "\n", as a new list in *root (a register or a rooted slot); "\r\n" and "\r"
     ** end one too when `text`. Writes in raw. */
@@ -227,6 +230,8 @@ namespace zen
     int zen_isinstance(VM *vm, Value obj, Value cls); /* 1, 0, or -1: cls is no type and no tuple of types (no error set) */
     /* builtin_methods.cpp: self.name(args) for a builtin type, where OP_INVOKE has no case of its own. 1: done, the result
     ** in *out; 0: the type has no such method; -1: the error is set. It may run script code. */
+    /* vars(x): a new dict with what the object holds; false with the error set. */
+    bool zen_vars(VM *vm, Value subject, Value *out);
     int zen_extra_method(VM *vm, Value self, const char *name, Value *args, int nargs, Value *out);
     /* Does zen_extra_method know the name, for a value or for the type function itself (str, dict)? */
     bool zen_has_extra_method(Value self, const char *name);

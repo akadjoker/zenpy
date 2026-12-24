@@ -172,4 +172,8 @@ class Size:
 
 
 assert Size(1) < Size(2) and Size(2) > Size(1) and Size(1) <= Size(1) and not Size(1) > Size(1)
+half = partial(show_int, 1)
+named = partial(add, 1, b=2)
+assert half() == "int" and half.func is show_int and half.args == (1,) and half.keywords == {}
+assert named() == 3 and named.args == (1,) and named.keywords == {"b": 2}
 print("ok")

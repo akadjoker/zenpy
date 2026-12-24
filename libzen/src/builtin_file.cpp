@@ -408,10 +408,23 @@ namespace zen
         }
     }
 
+    bool zen_fspath(VM *vm, Value *v)
+    {
+        Value fn;
+        if (is_instance(*v) && vm->find_instance_method(*v, "__fspath__", &fn))
+        {
+            Value none = val_nil();
+            const Value path = vm->call_method(*v, fn, &none, 0);
+            if (!vm->had_error())
+                *v = path;
+        }
+        return is_string(*v);
+    }
+
     /* open(file, mode="r", buffering, encoding, errors, newline=None): the middle three change nothing */
     int zen_open_file(VM *vm, Value *args, int nargs)
     {
-        if ((unsigned)(nargs - 1) > 5u || !is_string(args[0]) || (nargs >= 2 && !is_string(args[1])))
+        if ((unsigned)(nargs - 1) > 5u || !zen_path_arg(vm, &args[0]) || (nargs >= 2 && !is_string(args[1])))
         {
             vm->runtime_error("TypeError: open() expects a path string and an optional mode string");
             return -1;

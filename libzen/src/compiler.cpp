@@ -2035,7 +2035,7 @@ namespace zen
         /* The builtin names that take their slot only when a program reads them. */
         if (vm_ && is_undefined_global(vm_->get_global(gidx)) && !is_module_var(name.start, name.length))
         {
-            char text[16];
+            char text[32];
             const int len = name.length < (int)sizeof text ? name.length : 0;
             memcpy(text, name.start, (size_t)len);
             text[len] = '\0';
@@ -2625,6 +2625,8 @@ namespace zen
     Token Compiler::scan_signature(Lexer &scan, const char *owner, int owner_len,
                                    const Token &name, uint8_t decorated)
     {
+        if (owner && token_is(name, "__new__")) /* static without saying so: cls is a parameter */
+            decorated |= kSigStatic;
         const bool static_method = (decorated & kSigStatic) != 0;
         SigParam tmp[kMaxSigParams];
         int n = 0;

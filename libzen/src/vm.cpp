@@ -222,6 +222,7 @@ namespace zen
         /* Free gray list */
         if (gc_.gray_list)
             free(gc_.gray_list);
+        free(gc_.func_attrs);
         /* Free intern table (allocated with calloc, not arena) */
         if (gc_.strings)
         {
@@ -527,16 +528,13 @@ namespace zen
             int required = func->arity - func->default_count;
             if (nargs < required || nargs > func->arity)
             {
-                if (func->default_count > 0)
-                    runtime_error("TypeError: expected %d to %d args but got %d", required, func->arity, nargs);
-                else
-                    runtime_error("TypeError: expected %d args but got %d", func->arity, nargs);
+                raise_argument_count(func, nargs);
                 return val_nil();
             }
         }
         else if (nargs < (-func->arity) - 1 - func->default_count)
         {
-            runtime_error("TypeError: expected at least %d args but got %d", (-func->arity) - 1 - func->default_count, nargs);
+            raise_argument_count(func, nargs);
             return val_nil();
         }
 
@@ -756,8 +754,11 @@ namespace zen
     {
         if (!klass->constructable)
         {
-            Value slot[2] = {val_nil(), nargs > 0 ? args[0] : val_nil()};
-            return construct_other(klass, slot, nargs) ? slot[0] : val_nil();
+            ct::Vector<Value> slot; /* where a call has the class, then the arguments */
+            slot.push_back(val_nil());
+            for (int i = 0; i < nargs; i++)
+                slot.push_back(args[i]);
+            return construct_other(klass, slot.data(), nargs) ? slot[0] : val_nil();
         }
         const Value init = (init_selector_ >= 0 && init_selector_ < klass->vtable_size) ? klass->vtable[init_selector_]
                                                                                          : val_nil();
@@ -2037,10 +2038,7 @@ namespace zen
             int required = func->arity - func->default_count;
             if (nargs < required || nargs > func->arity)
             {
-                if (func->default_count > 0)
-                    runtime_error("TypeError: expected %d to %d args but got %d", required, func->arity, nargs);
-                else
-                    runtime_error("TypeError: expected %d args but got %d", func->arity, nargs);
+                raise_argument_count(func, nargs);
                 return false;
             }
         }
@@ -2050,7 +2048,7 @@ namespace zen
             int min_args = (-func->arity) - 1 - func->default_count;
             if (nargs < min_args)
             {
-                runtime_error("TypeError: expected at least %d args but got %d", min_args, nargs);
+                raise_argument_count(func, nargs);
                 return false;
             }
         }
@@ -2208,16 +2206,13 @@ namespace zen
             const int required = func->arity - func->default_count;
             if (nargs < required || nargs > func->arity)
             {
-                if (func->default_count > 0)
-                    runtime_error("TypeError: expected %d to %d args but got %d", required, func->arity, nargs);
-                else
-                    runtime_error("TypeError: expected %d args but got %d", func->arity, nargs);
+                raise_argument_count(func, nargs);
                 return nullptr;
             }
         }
         else if (nargs < (-func->arity) - 1 - func->default_count)
         {
-            runtime_error("TypeError: expected at least %d args but got %d", (-func->arity) - 1 - func->default_count, nargs);
+            raise_argument_count(func, nargs);
             return nullptr;
         }
 
@@ -2710,6 +2705,8 @@ namespace zen
 
     bool VM::builtin_method_value(Value receiver, ObjString *name, Value *out)
     {
+        if (function_attr(receiver, name, out))
+            return true;
         if (is_vec(receiver) || is_instance(receiver) || !builtin_type_has_method(receiver, name->chars))
             return false;
         /* the name keeps its own selector: another's would send the call to a method that is not this one */
@@ -3262,6 +3259,41 @@ namespace zen
     ** 6. Return the map (caller caches it)
     ** ========================================================= */
 
+    /* 'a' / 'a' and 'b' / 'a', 'b', and 'c' */
+    void VM::raise_missing_arguments(const ObjFunc *fn, ObjString *const *names, int count)
+    {
+        char list[600];
+        int n = 0;
+        list[0] = '\0';
+        for (int i = 0; names && i < count && n < (int)sizeof(list); i++)
+            n += snprintf(list + n, sizeof(list) - (size_t)n, "%s'%s'",
+                          i == 0 ? ": " : i + 1 < count ? ", " : count == 2 ? " and " : ", and ", names[i]->chars);
+        runtime_error("TypeError: %s() missing %d required positional argument%s%s", fn->name ? fn->name->chars : "function", count,
+                      count == 1 ? "" : "s", list);
+    }
+
+    void VM::raise_argument_count(const ObjFunc *fn, int nargs)
+    {
+        const char *fname = fn->name ? fn->name->chars : "function";
+        const int most = fn->arity >= 0 ? fn->arity : (-fn->arity) - 1;
+        const int required = most - fn->default_count;
+        if (nargs < required)
+        {
+            raise_missing_arguments(fn, fn->param_name_count >= required ? fn->param_names + nargs : nullptr, required - nargs);
+            return;
+        }
+        /* Python counts the receiver of a method too; it is no parameter here. */
+        const int self = strchr(fname, '.') && fn->method_kind != 1 ? 1 : 0;
+        const int given = nargs + self;
+        char range[64];
+        if (fn->default_count > 0)
+            snprintf(range, sizeof(range), "from %d to %d", required + self, most + self);
+        else
+            snprintf(range, sizeof(range), "%d", most + self);
+        runtime_error("TypeError: %s() takes %s positional argument%s but %d %s given", fname, range,
+                      fn->default_count == 0 && most + self == 1 ? "" : "s", given, given == 1 ? "was" : "were");
+    }
+
     bool VM::bind_keyword_args(ObjFunc *fn, Value *args, int *nargs_io, ObjMap *kw, const Value *stack_end)
     {
         const char *fname = fn->name ? fn->name->chars : "function";
@@ -3279,6 +3311,8 @@ namespace zen
         }
         const int required = P - fn->default_count; /* the same with *args: the defaults belong to the last positional ones */
         int used = 0;
+        ObjString *missing[64];
+        int missing_count = 0; /* told last: a keyword that is no parameter comes first */
         for (int i = 0; i < P; i++)
         {
             bool found = false;
@@ -3299,25 +3333,8 @@ namespace zen
             }
             else if (i >= required && fn->defaults)
                 args[i] = fn->defaults[i - required];
-            else
-            {
-                int missing = 0;
-                const char *first = nullptr;
-                for (int j = i; j < P; j++)
-                {
-                    bool f2 = false;
-                    map_get(kw, val_obj((Obj *)fn->param_names[j]), &f2);
-                    if (!f2 && j < required)
-                    {
-                        if (!first)
-                            first = fn->param_names[j]->chars;
-                        missing++;
-                    }
-                }
-                runtime_error("TypeError: %s() missing %d required positional argument%s: '%s'", fname, missing,
-                              missing == 1 ? "" : "s", first ? first : fn->param_names[i]->chars);
-                return false;
-            }
+            else if (missing_count < 64)
+                missing[missing_count++] = fn->param_names[i];
         }
         if (used < kw->count)
         {
@@ -3357,6 +3374,11 @@ namespace zen
                 }
                 map_set(&gc_, extras, key, kw->nodes[mi].value);
             }
+        }
+        if (missing_count > 0)
+        {
+            raise_missing_arguments(fn, missing, missing_count);
+            return false;
         }
         if (np < P)
             *nargs_io = P;

@@ -59,7 +59,7 @@ namespace zen
             if (is_float(v)) return "float";
             if (is_vec(v)) return "vector";
             if (is_string(v)) return "str";
-            if (is_array(v)) return "list";
+            if (is_array(v)) return is_tuple(v) ? "tuple" : "list";
             if (is_map(v)) return "dict";
             if (is_set(v)) return "set";
             if (is_instance(v)) return as_instance(v)->klass->name->chars;

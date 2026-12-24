@@ -71,6 +71,8 @@ def fields(thing):
 def _plain(value, make):
     if hasattr(value, "_dc_fields"):
         return make([(row[0], _plain(getattr(value, row[0]), make)) for row in value._dc_fields()])
+    if isinstance(value, tuple):
+        return tuple([_plain(v, make) for v in value])
     if isinstance(value, list):
         return [_plain(v, make) for v in value]
     if isinstance(value, dict):
@@ -89,7 +91,7 @@ def asdict(obj, dict_factory=dict):
 
 
 def _values(pairs):
-    return [value for name, value in pairs]
+    return tuple([value for name, value in pairs])
 
 
 def astuple(obj):

@@ -73,7 +73,7 @@ namespace zen
         Value pack_args(VM *vm, Value *args, int nargs)
         {
             GC *gc = &vm->get_gc();
-            ObjArray *list = nargs > 0 ? new_array_inline(gc, nargs) : new_array(gc);
+            ObjArray *list = new_tuple(gc, nargs);
             for (int i = 0; i < nargs; i++)
                 *list->end++ = args[i];
             return val_obj((Obj *)list);
@@ -478,7 +478,7 @@ namespace zen
         if (is_int(v)) return "int";
         if (is_float(v)) return "float";
         if (is_string(v)) return "str";
-        if (is_array(v)) return "list";
+        if (is_array(v)) return is_tuple(v) ? "tuple" : "list";
         if (is_map(v)) return "dict";
         if (is_set(v)) return "set";
         if (is_instance(v)) return as_instance(v)->klass->name->chars;
@@ -582,7 +582,7 @@ namespace zen
             return val_nil();
         gc_pause(&gc_);
         ObjInstance *inst = new_instance(&gc_, klass); /* not make_instance: an error is already set here, and it gives up on one */
-        ObjArray *list = new_array_inline(&gc_, 1);
+        ObjArray *list = new_tuple(&gc_, 1);
         *list->end++ = val_obj((Obj *)make_string(message));
         if (inst->num_fields > kFieldArgs)
             inst->fields[kFieldArgs] = val_obj((Obj *)list);

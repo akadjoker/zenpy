@@ -1027,11 +1027,11 @@ namespace zen
                 return -1;
             }
             GC *gc = &vm->get_gc();
-            ObjArray *internal = new_array(gc);
+            ObjArray *internal = new_tuple(gc, MT_N + 1);
             for (int i = 0; i < MT_N; i++)
                 array_push(gc, internal, val_int((int64_t)st->mt[i]));
             array_push(gc, internal, val_int(st->index));
-            ObjArray *state = new_array(gc);
+            ObjArray *state = new_tuple(gc, 3);
             array_push(gc, state, val_int(3));
             array_push(gc, state, val_obj((Obj *)internal));
             array_push(gc, state, st->has_gauss ? val_float(st->gauss_next) : val_nil());

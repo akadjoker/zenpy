@@ -84,7 +84,7 @@ namespace zen
             GC *gc = &vm->get_gc();
             gc_pause(gc);
             ObjInstance *e = new_instance(gc, as_class(native_error_class(vm, kStateName, "error", state_hint)));
-            ObjArray *args = new_array_inline(gc, 1);
+            ObjArray *args = new_tuple(gc, 1);
             array_push(gc, args, val_obj((Obj *)vm->make_string(text)));
             e->fields[0] = val_obj((Obj *)args);
             gc_write_barrier(gc, (Obj *)e, (Obj *)args);

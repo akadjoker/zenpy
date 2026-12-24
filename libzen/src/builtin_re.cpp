@@ -1676,7 +1676,7 @@ namespace zen
                 }
                 text = val_obj((Obj *)create_string(gc, full.data(), (int)full.size()));
             }
-            ObjArray *args = new_array_inline(gc, 1);
+            ObjArray *args = new_tuple(gc, 1);
             array_push(gc, args, text);
             const Value fields[] = {val_obj((Obj *)args), val_nil(), shared(msg), shared(pattern), pos, line, col};
             for (int i = 0; i < 7; i++)
@@ -2086,7 +2086,7 @@ namespace zen
                 return 1;
             }
             GC *gc = &vm->get_gc();
-            ObjArray *list = new_array_inline(gc, nargs);
+            ObjArray *list = new_tuple(gc, nargs);
             for (int i = 0; i < nargs; i++)
             {
                 const int32_t g = group_arg(vm, self, m, args[i]);
@@ -2107,7 +2107,7 @@ namespace zen
             if (!m || !bind(vm, sig, args, nargs, &none, &given))
                 return -1;
             GC *gc = &vm->get_gc();
-            ObjArray *list = m->groups > 1 ? new_array_inline(gc, m->groups - 1) : new_array(gc);
+            ObjArray *list = new_tuple(gc, m->groups - 1);
             for (int32_t g = 1; g < m->groups; g++)
                 array_push(gc, list, group_value(vm, args[-1], m, g, none));
             args[0] = val_obj((Obj *)list);
@@ -2177,7 +2177,7 @@ namespace zen
             if (!m)
                 return -1;
             GC *gc = &vm->get_gc();
-            ObjArray *list = new_array_inline(gc, 2);
+            ObjArray *list = new_tuple(gc, 2);
             array_push(gc, list, offset(m->span[2 * g]));
             array_push(gc, list, offset(m->span[2 * g + 1]));
             args[0] = val_obj((Obj *)list);
@@ -2549,7 +2549,7 @@ namespace zen
                         array_push(gc, list, capture(vm, p, s->chars, caps, groups, empty));
                         continue;
                     }
-                    ObjArray *row = new_array_inline(gc, (int32_t)groups);
+                    ObjArray *row = new_tuple(gc, (int32_t)groups);
                     for (size_t g = 1; g <= groups; g++)
                         array_push(gc, row, capture(vm, p, s->chars, caps, g, empty));
                     array_push(gc, list, val_obj((Obj *)row));
@@ -2672,7 +2672,7 @@ namespace zen
             if (with_count)
             {
                 GC *gc = &vm->get_gc();
-                ObjArray *pair = new_array_inline(gc, 2);
+                ObjArray *pair = new_tuple(gc, 2);
                 array_push(gc, pair, shared(result));
                 array_push(gc, pair, val_int(n));
                 result = val_obj((Obj *)pair);

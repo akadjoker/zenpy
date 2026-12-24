@@ -229,7 +229,7 @@ def itemgetter(*items):
             b = obj[second]
             if b is None and isMap(obj) and second not in obj:
                 raise KeyError(second)
-            return [a, b]
+            return (a, b)
         return get_two
     keys = list(items)
 
@@ -240,7 +240,7 @@ def itemgetter(*items):
             if v is None and isMap(obj) and k not in obj:
                 raise KeyError(k)
             out.append(v)
-        return out
+        return tuple(out)
     return get_many
 
 
@@ -273,7 +273,7 @@ def attrgetter(attr, *attrs):
             for p in path:
                 v = getattr(v, p)
             out.append(v)
-        return out
+        return tuple(out)
     return get_paths
 
 

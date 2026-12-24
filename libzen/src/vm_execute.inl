@@ -515,6 +515,7 @@
             &&lbl_OP_ZIPNEXT,
             &&lbl_OP_MUL, &&lbl_OP_DIV, &&lbl_OP_IDIV, &&lbl_OP_MOD, &&lbl_OP_POW, &&lbl_OP_SHL, &&lbl_OP_SHR, &&lbl_OP_ADDI, &&lbl_OP_SUBI, /* OP_MUL_AUG .. OP_SUBI_AUG */
             &&lbl_OP_COLD,
+            &&lbl_OP_NEWTUPLE,
         };
 
         /* Same rule as s_opnames in debug.cpp, and worse when it breaks: a
@@ -817,7 +818,7 @@
                     R[ZEN_A(i)] = val_obj((Obj *)new_string_concat(&gc_, sb, as_string(vc)));
                 }
             }
-            else if (is_array(vb) && ZEN_OP(i) == OP_ADD_AUG && (is_array(vc) || is_string(vc)))
+            else if (is_array(vb) && ZEN_OP(i) == OP_ADD_AUG && !is_tuple(vb) && (is_array(vc) || is_string(vc)))
             {
                 /* xs += ys: the list itself grows, every alias sees it */
                 list_extend(&gc_, as_array(vb), vc);
@@ -830,6 +831,7 @@
                 ObjArray *xa = as_array(vb), *xb = as_array(vc);
                 gc_pause(&gc_);
                 ObjArray *r = new_array(&gc_);
+                array_same_kind(r, xa);
                 if (arr_count(xa) > 0)
                     array_push_n(&gc_, r, xa->data, arr_count(xa));
                 if (arr_count(xb) > 0)
@@ -1094,6 +1096,7 @@
                     ERROR_EXIT();
                 gc_pause(&gc_);
                 ObjArray *r = new_array(&gc_);
+                array_same_kind(r, src);
                 for (int64_t k = 0; k < n && cnt > 0; k++)
                     array_push_n(&gc_, r, src->data, cnt);
                 /* Rooted before the resume so the collection below cannot
@@ -2263,7 +2266,7 @@
                     FILL_VARARG_DEFAULTS(fn, new_frame->base + so, nargs, min_args);
                     int extra = nargs - min_args;
                     gc_pause(&gc_);
-                    ObjArray *arr = new_array(&gc_);
+                    ObjArray *arr = new_tuple(&gc_, extra);
                     if (extra > 0)
                         array_push_n(&gc_, arr, new_frame->base + so + min_args, extra);
                     new_frame->base[so + min_args] = val_obj((Obj *)arr);
@@ -2417,7 +2420,7 @@
                         FILL_VARARG_DEFAULTS(fn, new_frame->base + 1, nargs, min_args);
                         const int extra = nargs - min_args;
                         gc_pause(&gc_);
-                        ObjArray *rest = new_array(&gc_);
+                        ObjArray *rest = new_tuple(&gc_, extra);
                         if (extra > 0)
                             array_push_n(&gc_, rest, new_frame->base + 1 + min_args, extra);
                         new_frame->base[1 + min_args] = val_obj((Obj *)rest);
@@ -2562,7 +2565,7 @@
                 FILL_VARARG_DEFAULTS(fn, new_frame->base + ngeneric, nvalue, min_args);
                 int extra = nvalue - min_args;
                 gc_pause(&gc_);
-                ObjArray *arr = new_array(&gc_);
+                ObjArray *arr = new_tuple(&gc_, extra);
                 if (extra > 0)
                     array_push_n(&gc_, arr, new_frame->base + ngeneric + min_args, extra);
                 new_frame->base[ngeneric + min_args] = val_obj((Obj *)arr);
@@ -3497,6 +3500,13 @@
             const int n = ZEN_B(i);
             ObjArray *arr = n ? new_array_inline(&gc_, n) : new_array(&gc_);
             R[ZEN_A(i)] = val_obj((Obj *)arr);
+            NEXT();
+        }
+
+        CASE(OP_NEWTUPLE)
+        {
+            const uint32_t i = *ip;
+            R[ZEN_A(i)] = val_obj((Obj *)new_tuple(&gc_, ZEN_B(i)));
             NEXT();
         }
 
@@ -4531,6 +4541,7 @@
                 }
                 ObjArray *result = new_array(&gc_);
                 R[dst] = val_obj((Obj *)result); /* root before push triggers GC */
+                array_same_kind(result, src);
                 if (step > 0)
                 {
                     for (int32_t k = start; k < stop; k += step)
@@ -4760,7 +4771,7 @@
                         FILL_VARARG_DEFAULTS(fn, new_frame->base + 1, arg_count, min_args);
                         int extra = arg_count - min_args;
                         gc_pause(&gc_);
-                        ObjArray *arr = new_array(&gc_);
+                        ObjArray *arr = new_tuple(&gc_, extra);
                         if (extra > 0)
                             array_push_n(&gc_, arr, new_frame->base + 1 + min_args, extra);
                         new_frame->base[1 + min_args] = val_obj((Obj *)arr);
@@ -5029,7 +5040,7 @@
                     FILL_VARARG_DEFAULTS(fn, new_frame->base + 1 + ngeneric, nvalue, min_args);
                     int extra = nvalue - min_args;
                     gc_pause(&gc_);
-                    ObjArray *arr = new_array(&gc_);
+                    ObjArray *arr = new_tuple(&gc_, extra);
                     if (extra > 0)
                         array_push_n(&gc_, arr, new_frame->base + 1 + ngeneric + min_args, extra);
                     new_frame->base[1 + ngeneric + min_args] = val_obj((Obj *)arr);
@@ -5337,7 +5348,7 @@
                     FILL_VARARG_DEFAULTS(fn, new_frame->base + 1, arg_count, min_args);
                     int extra = arg_count - min_args;
                     gc_pause(&gc_);
-                    ObjArray *arr = new_array(&gc_);
+                    ObjArray *arr = new_tuple(&gc_, extra);
                     if (extra > 0)
                         array_push_n(&gc_, arr, new_frame->base + 1 + min_args, extra);
                     new_frame->base[1 + min_args] = val_obj((Obj *)arr);

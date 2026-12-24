@@ -213,7 +213,7 @@ namespace zen
             GC *gc = &vm->get_gc();
             const uint16_t probe = 1;
             /* the Python whose behaviour zen follows: `sys.version_info >= (3, 8)` compares as a list */
-            ObjArray *version = new_array(gc);
+            ObjArray *version = new_tuple(gc, 3);
             for (int part : {3, 12, 0})
                 array_push(gc, version, val_int(part));
             vm->module_define("version_info", val_obj((Obj *)version));

@@ -566,7 +566,7 @@ namespace zen
             for (int i = nargs; i < min_args && func->default_count > 0; i++)
                 base[so + i] = func->defaults[i - (min_args - func->default_count)];
             gc_pause(&gc_);
-            ObjArray *packed = new_array(&gc_);
+            ObjArray *packed = new_tuple(&gc_, nargs - min_args);
             if (nargs > min_args)
                 array_push_n(&gc_, packed, base + so + min_args, nargs - min_args);
             base[so + min_args] = val_obj((Obj *)packed);
@@ -2085,7 +2085,7 @@ namespace zen
             for (int i = nargs; i < min_args && func->default_count > 0; i++)
                 frame->base[so + i] = func->defaults[i - (min_args - func->default_count)];
             gc_pause(&gc_);
-            ObjArray *arr = new_array(&gc_);
+            ObjArray *arr = new_tuple(&gc_, extra);
             if (extra > 0)
                 array_push_n(&gc_, arr, frame->base + so + min_args, extra);
             frame->base[so + min_args] = val_obj((Obj *)arr);
@@ -2247,7 +2247,7 @@ namespace zen
                 base[so + i] = func->defaults[i - (min_args - func->default_count)];
             const int extra = nargs - min_args;
             gc_pause(&gc_);
-            ObjArray *rest = new_array(&gc_);
+            ObjArray *rest = new_tuple(&gc_, extra);
             if (extra > 0)
                 array_push_n(&gc_, rest, base + so + min_args, extra);
             base[so + min_args] = val_obj((Obj *)rest);

@@ -10,7 +10,7 @@
 
 namespace zen
 {
-    /* OP_NEWARRAY at `at` makes room for `count` values inside the list (a literal whose size is known). */
+    /* OP_NEWARRAY or OP_NEWTUPLE at `at` makes room for `count` values inside the list (a literal whose size is known). */
     static void size_array_literal(Emitter &e, int at, int count)
     {
         if (count > 0 && count <= kArrayLiteralInline)
@@ -64,7 +64,7 @@ namespace zen
         /* Array reg must differ from the first item's to avoid overwriting it */
         const int reg = alloc_reg();
         const int new_at = state_->emitter.current_offset();
-        state_->emitter.emit_abc(OP_NEWARRAY, reg, 0, 0, line);
+        state_->emitter.emit_abc(OP_NEWTUPLE, reg, 0, 0, line);
         int count = 1;
         if (first >= 0)
             state_->emitter.emit_abc(OP_APPEND, reg, first, 0, line);
@@ -128,7 +128,7 @@ namespace zen
         if (match(TOK_RPAREN)) /* () */
         {
             int reg = (dest >= 0) ? dest : alloc_reg();
-            state_->emitter.emit_abc(OP_NEWARRAY, reg, 0, 0, line);
+            state_->emitter.emit_abc(OP_NEWTUPLE, reg, 0, 0, line);
             return reg;
         }
         const LexerState body_lex = lexer_.save_state();
@@ -3238,7 +3238,7 @@ namespace zen
             return index;
         int tup = alloc_reg();
         const int new_at = state_->emitter.current_offset();
-        state_->emitter.emit_abc(OP_NEWARRAY, tup, 0, 0, previous_.line);
+        state_->emitter.emit_abc(OP_NEWTUPLE, tup, 0, 0, previous_.line);
         state_->emitter.emit_abc(OP_APPEND, tup, index, 0, previous_.line);
         int count = 1;
         while (match(TOK_COMMA))

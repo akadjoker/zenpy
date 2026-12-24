@@ -502,7 +502,7 @@ namespace zen
     static Value math_pair(VM *vm, Value first, Value second)
     {
         GC *gc = &vm->get_gc();
-        ObjArray *r = new_array(gc);
+        ObjArray *r = new_tuple(gc, 2);
         array_push(gc, r, first);
         array_push(gc, r, second);
         return val_obj((Obj *)r);

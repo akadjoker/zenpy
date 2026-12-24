@@ -372,7 +372,8 @@ namespace zen
         OP_SUBI_AUG,
         /* One opcode for the rare work that needs the VM but no speed: C is a ColdOp, A and B its registers. */
         OP_COLD,
-        OP_LAST = OP_COLD, /* s_opnames (debug.cpp) and dispatch_table (vm_execute.inl) are sized
+        OP_NEWTUPLE, /* OP_NEWARRAY for a tuple */
+        OP_LAST = OP_NEWTUPLE, /* s_opnames (debug.cpp) and dispatch_table (vm_execute.inl) are sized
                             ** against this one and static_assert on it. Add new opcodes above,
                             ** and their entry to both tables. */
     };

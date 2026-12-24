@@ -374,7 +374,7 @@ namespace zen
         }
 
         GC *gc = &vm->get_gc();
-        ObjArray *result = new_array(gc);
+        ObjArray *result = new_tuple(gc, count);
 
         int offset = 0;
         for (int i = 0; i < count; i++)
@@ -499,7 +499,7 @@ namespace zen
         }
 
         GC *gc = &vm->get_gc();
-        ObjArray *result = new_array(gc);
+        ObjArray *result = new_tuple(gc, count);
 
         int offset = (int)base_offset;
         for (int i = 0; i < count; i++)

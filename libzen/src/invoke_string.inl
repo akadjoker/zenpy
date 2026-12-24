@@ -611,7 +611,7 @@ case STR_RPARTITION:
         RT_ERROR("%s() expects one non-empty separator", mname);
     ObjString *sep = as_string(args[0]);
     gc_pause(&gc_);
-    ObjArray *result = new_array(&gc_);
+    ObjArray *result = new_tuple(&gc_, 3);
     R[base] = val_obj((Obj *)result);
     bool right = vm_method == STR_RPARTITION;
     int k = -1;

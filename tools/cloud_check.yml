@@ -8,6 +8,9 @@ on:
       base:
         description: commit to measure against
         required: true
+      only:
+        description: one job (tests, sanitizers, gc-stress, measure) or all
+        default: all
 
 concurrency:
   group: check-${{ github.ref }}
@@ -15,6 +18,7 @@ concurrency:
 
 jobs:
   tests:
+    if: inputs.only == 'all' || inputs.only == 'tests'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -24,6 +28,8 @@ jobs:
       - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
       - run: cmake --build build
+      - uses: actions/upload-artifact@v4
+        with: { name: zen-release, path: bin/zen, retention-days: 2 }
       - name: Test suite
         run: mkdir -p build-release && ln -sfn "$PWD/bin" build-release/bin && ZEN_BIN="$PWD/bin" bash ./run_tests.sh --verbose
       - name: Programs against CPython
@@ -39,6 +45,7 @@ jobs:
           done
 
   sanitizers:
+    if: inputs.only == 'all' || inputs.only == 'sanitizers'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env: { ASAN_OPTIONS: "halt_on_error=1:detect_leaks=0", UBSAN_OPTIONS: "halt_on_error=1" }
@@ -47,10 +54,13 @@ jobs:
       - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
       - run: cmake --build build
+      - uses: actions/upload-artifact@v4
+        with: { name: zen-asan, path: bin/zen, retention-days: 2 }
       - run: mkdir -p build-release && ln -sfn "$PWD/bin" build-release/bin && ZEN_BIN="$PWD/bin" bash ./run_tests.sh --verbose
 
   # Every allocation collects: memory that nothing holds shows here.
   gc-stress:
+    if: inputs.only == 'all' || inputs.only == 'gc-stress'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -72,6 +82,7 @@ jobs:
           echo "ran $ran"; exit $bad
 
   measure:
+    if: inputs.only == 'all' || inputs.only == 'measure'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:

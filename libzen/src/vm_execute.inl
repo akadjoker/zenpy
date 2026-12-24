@@ -2695,7 +2695,9 @@
                     R[ZEN_A(i)] = R[next_default - 1];
                     NEXT();
                 }
-                RT_ERROR("next() on an exhausted generator");
+                SAVE_IP();
+                raise_stop_iteration(val_nil());
+                ERROR_EXIT();
             }
             if (target->state == FIBER_RUNNING)
             {
@@ -2746,7 +2748,9 @@
                     R[ZEN_A(i)] = R[next_default - 1];
                     NEXT();
                 }
-                RT_ERROR("next() on an exhausted generator");
+                SAVE_IP();
+                raise_stop_iteration(target->transfer_value);
+                ERROR_EXIT();
             }
             R[ZEN_A(i)] = target->transfer_value;
             NEXT();

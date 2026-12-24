@@ -544,6 +544,7 @@ namespace zen
         void raise_value(Value value, bool reraise);
         /* KeyError with the key itself as its argument, so str(e) is repr(key). */
         ZEN_FAILURE void raise_key_error(Value key);
+        ZEN_FAILURE void raise_stop_iteration(Value returned); /* e.value: what the generator returned */
 
     private:
 /*

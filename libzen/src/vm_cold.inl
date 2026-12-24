@@ -193,6 +193,7 @@
             return -1;
         }
         Value it = args[0], pos = val_int(-1), item;
+        const ObjFiber *ending = is_fiber(it) && as_fiber(it)->state != FIBER_DONE ? as_fiber(it) : nullptr;
         if (!is_fiber(it) && !is_instance(it))
         {
             vm->runtime_error("TypeError: '%s' object is not an iterator", zen_type_name(it));
@@ -205,7 +206,7 @@
         {
             if (nargs < 2)
             {
-                vm->runtime_error("StopIteration: ");
+                vm->raise_stop_iteration(ending ? ending->transfer_value : val_nil());
                 return -1;
             }
             item = args[1];
@@ -1570,6 +1571,7 @@
             return generator_close(gen) ? 1 : -1;
         }
         int step;
+        const bool ended_before = gen->state == FIBER_DONE;
         if (raise)
         {
             Value exc = nargs > 1 && !is_nil(args[1]) ? args[1] : args[0]; /* throw(type, value, traceback), the old way */
@@ -1589,7 +1591,7 @@
         if (step == 1)
             return 1;
         if (!had_error_)
-            runtime_error("StopIteration");
+            raise_stop_iteration(ended_before ? val_nil() : gen->transfer_value);
         return -1;
     }
 

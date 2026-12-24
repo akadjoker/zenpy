@@ -266,6 +266,14 @@ namespace zen
             return 1;
         }
 
+        int stop_value(VM *, Value *args, int)
+        {
+            const ObjInstance *exc = self_of(args);
+            const Value list = exc->num_fields > kFieldArgs ? exc->fields[kFieldArgs] : val_nil();
+            args[0] = is_array(list) && arr_count(as_array(list)) > 0 ? as_array(list)->data[0] : val_nil();
+            return 1;
+        }
+
         int exc_repr(VM *vm, Value *args, int)
         {
             ObjInstance *self = self_of(args);
@@ -337,8 +345,6 @@ namespace zen
                 return VM::EXC_ATTRIBUTE;
             if (strstr(msg, "module") && strstr(msg, "not found"))
                 return VM::EXC_MODULE_NOT_FOUND;
-            if (strstr(msg, "exhausted generator"))
-                return VM::EXC_STOP_ITERATION;
             if (strstr(msg, "unsupported operand") || strstr(msg, "not callable") || strstr(msg, "expects") ||
                 (strstr(msg, "takes") && strstr(msg, "argument")) || (strstr(msg, "expected") && strstr(msg, "argument")) || strstr(msg, "unexpected keyword") ||
                 strstr(msg, "must be") || strstr(msg, "requires") || strstr(msg, "has no len") ||
@@ -514,6 +520,8 @@ namespace zen
                 b.method("__str__", key_error_str, 1);
             else if (spec.kind == EXC_SYSTEM_EXIT)
                 b.property("code", system_exit_code);
+            else if (spec.kind == EXC_STOP_ITERATION)
+                b.property("value", stop_value);
             else if (spec.kind == EXC_OS)
                 b.method("__init__", os_init, -1).method("__str__", os_str, 1)
                     .property("errno", os_errno).property("strerror", os_strerror);
@@ -583,11 +591,27 @@ namespace zen
         gc_pause(&gc_);
         ObjInstance *inst = new_instance(&gc_, klass); /* not make_instance: an error is already set here, and it gives up on one */
         ObjArray *list = new_tuple(&gc_, 1);
-        *list->end++ = val_obj((Obj *)make_string(message));
+        if (*message || kind == EXC_KEY) /* raise_key_error puts the key there */
+            *list->end++ = val_obj((Obj *)make_string(message));
         if (inst->num_fields > kFieldArgs)
             inst->fields[kFieldArgs] = val_obj((Obj *)list);
         gc_resume(&gc_);
         return val_obj((Obj *)inst);
+    }
+
+    void VM::raise_stop_iteration(Value returned)
+    {
+        gc_pause(&gc_);
+        const Value exc = make_exception(EXC_STOP_ITERATION, "");
+        if (is_instance(exc) && as_instance(exc)->num_fields > kFieldArgs)
+        {
+            if (!is_nil(returned))
+                as_instance(exc)->fields[kFieldArgs] = pack_args(this, &returned, 1);
+            raise_value(exc, false);
+        }
+        else
+            runtime_error("StopIteration: ");
+        gc_resume(&gc_);
     }
 
     void VM::raise_key_error(Value key)

@@ -29,7 +29,7 @@ jobs:
       - name: Programs against CPython
         if: always()
         run: |
-          z="$PWD/bin/zen"
+          z="$PWD/bin/zen"; test -x "$z"
           bash tests/manual/modapps/run.sh "$z" || true
           bash tests/manual/natural2/run.sh "$z" || true
           echo "== natural scripts, unchanged"
@@ -82,8 +82,9 @@ jobs:
         run: |
           one() { cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ > /dev/null && cmake --build build --target zen; }
           cp -r tarefas/J53_bench tarefas/J59_bench bench tests /tmp/
-          one && strip -o /tmp/new.stripped bin/zen && cp bin/zen /tmp/zen.new
-          git checkout -qf ${{ inputs.base }} && rm -rf build bin && one && strip -o /tmp/base.stripped bin/zen && cp bin/zen /tmp/zen.base
+          set -e
+          one; strip -o /tmp/new.stripped bin/zen; cp bin/zen /tmp/zen.new
+          git checkout -qf ${{ inputs.base }}; rm -rf build bin; one; strip -o /tmp/base.stripped bin/zen; cp bin/zen /tmp/zen.base
           git checkout -qf ${{ github.sha }}
           ls -l /tmp/base.stripped /tmp/new.stripped; size /tmp/zen.base /tmp/zen.new
       - name: Instructions and time

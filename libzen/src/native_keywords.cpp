@@ -230,7 +230,7 @@ namespace zen
             bool found = false;
             ObjString *key = make_string(params[i].name, params[i].name_len);
             map_get(kw, val_obj((Obj *)key), &found);
-            if (found)
+            if (found && !params[i].dropped)
                 continue;
             if (params[i].dflt)
                 args[i] = default_value(this, params[i]);

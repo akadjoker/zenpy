@@ -21,7 +21,7 @@ bad = [
     lambda: s.partition("b", 1), lambda: s.rpartition("b", 1),
     lambda: d.get("a", 0, 1), lambda: d.setdefault("a", 0, 1), lambda: d.pop("a", 0, 1),
     lambda: json.stringify(1, 2, 3), lambda: struct.unpack_from("i", buf, 0, 1), lambda: File("x", "r", 1),
-    lambda: open("x", "r", 1),
+    lambda: open("x", "r", 1, None, None, "", True, None, 1),
 ]
 for i, f in enumerate(bad):
     assert te(f), "case %d" % i

@@ -392,6 +392,18 @@ namespace zen
             vm->runtime_error("TypeError: open() expects a path string and an optional mode string");
             return -1;
         }
+        if (nargs > 2 && !is_nil(args[2]) && !is_int(args[2]))
+        {
+            vm->runtime_error("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name(args[2]));
+            return -1;
+        }
+        for (int i = 3; i < nargs && i < 5; i++)
+            if (!is_nil(args[i]) && !is_string(args[i]))
+            {
+                vm->runtime_error("TypeError: open() argument '%s' must be str or None, not %s", i == 3 ? "encoding" : "errors",
+                                  zen_type_name(args[i]));
+                return -1;
+            }
         const Value newline = nargs == 6 ? args[5] : val_nil();
         nargs = nargs > 2 ? 2 : nargs;
         if (!is_nil(newline))

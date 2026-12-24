@@ -78,6 +78,14 @@ for newline, want in ((None, os.linesep), ("", "\n"), ("\n", "\n"), ("\r", "\r")
 with open(path, "w", encoding="utf-8", newline="", errors="strict", buffering=1) as f:
     f.write("a\nb\r\n")
 check(os.path.getsize(path), 5)
+with open(path, "r", 1, "utf-8", None, "") as f:  # by position too
+    check(f.readline(), "a\n")
+for wrong in (lambda: open(path, "r", "a"), lambda: open(path, "r", 1, 2), lambda: open(path, "r", 1, None, 3)):
+    try:
+        wrong()
+        raise AssertionError("no TypeError")
+    except TypeError as e:
+        print(e)
 for mode, newline in (("w", "x"), ("wb", ""), ("w", 3)):
     try:
         open(path, mode, newline=newline)

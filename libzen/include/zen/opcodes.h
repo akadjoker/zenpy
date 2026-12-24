@@ -404,6 +404,7 @@ namespace zen
         COLD_UNSET,       /* R[A] = no value yet: a local a nested function reads and that is assigned further down */
         COLD_NEED_LOCAL,  /* UnboundLocalError when R[A] has no value yet; R[B] is its name */
         COLD_NEED_FREE,   /* the same for a variable of a function around: NameError */
+        COLD_ABSTRACT,    /* the method R[A] is under @abstractmethod */
         COLD_COUNT
     };
 

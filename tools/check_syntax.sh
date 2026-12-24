@@ -8,7 +8,7 @@ import os, shlex, subprocess, sys
 ref = "libzen/src/memory.cpp"
 lines = subprocess.run(["ninja", "-C", "build-release", "-t", "compdb"], capture_output=True, text=True).stdout
 import json
-db = {os.path.realpath(os.path.join(e["directory"], e["file"])): e for e in json.loads(lines) if " -c " in e["command"]}
+db = {os.path.realpath(os.path.join(e["directory"], e["file"])): e for e in json.loads(lines) if " -c " in e["command"] and "zen_debug.dir" not in e["command"]}  # zen_debug has another dispatch
 bad = 0
 for f in sys.argv[1:]:
     path = os.path.realpath(f)

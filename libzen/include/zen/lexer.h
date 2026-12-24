@@ -172,6 +172,7 @@ namespace zen
 
     struct LexerState
     {
+        const char *source;
         const char *current;
         const char *start;
         int line;

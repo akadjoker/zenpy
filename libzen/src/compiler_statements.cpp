@@ -1338,6 +1338,7 @@ namespace zen
                 ; /* `@name(...)`: a value */
             else if (is_marker_decorator(last))
             {
+                d.abstract = d.abstract || token_is(last, "abstractmethod");
                 advance();
                 continue;
             }
@@ -1753,6 +1754,8 @@ namespace zen
                                                                 : COLD_FREE_METHOD,
                                              method_name.line);
                 }
+                if (deco.abstract)
+                    state_->emitter.emit_abc(OP_COLD, method_reg, 0, COLD_ABSTRACT, method_name.line);
                 if (deco.property)
                 {
                     const int prop_name = alloc_reg();

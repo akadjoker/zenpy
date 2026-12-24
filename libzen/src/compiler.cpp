@@ -9,6 +9,7 @@
 */
 
 #include "compiler.h"
+#include "dataclass_source.h"
 #include "zenconf.h"
 
 #include <cstdlib>
@@ -146,6 +147,20 @@ namespace zen
             gc_resume(gc_);
             return nullptr;
         }
+
+        ct::String expanded; /* the source, when it had dataclasses */
+        Token dataclass_token;
+        if (const char *message = expand_dataclasses(source, filename, expanded, &dataclass_token))
+        {
+            src_begin_ = source;
+            src_end_ = source + strlen(source);
+            current_fn_name_ = nullptr;
+            error_at(dataclass_token, message);
+            gc_resume(gc_);
+            return nullptr;
+        }
+        if (!expanded.empty())
+            source = expanded.c_str();
 
         sigs_ = nullptr; sig_count_ = 0; sig_cap_ = 0;
         sig_params_ = nullptr; sig_param_count_ = 0; sig_param_cap_ = 0;

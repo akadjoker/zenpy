@@ -870,7 +870,6 @@ namespace zen
     static const char *missing_module_hint(const char *name)
     {
         static const char *const hints[][2] = {
-            {"dataclasses", "; zenpy has no dataclasses: write the class with its __init__"},
             {"asyncio", "; a generator is the coroutine of zenpy"},
             {"threading", "; a script runs in one thread"},
             {"unittest", "; use assert"}};

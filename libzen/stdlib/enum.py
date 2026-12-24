@@ -59,9 +59,6 @@ class IntEnum(Enum):
     def __eq__(self, other):
         return self.value == _number(other)
 
-    def __ne__(self, other):
-        return self.value != _number(other)
-
     def __lt__(self, other):
         return self.value < _number(other)
 

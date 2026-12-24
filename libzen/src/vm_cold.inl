@@ -258,14 +258,6 @@
         return vm->had_error() ? -1 : 0;
     }
 
-    /* abc.abstractmethod: the function itself, marked for seal_class() */
-    static int late_mark_abstract(VM *, Value *args, int nargs)
-    {
-        if (nargs > 0 && is_obj(args[0]))
-            args[0].as.obj->flags |= OBJ_FLAG_ABSTRACT;
-        return nargs > 0 ? 1 : 0;
-    }
-
     /* A native method put in a class by hand: interning a selector for it would move the slots a .zbc file numbers. */
     static void add_hidden_method(VM *vm, ObjClass *k, const char *name, NativeFn fn, int arity)
     {
@@ -318,7 +310,7 @@
         if (!strcmp(name, "NotImplemented"))
             return singleton(&not_implemented_, "NotImplementedType", not_implemented_str);
         static const struct { const char *name; NativeFn fn; } kNatives[kLateNatives] = {
-            {"iter", late_iter}, {"next", late_next}, {"print", late_print}, {"__mark_abstract__", late_mark_abstract}};
+            {"iter", late_iter}, {"next", late_next}, {"print", late_print}};
         for (int i = 0; i < kLateNatives; i++)
         {
             if (strcmp(name, kNatives[i].name) != 0)
@@ -1565,6 +1557,13 @@
     {
         switch (kind)
         {
+        case COLD_ABSTRACT:
+        {
+            const Value fn = is_free_method(*a) ? as_bound_method(*a)->method : *a;
+            if (is_obj(fn) && fn.as.obj)
+                fn.as.obj->flags |= OBJ_FLAG_ABSTRACT;
+            return true;
+        }
         case COLD_INIT_RETURN:
             if (is_nil(*a))
                 return true;

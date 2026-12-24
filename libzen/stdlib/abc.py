@@ -12,4 +12,4 @@ class ABCMeta:
 
 
 def abstractmethod(function):
-    return __mark_abstract__(function)
+    return function  # the compiler marks the method when it reads the decorator

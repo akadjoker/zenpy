@@ -219,7 +219,7 @@
 #define ZEN_GC_SAFEPOINT()                                                     \
     do                                                                         \
     {                                                                          \
-        if (gc_.pause_depth == 0 && gc_stress_due())                           \
+        if (gc_.pause_depth == 0 && (gc_stress_due() || gc_.bytes_allocated > gc_.next_gc))                          \
         {                                                                      \
             SAVE_IP();                                                         \
             gc_collect(this);                                                  \
@@ -544,11 +544,21 @@
         goto *table[ZEN_OP(*ip)];      \
     } while (0)
 #else
+/* The plain loop jumps through a copy of the table in the VM: at a constant offset from `this`, which every handler
+** has at hand, it needs no register and no address of its own (LuaJIT keeps its table beside the state for the same). */
+#if ZEN_METERED
+#define ZEN_DISPATCH_TABLE dispatch_table
+#else
+#define ZEN_DISPATCH_TABLE dispatch_
+        static_assert(sizeof(dispatch_table) <= sizeof(dispatch_), "a slot for every opcode");
+        if (__builtin_expect(dispatch_[0] == nullptr, 0))
+            memcpy(dispatch_, dispatch_table, sizeof(dispatch_table));
+#endif
 #define DISPATCH()                     \
     do                                 \
     {                                  \
         ZEN_METER_TICK();              \
-        goto *dispatch_table[ZEN_OP(*ip)]; \
+        goto *ZEN_DISPATCH_TABLE[ZEN_OP(*ip)]; \
     } while (0)
 #endif
 #define CASE(op) lbl_##op:
@@ -6694,6 +6704,7 @@
 #endif
 
 #undef DISPATCH
+#undef ZEN_DISPATCH_TABLE
 #undef CASE
 #undef NEXT
 #undef LOAD_STATE

@@ -706,8 +706,8 @@ namespace zen
         void mark_late_builtins();
         ObjClass *slice_class_ = nullptr, *object_class_ = nullptr;
         Value ellipsis_ = val_nil(), not_implemented_ = val_nil();
-        static const int kLateNatives = 4;
-        Value late_natives_[kLateNatives] = {val_nil(), val_nil(), val_nil(), val_nil()}; /* iter, next, print, __mark_abstract__ */
+        static const int kLateNatives = 3;
+        Value late_natives_[kLateNatives] = {val_nil(), val_nil(), val_nil()}; /* iter, next, print */
         bool fatal_error_ = false; /* the error in flight cannot be caught (instruction budget, stop request) */
         bool handler_in_reach();
         bool unwind_to_handler(ObjFiber *fiber);
@@ -968,6 +968,10 @@ namespace zen
         int exit_status_ = 0;
 
         ZEN_COLD_CALL void gc_poll();
+
+#ifdef ZEN_COMPUTED_GOTO
+        const void *dispatch_[OP_LAST + 1] = {}; /* execute_plain's table of labels, filled when it first runs */
+#endif
     };
 
     /* =========================================================

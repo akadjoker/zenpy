@@ -1253,8 +1253,14 @@ namespace zen
                     return -1;
                 }
                 {
-                    const Value a = args[arg_idx];
                     const bool hex_oct = conv == 'x' || conv == 'X' || conv == 'o';
+                    if (is_instance(args[arg_idx]) && call_dunder(vm, args[arg_idx], hex_oct ? "__index__" : "__int__", &args[arg_idx]) != 0 &&
+                        vm->had_error())
+                    {
+                        free(out);
+                        return -1;
+                    }
+                    const Value a = args[arg_idx];
                     if (!(is_int(a) || is_bool(a) || (is_float(a) && !hex_oct)))
                     {
                         free(out);

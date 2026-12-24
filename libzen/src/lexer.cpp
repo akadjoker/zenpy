@@ -381,6 +381,8 @@ namespace zen
 
     void Lexer::skip_line_comment()
     {
+        if (current_[1] == '\x01') /* a line that dataclass_source.cpp added: the number of the next one */
+            line_ = atoi(current_ + 2) - 1;
         while (!is_at_end() && *current_ != '\n')
             current_++;
     }
@@ -802,6 +804,7 @@ namespace zen
     LexerState Lexer::save_state() const
     {
         LexerState s;
+        s.source = source_;
         s.current = current_;
         s.start = start_;
         s.line = line_;
@@ -813,6 +816,7 @@ namespace zen
 
     void Lexer::restore_state(const LexerState &s)
     {
+        source_ = s.source;
         current_ = s.current;
         start_ = s.start;
         line_ = s.line;

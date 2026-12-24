@@ -65,14 +65,14 @@ Parar de lançar trabalho, deixar a árvore limpa ou descrita, tudo com push. Re
 depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
 
 ## Estado
-- [x] T1 feita e com push às 18:15 (51914d1..09a5547): 372 testes passam, instruções -2,1 % em média; acima do limite só
+- [x] T1 feita e com push às 18:05 (51914d1..09a5547): 372 testes passam, instruções -2,1 % em média; acima do limite só
   `method_call` +1,26 % e `call_m_typed` +1,21 % (registos do clang), aceite; `.text` +15 KB
-- [ ] **T2 (J59) a decorrer** desde as 18:15, ramo `j59-alocacao`, base `build-release/bin/zen.09a5547`
+- [ ] **T2 (J59) a decorrer** desde as 18:06, ramo `j59-alocacao`, base `build-release/bin/zen.09a5547`
 - [x] T5b escrita e revista: `string`, `operator`, `functools`, `itertools`, `bisect`, `textwrap`, `statistics` (11 programas iguais ao
   CPython, `tests/manual/modapps/run.sh`). Falta embutir (T5a). O `copy.py` é provisório: o `deepcopy` marca as listas de origem
   enquanto corre e não copia instâncias; refazer em C++ (tabela por endereço, sem tocar na origem) antes de embutir.
 - [x] T5e/f em parte: `csv`, `datetime`, `logging`, `collections` (sem `deque`) escritos, 17 programas iguais ao CPython. Por fazer
   em C++: hora local em `time` (`localtime`, `strftime`) para `datetime.now()`; `deque`; rever `collections` depois do `__delitem__`.
 - [x] T6 em parte: caça a bugs feita, `J63_caca_natural.md`: 0 de 8 scripts naturais correm à primeira; a J62 foi reescrita com isso
-- [ ] T5d adiantada: módulo `re` em C++ fora da árvore de build (`libzen/modules_new/`), desde as 18:40
+- [ ] T5d adiantada: módulo `re` em C++ fora da árvore de build (`libzen/modules_new/`), desde as 18:13
 - [ ] T3  - [ ] T4  - [ ] T5  - [ ] T6

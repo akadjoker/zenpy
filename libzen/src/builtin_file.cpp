@@ -195,7 +195,6 @@ namespace zen
             return 1;
         }
 
-        /* The lines without their line breaks */
         int file_readlines(VM *vm, Value *args, int)
         {
             FileData *fd = file_of(vm, args, "readlines", READ);
@@ -203,21 +202,7 @@ namespace zen
             char *raw = fd ? file_bytes(vm, fd, "readlines", nullptr, &n) : nullptr;
             if (!raw)
                 return -1;
-            GC *gc = &vm->get_gc();
-            ObjArray *lines = new_array(gc);
-            args[0] = val_obj((Obj *)lines);
-            const char *p = raw, *e = raw + n;
-            while (p < e)
-            {
-                const char *nl = (const char *)memchr(p, '\n', (size_t)(e - p));
-                if (!nl)
-                    nl = e;
-                int len = (int)(nl - p);
-                if (len > 0 && p[len - 1] == '\r')
-                    len--;
-                array_push(gc, lines, val_obj((Obj *)vm->make_string(p, len)));
-                p = nl + 1;
-            }
+            zen_lines(vm, raw, n, !fd->binary, &args[0]);
             free(raw);
             return 1;
         }
@@ -368,6 +353,31 @@ namespace zen
             return 1;
         }
     } /* namespace */
+
+    void zen_lines(VM *vm, char *raw, long n, bool text, Value *root)
+    {
+        GC *gc = &vm->get_gc();
+        gc_pause(gc);
+        ObjArray *lines = new_array(gc);
+        *root = val_obj((Obj *)lines);
+        gc_resume(gc);
+        char *const end = raw + n;
+        for (char *p = raw; p < end;)
+        {
+            char *stop = (char *)memchr(p, '\n', (size_t)(end - p));
+            char *next = stop ? stop + 1 : end;
+            if (char *cr = text ? (char *)memchr(p, '\r', (size_t)((stop ? stop : end) - p)) : nullptr)
+            {
+                next = cr + 1 == stop ? next : cr + 1;
+                *cr = '\n';
+                stop = cr;
+            }
+            const int len = (int)((stop ? stop + 1 : end) - p);
+            array_push(gc, lines, val_nil()); /* it may collect: the line is made after it, and goes in with nothing between */
+            lines->end[-1] = val_obj((Obj *)create_string(gc, p, len));
+            p = next;
+        }
+    }
 
     int zen_open_file(VM *vm, Value *args, int nargs)
     {

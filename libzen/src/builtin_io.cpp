@@ -151,29 +151,7 @@ namespace zen
         cb.io.close(f, cb.userdata);
         if (!raw) { vm->runtime_error(n == -1 ? "OSError: io.readlines: cannot read it (a directory, or over 100 MB)" : n == -2 ? "MemoryError: io.readlines: out of memory" : "OSError: io.readlines: cannot read it (a directory?)"); return -1; }
 
-        /* GC_SAFE: the collector stays live in here. The array is rooted
-        ** through the args window (marked fiber stack); each line gets one
-        ** reusable root slot for the gap between make_string and the store —
-        ** array_push can allocate while growing, before the line is inside. */
-        GC *gc = &vm->get_gc();
-        ObjArray *arr = new_array(gc);
-        args[0] = val_obj((Obj *)arr);
-        Value *line_root = vm->root(val_nil());
-        if (!line_root) { free(raw); return -1; }
-        const char *p = raw;
-        const char *e = raw + n;
-        while (p < e)
-        {
-            const char *nl = (const char *)memchr(p, '\n', (size_t)(e - p));
-            if (!nl) nl = e;
-            int len = (int)(nl - p);
-            if (len > 0 && p[len - 1] == '\r') len--;
-            /* Unique lines: interning would grow the table with entries
-            ** nothing ever looks up again. create_string skips it. */
-            *line_root = val_obj((Obj *)create_string(gc, p, len));
-            array_push(gc, arr, *line_root);
-            p = nl + 1;
-        }
+        zen_lines(vm, raw, n, true, &args[0]); /* GC_SAFE: args is a register */
         free(raw);
         return 1;
     }

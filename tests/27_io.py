@@ -34,7 +34,7 @@ assert sz == 15
 # readlines
 lines = io.readlines(f1)
 assert len(lines) == 2
-assert lines[0] == "hello zen"
+assert lines[0] == "hello zen\n"
 assert lines[1] == "line2"
 
 # readbytes / writebytes

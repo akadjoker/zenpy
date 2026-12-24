@@ -223,7 +223,7 @@ f.close()
 # Read lines
 f = open("lines.txt")
 for line in f.readlines():
-    print(line)
+    print(line, end="")
 f.close()
 ```
 

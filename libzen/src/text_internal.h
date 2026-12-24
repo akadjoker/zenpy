@@ -209,6 +209,9 @@ namespace zen
     /* builtin_file.cpp: open(path, mode="r"), and the File class it makes, defined as the global File */
     int zen_open_file(VM *vm, Value *args, int nargs);
     void zen_define_file_class(VM *vm);
+    /* The lines of raw[0..n), each with its "\n", as a new list in *root (a register or a rooted slot); "\r\n" and "\r"
+    ** end one too when `text`. Writes in raw. */
+    void zen_lines(VM *vm, char *raw, long n, bool text, Value *root);
     int zen_isinstance(VM *vm, Value obj, Value cls); /* 1, 0, or -1: cls is no type and no tuple of types (no error set) */
     /* builtin_methods.cpp: self.name(args) for a builtin type, where OP_INVOKE has no case of its own. 1: done, the result
     ** in *out; 0: the type has no such method; -1: the error is set. It may run script code. */

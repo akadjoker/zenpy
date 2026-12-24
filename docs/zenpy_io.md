@@ -290,14 +290,13 @@ else:
 
 ### readlines(path) → [string]
 
-Read file as array of lines (line breaks removed).
+Read the lines of a file into a list, each with its `"\n"` (`line.rstrip("\n")` takes it off).
 
 **Signature:** `readlines(path: string) → array of strings`
 
 **Line breaks:**
-- Handles `\n` (Unix)
-- Handles `\r\n` (Windows)
-- Removes line breaks from result
+- `\r\n` (Windows) and `\r` come out as `\n`
+- The last line has none when the file does not end with one
 
 **Limits:**
 - Maximum 100 MB total
@@ -310,6 +309,7 @@ import io
 # Read config lines
 lines = io.readlines("settings.txt")
 for line in lines:
+    line = line.strip()
     if line.starts_with("#"):
         continue  # Skip comments
     parts = line.split("=")
@@ -320,7 +320,7 @@ for line in lines:
 # Parse CSV-like format
 rows = io.readlines("data.csv")
 for row in rows:
-    fields = row.split(",")
+    fields = row.strip().split(",")
     process_record(fields)
 
 # Count lines
@@ -430,8 +430,7 @@ Read all remaining lines.
 **Behavior:**
 - Reads from current position to end
 - Each line is separate array element
-- Line breaks removed
-- Handles `\n` and `\r\n`
+- Each keeps its `\n`; `\r\n` comes out as `\n` (not in a file opened with `"b"`)
 
 **Example:**
 ```python
@@ -690,7 +689,8 @@ class CSVReader:
         lines = io.readlines(self.path)
         rows = []
         for line in lines:
-            if line.length == 0:
+            line = line.strip()
+            if line == "":
                 continue
             fields = line.split(self.delimiter)
             rows.push(fields)

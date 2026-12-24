@@ -269,8 +269,7 @@ shows the file, the line, the function, the line of source and a caret under the
   64 deep. Past that it is a compile error.
 - A subclass of `random.Random` is seeded from the arguments of the constructor, whether or not its `__init__`
   passes them on.
-- `File.readlines()` returns the lines without their line breaks; `readline()` keeps the `"\n"`, as in Python, and
-  counts `size` in bytes.
+- `readline(size)` counts bytes.
 - A module is a dict: `math["pi"]` reads the name, where Python raises `TypeError`.
 - A bare name on a line of a class body (`class C:` then `n`) declares a field that starts as `None` (Python: `NameError`).
 - The register limit is 250 per function. A function that needs more is `Too many registers needed in function 'f'

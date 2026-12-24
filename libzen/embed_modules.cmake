@@ -1,5 +1,5 @@
 # Writes the C++ file with the text of the script modules (stdlib/<name>.py). Run by the build:
-#   cmake -DOUT=<file.cpp> -DDIR=<stdlib folder> -DLISTS=<file with two lines: modules on, modules off> -P embed_modules.cmake
+#   cmake -DOUT=<file.cpp> -DDIR=<stdlib folder> -DLISTS=<file with two lines: modules on, modules off> -DPACKED=ON|OFF -P embed_modules.cmake
 # CMake alone, so that a cross build (wasm, Android, mingw) needs nothing that runs on the target. The text and not
 # bytecode: a .zbc is up to twice as big, and only a zen built for this machine could write it.
 cmake_minimum_required(VERSION 3.16)
@@ -84,8 +84,7 @@ foreach(name IN LISTS on)
         string(REGEX REPLACE "(..)" "0x\\1," bytes "${bytes}")
         string(REPLACE "0x0d,0x0a," "0x0a," bytes "${bytes}") # a Windows checkout
         string(REPLACE "0x0a," "0x0a,\n" bytes "${bytes}")    # one line of the module, one line here
-        string(APPEND bytes "0") # the compiler of zenpy reads a '\\0' after the text
-        set(sizes "sizeof text_${name} - 1")
+        set(sizes "sizeof text_${name}")
     endif()
     string(APPEND arrays "static const unsigned char text_${name}[] = {\n${bytes}};\n\n")
     string(APPEND rows "        {\"${name}\", (const char *)text_${name}, ${sizes}},\n")

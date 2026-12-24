@@ -1,6 +1,7 @@
 #include "vm.h"
 #include "compiler.h"
 #include "debug.h"
+#include "inflate.h"
 #include "name_tables.h"
 #include "platform_file.h"
 #include "text_internal.h"
@@ -3592,8 +3593,26 @@ namespace zen
             const ScriptLib *lib = find_script_lib(mod_name);
             if (!lib || !lib->source)
                 return nullptr;
-            text = lib->source;
             src_size = (long)lib->length;
+            source = (char *)malloc(lib->length + 1); /* the lexer wants a '\0' after the text */
+            InflateOutput out = {source, 0, lib->length, false, 0};
+            const char *wrong = !source ? "out of memory" : nullptr;
+            if (!wrong && lib->packed)
+            {
+                wrong = inflate((const unsigned char *)lib->source, lib->packed, out, nullptr);
+                if (!wrong && out.size != lib->length)
+                    wrong = kInflateShort;
+            }
+            else if (!wrong)
+                memcpy(source, lib->source, lib->length);
+            if (wrong)
+            {
+                free(source);
+                runtime_error("ImportError: the text of module '%s' is damaged: %s", mod_name, wrong);
+                return nullptr;
+            }
+            source[lib->length] = '\0';
+            text = source;
             /* not a path: what it imports is not looked for, or refused as a wrong name, beside the program */
             snprintf(resolved, sizeof(resolved), "<zen>/%s.py", mod_name);
         }

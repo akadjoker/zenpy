@@ -46,7 +46,7 @@ Always available in the `zen` binary.
 | [**logging**](zenpy_logging.md) | Python's `logging`: loggers, handlers, formats | |
 | [**base64**](zenpy_base64.md) | Base64, base32 and base16 | |
 | [**hashlib**](zenpy_hashlib.md) | `md5`, `sha1`, `sha256`, `sha512` | |
-| [**zlib**](zenpy_zlib.md) | `crc32` and `adler32` (no compression) | 2 functions |
+| [**zlib**](zenpy_zlib.md) | `crc32`, `adler32` and `decompress` (no `compress`) | 3 functions |
 | [**http**](zenpy_http.md) | HTTP client operations | 5 functions + patterns |
 | [**net**](zenpy_net.md) | Network sockets & UDP | 13 functions + patterns |
 
@@ -72,7 +72,7 @@ cmake -B build -DZEN_MODULE_NET=OFF -DZEN_MODULE_HTTP=OFF
 The list, with the profile of each module and what it imports, is `libzen/modules.cmake`. The import of a module that was
 left out is a `ModuleNotFoundError` that says so.
 
-The modules written in zenpy itself (`libzen/stdlib/*.py`) are kept as text in the binary: nothing is read from the disk,
+The modules written in zenpy itself (`libzen/stdlib/*.py`) are kept packed in the binary (`-DZEN_PACK_MODULES=OFF`: as text): nothing is read from the disk,
 the first `import` compiles them, and a file of that name beside the program is used instead, as in Python. In an error
 they are `<zen>/name.py`. A host gives them to its scripts with `vm.set_script_libs(zen_script_libs)`.
 

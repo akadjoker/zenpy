@@ -13,6 +13,7 @@ All notable changes to Zen are documented in this file.
 - New modules `glob` and `fnmatch`. `tests/343_glob_fnmatch.py`.
 - `datetime.now()`, `today()`, `fromtimestamp(t)`, `timestamp()` and `astimezone()` in local time, and `%(asctime)s` in
   `logging`: they raised `NotImplementedError`. `tests/344_local_time.py`.
+- `zlib.decompress`, for zlib, gzip and raw data. `tests/346_zlib_decompress.py`.
 - Build profiles: `-DZEN_MODULES_PROFILE=small|standard|full`, an option for every module (also `xml`), `zen --modules`,
   and `No module named 'x' (left out of this build)`.
 - **Breaking for hosts:** `ZenIO::seek` takes and returns `int64_t`, not `long` (32 bits on Windows and in wasm: `seek` and

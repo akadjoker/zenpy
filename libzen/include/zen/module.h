@@ -61,10 +61,8 @@ namespace zen
     {
         const char *name;
         const char *source; /* null: a module this build left out, so that its import can say so */
-        size_t length;      /* of the text; a '\0' follows it when it is not packed */
+        size_t length;      /* of the text, which needs no '\0' at the end */
         size_t packed = 0;  /* not 0: source is this many bytes of raw deflate (embed_modules.cmake), not the text */
-
-        constexpr ScriptLib(const char *n, const char *s, size_t l, size_t p = 0) : name(n), source(s), length(l), packed(p) {}
     };
 
     /* The ones of libzen/stdlib that are on in this build (functools, collections, ...: libzen/modules.cmake), ending

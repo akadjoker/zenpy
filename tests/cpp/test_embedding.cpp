@@ -3702,6 +3702,43 @@ static void test_add_module_source()
             run_source(vm, "from functools import reduce\nv = reduce(lambda a, b: a + b, [1, 2, 3])\n", mainp.c_str());
             CHECK(!vm.had_error() && global_int(vm, "v") == 6, "expected 6");
         }
+        /* The packed text cut short at every size, and with each byte changed: an ImportError or a compile error, never a
+        ** read outside (the sanitizers look at this one), and the same VM goes on. */
+        lib = vm.find_script_lib("bisect");
+        if (lib && lib->packed)
+        {
+            ZenCallbacks cb = vm.callbacks();
+            cb.print_err = mem_err_cb;
+            vm.set_callbacks(cb);
+            size_t told = 0;
+            for (size_t n = 1; n < lib->packed; n++)
+            {
+                const std::string cut(lib->source, n); /* a block of its own size */
+                const ScriptLib table[] = {{"zcut", cut.data(), lib->length, n}, {nullptr, nullptr, 0}};
+                vm.set_script_libs(table);
+                g_mem_err.clear();
+                run_source(vm, "import zcut\n", mainp.c_str());
+                told += g_mem_err.find("ImportError: the text of module 'zcut' is damaged") != std::string::npos;
+                vm.clear_error();
+            }
+            TEST("a packed module that is cut short is an ImportError");
+            CHECK(told == lib->packed - 1, std::to_string(told).c_str());
+            for (size_t i = 0; i < lib->packed; i++)
+            {
+                std::string bad(lib->source, lib->packed);
+                bad[i] = (char)(bad[i] ^ (1 << i % 8));
+                const ScriptLib table[] = {{"zbad", bad.data(), lib->length, lib->packed}, {nullptr, nullptr, 0}};
+                VM other;
+                other.set_callbacks(cb);
+                other.open_lib_globals(&zen_lib_base);
+                other.set_script_libs(table);
+                run_source(other, "import zbad\n", mainp.c_str());
+            }
+            vm.set_script_libs(zen_script_libs);
+            run_source(vm, "import bisect\nw = bisect.bisect_left([1, 2, 3], 3)\n", mainp.c_str());
+            TEST("and the good one still imports");
+            CHECK(!vm.had_error() && global_int(vm, "w") == 2, "expected 2");
+        }
     }
     test_remove_dir(dir);
 }

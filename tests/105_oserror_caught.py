@@ -16,7 +16,7 @@ try:
     assert False
 except OSError as e:
     hits += 1
-    assert str(e) == "[Errno 2] No such file or directory: '/nonexistent_zz/none.txt'"
+    assert str(e) == "[Errno %d] No such file or directory: '/nonexistent_zz/none.txt'" % e.errno  # 2; 44 on wasm
     assert isinstance(e, OSError)
 assert img.height() == 5
 

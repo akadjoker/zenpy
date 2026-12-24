@@ -15,6 +15,8 @@
 #endif
 #include <windows.h>
 #include <direct.h>
+#include <stdio.h> /* _wfopen, _wremove, _wrename */
+#include <wchar.h>
 
 namespace zen
 {

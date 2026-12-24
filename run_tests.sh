@@ -310,6 +310,7 @@ run_cpp() { # label binary optional
         failed=$((failed + 1))
         failures+=("$label")
         if [[ "$VERBOSE" == "1" ]]; then
+            echo "$output" | grep -a -B2 -A4 'FAIL' | head -40 | sed 's/^/    /' # the end alone may not show them
             echo "$output" | tail -20 | sed 's/^/    /'
         fi
     fi

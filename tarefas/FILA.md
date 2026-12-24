@@ -12,6 +12,8 @@ primeiro **pequeno, rápido e portável**. Este ficheiro é a fonte da verdade: 
 
 **Ramos:** um por tarefa, empilhados: `j55-masmorra` -> `j59-alocacao` -> `j62-lacunas` -> `j61-portabilidade` -> `j60-modulos`.
 Push do ramo depois de cada commit. Sem force, sem tags, sem releases, sem mudar outros repositórios.
+**Tudo com commit e push, sempre:** o que ainda não foi revisto vai a cada batimento para o ramo `wip/noite`, com
+`tools/wip_push.sh` (não mexe na árvore nem no índice). Nada de perguntas ao utilizador.
 **`main`:** não se junta durante a noite; fica pronto para de manhã, com a lista do que entra.
 
 ## Regras fixas (copiar para cada agente)

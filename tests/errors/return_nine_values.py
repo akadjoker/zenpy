@@ -1,5 +1,0 @@
-def f(a):
-    return a, a, a, a, a, a, a, a, a
-
-
-print(f(1))

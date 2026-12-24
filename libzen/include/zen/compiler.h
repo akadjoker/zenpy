@@ -453,7 +453,7 @@ namespace zen
         {
             int kind = 0;     /* 1 @staticmethod, 2 @classmethod */
             int property = 0; /* 1 @property, 2 @name.setter */
-            Token property_name;
+            Token property_name = {TOK_IDENTIFIER, 0, nullptr, 0};
             int regs[8]; /* the decorators of the program, in a row */
             int count = 0;
             int arg = -1; /* where the innermost takes the function */

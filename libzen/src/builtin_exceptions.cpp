@@ -471,7 +471,7 @@ namespace zen
         if (!klass)
             return val_nil();
         gc_pause(&gc_);
-        ObjInstance *inst = as_instance(make_instance(klass));
+        ObjInstance *inst = new_instance(&gc_, klass); /* not make_instance: an error is already set here, and it gives up on one */
         ObjArray *list = new_array_inline(&gc_, 1);
         *list->end++ = val_obj((Obj *)make_string(message));
         if (inst->num_fields > kFieldArgs)
@@ -666,9 +666,11 @@ namespace zen
                 runtime_error("TypeError: exceptions must derive from BaseException");
                 return;
             }
+            had_error_ = false; /* make_instance takes an error already set for one of the constructor */
             value = make_instance(klass, nullptr, 0);
             if (had_error_ && !is_nil(pending_exception_))
                 return;
+            had_error_ = true;
         }
         if (!is_exception_instance(value))
         {

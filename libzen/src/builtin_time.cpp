@@ -772,7 +772,7 @@ namespace zen
             for (const char *field : kFields)
                 b.field(field);
             ObjClass *klass = b.constructable(false)
-                                  .method("__getitem__", struct_time_getitem, 1)
+                                  .method("__getitem__", struct_time_getitem, 2)
                                   .method("__len__", struct_time_len, 0)
                                   .method("__repr__", struct_time_repr, 0)
                                   .end(false);

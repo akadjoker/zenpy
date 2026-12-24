@@ -17,8 +17,8 @@ foreach(name IN LISTS on)
     string(REGEX REPLACE "(..)" "0x\\1," bytes "${bytes}")
     string(REPLACE "0x0d,0x0a," "0x0a," bytes "${bytes}") # a Windows checkout
     string(REPLACE "0x0a," "0x0a,\n" bytes "${bytes}")    # one line of the module, one line here
-    string(APPEND arrays "static const unsigned char text_${name}[] = {\n${bytes}};\n\n")
-    string(APPEND rows "        {\"${name}\", (const char *)text_${name}, sizeof text_${name}},\n")
+    string(APPEND arrays "static const unsigned char text_${name}[] = {\n${bytes}0};\n\n")
+    string(APPEND rows "        {\"${name}\", (const char *)text_${name}, sizeof text_${name} - 1},\n")
 endforeach()
 foreach(name IN LISTS off)
     string(APPEND rows "        {\"${name}\", nullptr, 0},\n")

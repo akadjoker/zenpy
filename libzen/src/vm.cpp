@@ -434,7 +434,7 @@ namespace zen
 
         /* ClassBuilder native methods count self in their registered arity,
         ** while NativeFn receives it at args[-1]. */
-        const int expected = has_receiver ? nat->arity - 1 : nat->arity;
+        const int expected = has_receiver && nat->arity > 0 ? nat->arity - 1 : nat->arity;
         if (check_arity && nat->arity >= 0 && nargs != expected)
         {
             runtime_error("TypeError: '%s' expected %d args but got %d",

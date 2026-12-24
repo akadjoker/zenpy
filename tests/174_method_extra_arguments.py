@@ -15,8 +15,8 @@ d = {"a": 1}
 buf = struct.pack("i", 7)
 
 bad = [
-    lambda: s.find("a", 0, 1), lambda: s.replace("a", "b", 1, 2), lambda: s.pad_left(5, "x", 1),
-    lambda: s.pad_right(5, "x", 1), lambda: s.index("a", 0), lambda: s.rfind("a", 0), lambda: s.rindex("a", 0),
+    lambda: s.find("a", 0, 1, 2), lambda: s.replace("a", "b", 1, 2), lambda: s.pad_left(5, "x", 1),
+    lambda: s.pad_right(5, "x", 1), lambda: s.index("a", 0, 1, 2), lambda: s.rfind("a", 0, 1, 2), lambda: s.rindex("a", 0, 1, 2),
     lambda: s.center(5, " ", 1), lambda: s.ljust(5, " ", 1), lambda: s.rjust(5, " ", 1), lambda: s.zfill(5, "x"),
     lambda: s.partition("b", 1), lambda: s.rpartition("b", 1),
     lambda: d.get("a", 0, 1), lambda: d.setdefault("a", 0, 1), lambda: d.pop("a", 0, 1),

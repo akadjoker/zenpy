@@ -48,7 +48,7 @@ retoques). Os testes 300-315 correram só no python3: a saída esperada é a del
   chamada; medir se um jogo os usa num ciclo.
 - `set.pop` e `popitem` em ciclo (O(1) por leitura do código, não medido).
 - `localtime`/`mktime` com hora de verão e no Windows.
-- **Bisect**: 77d5170, bb62e33, 9b5b013, 83bc32e e 4dab37d não compilam sozinhos. O 77d5170 levou uma linha minha do
+- **Bisect**: 77d5170, bb62e33, 9b5b013 e 83bc32e não compilam sozinhos. O 77d5170 levou uma linha minha do
   `builtin_base.cpp` que usa `zen_has_extra_method`, declarada só em 9165c14. Usar `git bisect skip` neles.
 
 ## Falta, em ficheiros da VM (não toquei)

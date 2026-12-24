@@ -330,6 +330,7 @@ namespace zen
         return give_path(vm, args, out);
     }
 
+    extern const NativeReg zen_os_path_functions[]; /* a const has internal linkage without this */
     const NativeReg zen_os_path_functions[] = {
         {"dirname", os_path_dirname, 1},
         {"basename", os_path_basename, 1},

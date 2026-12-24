@@ -81,9 +81,9 @@
                 }
                 Value bound = val_obj((Obj *)new_bound_method(&gc_, args[0], fn));
                 R[base] = bound;
-                kwargs_ = kwmap;
-                Value result = call_fn(bound, args + 1, n);
-                kwargs_ = nullptr;
+                Value result = kwmap && is_native(fn)
+                                   ? call_native_from_cpp(as_native(fn), args[0], args + 1, n, true, false, kwmap)
+                                   : call_fn(bound, args + 1, n);
                 if (had_error_)
                     ERROR_EXIT();
                 LOAD_STATE();

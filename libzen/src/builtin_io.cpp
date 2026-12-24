@@ -8,6 +8,8 @@
 **   f = File("path.txt", "r")
 **   data = f.read()          # read all → string
 **   f.read(1024)             # read N bytes → string
+**   f.readline()             # next line with its "\n" → string
+**   f.writelines(list)       # write each string
 **   f.write("hello")         # write string → int
 **   f.seek(0)                # seek SET
 **   f.seek(0, 2)             # seek END
@@ -48,6 +50,7 @@ namespace zen
         bool    closed;
         bool    readable;
         bool    writable;
+        bool    binary;
     };
 
     /* File(path, mode?) — constructor */
@@ -79,6 +82,7 @@ namespace zen
         fd->closed = false;
         fd->readable = strchr(mode, 'r') || strchr(mode, '+');
         fd->writable = strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, 'x') || strchr(mode, '+');
+        fd->binary = strchr(mode, 'b') != nullptr;
         return fd;
     }
 
@@ -141,6 +145,24 @@ namespace zen
         }
         free(raw);
         return 1;
+    }
+
+    /* f.readline(size?) → str */
+    static int file_readline(VM *vm, Value *args, int nargs)
+    {
+        FileData *fd = zen_instance_data<FileData>(args[-1]);
+        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.readline)"); return -1; }
+        if (!fd->readable) { vm->runtime_error("OSError: File.readline: file not open for reading"); return -1; }
+        return file_readline_result(vm, args, nargs, fd->handle, fd->binary);
+    }
+
+    /* f.writelines(lines) */
+    static int file_writelines(VM *vm, Value *args, int nargs)
+    {
+        FileData *fd = zen_instance_data<FileData>(args[-1]);
+        if (!fd || fd->closed) { vm->runtime_error("ValueError: I/O operation on closed file (File.writelines)"); return -1; }
+        if (!fd->writable) { vm->runtime_error("OSError: File.writelines: file not open for writing"); return -1; }
+        return file_writelines_result(vm, args, nargs, fd->handle);
     }
 
     /* f.write(str) → int */
@@ -415,6 +437,8 @@ namespace zen
             .dtor(file_dtor)
             .method("read",       file_read,       -1)
             .method("readlines",  file_readlines,   0)
+            .method("readline",   file_readline,   -1)
+            .method("writelines", file_writelines,  1)
             .method("write",      file_write,       1)
             .method("seek",       file_seek,       -1)
             .method("tell",       file_tell,        0)

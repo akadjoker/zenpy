@@ -781,7 +781,7 @@ namespace zen
     {
         uint64_t mag, d;
         const uint64_t span = range_span(r, &mag);
-        if (__builtin_mul_overflow(pos, mag, &d) || d >= span)
+        if (mul_overflow_u64(pos, mag, &d) || d >= span)
             return false;
         *out = (int64_t)(r->step > 0 ? (uint64_t)r->start + d : (uint64_t)r->start - d);
         return true;

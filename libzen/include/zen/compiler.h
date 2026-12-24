@@ -420,11 +420,13 @@ namespace zen
         void parameter_list(ParamList &p);
         void store_parameters(ObjFunc *fn, const ParamList &p);
         void class_declaration();
+        void decorated_class();
         void struct_declaration();
         void enum_declaration();
         void const_declaration();
         void import_statement();
         void forget_free_refs(const Token &name);
+        void refuse_shadowed_module(const char *name);
         void emit_import(int reg, const char *path, int len, int line);
         bool match_as(); /* `as` is a plain identifier everywhere else */
         void using_statement();
@@ -533,6 +535,9 @@ namespace zen
         int unary(Token token, int dest);
         int binary(Token op, int left, int dest);
         int comparison(Token op, int left, int dest);
+        bool comparison_follows();
+        void chain_comparisons(int reg, int right, int line, int first, bool first_single);
+        void emit_comparison(TokenType op, bool negated, int reg, int lhs, int rhs, int line);
         int logical_and(int left, int dest);
         int logical_or(int left, int dest);
         int ternary_expr(int true_val, int dest, const OperandSnapshot *snap);
@@ -650,7 +655,7 @@ namespace zen
         ** would, for as long as x is not assigned anything else. call_expr()
         ** leaves the class of a bare, unshadowed constructor call in
         ** last_expr_ctor_*; the assignment paths consume it through these. */
-        bool known_script_class(const Token &name) const;
+        bool known_script_class(const Token &name);
         void infer_assigned_class_local(int reg);
         void infer_assigned_class_global(int gidx);
         /* A global assigned from inside any function can change behind the
@@ -829,6 +834,14 @@ namespace zen
         /* The class compiled now inherits, through the parents this file declares, from this class of the running VM */
         ObjClass *class_vm_root_ = nullptr;
         bool class_has_method(const Token &name);
+        /* The class body being compiled, for the names it already defined: the function it is in, the register of the
+        ** class, how far its methods are done (a place in the source), and whether a comprehension hides the names. */
+        CompilerState *class_body_state_ = nullptr;
+        int class_body_reg_ = -1;
+        const char *class_body_done_ = nullptr;
+        bool class_names_hidden_ = false;
+        int class_body_field(const Token &name);
+        bool class_body_method(const Token &name) const;
 
         /* Decorator context — filled by declaration() before fun/class */
         static const int kMaxDecorators = 8;
@@ -981,6 +994,56 @@ namespace zen
             int reg;
         };
         CmpChain cmp_chain_ = {false, 0, 0, 0};
+        /* What is remembered about the last code emitted is about one function: its offsets and registers mean
+        ** nothing in another. Live while another function's code is compiled, this puts it away, and brings it back. */
+        class OtherFunction
+        {
+        public:
+            explicit OtherFunction(Compiler &c)
+                : c_(c), last_cmp_(c.last_cmp_), cmp_chain_end_(c.cmp_chain_end_), cmp_chain_(c.cmp_chain_),
+                  tuple_lit_end_(c.tuple_lit_end_), tuple_lit_start_(c.tuple_lit_start_),
+                  tuple_lit_state_(c.tuple_lit_state_), typed_subscript_reg_(c.typed_subscript_reg_),
+                  typed_call_reg_(c.typed_call_reg_), fresh_local_reg_(c.fresh_local_reg_),
+                  last_expr_ctor_valid_(c.last_expr_ctor_valid_)
+            {
+                c.last_cmp_.valid = false;
+                c.cmp_chain_end_ = -1;
+                c.cmp_chain_.valid = false;
+                c.tuple_lit_end_ = -1;
+                c.typed_subscript_reg_ = -1;
+                c.typed_call_reg_ = -1;
+                c.fresh_local_reg_ = -1;
+                c.last_expr_ctor_valid_ = false;
+            }
+            ~OtherFunction()
+            {
+                c_.last_cmp_ = last_cmp_;
+                c_.cmp_chain_end_ = cmp_chain_end_;
+                c_.cmp_chain_ = cmp_chain_;
+                c_.tuple_lit_end_ = tuple_lit_end_;
+                c_.tuple_lit_start_ = tuple_lit_start_;
+                c_.tuple_lit_state_ = tuple_lit_state_;
+                c_.typed_subscript_reg_ = typed_subscript_reg_;
+                c_.typed_call_reg_ = typed_call_reg_;
+                c_.fresh_local_reg_ = fresh_local_reg_;
+                c_.last_expr_ctor_valid_ = last_expr_ctor_valid_;
+            }
+            OtherFunction(const OtherFunction &) = delete;
+            OtherFunction &operator=(const OtherFunction &) = delete;
+
+        private:
+            Compiler &c_;
+            LastCmp last_cmp_;
+            int cmp_chain_end_;
+            CmpChain cmp_chain_;
+            int tuple_lit_end_;
+            int tuple_lit_start_;
+            const CompilerState *tuple_lit_state_;
+            int typed_subscript_reg_;
+            int typed_call_reg_;
+            int fresh_local_reg_;
+            bool last_expr_ctor_valid_;
+        };
         /* Globals that `import name` bound in this unit: a call through one is a module call (OP_CALLMOD). */
         static const int kMaxImportedGlobals = 32;
         int imported_globals_[kMaxImportedGlobals] = {};

@@ -406,7 +406,7 @@ namespace zen
 
     Value VM::call_native_from_cpp(ObjNative *nat, Value receiver,
                                    Value *args, int nargs, bool has_receiver,
-                                   bool check_arity)
+                                   bool check_arity, ObjMap *keywords)
     {
         if (nargs < 0 || (nargs > 0 && !args))
         {
@@ -446,7 +446,13 @@ namespace zen
         /* This is C++ storage, not a VM root. Even a GC_SAFE native must run
         ** paused through an embedding entry point. */
         gc_pause(&gc_);
+        /* Its own keywords, not those of the native that is calling it (`sorted(xs, key=max)`). */
+        ObjMap *const outer_kwargs = kwargs_;
+        const bool outer_taken = kwargs_taken_;
+        kwargs_ = keywords;
         int nret = nat->fn(this, call_args.data() + offset, nargs);
+        kwargs_ = outer_kwargs;
+        kwargs_taken_ = outer_taken;
         gc_resume(&gc_);
         /* Preserve the long-standing free-function embedding convention:
         ** callers that supplied args also receive the first native result in
@@ -725,8 +731,48 @@ namespace zen
             fiber->state = FIBER_RUNNING;
             return result;
         }
+        if (is_class(callee))
+            return call_class(as_class(callee), args, nargs);
         runtime_error("value is not callable");
         return val_nil();
+    }
+
+    /* A class called by a native (`map(P, xs)`, `sorted(xs, key=P)`): a new instance, as OP_CALL makes it. */
+    Value VM::call_class(ObjClass *klass, Value *args, int nargs)
+    {
+        if (!klass->constructable)
+        {
+            runtime_error("class '%s' cannot be instantiated from script", klass->name->chars);
+            return val_nil();
+        }
+        const Value init = (init_selector_ >= 0 && init_selector_ < klass->vtable_size) ? klass->vtable[init_selector_]
+                                                                                         : val_nil();
+        ObjClass *ctor_src = klass;
+        while (ctor_src && !ctor_src->native_ctor)
+            ctor_src = ctor_src->parent;
+        if (is_nil(init) && !ctor_src && nargs > 0)
+        {
+            runtime_error("class '%s' has no init() but received %d args", klass->name->chars, nargs);
+            return val_nil();
+        }
+        gc_pause(&gc_); /* the arguments may be only in C++ until __init__ has them in its frame */
+        ObjInstance *inst = new_instance(&gc_, klass);
+        const Value self = val_obj((Obj *)inst);
+        const int alive = ref(self); /* __init__ may collect */
+        if (ctor_src && !(is_closure(init) && as_closure(init)->func->calls_super_init))
+        {
+            ObjMap *const outer_kwargs = kwargs_; /* the caller's keywords (`map`, `sorted`) are not the class's */
+            const bool outer_taken = kwargs_taken_;
+            kwargs_ = nullptr;
+            inst->native_data = ctor_src->native_ctor(this, nargs, args);
+            kwargs_ = outer_kwargs;
+            kwargs_taken_ = outer_taken;
+        }
+        gc_resume(&gc_);
+        if (!had_error_ && !is_nil(init))
+            call_fn_bound(init, true, self, args, nargs);
+        unref(alive);
+        return had_error_ ? val_nil() : self;
     }
 
     /* =========================================================
@@ -1599,7 +1645,7 @@ namespace zen
         const ObjFunc *fn = frame ? frame->func : nullptr;
         if (!fn || !fn->lines || fn->code_count <= 0)
             return 0;
-        long pc = frame->ip - fn->code;
+        long pc = frame_pc(current_fiber_, current_fiber_->frame_count - 1 - depth);
         pc = pc < 0 ? 0 : (pc >= fn->code_count ? fn->code_count - 1 : pc);
         return fn->lines[pc];
     }
@@ -1610,8 +1656,7 @@ namespace zen
         const ObjFunc *fn = frame ? frame->func : nullptr;
         if (!fn || index < 0)
             return nullptr;
-        /* a frame that is calling holds the address after its call: the call itself is one back */
-        const long pc = frame->ip - fn->code - (depth > 0 ? 1 : 0);
+        const long pc = frame_pc(current_fiber_, current_fiber_->frame_count - 1 - depth);
         for (int i = 0; i < fn->locvar_count; i++)
         {
             const LocVar &var = fn->locvars[i];
@@ -2531,7 +2576,7 @@ namespace zen
                 frame->func = cl->func;
                 frame->ip = cl->func->code;
                 frame->base = base;
-                frame->ret_reg = 0;
+                frame->ret_reg = depth > 0 ? (int)(base - fiber->frames[depth - 1].base) : 0;
                 frame->ret_count = 0;
                 int prev_stop_depth = external_call_stop_depth_;
                 external_call_stop_depth_ = fiber->frame_count - 1;

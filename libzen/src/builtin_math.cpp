@@ -844,7 +844,7 @@ namespace zen
             if (is_int(acc) && is_int(items[i]))
             {
                 int64_t r;
-                if (__builtin_mul_overflow(acc.as.integer, items[i].as.integer, &r))
+                if (mul_overflow_i64(acc.as.integer, items[i].as.integer, &r))
                 {
                     vm->runtime_error("OverflowError: prod() result does not fit in 64 bits");
                     return -1;

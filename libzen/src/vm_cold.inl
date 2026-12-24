@@ -62,6 +62,7 @@
             const int64_t n = slice_length(start, stop, step);
             gc_pause(gc);
             ObjArray *r = new_array(gc);
+            array_same_kind(r, src);
             for (int64_t k = 0; k < n; k++)
                 array_push(gc, r, src->data[start + k * step]);
             *out = val_obj((Obj *)r);
@@ -134,7 +135,7 @@
         if (!slice_bounds(vm, args[0].as.integer, self->fields[0], self->fields[1], self->fields[2], &v[0], &v[1], &v[2]))
             return -1;
         GC *gc = &vm->get_gc();
-        ObjArray *r = new_array(gc);
+        ObjArray *r = new_tuple(gc, 3);
         for (const int64_t x : v)
             array_push_int(gc, r, (int32_t)x);
         for (int i = 0; i < 3; i++)

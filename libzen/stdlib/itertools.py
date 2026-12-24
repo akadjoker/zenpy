@@ -166,7 +166,7 @@ def _product(pools):
     at = [0] * n
     row = [p[0] for p in pools]
     while True:
-        yield row[:]
+        yield (*row,)
         i = n - 1
         while i >= 0:
             at[i] += 1
@@ -199,7 +199,7 @@ def _permutations(pool, r):
         return
     order = list(range(n))
     left = [n - i for i in range(r)]
-    yield [pool[i] for i in range(r)]
+    yield tuple([pool[i] for i in range(r)])
     while True:
         i = r - 1
         while i >= 0:
@@ -217,7 +217,7 @@ def _permutations(pool, r):
                 held = order[i]
                 order[i] = order[j]
                 order[j] = held
-                yield [pool[order[k]] for k in range(r)]
+                yield tuple([pool[order[k]] for k in range(r)])
                 break
         if i < 0:
             return
@@ -239,7 +239,7 @@ def _combinations(pool, r):
         return
     at = list(range(r))
     while True:
-        yield [pool[i] for i in at]
+        yield tuple([pool[i] for i in at])
         i = r - 1
         while i >= 0 and at[i] == i + n - r:
             i -= 1
@@ -264,7 +264,7 @@ def _with_replacement(pool, r):
         return
     at = [0] * r
     while True:
-        yield [pool[i] for i in at]
+        yield tuple([pool[i] for i in at])
         i = r - 1
         while i >= 0 and at[i] == n - 1:
             i -= 1
@@ -321,7 +321,7 @@ def _groupby(state):
             if not state.step():
                 return
         last = state.current
-        yield [last, _group(state, last, state.group)]
+        yield (last, _group(state, last, state.group))
 
 
 def groupby(iterable, key=None):
@@ -346,7 +346,7 @@ def _zip_longest(its, fill):
                     its[i] = None
                     v = fill
             row.append(v)
-        yield row
+        yield (*row,)
 
 
 def zip_longest(*iterables, **kw):
@@ -412,7 +412,7 @@ def _pairwise(it):
     if a is _end:
         return
     for b in it:
-        yield [a, b]
+        yield (a, b)
         a = b
 
 
@@ -430,7 +430,7 @@ def _batched(it, n):
         size = len(batch)
         if size == 0:
             return
-        yield batch
+        yield (*batch,)
         if size < n:
             return
 

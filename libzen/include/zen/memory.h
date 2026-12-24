@@ -117,6 +117,8 @@ namespace zen
     ObjArray *new_array(GC *gc);
     /* An empty list with room for n values inside the object (n > 0; see arr_is_inline). Never collects. */
     ObjArray *new_array_inline(GC *gc, int32_t n);
+    /* An empty tuple with room for n values (n <= 0: none yet). */
+    ObjArray *new_tuple(GC *gc, int32_t n);
     /* maxsplit < 0: no limit */
     ObjArray *string_split(GC *gc, const ObjString *s, const ObjString *sep, int maxsplit = -1);
     ObjArray *string_rsplit(GC *gc, const ObjString *s, const ObjString *sep, int maxsplit);

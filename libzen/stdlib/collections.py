@@ -320,7 +320,7 @@ class OrderedDict(_Mapping):
             key = next(iter(d))
         value = d[key]
         del d[key]
-        return [key, value]
+        return (key, value)
 
     def copy(self):
         return type(self)(self)
@@ -435,7 +435,7 @@ def namedtuple(typename, field_names, rename=False, defaults=None, module=None):
                 raise TypeError(_missing_message(typename, absent))
 
         def _values(_me):
-            return [getattr(_me, name) for name in names]
+            return tuple([getattr(_me, name) for name in names])
 
         @classmethod
         def _make(cls, iterable):
@@ -470,7 +470,7 @@ def namedtuple(typename, field_names, rename=False, defaults=None, module=None):
             return iter(_me._values())
 
         def __eq__(_me, other):
-            if isinstance(other, list):
+            if isinstance(other, tuple):
                 return _me._values() == other
             return hasattr(other, "_fields") and _me._values() == list(other)
 
@@ -496,7 +496,7 @@ def namedtuple(typename, field_names, rename=False, defaults=None, module=None):
             parts = [name + "=" + repr(getattr(_me, name)) for name in names]
             return typename + "(" + ", ".join(parts) + ")"
 
-        _fields = names
+        _fields = tuple(names)
         _field_defaults = default_of
 
     return NamedTuple

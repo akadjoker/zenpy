@@ -29,7 +29,7 @@ namespace zen
     static Value pack_results(GC *gc, const Value *src, int count)
     {
         gc_pause(gc);
-        ObjArray *arr = new_array(gc);
+        ObjArray *arr = new_tuple(gc, count);
         for (int j = 0; j < count; j++)
             array_push(gc, arr, src[j]);
         gc_resume(gc);
@@ -532,7 +532,7 @@ namespace zen
         }
         else
         {
-            ObjArray *pair = n <= kArrayLiteralInline ? new_array_inline(&gc_, n) : new_array(&gc_);
+            ObjArray *pair = new_tuple(&gc_, n);
             dst[0] = val_obj((Obj *)pair);
             for (int k = 0; k < n; k++)
                 array_push(&gc_, pair, item[k]);
@@ -1794,7 +1794,7 @@ namespace zen
         {
             const bool chain = is("__mro__");
             gc_pause(&gc_);
-            ObjArray *list = new_array(&gc_);
+            ObjArray *list = new_tuple(&gc_, 0);
             ObjClass *const object = as_class(late_builtin("object"));
             ObjClass *k = chain ? klass : klass->parent;
             for (; k && k != object; k = chain ? k->parent : nullptr)

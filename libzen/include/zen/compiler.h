@@ -555,7 +555,7 @@ namespace zen
         bool match_name_assign(const Token &name, AssignLevel can_assign, bool &walrus);
         int chain_expression(int dest);
         int tuple_expression(int dest);
-        int tuple_items(int first, int dest, int lit_start, bool parens);
+        int tuple_items(int first, int dest, bool parens);
         bool tuple_ends() const;
         int display_item(int list);
         int list_items(int list);
@@ -1059,13 +1059,7 @@ namespace zen
         ** sub-expression such as the `x.y` in `f(x.y, z)` is left alone. */
         int inject_reg_;
         const char *inject_end_;
-        /* Where the last tuple literal's code started and ended, and in which
-        ** function: add_aug_opcode() asks if the right side of a `+=` was one. */
-        const CompilerState *tuple_lit_state_;
-        int tuple_lit_start_;
-        int tuple_lit_end_;
-        OpCode add_aug_opcode(int rhs_start) const;
-        OpCode augmented_opcode(TokenType op, int rhs_start) const;
+        static OpCode augmented_opcode(TokenType op);
         /* The shape of the most recent simple comparison, left by
         ** comparison() for emit_cond_jump(): valid only while nothing else
         ** has been emitted since (end_offset == current offset). Lets
@@ -1106,15 +1100,13 @@ namespace zen
         public:
             explicit OtherFunction(Compiler &c)
                 : c_(c), last_cmp_(c.last_cmp_), cmp_chain_end_(c.cmp_chain_end_), cmp_chain_(c.cmp_chain_),
-                  tuple_lit_end_(c.tuple_lit_end_), tuple_lit_start_(c.tuple_lit_start_),
-                  tuple_lit_state_(c.tuple_lit_state_), typed_subscript_reg_(c.typed_subscript_reg_),
+                  typed_subscript_reg_(c.typed_subscript_reg_),
                   typed_call_reg_(c.typed_call_reg_), fresh_local_reg_(c.fresh_local_reg_),
                   last_expr_ctor_valid_(c.last_expr_ctor_valid_)
             {
                 c.last_cmp_.valid = false;
                 c.cmp_chain_end_ = -1;
                 c.cmp_chain_.valid = false;
-                c.tuple_lit_end_ = -1;
                 c.typed_subscript_reg_ = -1;
                 c.typed_call_reg_ = -1;
                 c.fresh_local_reg_ = -1;
@@ -1125,9 +1117,6 @@ namespace zen
                 c_.last_cmp_ = last_cmp_;
                 c_.cmp_chain_end_ = cmp_chain_end_;
                 c_.cmp_chain_ = cmp_chain_;
-                c_.tuple_lit_end_ = tuple_lit_end_;
-                c_.tuple_lit_start_ = tuple_lit_start_;
-                c_.tuple_lit_state_ = tuple_lit_state_;
                 c_.typed_subscript_reg_ = typed_subscript_reg_;
                 c_.typed_call_reg_ = typed_call_reg_;
                 c_.fresh_local_reg_ = fresh_local_reg_;
@@ -1141,9 +1130,6 @@ namespace zen
             LastCmp last_cmp_;
             int cmp_chain_end_;
             CmpChain cmp_chain_;
-            int tuple_lit_end_;
-            int tuple_lit_start_;
-            const CompilerState *tuple_lit_state_;
             int typed_subscript_reg_;
             int typed_call_reg_;
             int fresh_local_reg_;

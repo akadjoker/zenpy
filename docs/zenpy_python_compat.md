@@ -277,15 +277,13 @@ shows the file, the line, the function, the line of source and a caret under the
   compiles); the limit is hit by one expression nested very deep next to very many locals.
 - A `set` is walked in insertion order (CPython walks its hash table, so small ints mostly come out sorted). Neither
   promises an order: sort a set before printing or walking it when the order matters.
-- Tuples are lists: `print((1, 2))` writes `[1, 2]`, `type((1,))` is `list`. As a dict key or set member a list hashes and
-  compares by value, as a tuple does (`d[(x, y)]`, `(x, y) in s`); mutating it after is not detected.
-- For the same reason a list on the right of `%` is the list of arguments: `"%s" % [1]` is `1` and `"%s" % [1, 2]` is
-  a `TypeError` (not all arguments converted). To print a list put it in a tuple: `"%s" % (xs,)`, or use an
-  f-string.
-- Because of that, `+=` cannot tell a tuple from a list. With a tuple literal on the right (`t += (x,)`) it builds a
-  new value, as for a tuple in Python (so `xs += (a, b)` on a list does not change the other names of `xs`). With
-  anything else on the right (`t += u`, `t += (x,) * n`) it extends in place: another name for the same tuple sees
-  it, and a default `acc=()` keeps what earlier calls added. Write `t = t + u` for a new one.
+- A tuple is a list with a mark: it prints as `(1, 2)` and `(1,)`, `type(t).__name__` is `"tuple"`, `isinstance` tells the
+  two apart, `t + u`, `t * n` and slices give tuples, and `t += u` makes a new one. The mark is not looked at anywhere
+  else, so three things differ: `(1, 2) == [1, 2]` is `True`, `t.append(x)` and `t[0] = x` change it and raise nothing,
+  and a list hashes and compares by value as a dict key or set member, as a tuple does (`d[[x, y]]` finds `d[(x, y)]`);
+  mutating it after is not detected.
+- A list of two values or more on the right of `%` may also be the list of arguments: `"%d %d" % [1, 2]` is `1 2` (a
+  `TypeError` in Python). `"%s" % [1, 2]` is `[1, 2]`, as in Python.
 - Integers are 64 bits: no big integers.
 - Without `set_strict` (`zen --strict`; the animator turns it on) `1 + 'a'` concatenates; see `zenpy_sandbox.md`.
 - A `for` variable keeps its last value after the loop, as in Python (after a loop that did not run it is not defined).

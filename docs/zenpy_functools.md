@@ -13,7 +13,7 @@ Written in zen (`libzen/stdlib/functools.py`).
 | `cache(func)` | `lru_cache(maxsize=None)` |
 
 Arguments of a cached function are compared as dict keys. A dict or a set as argument is a `TypeError`. A list is
-accepted, because zen's tuples are lists: do not change a list after passing it.
+accepted, because zen's tuples are lists with a mark: do not change a list after passing it.
 
 Differences:
 

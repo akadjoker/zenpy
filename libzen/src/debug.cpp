@@ -150,6 +150,7 @@ namespace zen
         "ZIPNEXT",
         "MUL_AUG", "DIV_AUG", "IDIV_AUG", "MOD_AUG", "POW_AUG", "SHL_AUG", "SHR_AUG", "ADDI_AUG", "SUBI_AUG",
         "COLD",
+        "NEWTUPLE",
     };
 
     /* Indexed by OpCode: opcode_name() reads it as s_opnames[(int)op], so an
@@ -678,6 +679,9 @@ namespace zen
                 printf("R[%d] = [] (room for %d)", a, b);
             else
                 printf("R[%d] = []", a);
+            break;
+        case OP_NEWTUPLE:
+            printf("R[%d] = () (room for %d)", a, b);
             break;
         case OP_NEWMAP:
             printf("R[%d] = {}", a);

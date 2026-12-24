@@ -17,7 +17,6 @@ Written in zen (`libzen/stdlib/operator.py`).
 
 Differences:
 
-- Several keys or names give a list, where Python gives a tuple.
 - `methodcaller` works on instances and modules. It raises `AttributeError` for a method of a builtin type
   (`methodcaller("upper")("a")`): zen cannot read those as values. Write `lambda s: s.upper()`.
 - The operators behave as zen's do: `add("a", 1)` is `"a1"` outside strict mode.

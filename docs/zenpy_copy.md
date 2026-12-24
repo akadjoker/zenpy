@@ -46,7 +46,7 @@ class Task:
 
 Differences from Python:
 
-- Tuples are lists, so a deep copy of a tuple of numbers is a new list (Python returns the same tuple).
+- A deep copy of a tuple of numbers is a new tuple (Python returns the same one).
 - Very deep structures are copied. Python stops with `RecursionError` at about 300 levels. Only hooks that call
   `deepcopy` again count as recursion.
 - An object that is in a set which is one of its own fields: the copy has one set. Python copies such a set twice.

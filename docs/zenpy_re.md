@@ -71,7 +71,6 @@ A match is always true, so `if m:` works. `re.error` has `msg`, `pattern`, `pos`
 
 ## Differences from CPython
 
-- **Tuples are lists**, as everywhere in Zen: `groups()`, `span()`, `subn()` and the rows of `findall`.
 - **Positions are byte offsets**: `s[m.start():m.end()]` is the match, and `pos`, `endpos` and `re.error.pos` count
   bytes too. `.` and the negated classes always take a whole UTF-8 character.
 - **`\w`, `\d`, `\s`, `\b` and `IGNORECASE` know ASCII only**, as CPython does with `re.ASCII`: `\w+` on `"João"` finds

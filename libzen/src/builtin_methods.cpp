@@ -508,7 +508,7 @@ namespace zen
                 c.vm->runtime_error("KeyError: popitem(): dictionary is empty");
                 return -1;
             }
-            ObjArray *pair = new_array_inline(c.gc, 2);
+            ObjArray *pair = new_tuple(c.gc, 2);
             array_push(c.gc, pair, m->nodes[i].key);
             array_push(c.gc, pair, m->nodes[i].value);
             if (map_delete(m, pair->data[0]))
@@ -708,7 +708,7 @@ namespace zen
                 return -1;
             }
             const Value self = c.args[0];
-            const char *has = is_bool(self) ? "int" : zen_type_name(self);
+            const char *has = is_bool(self) ? "int" : is_array(self) ? "list" : zen_type_name(self);
             if (strcmp(has, !strcmp(type, "tuple") ? "list" : !strcmp(type, "frozenset") ? "set" : type) != 0)
             {
                 c.vm->runtime_error("TypeError: descriptor '%s' for '%s' objects doesn't apply to a '%s' object", c.name, type,

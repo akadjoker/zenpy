@@ -199,7 +199,7 @@ jobs:
   # Instructions of a few hot programs for each point: where a slowdown came in, or what a change of the code alone does.
   points:
     if: contains(inputs.only, 'points')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false

@@ -339,7 +339,7 @@ namespace zen
             PlatformDir dir(as_cstring(at));
             if (!dir.is_open())
                 continue; /* as CPython without onerror: a folder that cannot be read is left out */
-            ObjArray *item = new_array(gc), *dirs = new_array(gc), *files = new_array(gc);
+            ObjArray *item = new_tuple(gc, 3), *dirs = new_array(gc), *files = new_array(gc);
             ct::String path;
             while (const char *name = dir.next())
             {

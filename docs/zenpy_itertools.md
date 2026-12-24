@@ -11,7 +11,7 @@ Written in zen (`libzen/stdlib/itertools.py`) with generators, so everything is 
 | several inputs | `chain(*its)`, `chain.from_iterable(its)`, `zip_longest(*its, fillvalue=None)` |
 | combinatorics | `product(*its, repeat=1)`, `permutations(it, r=None)`, `combinations(it, r)`, `combinations_with_replacement(it, r)` |
 
-Where Python gives tuples (a `product` row, a `pairwise` pair, the result of `tee`), zen gives lists.
+`tee` gives a list of iterators, where Python gives a tuple.
 
 **Do not feed an endless or a lazy iterator to zen's own `map`, `filter`, `zip` or `enumerate` used as a value.** They
 read all of their input at once, so `map(f, count())` runs out of memory and `zip(count(), xs)` outside a `for` does

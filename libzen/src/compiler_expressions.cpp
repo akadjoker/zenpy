@@ -10,7 +10,7 @@
 
 namespace zen
 {
-    /* OP_NEWARRAY at `at` makes room for `count` values inside the list (a literal whose size is known). */
+    /* OP_NEWARRAY or OP_NEWTUPLE at `at` makes room for `count` values inside the list (a literal whose size is known). */
     static void size_array_literal(Emitter &e, int at, int count)
     {
         if (count > 0 && count <= kArrayLiteralInline)
@@ -30,17 +30,15 @@ namespace zen
     /* The value of an assignment: `a = b = v`, and a tuple without parentheses (`t = 1, 2`). */
     int Compiler::chain_expression(int dest)
     {
-        const int start = state_->emitter.current_offset();
         const int first = check(TOK_STAR) ? -1 : parse_precedence(PREC_ASSIGNMENT, dest);
-        return check(TOK_COMMA) || first < 0 ? tuple_items(first, dest, start, false) : first;
+        return check(TOK_COMMA) || first < 0 ? tuple_items(first, dest, false) : first;
     }
 
     /* An expression where Python also takes a tuple without parentheses: return, yield, the iterable of a `for`. */
     int Compiler::tuple_expression(int dest)
     {
-        const int start = state_->emitter.current_offset();
         const int first = check(TOK_STAR) ? -1 : expression(dest);
-        return check(TOK_COMMA) || first < 0 ? tuple_items(first, dest, start, false) : first;
+        return check(TOK_COMMA) || first < 0 ? tuple_items(first, dest, false) : first;
     }
 
     /* One item of a list or a tuple: its value goes on the list, `*xs` puts all of xs. The number of values known. */
@@ -57,14 +55,14 @@ namespace zen
     }
 
     /* A tuple, once the comma after its first item is seen (first: the register of that item; -1: it starts with a
-    ** star, which is not read yet). lit_start is where the code of the first item starts. */
-    int Compiler::tuple_items(int first, int dest, int lit_start, bool parens)
+    ** star, which is not read yet). */
+    int Compiler::tuple_items(int first, int dest, bool parens)
     {
         const int line = previous_.line;
         /* Array reg must differ from the first item's to avoid overwriting it */
         const int reg = alloc_reg();
         const int new_at = state_->emitter.current_offset();
-        state_->emitter.emit_abc(OP_NEWARRAY, reg, 0, 0, line);
+        state_->emitter.emit_abc(OP_NEWTUPLE, reg, 0, 0, line);
         int count = 1;
         if (first >= 0)
             state_->emitter.emit_abc(OP_APPEND, reg, first, 0, line);
@@ -100,9 +98,6 @@ namespace zen
             free_reg(reg);
             result = first;
         }
-        tuple_lit_state_ = state_;
-        tuple_lit_start_ = lit_start;
-        tuple_lit_end_ = state_->emitter.current_offset();
         return result;
     }
 
@@ -128,7 +123,7 @@ namespace zen
         if (match(TOK_RPAREN)) /* () */
         {
             int reg = (dest >= 0) ? dest : alloc_reg();
-            state_->emitter.emit_abc(OP_NEWARRAY, reg, 0, 0, line);
+            state_->emitter.emit_abc(OP_NEWTUPLE, reg, 0, 0, line);
             return reg;
         }
         const LexerState body_lex = lexer_.save_state();
@@ -137,10 +132,10 @@ namespace zen
         const int regs = state_->next_reg;
         const int globals = vm_->num_globals();
         if (check(TOK_STAR))
-            return tuple_items(-1, dest, start, true);
+            return tuple_items(-1, dest, true);
         const int r = expression(dest);
         if (check(TOK_COMMA))
-            return tuple_items(r, dest, start, true);
+            return tuple_items(r, dest, true);
         if (check(TOK_FOR))
         {
             state_->emitter.shrink_to(start);
@@ -492,22 +487,12 @@ namespace zen
         }
     }
 
-    /* Tuples are lists, so the VM cannot tell `t += (x,)` on a tuple from
-    ** `xs += ys` on a list, and extending in place would change every other name
-    ** of the tuple. A tuple literal on the right emits plain OP_ADD (a new one). */
-    OpCode Compiler::add_aug_opcode(int rhs_start) const
-    {
-        const bool tuple = tuple_lit_state_ == state_ && tuple_lit_start_ == rhs_start &&
-                           tuple_lit_end_ == state_->emitter.current_offset();
-        return tuple ? OP_ADD : OP_ADD_AUG;
-    }
-
     /* =========================================================
     ** Infix rules
     ** ========================================================= */
 
-    /* The opcode of `op=`; rhs_start is where the code of its right side starts. */
-    OpCode Compiler::augmented_opcode(TokenType op, int rhs_start) const
+    /* The opcode of `op=`. */
+    OpCode Compiler::augmented_opcode(TokenType op)
     {
         switch (op)
         {
@@ -522,7 +507,7 @@ namespace zen
         case TOK_CARET_EQ: return OP_BXOR_AUG;
         case TOK_LSHIFT_EQ: return OP_SHL_AUG;
         case TOK_RSHIFT_EQ: return OP_SHR_AUG;
-        default: return add_aug_opcode(rhs_start);
+        default: return OP_ADD_AUG;
         }
     }
 
@@ -2780,7 +2765,6 @@ namespace zen
                     int tmp = alloc_reg();
                     state_->emitter.emit_abc(OP_GETFIELD_IDX, tmp, obj, fidx, field.line);
                     int rhs_start = state_->emitter.current_offset();
-                    tuple_lit_end_ = -1;
                     int rhs = expression(-1);
                     note_field_class(fidx, false);
                     /* `self.hp -= 1`: the same ADDI/SUBI folding locals get. */
@@ -2801,8 +2785,6 @@ namespace zen
                     }
                     if (!folded)
                     {
-                        if (arith == OP_ADD_AUG)
-                            arith = add_aug_opcode(rhs_start);
                         emit_arith(arith, tmp, tmp, rhs, rhs_start, op.line);
                         free_reg(rhs);
                     }
@@ -2918,7 +2900,6 @@ namespace zen
             else
                 state_->emitter.emit_abc(OP_GETFIELD, tmp, obj, read_name, field.line);
             int rhs_start = state_->emitter.current_offset();
-            tuple_lit_end_ = -1;
             int rhs = expression(-1);
             bool folded = false;
             if ((arith == OP_ADD_AUG || arith == OP_SUB_AUG) &&
@@ -2937,8 +2918,6 @@ namespace zen
             }
             if (!folded)
             {
-                if (arith == OP_ADD_AUG)
-                    arith = add_aug_opcode(rhs_start);
                 emit_arith(arith, tmp, tmp, rhs, rhs_start, op.line);
                 free_reg(rhs);
             }
@@ -3238,7 +3217,7 @@ namespace zen
             return index;
         int tup = alloc_reg();
         const int new_at = state_->emitter.current_offset();
-        state_->emitter.emit_abc(OP_NEWARRAY, tup, 0, 0, previous_.line);
+        state_->emitter.emit_abc(OP_NEWTUPLE, tup, 0, 0, previous_.line);
         state_->emitter.emit_abc(OP_APPEND, tup, index, 0, previous_.line);
         int count = 1;
         while (match(TOK_COMMA))
@@ -3332,9 +3311,8 @@ namespace zen
             /* Read current value */
             state_->emitter.emit_abc(OP_GETINDEX, reg, obj, index, previous_.line);
             int rhs_start = state_->emitter.current_offset();
-            tuple_lit_end_ = -1;
             int rhs = expression(-1);
-            const OpCode arith = augmented_opcode(op.type, rhs_start);
+            const OpCode arith = augmented_opcode(op.type);
             emit_arith(arith, reg, reg, rhs, rhs_start, previous_.line);
             free_reg(rhs);
             state_->emitter.emit_abc(OP_SETINDEX, obj, index, reg, previous_.line);
@@ -3452,9 +3430,8 @@ namespace zen
                 advance();
                 state_->emitter.emit_abc(OP_GETSLICE, val, held, base, line);
                 const int rhs_start = state_->emitter.current_offset();
-                tuple_lit_end_ = -1;
                 const int rhs = tuple_expression(-1);
-                emit_arith(augmented_opcode(op, rhs_start), val, val, rhs, rhs_start, previous_.line);
+                emit_arith(augmented_opcode(op), val, val, rhs, rhs_start, previous_.line);
             }
             state_->emitter.emit_abc(OP_COLD, held, base, COLD_SET_SLICE, line);
             const int reg = dest >= 0 ? dest : base;

@@ -268,6 +268,7 @@ namespace zen
                     if (!f)
                         return FAILED;
                     ObjArray *y = new_array(gc_);
+                    array_same_kind(y, as_array(v));
                     f[F_DST] = val_obj((Obj *)y);
                     f[F_A] = v;
                     if (arr_count(as_array(v)))
@@ -866,6 +867,8 @@ namespace zen
                 return -1;
             GC *gc = &vm->get_gc();
             if (is_atomic(x) || is_bound_method(x))
+                args[0] = x;
+            else if (is_tuple(x))
                 args[0] = x;
             else if (is_array(x))
             {

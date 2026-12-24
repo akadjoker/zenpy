@@ -35,7 +35,6 @@ A zen class cannot extend `dict`. So, for these objects:
 - `|`, `&`, `+c` and `-c` are a `TypeError` (zen classes have no `__or__` or `__and__`).
 - `OrderedDict.popitem()` of the last item and `move_to_end(k, last=False)` go through the whole dict. `popitem(False)`
   does not.
-- Tuples are lists: `most_common` and `popitem` give lists, `_fields` is a list.
 
 ### namedtuple
 

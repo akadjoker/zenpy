@@ -630,7 +630,7 @@ namespace zen
             switch (v.as.obj->type)
             {
             case OBJ_STRING:  name = "str"; break;
-            case OBJ_ARRAY:   name = "list"; break;
+            case OBJ_ARRAY:   name = is_tuple(v) ? "tuple" : "list"; break;
             case OBJ_MAP:     name = "dict"; break;
             case OBJ_SET:     name = "set"; break;
             case OBJ_CLASS:   name = "type"; break;
@@ -686,7 +686,8 @@ namespace zen
             if (!strcmp(n, "float")) return is_float(obj);
             if (!strcmp(n, "str")) return is_string(obj);
             if (!strcmp(n, "bool")) return is_bool(obj);
-            if (!strcmp(n, "list") || !strcmp(n, "tuple")) return is_array(obj);
+            if (!strcmp(n, "list")) return is_array(obj) && !is_tuple(obj);
+            if (!strcmp(n, "tuple")) return is_tuple(obj);
             if (!strcmp(n, "dict")) return is_map(obj) && !as_map(obj)->is_module;
             if (!strcmp(n, "set") || !strcmp(n, "frozenset")) return is_set(obj);
             if (!strcmp(n, "range")) return is_range(obj);
@@ -910,7 +911,7 @@ namespace zen
         (void)nargs;
         if (!is_map(args[1]))
         {
-            vm->runtime_error("TypeError: argument after ** must be a mapping, not %s", is_nil(args[1]) ? "NoneType" : is_array(args[1]) ? "list" : "object");
+            vm->runtime_error("TypeError: argument after ** must be a mapping, not %s", zen_type_name(args[1]));
             return -1;
         }
         ObjMap *dst = as_map(args[0]);
@@ -1652,7 +1653,7 @@ namespace zen
 
         ObjArray *result = new_array(gc);
         const bool ok = for_each_item(vm, args[0], [&](Value item) {
-            ObjArray *pair = new_array_inline(gc, 2);
+            ObjArray *pair = new_tuple(gc, 2);
             array_push(gc, pair, val_int(n++));
             array_push(gc, pair, item);
             array_push(gc, result, val_obj((Obj *)pair));
@@ -1681,7 +1682,7 @@ namespace zen
             walks.push_back(IterWalk(args[a]));
         while (nargs > 0)
         {
-            ObjArray *tuple = nargs <= kArrayLiteralInline ? new_array_inline(gc, nargs) : new_array(gc);
+            ObjArray *tuple = new_tuple(gc, nargs);
             int a = 0, r = 1;
             Value item;
             for (; a < nargs && (r = walks[(size_t)a].next(vm, &item)) > 0; a++)
@@ -2116,7 +2117,7 @@ namespace zen
                     vm->runtime_error("RecursionError: maximum recursion depth exceeded while getting the repr of an object");
                 return;
             }
-            out += is_array(v) ? "[...]" : "{...}";
+            out += is_tuple(v) ? "(...)" : is_array(v) ? "[...]" : "{...}";
             return;
         }
         if (is_nil(v)) out += "None";
@@ -2135,13 +2136,16 @@ namespace zen
         else if (is_array(v))
         {
             ObjArray *a = as_array(v);
-            out += '[';
+            const bool tuple = is_tuple(v);
+            out += tuple ? '(' : '[';
             for (int32_t i = 0; i < arr_count(a); i++)
             {
                 if (i) out += ", ";
                 py_append_value(vm, out, a->data[i], true);
             }
-            out += ']';
+            if (tuple && arr_count(a) == 1)
+                out += ',';
+            out += tuple ? ')' : ']';
         }
         else if (is_map(v))
         {
@@ -2450,6 +2454,7 @@ namespace zen
                 if (!own)
                 {
                     ObjArray *copy = new_array(gc);
+                    array_same_kind(copy, as_array(acc));
                     array_push_n(gc, copy, as_array(acc)->data, arr_count(as_array(acc)));
                     acc = val_obj((Obj *)copy);
                     own = true;
@@ -2561,6 +2566,24 @@ namespace zen
         ct::Vector<Value> items;
         if (nargs >= 1 && !py_collect(vm, args[0], items, "list")) return -1;
         args[0] = py_array_from(vm, items);
+        return 1;
+    }
+    static int nat_tuple(VM *vm, Value *args, int nargs)
+    {
+        if (nargs >= 1 && is_tuple(args[0]))
+            return 1;
+        GC *gc = &vm->get_gc();
+        if (nargs >= 1 && is_array(args[0]))
+        {
+            const ObjArray *from = as_array(args[0]);
+            ObjArray *t = new_tuple(gc, arr_count(from));
+            array_push_n(gc, t, from->data, arr_count(from));
+            args[0] = val_obj((Obj *)t);
+            return 1;
+        }
+        if (nat_list(vm, args, nargs) < 0)
+            return -1;
+        as_array(args[0])->obj.flags |= OBJ_FLAG_TUPLE;
         return 1;
     }
     /* A script's __hash__ or __eq__ failed in the set or dict a native is filling: the error is set. */
@@ -2744,6 +2767,7 @@ namespace zen
             pair.push_back(val_float(q)); pair.push_back(val_float(r));
         }
         args[0] = py_array_from(vm, pair);
+        as_array(args[0])->obj.flags |= OBJ_FLAG_TUPLE;
         return 1;
     }
 
@@ -3020,7 +3044,10 @@ namespace zen
         Value small[17];
         Value *args = small;
         int count = 1;
-        const int32_t many = is_array(rhs) ? arr_count(as_array(rhs)) : 1;
+        /* A list of several values still gives them one by one, as zenpy always took it; with more of them than the
+        ** format reads, or with fewer than two, it is the one value it is in Python. */
+        const bool spread = is_tuple(rhs) || (is_array(rhs) && arr_count(as_array(rhs)) > 1);
+        const int32_t many = spread ? arr_count(as_array(rhs)) : 1;
         if (many > 16)
         {
             a.push_back(fmt);
@@ -3032,7 +3059,7 @@ namespace zen
         else
         {
             small[0] = fmt;
-            if (is_array(rhs))
+            if (spread)
                 for (int32_t k = 0; k < many; k++)
                     small[count++] = as_array(rhs)->data[k];
             else
@@ -3040,6 +3067,13 @@ namespace zen
         }
         int consumed;
         int n = format_impl(vm, args, count, &consumed, is_string(fmt));
+        if (n > 0 && consumed == 2 && consumed < count && !is_tuple(rhs))
+        {
+            args[0] = fmt;
+            args[1] = rhs;
+            count = 2;
+            n = format_impl(vm, args, count, &consumed, is_string(fmt));
+        }
         if (n > 0 && consumed < count)
         {
             vm->runtime_error("TypeError: not all arguments converted during string formatting");
@@ -3205,7 +3239,7 @@ namespace zen
         {"any", nat_any, 1},
         {"all", nat_all, 1},
         {"list", nat_list, -1, ZEN_NATIVE_MAX(1)},
-        {"tuple", nat_list, -1, ZEN_NATIVE_MAX(1)},
+        {"tuple", nat_tuple, -1, ZEN_NATIVE_MAX(1)},
         {"set", nat_set, -1, ZEN_NATIVE_MAX(1)},
         {"frozenset", nat_set, -1, ZEN_NATIVE_MAX(1)}, /* a set, as a tuple is a list */
         {"dict", nat_dict, -1, ZEN_NATIVE_MAX(1)},

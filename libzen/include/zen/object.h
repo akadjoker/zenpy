@@ -7,6 +7,7 @@
 #define OBJ_FLAG_SHARED 1 /* string has been stored in field/array/map/upvalue */
 #define OBJ_FLAG_RELEASE_DONE 2 /* fiber: its stack and frames are freed as soon as it finishes (generators) */
 #define OBJ_FLAG_ABSTRACT 8 /* function: abc.abstractmethod marked it */
+#define OBJ_FLAG_TUPLE 16 /* list: written as a tuple in the script (or what a library gives as one): how it prints, its type */
 #define OBJ_FLAG_PAGED 4 /* lives in an ObjPage, whose bitmaps speak for it (not: big, persistent) */
 
 namespace zen
@@ -416,6 +417,11 @@ namespace zen
 
     inline bool is_array(Value v) { return is_obj_type(v, OBJ_ARRAY); }
     inline ObjArray *as_array(Value v) { return (ObjArray *)v.as.obj; }
+
+    /* A tuple is a list with a flag: only its text, type(), isinstance() and `t += u` look at it. */
+    inline bool is_tuple(Value v) { return is_array(v) && (v.as.obj->flags & OBJ_FLAG_TUPLE); }
+    /* What a slice, a copy, `t + u` or `t * n` makes is of the kind of t. */
+    inline void array_same_kind(ObjArray *made, const ObjArray *from) { made->obj.flags |= (uint8_t)(from->obj.flags & OBJ_FLAG_TUPLE); }
 
     /* =========================================================
     ** ObjMap — Chained hash table with node pool.

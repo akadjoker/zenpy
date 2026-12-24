@@ -438,6 +438,13 @@ namespace zen
         return arr;
     }
 
+    ObjArray *new_tuple(GC *gc, int32_t n)
+    {
+        ObjArray *arr = new_array_inline(gc, n > 0 ? n : 0);
+        arr->obj.flags |= OBJ_FLAG_TUPLE;
+        return arr;
+    }
+
     static ObjArray *new_array_sized(GC *gc, int32_t n)
     {
         ObjArray *arr = new_array(gc);

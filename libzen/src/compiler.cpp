@@ -118,8 +118,6 @@ namespace zen
         last_expr_ctor_valid_ = false;
         multi_assign_rhs_ = false;
         inject_reg_ = -1;
-        tuple_lit_state_ = nullptr;
-        tuple_lit_start_ = tuple_lit_end_ = -1;
         inject_end_ = nullptr;
         cmp_chain_end_ = -1;
         cmp_chain_.valid = false;
@@ -258,8 +256,6 @@ namespace zen
         last_expr_ctor_valid_ = false;
         multi_assign_rhs_ = false;
         inject_reg_ = -1;
-        tuple_lit_state_ = nullptr;
-        tuple_lit_start_ = tuple_lit_end_ = -1;
         inject_end_ = nullptr;
         cmp_chain_end_ = -1;
         cmp_chain_.valid = false;
@@ -1723,7 +1719,6 @@ namespace zen
                 last_expr_ctor_valid_ = false;
                 infer_assigned_class_local(reg); /* drops an inferred class */
                 int rhs_start = state_->emitter.current_offset();
-                tuple_lit_end_ = -1;
                 int rhs = expression(-1);
 
                 /* The ordinary binary-expression peephole already turns
@@ -1750,7 +1745,7 @@ namespace zen
                 OpCode arith = OP_ADD_AUG;
                 switch (op.type)
                 {
-                case TOK_PLUS_EQ:    arith = add_aug_opcode(rhs_start);  break;
+                case TOK_PLUS_EQ:    arith = OP_ADD_AUG;  break;
                 case TOK_MINUS_EQ:   arith = OP_SUB_AUG;  break;
                 case TOK_STAR_EQ:    arith = OP_MUL_AUG;  break;
                 case TOK_SLASH_EQ:   arith = OP_DIV_AUG;  break;
@@ -1802,10 +1797,8 @@ namespace zen
             {
                 Token op = current_;
                 advance();
-                int rhs_start = state_->emitter.current_offset();
-                tuple_lit_end_ = -1;
                 int rhs = expression(-1);
-                OpCode arith = add_aug_opcode(rhs_start);
+                OpCode arith = OP_ADD_AUG;
                 switch (op.type)
                 {
                 case TOK_MINUS_EQ:   arith = OP_SUB_AUG;  break;
@@ -1978,7 +1971,6 @@ namespace zen
             ** so ADD can append in place — see OP_GETGLOBAL_AUG. */
             state_->emitter.emit_abx(OP_GETGLOBAL_AUG, r, gidx, previous_.line);
             int rhs_start = state_->emitter.current_offset();
-            tuple_lit_end_ = -1;
             int rhs = expression(-1);
 
             if ((op.type == TOK_PLUS_EQ || op.type == TOK_MINUS_EQ) &&
@@ -2000,7 +1992,7 @@ namespace zen
             OpCode arith = OP_ADD_AUG;
             switch (op.type)
             {
-            case TOK_PLUS_EQ:    arith = add_aug_opcode(rhs_start);  break;
+            case TOK_PLUS_EQ:    arith = OP_ADD_AUG;  break;
             case TOK_MINUS_EQ:   arith = OP_SUB_AUG;  break;
             case TOK_STAR_EQ:    arith = OP_MUL_AUG;  break;
             case TOK_SLASH_EQ:   arith = OP_DIV_AUG;  break;

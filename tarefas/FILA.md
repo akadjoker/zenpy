@@ -80,7 +80,7 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
 ## Estado
 - [x] T1 feita e com push às 18:05 (51914d1..09a5547): 372 testes passam, instruções -2,1 % em média; acima do limite só
   `method_call` +1,26 % e `call_m_typed` +1,21 % (registos do clang), aceite; `.text` +15 KB
-- [x] **T2 (J59) aceite**, 20:52, ramo `j59-paginas`; juntar em `j62-lacunas` quando os agentes largarem os ficheiros da VM. Corrida na
+- [x] **T2 (J59) aceite**, 20:52, ramo `j59-paginas`; junta em `j62-lacunas` (ce88eb2). Corrida na
   nuvem 51663550754: 371 testes passam, com ASAN também, e os 239 programas com recolha forçada não caem. 33 programas contra 09a5547:
   instruções -0,92 % em média, pior +0,11 %; `objs` -5,4 % (tempo -10 %), `strings_many` -4,7 % (-11 %), `binary_trees` -5,3 % (-7 %),
   `bigheap` -2,8 % (-4 %). Memória de pico +1 a 3 %. As faltas de página do `bigheap` voltaram ao normal (25,5 k)
@@ -95,6 +95,11 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
   verificar o `obj_owns` novo da J59 com `Pattern` e `Match`
 - [x] T5c/e em C++ escritos e revistos por leitura: `deque`, `copy`, `base64`, `hashlib`, `zlib` (só crc32/adler32). **Nunca ligados nem
   corridos**, só verificados com `check_syntax.sh`. Integração e comandos de amanhã em `J60_cpp_log.md`
-- [ ] **T3 (J62) a decorrer** desde as 20:40, ramo `j62-lacunas`, três agentes a escrever sem compilar, cada um com os seus ficheiros:
-  VM e compilador (testes 240-299), biblioteca `builtin_*` (300-339), CI + embutir módulos (T4 e T5a, testes 340-369)
+- [ ] **T3 (J62)**, ramo `j62-lacunas`: biblioteca escrita às 21:09 (`J62_lib_log.md`); VM e compilador a decorrer (agente a3551ec699ae74c8d,
+  `J62_vm_log.md`), que ficou também com o que falta da biblioteca. 1.ª corrida na nuvem: 51667489465, sobre 8ed9efa
+- [ ] **T4 (J61) e T5a (J60)** escritas às 21:13, no mesmo ramo (`J61_J60_log.md`): causas do CI, módulos dentro do binário, `re`, `deque`, `copy`,
+  `base64`, `hashlib`, `zlib`, `glob`, `fnmatch`, hora local. Falta provar tudo e medir seis opções de tamanho, todas desligadas (`ZEN_STRIP`,
+  `ZEN_NO_UNWIND`, `ZEN_NO_LIBSTDCXX`, `ZEN_EXPORT_LIST`, `ZEN_SMALL_FIBERS`, `ZEN_GC_SKIP_MAIN_FIBER`)
+- Mudanças que se notam em scripts existentes, para dizer ao utilizador: `json.dumps` escapa os acentos como o CPython (`ensure_ascii=False`
+  dá o antigo); `input()` no fim da entrada dá `EOFError`; `os.path.dirname("c.png")` é `""`. Decisão dele: `readlines()` guardar o `\n`.
 - [ ] T3  - [ ] T4  - [ ] T5  - [ ] T6

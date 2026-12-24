@@ -8,6 +8,9 @@ on:
       base:
         description: commit to measure against
         required: true
+      points:
+        description: "for the job points: a JSON list of commits, each with an optional ' ;; shell command' run on its files before the build"
+        default: '[]'
       only:
         description: jobs (tests, sanitizers, gc-stress, measure, size), one or several with commas, or all but size
         default: all
@@ -166,3 +169,62 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { path: legs, merge-multiple: true }
       - run: python3 tools/size_report.py --table legs/size-*.json
+
+  # Instructions of a few hot programs for each point: where a slowdown came in, or what a change of the code alone does.
+  points:
+    if: contains(inputs.only, 'points')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: { point: "${{ fromJSON(inputs.points) }}" }
+    env: { POINT: "${{ matrix.point }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build valgrind
+      - name: Build and count
+        run: |
+          mkdir -p /tmp/p /tmp/out; cp -r tests/manual/microbench tarefas/J53_bench bench /tmp/p/
+          git checkout -qf "${POINT%% ;; *}"
+          case "$POINT" in *" ;; "*) bash -c "${POINT#* ;; }"; git diff --stat;; esac
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ > /dev/null
+          cmake --build build --target zen | tail -1
+          n=$(echo "$POINT" | md5sum | cut -c1-6)
+          cp bin/zen /tmp/out/zen-$n; echo "$POINT" > /tmp/out/name-$n
+          cd /tmp/p/microbench
+          for b in call_f0 call_f3 call_base fib calls for_loop for_loop_local forrange_empty foreach foreach_dict typedparam call_m_typed selffield closures loops vec_math; do
+            f=$(find /tmp/p -name $b.py | head -1); test -n "$f" || continue
+            i=$(valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null /tmp/out/zen-$n $f 2>&1 | sed -n 's/.*I *refs: *//p' | tr -d ,)
+            echo "$n $b $i" | tee -a /tmp/out/count-$n
+          done
+      - run: echo "name=points-$(ls /tmp/out | sed -n 's/^name-//p')" >> "$GITHUB_OUTPUT"
+        id: out
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ steps.out.outputs.name }}", path: /tmp/out, retention-days: 2 }
+
+  points-table:
+    if: always() && contains(inputs.only, 'points')
+    needs: points
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: p, merge-multiple: true }
+      - run: |
+          python3 - <<'P'
+          import glob, json, os
+          points = json.loads(os.environ["POINTS"])
+          name = {open(f).read().rstrip("\n"): f[-6:] for f in glob.glob("p/name-*")}
+          count = {}
+          for f in glob.glob("p/count-*"):
+              for l in open(f):
+                  n, b, i = l.split() + ["0"] * (3 - len(l.split()))
+                  count.setdefault(b, {})[n] = int(i)
+          base = name[points[0]]
+          for k, p in enumerate(points):
+              print(k, name.get(p), p[:150])
+          print("%-16s" % "", *["%7d" % k for k in range(len(points))])
+          for b, v in sorted(count.items()):
+              print("%-16s" % b, *["%+7.2f" % ((v.get(name.get(p), 0) / v[base] - 1) * 100) for p in points])
+          P
+        env: { POINTS: "${{ inputs.points }}" }

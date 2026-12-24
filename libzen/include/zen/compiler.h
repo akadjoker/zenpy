@@ -97,6 +97,8 @@ namespace zen
         int reg;        /* which register holds this local */
         bool captured;  /* true if captured by a closure */
         bool is_const;  /* true if declared with 'const' */
+        bool late = false;  /* declared before its first assignment, for a nested function (declare_late_locals) */
+        bool unset = false; /* late, and no assignment to it was compiled yet */
         /* Type hint: `param: TypeName` — used for OP_GETFIELD_IDX */
         bool has_type_hint;
         Token type_hint; /* type name token (if has_type_hint) */
@@ -384,6 +386,11 @@ namespace zen
         void end_statement();
         /* `(n := expr)` inside a function makes n a local of that function: found by reading ahead over the body, before it compiles. */
         bool has_walrus_ = false;
+        bool has_nested_ = false; /* a def, class or lambda somewhere below the top level */
+        void declare_late_locals();
+        void has_value(int reg);
+        bool upvalue_is_late(const CompilerState *state, int upval) const;
+        void need_value(int reg, const Token &name, int kind);
         const char *src_begin_ = nullptr; /* the source being compiled, to show the line an error is on */
         const char *src_end_ = nullptr;
         const char *current_fn_name_ = nullptr; /* the def being compiled, for error messages */

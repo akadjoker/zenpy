@@ -233,12 +233,9 @@ shows the file, the line, the function, the line of source and a caret under the
 - A `for` over a dict that gains keys goes through the keys it had at the start and then raises `RuntimeError`
   (Python raises on the next step). A set raises only when its table has to grow; until then the walk may visit the
   new items, and it ends. `clear()` keeps the table's memory.
-- **A nested function binds the names of the function around it when the `def` is compiled.** A variable the outer
-  function already has is shared, so a later `x = 2` is seen when the inner function runs (and `nonlocal` works). A name
-  the outer function only assigns *after* the `def` is not there yet: Python would read it from the outer function when
-  the inner one runs, Zen would read a global. That is now a compile error naming the nested function, the line and the
-  name ("define it before the nested function"), not a silent `None`. The same for two nested functions that call each
-  other: define the one that is called first.
+- A nested function reads the variables of the function around it when it runs, as in Python, also the ones assigned after
+  the `def` (two local functions can call each other). Reading one too early is Python's `NameError`. A module or a class
+  that a function imports or defines is a global.
 - A keyword argument to a method of a receiver the compiler cannot type (`self.f.line(x, z=7)`, `mod.Cls().m(k=1)`) is
   matched by name when the call runs; it is never placed by looking at another class that has a method of that name.
 - A generator that is abandoned (a `break` out of the `for` over it, or the last reference gone) never runs

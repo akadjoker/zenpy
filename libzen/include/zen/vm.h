@@ -678,6 +678,7 @@ namespace zen
         Value call_other(Value callee, bool bound, Value self, const Value *args, int nargs);
         bool prepare_call(Value callee, const Value *self, Value *slot, int nargs, ObjMap *kw, const Value *stack_end, int *count);
         int encode_call(Value *args, int nargs, ObjMap *kw);
+        ZEN_FAILURE bool wide_product(int64_t x, int64_t y);
         ZEN_FAILURE int relay_call(Value callee, bool has_self, Value *slot, int a, int nargs, int nresults, ObjMap *kw, const char *method);
         ZEN_FAILURE bool relay_field_call(ObjString *name, Value *slot, int a, int nargs, int nresults, ObjMap *kw);
         ZEN_FAILURE bool construct_native_kw(ObjClass *klass, Value *slot, int nargs, ObjMap *kw);

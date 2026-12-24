@@ -401,6 +401,9 @@ namespace zen
         COLD_MATMUL,      /* R[A] = R[B] @ R[B+1]: __matmul__, then __rmatmul__ */
         COLD_UNBOUND,     /* UnboundLocalError: the local named R[B] has no value */
         COLD_METHOD,      /* R[A] = the method named R[B] of the class R[A], as the class keeps it */
+        COLD_UNSET,       /* R[A] = no value yet: a local a nested function reads and that is assigned further down */
+        COLD_NEED_LOCAL,  /* UnboundLocalError when R[A] has no value yet; R[B] is its name */
+        COLD_NEED_FREE,   /* the same for a variable of a function around: NameError */
         COLD_COUNT
     };
 

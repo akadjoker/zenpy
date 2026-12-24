@@ -152,6 +152,7 @@ namespace zen
         sig_classes_ = nullptr; sig_class_count_ = 0; sig_class_cap_ = 0;
         prescan_signatures(source, filename);
         has_walrus_ = source && strstr(source, ":=") != nullptr;
+        has_nested_ = false; /* prescan_signatures finds them */
         src_begin_ = source;
         src_end_ = source ? source + strlen(source) : nullptr;
         current_fn_name_ = nullptr;
@@ -254,6 +255,7 @@ namespace zen
         sig_classes_ = nullptr; sig_class_count_ = 0; sig_class_cap_ = 0;
         prescan_signatures(source, filename);
         has_walrus_ = source && strstr(source, ":=") != nullptr;
+        has_nested_ = false; /* prescan_signatures finds them */
         src_begin_ = source;
         src_end_ = source ? source + strlen(source) : nullptr;
         current_fn_name_ = nullptr;
@@ -1265,6 +1267,7 @@ namespace zen
         local.reg = reg;
         local.captured = false;
         local.is_const = false;
+        local.late = local.unset = false;
         local.has_type_hint = false;
         local.has_array_element_type = false;
         local.type_inferred = false;
@@ -1514,6 +1517,40 @@ namespace zen
         return -1;
     }
 
+    /* The variable behind an upvalue is one declare_late_locals() declared. */
+    bool Compiler::upvalue_is_late(const CompilerState *state, int upval) const
+    {
+        while (state->parent && !state->upvalues[upval].is_local)
+        {
+            upval = state->upvalues[upval].index;
+            state = state->parent;
+        }
+        if (!state->parent)
+            return false;
+        const CompilerState *owner = state->parent;
+        for (int i = 0; i < owner->local_count; i++)
+            if (owner->locals[i].reg == state->upvalues[upval].index)
+                return owner->locals[i].late;
+        return false;
+    }
+
+    /* Raises when R[reg] has no value yet: only for the variables of declare_late_locals(). */
+    void Compiler::need_value(int reg, const Token &name, int kind)
+    {
+        const int text = alloc_reg();
+        state_->emitter.emit_abx(OP_LOADK, text, state_->emitter.add_string_constant(name.start, name.length), name.line);
+        state_->emitter.emit_abc(OP_COLD, reg, text, kind, name.line);
+        free_reg(text);
+    }
+
+    /* An assignment to the local in reg was compiled: from here on a read of it is not tested. */
+    void Compiler::has_value(int reg)
+    {
+        for (int i = 0; i < state_->local_count && has_nested_; i++)
+            if (state_->locals[i].reg == reg)
+                state_->locals[i].unset = false;
+    }
+
     int Compiler::add_upvalue(CompilerState *state, int index, bool is_local)
     {
         /* Check if already captured */
@@ -1603,6 +1640,15 @@ namespace zen
 
         if (reg != -1)
         {
+            for (int i = 0; i < state_->local_count && has_nested_; i++)
+                if (Local &l = state_->locals[i]; l.reg == reg && l.unset)
+                {
+                    if (check(TOK_EQ) || check(TOK_WALRUS))
+                        l.unset = false;
+                    else
+                        need_value(reg, name, COLD_NEED_LOCAL);
+                    break;
+                }
             /* Local variable */
             if (match_name_assign(name, can_assign, walrus))
             {
@@ -1712,6 +1758,8 @@ namespace zen
                 return r;
             }
             state_->emitter.emit_abc(OP_GETUPVAL, r, upval, 0, previous_.line);
+            if (has_nested_ && upvalue_is_late(state_, upval))
+                need_value(r, name, COLD_NEED_FREE);
             if (can_assign == kStatementAssign && (check(TOK_PLUS_EQ) || check(TOK_MINUS_EQ) ||
                                check(TOK_STAR_EQ) || check(TOK_SLASH_EQ) ||
                                check(TOK_PERCENT_EQ) || check(TOK_DSLASH_EQ) ||
@@ -2878,6 +2926,8 @@ namespace zen
                     alias_signature(stack[nest - 1].name, stack[nest - 1].len, alias, method);
                 continue;
             }
+            if (depth > 0 && (t.type == TOK_LAMBDA || t.type == TOK_CLASS))
+                has_nested_ = true;
             if (t.type == TOK_CLASS)
             {
                 decorated = 0;
@@ -2960,7 +3010,10 @@ namespace zen
                 else if (is_free)
                     t = scan_signature(scan, nullptr, 0, fname, dec ? kSigDecorator : 0);
                 else
+                {
+                    has_nested_ = true;
                     t = scan.next_token(); /* nested def: not addressable by name */
+                }
                 prev_type = TOK_IDENTIFIER;
                 continue;
             }

@@ -288,6 +288,20 @@
         if (__builtin_expect(OVF(x_, y_, &(out)), 0))          \
             ZEN_INT_OVERFLOW(opstr, x_, y_);                   \
     } while (0)
+/* The same for an instruction of its own: `(a * b + c) % m` past 64 bits goes on in wide_product(). */
+#define ZEN_CHECKED_WIDE(OVF, opstr, x, y, out)                \
+    do                                                         \
+    {                                                          \
+        const int64_t x_ = (x), y_ = (y);                      \
+        if (__builtin_expect(OVF(x_, y_, &(out)), 0))          \
+        {                                                      \
+            SAVE_IP();                                         \
+            if (!wide_product(x_, y_))                         \
+                ERROR_EXIT();                                  \
+            LOAD_STATE();                                      \
+            DISPATCH();                                        \
+        }                                                      \
+    } while (0)
 /* NUM_BINOP with the int results checked: OVF is mul_overflow_i64 */
 #define NUM_BINOP_OVF(op, OVF)                                                \
     do                                                                        \
@@ -296,12 +310,12 @@
         int64_t r_;                                                           \
         if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))    \
         {                                                                     \
-            ZEN_CHECKED(OVF, #op, vb.as.integer, vc.as.integer, r_);          \
+            ZEN_CHECKED_WIDE(OVF, #op, vb.as.integer, vc.as.integer, r_);     \
             R[ZEN_A(i)] = val_int(r_);                                        \
         }                                                                     \
         else if (ZEN_INTLIKE(vb) && ZEN_INTLIKE(vc))                          \
         {                                                                     \
-            ZEN_CHECKED(OVF, #op, ZEN_INTVAL(vb), ZEN_INTVAL(vc), r_);        \
+            ZEN_CHECKED_WIDE(OVF, #op, ZEN_INTVAL(vb), ZEN_INTVAL(vc), r_);   \
             R[ZEN_A(i)] = val_int(r_);                                        \
         }                                                                     \
         else if (__builtin_expect(is_numeric_like(vb) && is_numeric_like(vc), 1)) \
@@ -1482,7 +1496,7 @@
             if (__builtin_expect(vb.type == VAL_INT, 1))
             {
                 int64_t r;
-                ZEN_CHECKED(mul_overflow_i64, "*", vb.as.integer, k, r);
+                ZEN_CHECKED_WIDE(mul_overflow_i64, "*", vb.as.integer, k, r);
                 R[ZEN_A(i)] = val_int(r);
             }
             else if (vb.type == VAL_FLOAT)
@@ -1526,9 +1540,9 @@
             {                                                                                 \
                 int64_t r;                                                                    \
                 if (LEFT)                                                                     \
-                    ZEN_CHECKED(OVF, #op, k.as.integer, vb.as.integer, r);                    \
+                    ZEN_CHECKED_WIDE(OVF, #op, k.as.integer, vb.as.integer, r);               \
                 else                                                                          \
-                    ZEN_CHECKED(OVF, #op, vb.as.integer, k.as.integer, r);                    \
+                    ZEN_CHECKED_WIDE(OVF, #op, vb.as.integer, k.as.integer, r);               \
                 R[ZEN_A(i)] = val_int(r);                                                     \
             }                                                                                 \
             else if (vb.type == VAL_FLOAT || (vb.type == VAL_INT && k.type == VAL_FLOAT))     \

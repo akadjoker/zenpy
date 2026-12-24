@@ -8,6 +8,7 @@
 */
 
 #include "compiler.h"
+#include <ct/vector.hpp>
 #include <cstdlib>
 
 namespace zen
@@ -488,6 +489,160 @@ namespace zen
             declare_function_local(names[i]);
     }
 
+    /* A nested function may read a name this function only assigns further down (two local functions that call each
+    ** other, a callback made before what it uses). Such a name is a local from the start, without a value: reading it too
+    ** early raises when it runs. Every other name keeps being declared where it is first assigned. */
+    void Compiler::declare_late_locals()
+    {
+        if (!has_nested_ || state_->parent == nullptr)
+            return;
+        ct::Vector<Token> early, bound, late; /* read by a nested function so far; assigned so far; both, in that order */
+        auto has = [this](const ct::Vector<Token> &names, const Token &name) {
+            for (const Token &t : names)
+                if (identifiers_equal(t, name))
+                    return true;
+            return false;
+        };
+        auto bind = [&](const Token &name) {
+            if (name.type != TOK_IDENTIFIER || has(bound, name))
+                return;
+            if (has(early, name) && resolve_local(state_, name) == -1)
+                late.push_back(name);
+            bound.push_back(name);
+        };
+
+        const LexerState saved_lex = lexer_.save_state();
+        static const int kMaxLine = 32;
+        Token line[kMaxLine]; /* the plain names of the statement so far, which `=` makes its targets */
+        int line_count = 0;
+        int depth = 0, brackets = 0;
+        int postfix = 0;            /* the bracket depth of the outermost call or index open now: its names are no targets */
+        int nested = -1;            /* inside a nested def or class: the depth of its header */
+        bool nested_entered = false, entered = false;
+        bool in_lambda = false;     /* up to the end of the line: more than the lambda, which costs nothing */
+        bool line_start = true, in_for = false, in_scope_line = false, typed = false, except_line = false, header = false;
+        Token before = current_, prev = current_;
+        for (;;)
+        {
+            const Token t = lexer_.next_token();
+            if (t.type == TOK_EOF || t.type == TOK_ERROR)
+                break;
+            const bool attribute = before.type == TOK_DOT;
+            /* prev is judged here, when what follows it is known */
+            if (prev.type == TOK_IDENTIFIER && !attribute)
+            {
+                const bool keyword = brackets > 0 && t.type == TOK_EQ;
+                if (nested >= 0 || in_lambda)
+                {
+                    if (before.type == TOK_DEF && nested >= 0 && depth == nested && !nested_entered)
+                        ; /* its own name, bound below */
+                    else if (!keyword && !has(early, prev))
+                        early.push_back(prev);
+                }
+                else if (in_scope_line) /* global x, nonlocal x */
+                {
+                    if (!has(bound, prev))
+                        bound.push_back(prev);
+                }
+                else if (in_for || t.type == TOK_WALRUS)
+                    bind(prev);
+                else if (!except_line && before.type == TOK_IDENTIFIER && before.length == 2 && memcmp(before.start, "as", 2) == 0)
+                    bind(prev);
+                else if (postfix == 0 && !typed && t.type != TOK_DOT && t.type != TOK_LPAREN && t.type != TOK_LBRACKET &&
+                         line_count < kMaxLine)
+                    line[line_count++] = prev;
+            }
+
+            if (t.type == TOK_INDENT)
+            {
+                depth++;
+                (nested >= 0 ? nested_entered : entered) = true;
+            }
+            else if (t.type == TOK_DEDENT)
+            {
+                depth--;
+                if (nested >= 0)
+                {
+                    if (depth == nested && nested_entered)
+                        nested = -1;
+                }
+                else if (entered && depth == 0)
+                    break;
+            }
+            else if (t.type == TOK_NEWLINE)
+            {
+                if (nested >= 0 && !nested_entered && depth == nested && prev.type != TOK_COLON)
+                    nested = -1; /* def f(): return 1 */
+                else if (nested < 0 && !entered && depth == 0 && prev.type != TOK_COLON)
+                    break; /* a one-line body */
+            }
+            else if (t.type == TOK_IDENTIFIER && prev.type == TOK_DEF && nested >= 0 && depth == nested && !nested_entered)
+                bind(t);
+            if (nested < 0 && (t.type == TOK_DEF || t.type == TOK_CLASS))
+            {
+                nested = depth;
+                nested_entered = false;
+            }
+            else if (t.type == TOK_LAMBDA)
+                in_lambda = true;
+
+            if (is_open_bracket(t.type))
+            {
+                brackets++;
+                if (postfix == 0 && t.type != TOK_LBRACE &&
+                    (prev.type == TOK_IDENTIFIER || prev.type == TOK_SELF || prev.type == TOK_RPAREN || prev.type == TOK_RBRACKET))
+                    postfix = brackets;
+            }
+            else if (is_close_bracket(t.type))
+            {
+                if (brackets == postfix)
+                    postfix = 0;
+                brackets--;
+            }
+            const bool new_line = t.type == TOK_NEWLINE || t.type == TOK_INDENT || t.type == TOK_DEDENT;
+            if (new_line || (brackets == 0 && (t.type == TOK_SEMICOLON || (t.type == TOK_COLON && header && !in_lambda))))
+            {
+                line_count = 0;
+                in_for = in_scope_line = typed = except_line = header = false;
+                if (new_line)
+                    in_lambda = false;
+                line_start = true;
+            }
+            else if (brackets == 0 && t.type == TOK_COLON)
+                typed = true; /* x: int = 5 */
+            else if (brackets == 0 && t.type == TOK_EQ)
+            {
+                for (int i = 0; i < line_count && nested < 0; i++)
+                    bind(line[i]);
+                line_count = 0;
+            }
+            else if (t.type == TOK_IN)
+                in_for = false;
+            else if (line_start)
+            {
+                in_for = t.type == TOK_FOR;
+                in_scope_line = t.type == TOK_GLOBAL || t.type == TOK_NONLOCAL;
+                except_line = t.type == TOK_EXCEPT;
+                header = t.type == TOK_FOR || t.type == TOK_IF || t.type == TOK_ELIF || t.type == TOK_ELSE ||
+                         t.type == TOK_WHILE || t.type == TOK_TRY || t.type == TOK_EXCEPT || t.type == TOK_FINALLY ||
+                         t.type == TOK_WITH;
+                line_start = false;
+            }
+            before = prev;
+            prev = t;
+        }
+        lexer_.restore_state(saved_lex);
+
+        for (const Token &name : late)
+        {
+            if (!declare_function_local(name))
+                continue;
+            Local &local = state_->locals[state_->local_count - 1];
+            local.late = local.unset = true;
+            state_->emitter.emit_abc(OP_COLD, local.reg, 0, COLD_UNSET, name.line);
+        }
+    }
+
     int Compiler::default_marker_constant()
     {
         static const char marker[] = "\x01<default>";
@@ -892,6 +1047,7 @@ namespace zen
             {
                 last_expr_ctor_valid_ = false;
                 infer_assigned_class_local(local_reg);
+                has_value(local_reg);
             }
         }
 
@@ -919,6 +1075,7 @@ namespace zen
             skip_return_type();
 
         declare_walrus_locals();
+        declare_late_locals();
         emit_parameters(params, previous_.line);
 
         /* Body: colon + indented block */
@@ -1521,6 +1678,7 @@ namespace zen
                     skip_return_type();
 
                 declare_walrus_locals();
+                declare_late_locals();
                 emit_parameters(params, previous_.line);
                 if (method_kind == 2 && !wrapped)
                 {
@@ -3207,7 +3365,11 @@ namespace zen
         ** variable itself: its local of the function or its global, written at the start of each iteration. */
         bool own_variable = false;
         if (outer_reg >= 0)
+        {
             own_variable = state_->try_body_depth > 0 || scan_loop_body(var_names, 0).closure;
+            for (int i = 0; i < state_->local_count; i++) /* a function made before the loop reads it */
+                own_variable = own_variable || (state_->locals[i].reg == outer_reg && state_->locals[i].captured);
+        }
         else if (outer_global >= 0 || unpack_globals)
         {
             for (int vi = 0; vi < var_count && state_->parent == nullptr && !own_variable; vi++)
@@ -4543,6 +4705,7 @@ namespace zen
         {
             if (local != src_reg) emit_move(local, src_reg);
             infer_assigned_class_local(local);
+            has_value(local);
             return;
         }
         int upval = resolve_upvalue(state_, name);

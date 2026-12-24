@@ -607,6 +607,249 @@
         return true;
     }
 
+    /* ---- a product past 64 bits ---- */
+
+    /* 128 bits, two's complement: only what the end of `(a * b + c) % m` needs. */
+    struct Wide
+    {
+        uint64_t hi, lo;
+    };
+
+    static Wide wide_of(int64_t v) { return {v < 0 ? ~0ull : 0ull, (uint64_t)v}; }
+    static bool wide_negative(Wide v) { return (v.hi >> 63) != 0; }
+    static bool wide_fits(Wide v) { return v.hi == ((v.lo >> 63) ? ~0ull : 0ull); }
+    static Wide wide_neg(Wide v) { return {~v.hi + (v.lo == 0), ~v.lo + 1}; }
+    static Wide wide_add(Wide a, Wide b)
+    {
+        const uint64_t lo = a.lo + b.lo;
+        return {a.hi + b.hi + (lo < a.lo), lo};
+    }
+
+    static Wide wide_mul64(uint64_t a, uint64_t b)
+    {
+        const uint64_t a0 = (uint32_t)a, a1 = a >> 32, b0 = (uint32_t)b, b1 = b >> 32;
+        const uint64_t low = a0 * b0, m1 = a1 * b0 + (low >> 32), m2 = a0 * b1 + (uint32_t)m1;
+        return {a1 * b1 + (m1 >> 32) + (m2 >> 32), (m2 << 32) | (uint32_t)low};
+    }
+
+    static uint64_t magnitude(int64_t v) { return v < 0 ? 0 - (uint64_t)v : (uint64_t)v; }
+
+    /* a * k; false past 127 bits */
+    static bool wide_mul(Wide a, int64_t k, Wide *out)
+    {
+        const bool negative = wide_negative(a) != (k < 0);
+        if (wide_negative(a))
+            a = wide_neg(a);
+        Wide r = wide_mul64(a.lo, magnitude(k));
+        const Wide top = wide_mul64(a.hi, magnitude(k));
+        r.hi += top.lo;
+        if (top.hi != 0 || r.hi < top.lo || (r.hi >> 63))
+            return false;
+        *out = negative ? wide_neg(r) : r;
+        return true;
+    }
+
+    /* a // m and a % m as Python rounds them; m is not 0 */
+    static void wide_divmod(Wide a, int64_t m, Wide *quotient, int64_t *rest)
+    {
+        const bool negative = wide_negative(a) != (m < 0);
+        if (wide_negative(a))
+            a = wide_neg(a);
+        const uint64_t d = magnitude(m);
+        uint64_t r = a.hi % d;
+        Wide q = {a.hi / d, 0};
+        for (int bit = 63; bit >= 0; bit--)
+        {
+            const bool carry = (r >> 63) != 0;
+            r = (r << 1) | ((a.lo >> bit) & 1);
+            if (carry || r >= d)
+            {
+                r -= d;
+                q.lo |= 1ull << bit;
+            }
+        }
+        if (negative)
+        {
+            if (r != 0) /* rounds down */
+            {
+                q = wide_add(q, {0, 1});
+                r = d - r;
+            }
+            q = wide_neg(q);
+        }
+        *quotient = q;
+        *rest = m < 0 ? (int64_t)(0 - r) : (int64_t)r;
+    }
+
+    static Wide wide_shr(Wide a, int64_t n)
+    {
+        const uint64_t sign = wide_negative(a) ? ~0ull : 0ull;
+        if (n >= 128)
+            return {sign, sign};
+        if (n >= 64)
+            return {sign, n == 64 ? a.hi : (a.hi >> (n - 64)) | (sign << (128 - n))};
+        return n == 0 ? a : Wide{(a.hi >> n) | (sign << (64 - n)), (a.lo >> n) | (a.hi << (64 - n))};
+    }
+
+    /* x * y does not fit in an int. In CPython it is a longer int, and most programs cut it at once: `(a * b + c) % m`,
+    ** `(h * p) & mask`. The instructions that follow are read here with 128 bits until the value fits again; frame->ip is
+    ** then the one after. Nothing is stored before that, so an OverflowError leaves the registers as they were: the value
+    ** does not come back to 64 bits, or something else needs it first. */
+    bool VM::wide_product(int64_t x, int64_t y)
+    {
+        CallFrame *frame = &current_fiber_->frames[current_fiber_->frame_count - 1];
+        const ObjFunc *fn = frame->func;
+        const Value *K = frame->constants;
+        Value *R = frame->base;
+        const uint32_t *ip = frame->ip;
+        const auto two_words = [](uint32_t w) {
+            const int op = ZEN_OP(w);
+            return op == OP_MULI || op == OP_MULK || op == OP_ADDK || op == OP_SUBK || op == OP_RSUBK || op == OP_MODI ||
+                   op == OP_MODK || op == OP_IDIVI || op == OP_IDIVK;
+        };
+        const bool negative = (x < 0) != (y < 0);
+        Wide wide = wide_mul64(magnitude(x), magnitude(y));
+        if (negative)
+            wide = wide_neg(wide);
+        int at = ZEN_A(*ip); /* the register that would hold it */
+        ip += two_words(*ip) ? 2 : 1;
+
+        struct { int reg; int64_t value; } held[4]; /* registers the instructions between fill */
+        int held_count = 0;
+        const auto read = [&](int reg, int64_t *out) {
+            for (int i = held_count - 1; i >= 0; i--)
+                if (held[i].reg == reg)
+                {
+                    *out = held[i].value;
+                    return true;
+                }
+            *out = is_int(R[reg]) ? R[reg].as.integer : 0;
+            return reg != at && is_int(R[reg]);
+        };
+        /* a variable of the program: it needs the value even when a later instruction does too */
+        const auto is_variable = [&](int reg) {
+            const int32_t pc = (int32_t)(ip - fn->code);
+            for (int i = 0; i < fn->locvar_count; i++)
+                if (fn->locvars[i].reg == reg && fn->locvars[i].start_pc <= pc && (fn->locvars[i].end_pc < 0 || pc <= fn->locvars[i].end_pc))
+                    return true;
+            return fn->locvar_count == 0 && reg < fn->arity;
+        };
+
+        for (int step = 0; step < 24; step++)
+        {
+            const uint32_t w = *ip;
+            const int op = ZEN_OP(w), a = ZEN_A(w), b = ZEN_B(w), c = ZEN_C(w);
+            int64_t k = 0, l = 0;
+            /* first what does not touch the wide value: the constants of the operations to come */
+            if (op == OP_LOADI || op == OP_LOADK || op == OP_MOVE ||
+                ((op == OP_SHL || op == OP_SUBI || op == OP_ADDI) && b != at && c != at))
+            {
+                if (op == OP_LOADI)
+                    k = ZEN_SBX(w);
+                else if (op == OP_LOADK && is_int(K[ZEN_BX(w)]))
+                    k = K[ZEN_BX(w)].as.integer;
+                else if (op == OP_LOADK || !read(b, &k))
+                    break;
+                if (op == OP_SHL)
+                {
+                    const int64_t from = k;
+                    if (!read(c, &l) || l < 0 || l > 62 || from > (INT64_MAX >> l) || from < 0)
+                        break;
+                    k = from << l;
+                }
+                else if (op == OP_ADDI || op == OP_SUBI)
+                    k = (int64_t)(op == OP_ADDI ? (uint64_t)k + (uint64_t)(int64_t)(int8_t)c : (uint64_t)k - (uint64_t)(int64_t)(int8_t)c);
+                if (a == at || held_count == 4 || is_variable(a))
+                    break;
+                held[held_count++] = {a, k};
+                ip++;
+                continue;
+            }
+
+            const bool left = b == at;
+            bool ok = false;
+            Wide rest = wide;
+            int64_t small;
+            switch (op)
+            {
+            case OP_ADDI: case OP_ADDI_AUG: ok = left; rest = wide_add(wide, wide_of((int8_t)c)); break;
+            case OP_SUBI: case OP_SUBI_AUG: ok = left; rest = wide_add(wide, wide_of(-(int64_t)(int8_t)c)); break;
+            case OP_MULI: ok = left && wide_mul(wide, (int8_t)c, &rest); break;
+            case OP_MODI:
+                if ((ok = left && c != 0))
+                {
+                    wide_divmod(wide, (int8_t)c, &rest, &small);
+                    rest = wide_of(small);
+                }
+                break;
+            case OP_IDIVI:
+                if ((ok = left && c != 0))
+                    wide_divmod(wide, (int8_t)c, &rest, &small);
+                break;
+            case OP_ADDK: case OP_SUBK: case OP_RSUBK: case OP_MULK: case OP_MODK: case OP_IDIVK:
+                if (!left || !is_int(K[c]))
+                    break;
+                k = K[c].as.integer;
+                ok = true;
+                if (op == OP_ADDK) rest = wide_add(wide, wide_of(k));
+                else if (op == OP_SUBK) rest = wide_add(wide, wide_neg(wide_of(k)));
+                else if (op == OP_RSUBK) rest = wide_add(wide_of(k), wide_neg(wide));
+                else if (op == OP_MULK) ok = wide_mul(wide, k, &rest);
+                else if ((ok = k != 0))
+                {
+                    wide_divmod(wide, k, &rest, &small);
+                    if (op == OP_MODK)
+                        rest = wide_of(small);
+                }
+                break;
+            case OP_ADD: case OP_ADD_AUG: case OP_SUB: case OP_SUB_AUG: case OP_MUL: case OP_MUL_AUG: case OP_MOD:
+            case OP_MOD_AUG: case OP_IDIV: case OP_IDIV_AUG: case OP_BAND: case OP_BAND_AUG: case OP_BOR: case OP_BOR_AUG:
+            case OP_BXOR: case OP_BXOR_AUG: case OP_SHR: case OP_SHR_AUG:
+                if ((!left && c != at) || !read(left ? c : b, &k))
+                    break;
+                ok = true;
+                switch (op)
+                {
+                case OP_ADD: case OP_ADD_AUG: rest = wide_add(wide, wide_of(k)); break;
+                case OP_SUB: case OP_SUB_AUG:
+                    rest = left ? wide_add(wide, wide_neg(wide_of(k))) : wide_add(wide_of(k), wide_neg(wide));
+                    break;
+                case OP_MUL: case OP_MUL_AUG: ok = wide_mul(wide, k, &rest); break;
+                case OP_BAND: case OP_BAND_AUG: rest = {wide.hi & wide_of(k).hi, wide.lo & (uint64_t)k}; break;
+                case OP_BOR: case OP_BOR_AUG: rest = {wide.hi | wide_of(k).hi, wide.lo | (uint64_t)k}; break;
+                case OP_BXOR: case OP_BXOR_AUG: rest = {wide.hi ^ wide_of(k).hi, wide.lo ^ (uint64_t)k}; break;
+                case OP_SHR: case OP_SHR_AUG:
+                    if ((ok = left && k >= 0))
+                        rest = wide_shr(wide, k);
+                    break;
+                default:
+                    if (!(ok = left && k != 0))
+                        break;
+                    wide_divmod(wide, k, &rest, &small);
+                    if (op == OP_MOD || op == OP_MOD_AUG)
+                        rest = wide_of(small);
+                }
+                break;
+            default: break;
+            }
+            if (!ok || (a != at && is_variable(at)))
+                break;
+            wide = rest;
+            at = a;
+            ip += two_words(w) ? 2 : 1;
+            if (wide_fits(wide))
+            {
+                R[at] = val_int((int64_t)wide.lo);
+                frame->ip = const_cast<uint32_t *>(ip);
+                return true;
+            }
+            if (((wide.hi >> 62) & 1) != (wide.hi >> 63)) /* the next sum could pass 127 bits */
+                break;
+        }
+        runtime_error("OverflowError: %lld * %lld does not fit in a 64-bit integer", (long long)x, (long long)y);
+        return false;
+    }
+
     /* ---- callables that are not functions ---- */
 
     const char kFreeMethodTag[3] = {0, 0, 0};
@@ -1033,6 +1276,19 @@
             *a = method;
             return true;
         }
+        case COLD_UNSET:
+            *a = val_undefined_global();
+            return true;
+        case COLD_NEED_FREE:
+            if (!is_undefined_global(*a))
+                return true;
+            runtime_error("NameError: cannot access free variable '%s' where it is not associated with a value in enclosing scope",
+                          as_string(*b)->chars);
+            return false;
+        case COLD_NEED_LOCAL:
+            if (!is_undefined_global(*a))
+                return true;
+            [[fallthrough]];
         case COLD_UNBOUND:
             runtime_error("UnboundLocalError: cannot access local variable '%s' where it is not associated with a value",
                           as_string(*b)->chars);

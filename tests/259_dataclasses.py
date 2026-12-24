@@ -131,7 +131,7 @@ class Named:
     b: int = 2
 
 
-assert Named(b=1, a=3).a == 3 and error(Named, 1).startswith("TypeError: ")
+assert Named(b=1, a=3).a == 3 and error(Named).startswith("TypeError: ")
 
 
 def local():

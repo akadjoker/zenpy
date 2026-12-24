@@ -2882,26 +2882,230 @@ namespace zen
     **     case _:
     **         default body
     **
-    ** Compiles to equality tests + jumps (no new opcodes).
+    ** Compiles to tests + jumps: == for a value, COLD_MATCH_* for the shape of a list, a dict or an object.
     ** ========================================================= */
 
     /* A jump left out of a full table was never patched: the case body ran, or the next case did too. */
-    void Compiler::add_match_fail(int *fails, int &fail_count, int max_fails, int jump)
+    void Compiler::MatchFails::add(Compiler &compiler, int jump)
     {
-        if (fail_count < max_fails)
-            fails[fail_count++] = jump;
+        if (count < kMax)
+            jumps[count++] = jump;
         else
-            error("Pattern too large for one case.");
+            compiler.error("Pattern too large for one case.");
     }
 
-    /* A pattern with `|` alternatives: each alternative's failures go to the
-    ** next one, the last one's to the case's; a success skips the rest. */
-    int Compiler::match_pattern(int subject, int *fails, int &fail_count, int max_fails)
+    /* The names the pattern of a case binds take their registers here, below the temporaries of the pattern. */
+    void Compiler::declare_captures()
+    {
+        const LexerState saved_lex = lexer_.save_state();
+        const Token saved_cur = current_, saved_prev = previous_;
+        static const int kMaxNames = 64;
+        Token names[kMaxNames];
+        int count = 0, depth = 0;
+        for (TokenType before = TOK_COMMA; !check(TOK_NEWLINE) && !check(TOK_EOF) && !check(TOK_ERROR);)
+        {
+            if (depth == 0 && (check(TOK_COLON) || check(TOK_IF)))
+                break;
+            if (is_open_bracket(current_.type))
+                depth++;
+            else if (is_close_bracket(current_.type))
+                depth--;
+            const Token t = current_;
+            advance();
+            const bool as = t.length == 2 && memcmp(t.start, "as", 2) == 0 && check(TOK_IDENTIFIER);
+            if (t.type == TOK_IDENTIFIER && !as && before != TOK_DOT && !check(TOK_DOT) && !check(TOK_LPAREN) &&
+                !check(TOK_EQ) && count < kMaxNames)
+                names[count++] = t;
+            before = t.type;
+        }
+        lexer_.restore_state(saved_lex);
+        current_ = saved_cur;
+        previous_ = saved_prev;
+        for (int i = 0; i < count; i++)
+            declare_function_local(names[i]);
+    }
+
+    /* The items from here to the closing bracket (or, with none, to the ':' or `if` of the case). */
+    Compiler::SequenceShape Compiler::sequence_shape(bool bracket)
+    {
+        const LexerState saved_lex = lexer_.save_state();
+        const Token saved_cur = current_, saved_prev = previous_;
+        SequenceShape shape;
+        bool pending = false;
+        for (int depth = 0; !check(TOK_EOF) && !check(TOK_NEWLINE) && !check(TOK_ERROR); advance())
+        {
+            if (depth == 0 && (bracket ? is_close_bracket(current_.type) : check(TOK_COLON) || check(TOK_IF)))
+                break;
+            if (depth == 0 && check(TOK_COMMA))
+            {
+                shape.comma = true;
+                shape.count += pending;
+                pending = false;
+                continue;
+            }
+            if (depth == 0 && !pending && check(TOK_STAR))
+            {
+                if (shape.star >= 0)
+                    error("multiple starred expressions in sequence pattern");
+                shape.star = shape.count;
+            }
+            if (is_open_bracket(current_.type))
+                depth++;
+            else if (is_close_bracket(current_.type))
+                depth--;
+            pending = true;
+        }
+        shape.count += pending;
+        lexer_.restore_state(saved_lex);
+        current_ = saved_cur;
+        previous_ = saved_prev;
+        return shape;
+    }
+
+    /* [p, q], (p, *rest) or a bare p, q: the length test comes before any index. */
+    void Compiler::sequence_pattern(int subject, const SequenceShape &shape, MatchFails &fails)
+    {
+        const int line = previous_.line;
+        const int top = state_->next_reg;
+        const int test = alloc_reg();
+        /* wanted: n, or -n for n - 1 items and more */
+        state_->emitter.emit_asbx(OP_LOADI, test, shape.star < 0 ? shape.count : -shape.count, line);
+        state_->emitter.emit_abc(OP_COLD, test, subject, COLD_MATCH_SEQ, line);
+        fails.add(*this, state_->emitter.emit_jump(OP_JMPIFNOT, test, line));
+        release_regs_to(top);
+        for (int i = 0; i < shape.count && !abort_parse_; i++)
+        {
+            if (match(TOK_STAR))
+            {
+                if (!match(TOK_UNDERSCORE))
+                {
+                    consume(TOK_IDENTIFIER, "Expected a name after '*' in a pattern.");
+                    const Token name = previous_;
+                    const int bounds = alloc_reg(), end = alloc_reg(), step = alloc_reg(), rest = alloc_reg();
+                    const int after = shape.count - 1 - i;
+                    state_->emitter.emit_asbx(OP_LOADI, bounds, i, line);
+                    if (after)
+                        state_->emitter.emit_asbx(OP_LOADI, end, -after, line);
+                    else
+                        state_->emitter.emit_abc(OP_LOADNIL, end, 0, 0, line);
+                    state_->emitter.emit_abc(OP_LOADNIL, step, 0, 0, line);
+                    state_->emitter.emit_abc(OP_GETSLICE, rest, subject, bounds, line);
+                    store_to_lhs(name, rest);
+                }
+            }
+            else
+            {
+                const int element = alloc_reg(), index = alloc_reg();
+                state_->emitter.emit_asbx(OP_LOADI, index, shape.star < 0 || i < shape.star ? i : i - shape.count, line);
+                state_->emitter.emit_abc(OP_GETINDEX, element, subject, index, line);
+                match_pattern(element, fails);
+            }
+            release_regs_to(top);
+            if (i + 1 < shape.count)
+                consume(TOK_COMMA, "Expected ',' between the patterns of a sequence.");
+            else
+                match(TOK_COMMA);
+        }
+    }
+
+    /* {"k": p, mod.KEY: q, **rest}: other keys of the dict do not matter. */
+    void Compiler::mapping_pattern(int subject, MatchFails &fails)
+    {
+        const int line = previous_.line;
+        const int top = state_->next_reg;
+        const int test = alloc_reg();
+        state_->emitter.emit_abc(OP_COLD, test, subject, COLD_MATCH_MAP, line);
+        fails.add(*this, state_->emitter.emit_jump(OP_JMPIFNOT, test, line));
+        release_regs_to(top);
+        while (!check(TOK_RBRACE) && !abort_parse_)
+        {
+            if (match(TOK_DSTAR))
+            {
+                consume(TOK_IDENTIFIER, "Expected a name after '**' in a pattern.");
+                const Token name = previous_;
+                const int keys_end = state_->next_reg;
+                const int rest = alloc_reg();
+                state_->emitter.emit_abc(OP_COLD, rest, subject, COLD_MATCH_REST, line);
+                for (int key = top; key < keys_end; key++)
+                    state_->emitter.emit_abc(OP_DELINDEX, rest, key, 0, line);
+                store_to_lhs(name, rest);
+                match(TOK_COMMA);
+                break;
+            }
+            const int key = alloc_reg(); /* the keys stay for **rest */
+            const int k = parse_precedence(PREC_BITXOR, key);
+            if (k != key)
+                emit_move(key, k);
+            release_regs_to(key + 1);
+            consume(TOK_COLON, "Expected ':' after a key of a mapping pattern.");
+            const int value = alloc_reg();
+            state_->emitter.emit_abc(OP_CONTAINS, value, key, subject, line);
+            fails.add(*this, state_->emitter.emit_jump(OP_JMPIFNOT, value, line));
+            state_->emitter.emit_abc(OP_GETINDEX, value, subject, key, line);
+            match_pattern(value, fails);
+            release_regs_to(key + 1);
+            if (!match(TOK_COMMA))
+                break;
+        }
+        consume(TOK_RBRACE, "Expected '}' after the mapping pattern.");
+        release_regs_to(top);
+    }
+
+    /* Point(0, y=p), str(), mod.Cls(): the class of the subject, then its attributes; by position the ones of
+    ** __match_args__, and for int, str, list... the value itself. */
+    void Compiler::class_pattern(int subject, MatchFails &fails)
+    {
+        const int top = state_->next_reg;
+        const int cls = alloc_reg();
+        advance();
+        const int line = previous_.line;
+        const int from = named_variable(previous_, cls, kNoAssign);
+        if (from != cls)
+            emit_move(cls, from);
+        while (match(TOK_DOT))
+        {
+            consume(TOK_IDENTIFIER, "Expected a name after '.'.");
+            const int name = name_operand(state_->emitter.add_string_constant(previous_.start, previous_.length), line);
+            state_->emitter.emit_abc(OP_GETFIELD, cls, cls, name, line);
+        }
+        release_regs_to(cls + 1);
+        consume(TOK_LPAREN, "Expected '(' after the class of a pattern.");
+        const int test = alloc_reg();
+        emit_move(test, cls);
+        state_->emitter.emit_abc(OP_COLD, test, subject, COLD_MATCH_CLASS, line);
+        fails.add(*this, state_->emitter.emit_jump(OP_JMPIFNOT, test, line));
+        release_regs_to(cls + 1);
+        for (int position = 0; !check(TOK_RPAREN) && !abort_parse_;)
+        {
+            const int value = alloc_reg(), which = alloc_reg();
+            emit_move(value, cls);
+            if (check(TOK_IDENTIFIER) && peek_token().type == TOK_EQ)
+            {
+                advance();
+                state_->emitter.emit_abx(OP_LOADK, which,
+                                         state_->emitter.add_string_constant(previous_.start, previous_.length), line);
+                advance();
+            }
+            else
+                state_->emitter.emit_asbx(OP_LOADI, which, position++, line);
+            state_->emitter.emit_abc(OP_COLD, value, subject, COLD_MATCH_ATTR, line);
+            fails.add(*this, state_->emitter.emit_jump(OP_JMPIFNOT, which, line));
+            match_pattern(value, fails);
+            release_regs_to(cls + 1);
+            if (!match(TOK_COMMA))
+                break;
+        }
+        consume(TOK_RPAREN, "Expected ')' after the class pattern.");
+        release_regs_to(top);
+    }
+
+    /* A pattern with `|` alternatives and `as name`: each alternative's failures go to the next one, the last one's to
+    ** the case's; a success skips the rest. */
+    void Compiler::match_pattern(int subject, MatchFails &fails)
     {
         static const int kMaxAlt = 32;
-        int alt_fails[kMaxAlt];
-        int alt_count = 0;
-        match_closed_pattern(subject, alt_fails, alt_count, kMaxAlt);
+        MatchFails alt;
+        match_closed_pattern(subject, alt);
         int ok_jumps[kMaxAlt];
         int ok_count = 0;
         while (match(TOK_PIPE))
@@ -2910,123 +3114,77 @@ namespace zen
                 ok_jumps[ok_count++] = state_->emitter.emit_jump(OP_JMP, 0, previous_.line);
             else
                 error("Too many alternatives in one pattern.");
-            for (int i = 0; i < alt_count; i++)
-                state_->emitter.patch_jump(alt_fails[i]);
-            alt_count = 0;
-            match_closed_pattern(subject, alt_fails, alt_count, kMaxAlt);
+            for (int i = 0; i < alt.count; i++)
+                state_->emitter.patch_jump(alt.jumps[i]);
+            alt.count = 0;
+            match_closed_pattern(subject, alt);
         }
-        for (int i = 0; i < alt_count; i++)
-            add_match_fail(fails, fail_count, max_fails, alt_fails[i]);
+        for (int i = 0; i < alt.count; i++)
+            fails.add(*this, alt.jumps[i]);
         for (int i = 0; i < ok_count; i++)
             state_->emitter.patch_jump(ok_jumps[i]);
-        return 0;
+        if (match_as())
+        {
+            consume(TOK_IDENTIFIER, "Expected a name after 'as'.");
+            declare_function_local(previous_);
+            store_to_lhs(previous_, subject);
+        }
     }
 
-    /* One pattern: `_`, a capture name, a sequence `[p, q]` / `(p, q)`, a
-    ** group `(p)`, or a value (literal or dotted name) compared with ==. */
-    int Compiler::match_closed_pattern(int subject, int *fails, int &fail_count, int max_fails)
+    /* One pattern: `_`, a capture name, a sequence, a mapping, a class, a group `(p)`, or a value (literal or dotted
+    ** name) compared with ==. */
+    void Compiler::match_closed_pattern(int subject, MatchFails &fails)
     {
         const int line = current_.line;
         if (match(TOK_UNDERSCORE))
-            return 0;
-
+            return;
+        if (match(TOK_LBRACE))
+            return mapping_pattern(subject, fails);
         if (check(TOK_LBRACKET) || check(TOK_LPAREN))
         {
             const bool is_list = check(TOK_LBRACKET);
-            const TokenType close = is_list ? TOK_RBRACKET : TOK_RPAREN;
-
-            /* Count the elements first: the length test comes before any index. */
-            LexerState saved_lex = lexer_.save_state();
-            Token saved_cur = current_;
-            Token saved_prev = previous_;
             advance();
-            int depth = 0;
-            int count = 0;
-            bool pending = false;
-            bool comma = false;
-            while (!check(TOK_EOF) && !check(TOK_NEWLINE))
-            {
-                if (depth == 0 && check(close))
-                    break;
-                if (check(TOK_LBRACKET) || check(TOK_LPAREN) || check(TOK_LBRACE))
-                    depth++;
-                else if (check(TOK_RBRACKET) || check(TOK_RPAREN) || check(TOK_RBRACE))
-                    depth--;
-                else if (depth == 0 && check(TOK_COMMA))
-                {
-                    comma = true;
-                    if (pending)
-                        count++;
-                    pending = false;
-                    advance();
-                    continue;
-                }
-                pending = true;
-                advance();
-            }
-            if (pending)
-                count++;
-            lexer_.restore_state(saved_lex);
-            current_ = saved_cur;
-            previous_ = saved_prev;
-
-            advance(); /* '[' or '(' */
-            if (!is_list && !comma)
-            {
-                match_pattern(subject, fails, fail_count, max_fails);
-                consume(TOK_RPAREN, "Expected ')' after the pattern.");
-                return 0;
-            }
-
-            int len = alloc_reg();
-            state_->emitter.emit_abc(OP_LEN, len, subject, 1, line);
-            int index = alloc_reg();
-            state_->emitter.emit_asbx(OP_LOADI, index, count, line);
-            state_->emitter.emit_abc(OP_EQ, len, len, index, line);
-            add_match_fail(fails, fail_count, max_fails, state_->emitter.emit_jump(OP_JMPIFNOT, len, line));
-            for (int i = 0; i < count; i++)
-            {
-                int element = alloc_reg();
-                state_->emitter.emit_asbx(OP_LOADI, index, i, line);
-                state_->emitter.emit_abc(OP_GETINDEX, element, subject, index, line);
-                match_pattern(element, fails, fail_count, max_fails);
-                if (i + 1 < count)
-                    consume(TOK_COMMA, "Expected ',' between the patterns of a sequence.");
-                else
-                    match(TOK_COMMA);
-            }
-            consume(close, is_list ? "Expected ']' after the sequence pattern."
-                                   : "Expected ')' after the sequence pattern.");
-            return 0;
+            const SequenceShape shape = sequence_shape(true);
+            if (!is_list && !shape.comma && shape.count == 1 && shape.star < 0)
+                match_pattern(subject, fails);
+            else
+                sequence_pattern(subject, shape, fails);
+            consume(is_list ? TOK_RBRACKET : TOK_RPAREN, is_list ? "Expected ']' after the sequence pattern."
+                                                                 : "Expected ')' after the pattern.");
+            return;
         }
 
         if (check(TOK_IDENTIFIER))
         {
-            /* A bare name captures the subject; `a.b` is a value. */
-            LexerState saved_lex = lexer_.save_state();
-            Token saved_cur = current_;
-            Token saved_prev = previous_;
+            /* A bare name captures the subject; `a.b` is a value and `a.b(...)` a class. */
+            const LexerState saved_lex = lexer_.save_state();
+            const Token saved_cur = current_, saved_prev = previous_;
             advance();
-            const bool capture = !check(TOK_DOT) && !check(TOK_LPAREN) && !check(TOK_LBRACKET);
-            Token name = previous_;
-            if (capture)
+            const Token name = previous_;
+            const bool dotted = check(TOK_DOT);
+            while (match(TOK_DOT))
+                advance();
+            const bool is_class = check(TOK_LPAREN);
+            if (!dotted && !is_class && !check(TOK_LBRACKET))
             {
                 declare_function_local(name);
                 store_to_lhs(name, subject);
-                return 0;
+                return;
             }
             lexer_.restore_state(saved_lex);
             current_ = saved_cur;
             previous_ = saved_prev;
+            if (is_class)
+                return class_pattern(subject, fails);
         }
 
-        int value = parse_precedence(PREC_BITXOR, -1);
-        int test = alloc_reg();
-        state_->emitter.emit_abc(OP_EQ, test, subject, value, line);
-        add_match_fail(fails, fail_count, max_fails, state_->emitter.emit_jump(OP_JMPIFNOT, test, line));
-        free_reg(test);
-        free_reg(value);
-        return 0;
+        const int top = state_->next_reg;
+        const bool single = check(TOK_NONE) || check(TOK_TRUE) || check(TOK_FALSE); /* `case True` is not for 1 */
+        const int value = parse_precedence(PREC_BITXOR, -1);
+        const int test = alloc_reg();
+        state_->emitter.emit_abc(single ? OP_IS : OP_EQ, test, subject, value, line);
+        fails.add(*this, state_->emitter.emit_jump(OP_JMPIFNOT, test, line));
+        release_regs_to(top);
     }
 
     void Compiler::match_statement()
@@ -3070,14 +3228,17 @@ namespace zen
 
             /* Every failed test of the pattern or of its guard jumps to the
             ** next case. */
-            static const int kMaxFails = 64;
-            int fails[kMaxFails];
-            int fail_count = 0;
-            match_pattern(subject, fails, fail_count, kMaxFails);
+            MatchFails fails;
+            declare_captures();
+            const SequenceShape shape = sequence_shape(false);
+            if (shape.comma || shape.star >= 0) /* case a, *rest: */
+                sequence_pattern(subject, shape, fails);
+            else
+                match_pattern(subject, fails);
             if (match(TOK_IF))
             {
                 int guard = expression(-1);
-                add_match_fail(fails, fail_count, kMaxFails, state_->emitter.emit_jump(OP_JMPIFNOT, guard, previous_.line));
+                fails.add(*this, state_->emitter.emit_jump(OP_JMPIFNOT, guard, previous_.line));
                 free_reg(guard);
             }
 
@@ -3091,8 +3252,8 @@ namespace zen
                 error("Too many cases in one match statement.");
 
             /* Patch every failure to here (next case) */
-            for (int fi = 0; fi < fail_count; fi++)
-                state_->emitter.patch_jump(fails[fi]);
+            for (int fi = 0; fi < fails.count; fi++)
+                state_->emitter.patch_jump(fails.jumps[fi]);
         }
 
         if (check(TOK_DEDENT)) advance();

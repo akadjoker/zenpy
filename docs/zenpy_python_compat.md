@@ -145,9 +145,17 @@ sign, `#`, `0`, width, `,` and `_`, precision, types `b c d e E f F g G n o s x 
 - `os.environ` is a plain dict made when `os` is imported: writing to it does not change the environment. `os.remove` also
   removes an empty folder. `os.walk` takes no `onerror`; `time.strptime` does not know `%U %W %G %V`; `heapq.merge` reads
   all its inputs at once.
-- `abc` and `typing` exist so that scripts that import them run: `@abstractmethod` is not enforced and the names of
-  `typing` stand for nothing. `enum`, `dataclasses`, `contextlib`, `asyncio`, `threading` and `unittest` are not there; the
-  `ModuleNotFoundError` says what to write.
+- `abc`: a class with an `@abstractmethod` left makes no instances, as in Python. The names of `typing` stand for
+  nothing. `asyncio`, `threading` and `unittest` are not there; the `ModuleNotFoundError` says what to write.
+- `enum` has `Enum`, `IntEnum`, `auto` and `unique`, not `Flag`, `StrEnum` or `Enum("Name", "A B")`. A member of an
+  `IntEnum` compares, counts, formats and indexes as its number but `isinstance(member, int)` is `False`.
+- `dataclasses` has `@dataclass` (`init`, `repr`, `eq`, `order`, `frozen`, `unsafe_hash`, `kw_only`), `field`, `fields`,
+  `asdict`, `astuple`, `replace`, `is_dataclass`, `InitVar` and `KW_ONLY`, not `make_dataclass` or `slots=`. The methods are written when the
+  file is compiled, so a base that is a dataclass has to be in the same file. The fields of a `frozen=True` class are
+  properties: `Point.x` on the class is not the default, and `object.__setattr__(self, "x", v)` does not exist.
+- `contextlib` has `contextmanager`, `closing`, `suppress`, `nullcontext` and `ContextDecorator`.
+- `errno` has the common codes and no `errorcode`. `io` has `StringIO` (positions count bytes), not `BytesIO`.
+- `__doc__` is there for the file and for classes, not for functions. `Cls.__bases__` and `Cls.__mro__` are lists.
 - `__file__` is the path the script was started with, not made absolute.
 - `random`, `heapq`, and the rest of Python's `math` (see their pages).
 - `sys` has `argv`, `stdin`, `stdout`, `stderr`, `exit`, `platform`, `maxsize`, `version`, `version_info` (a list) and
@@ -249,8 +257,7 @@ shows the file, the line, the function, the line of source and a caret under the
 - Deleting keys of a dict while a `for` walks it is allowed: the walk skips them and ends (Python raises).
 - A key's `__eq__` that adds to or removes from the dict or set it is being looked up in raises `RuntimeError:
   dictionary changed size during a key comparison` (CPython restarts the lookup).
-- A generator has `send` and `close`, not `throw`. `close()` on one stopped inside a `try` or a `with` is an error: its
-  `finally` cannot run.
+- `throw()` on a generator stopped in a `yield from` raises at that line, not inside the generator it reads from.
 - `n += 1` in a function where `n` was never given a value is an `UnboundLocalError`, as in Python; a plain read of `n`
   before that line in the same function sees the global.
 - A generator runs on its own 256-register stack: recursion inside a generator stops near 60 levels with
@@ -290,7 +297,6 @@ shows the file, the line, the function, the line of source and a caret under the
   that declares the name `global` (the body keeps reading the loop's own value): there, pass the value through a
   parameter and the return value instead.
 - `math.sqrt(-1)` is `nan`; `math.random` exists.
-- No `dataclasses`, `match` is Zen's own.
 - `struct` packs without native alignment: `struct.calcsize("BHI")` is 7 (8 in Python, which pads when the format has
   no `<`, `>`, `=` or `!`); see `zenpy_struct.md`.
 - Each read of `obj.method` makes a new bound method and `==` is identity: `c.get == c.get` is `False`, and

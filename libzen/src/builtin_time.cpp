@@ -122,12 +122,45 @@ namespace zen
                t.tm_min * 60 + t.tm_sec;
     }
 
+#if defined(_WIN32)
+    /* Windows' C library knows the years 1970 to 3000. The calendar repeats every 400 years, the days of the week too, so another
+    ** year is asked for as its equal one from 1971 to 2370, with the same rules for the clocks as any year has there. */
+    static constexpr int64_t kSeconds400Years = 146097LL * 86400;
+    static constexpr int64_t kStart1971 = 365LL * 86400;
+
+    static int64_t floor_div(int64_t a, int64_t b) { return a / b - (a % b < 0); }
+#endif
+
     static bool split_time(time_t at, bool local, tm *out)
     {
 #if defined(_WIN32)
-        return (local ? localtime_s(out, &at) : gmtime_s(out, &at)) == 0;
+        const int64_t cycles = floor_div((int64_t)at - kStart1971, kSeconds400Years);
+        at -= cycles * kSeconds400Years;
+        if ((local ? localtime_s(out, &at) : gmtime_s(out, &at)) != 0)
+            return false;
+        out->tm_year += (int)(cycles * 400);
+        return true;
 #else
         return (local ? localtime_r(&at, out) : gmtime_r(&at, out)) != nullptr;
+#endif
+    }
+
+    /* mktime for any year; false when it fails */
+    static bool join_time(tm *t, time_t *out)
+    {
+        t->tm_wday = -1; /* mktime sets it on success: -1 is also the second before the epoch */
+#if defined(_WIN32)
+        const int64_t cycles = floor_div((int64_t)t->tm_year + 1900 - 1971, 400);
+        t->tm_year -= (int)(cycles * 400);
+        *out = mktime(t);
+        if (*out == (time_t)-1 && t->tm_wday == -1)
+            return false;
+        t->tm_year += (int)(cycles * 400);
+        *out += cycles * kSeconds400Years;
+        return true;
+#else
+        *out = mktime(t);
+        return *out != (time_t)-1 || t->tm_wday != -1;
 #endif
     }
 
@@ -252,9 +285,8 @@ namespace zen
         if (!read_time(vm, args[0], &b, &has_zone))
             return -1;
         tm t = as_tm(b);
-        t.tm_wday = -1; /* mktime sets it on success: -1 is also the second before the epoch */
-        const time_t at = mktime(&t);
-        if (at == (time_t)-1 && t.tm_wday == -1)
+        time_t at;
+        if (!join_time(&t, &at))
         {
             vm->runtime_error("OverflowError: mktime argument out of range");
             return -1;
@@ -384,9 +416,10 @@ namespace zen
                 if (!has_zone) /* a plain tuple is local time */
                 {
                     tm local = as_tm(b);
-                    const time_t at = mktime(&local);
+                    time_t at;
                     char name[64];
-                    offset = seconds_as_utc(local) - (int64_t)at;
+                    if (join_time(&local, &at))
+                        offset = seconds_as_utc(local) - (int64_t)at;
                     name[strftime(name, sizeof name, "%Z", &local)] = '\0';
                     zone = name;
                 }

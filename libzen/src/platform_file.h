@@ -11,7 +11,8 @@ namespace zen
     FILE *platform_fopen(const char *path, const char *mode);
     int64_t platform_fseek(FILE *file, int64_t offset, int whence); /* the new position, also past 2 GB; -1: it failed */
     bool platform_remove(const char *path);                         /* a file or an empty folder */
-    bool platform_rename(const char *from, const char *to);
+    bool platform_rename(const char *from, const char *to);  /* Windows: fails when `to` is there */
+    bool platform_replace(const char *from, const char *to); /* takes the place of `to` */
     bool platform_mkdir(const char *path);
     bool platform_chdir(const char *path);
     bool platform_getcwd(char *buf, size_t cap);

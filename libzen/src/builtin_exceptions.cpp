@@ -506,6 +506,8 @@ namespace zen
             if (spec.kind != EXC_BASE)
                 b.parent(kSpecs[spec.parent].name);
             b.field("args").field("__traceback__");
+            if (spec.kind == EXC_OS || spec.parent == EXC_OS)
+                b.field("filename").field("filename2");
             if (spec.kind == EXC_BASE)
                 b.ctor(exc_ctor).method("__init__", exc_init, -1).method("__str__", exc_str, 1).method("__repr__", exc_repr, 1);
             else if (spec.kind == EXC_KEY)
@@ -513,7 +515,7 @@ namespace zen
             else if (spec.kind == EXC_SYSTEM_EXIT)
                 b.property("code", system_exit_code);
             else if (spec.kind == EXC_OS)
-                b.field("filename").field("filename2").method("__init__", os_init, -1).method("__str__", os_str, 1)
+                b.method("__init__", os_init, -1).method("__str__", os_str, 1)
                     .property("errno", os_errno).property("strerror", os_strerror);
             exception_classes_[spec.kind] = b.end();
         }

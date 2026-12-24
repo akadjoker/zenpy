@@ -654,7 +654,6 @@ namespace zen
         int lambda_expr(int dest);
         bool function_nesting_too_deep();
         bool loop_nesting_too_deep();
-        void add_match_fail(int *fails, int &fail_count, int max_fails, int jump);
         int64_t int_literal(const Token &t, bool negate); /* errors when it does not fit in 64 bits */
         int yield_expr(int dest);
         int await_expr(int dest);
@@ -800,8 +799,27 @@ namespace zen
         ** is not a local yet becomes one, as `name = expr` does. Returns true
         ** when it declared one. */
         bool declare_function_local(const Token &name);
-        int match_pattern(int subject, int *fails, int &fail_count, int max_fails);
-        int match_closed_pattern(int subject, int *fails, int &fail_count, int max_fails);
+        /* The jumps of a case that go to the next one. */
+        struct MatchFails
+        {
+            static const int kMax = 64;
+            int jumps[kMax];
+            int count = 0;
+            void add(Compiler &compiler, int jump);
+        };
+        struct SequenceShape
+        {
+            int count = 0;
+            int star = -1; /* the item with a '*' */
+            bool comma = false;
+        };
+        void declare_captures();
+        SequenceShape sequence_shape(bool bracket);
+        void sequence_pattern(int subject, const SequenceShape &shape, MatchFails &fails);
+        void mapping_pattern(int subject, MatchFails &fails);
+        void class_pattern(int subject, MatchFails &fails);
+        void match_pattern(int subject, MatchFails &fails);
+        void match_closed_pattern(int subject, MatchFails &fails);
 
         /* --- Register allocation --- */
         int alloc_reg();

@@ -46,6 +46,22 @@ namespace zen
         return -1;
     }
 
+    /* Windows refuses to move or remove what is open, and a File the script dropped is open until it is collected: collect,
+    ** and true to try once more. A path in args stays alive. */
+    static bool closed_dropped_files(VM *vm)
+    {
+#if defined(_WIN32)
+        if (errno != EACCES && errno != ENOTEMPTY)
+            return false;
+        vm->collect_from_script();
+        errno = 0;
+        return true;
+#else
+        (void)vm;
+        return false;
+#endif
+    }
+
     static bool path_argument(VM *vm, const char *who, Value *args, int nargs)
     {
         if (nargs >= 1 && is_string(args[0]))
@@ -157,7 +173,9 @@ namespace zen
             return -1;
         const char *path = as_cstring(args[0]);
         errno = platform_path_kind(path) == PATH_FILE ? ENOTDIR : 0;
-        return errno == 0 && platform_remove(path) ? 0 : os_error(vm, path);
+        if (errno != 0)
+            return os_error(vm, path);
+        return platform_remove(path) || (closed_dropped_files(vm) && platform_remove(path)) ? 0 : os_error(vm, path);
     }
 
     /* remove(path), unlink(path) → nil; an empty folder goes too */
@@ -166,22 +184,28 @@ namespace zen
         if (!path_argument(vm, "remove", args, nargs))
             return -1;
         errno = 0;
-        return platform_remove(as_cstring(args[0])) ? 0 : os_error(vm, as_cstring(args[0]));
+        const char *path = as_cstring(args[0]);
+        return platform_remove(path) || (closed_dropped_files(vm) && platform_remove(path)) ? 0 : os_error(vm, path);
     }
 
-    /* rename(old, new) → nil */
-    static int nat_rename(VM *vm, Value *args, int nargs)
+    static int move_file(VM *vm, const char *who, bool (*move)(const char *, const char *), Value *args, int nargs)
     {
-        if (!path_argument(vm, "rename", args, nargs) || !path_argument(vm, "rename", args + 1, nargs - 1))
+        if (!path_argument(vm, who, args, nargs) || !path_argument(vm, who, args + 1, nargs - 1))
             return -1;
         errno = 0;
-        if (platform_rename(as_cstring(args[0]), as_cstring(args[1])))
+        if (move(as_cstring(args[0]), as_cstring(args[1])) ||
+            (closed_dropped_files(vm) && move(as_cstring(args[0]), as_cstring(args[1]))))
             return 0;
         const int code = errno;
         vm->runtime_error("%s: [Errno %d] %s: '%s' -> '%s'", zen_os_error_class(code), code, strerror(code),
                           as_cstring(args[0]), as_cstring(args[1]));
         return -1;
     }
+
+    /* rename(old, new) → nil */
+    static int nat_rename(VM *vm, Value *args, int nargs) { return move_file(vm, "rename", platform_rename, args, nargs); }
+    /* replace(old, new): also when `new` is there */
+    static int nat_replace(VM *vm, Value *args, int nargs) { return move_file(vm, "replace", platform_replace, args, nargs); }
 
     /* getenv(name, default=None) → string or the default */
     static int nat_getenv(VM *vm, Value *args, int nargs)
@@ -463,7 +487,7 @@ namespace zen
         {"walk",    nat_walk,   -1, ZEN_NATIVE_MAX(4)},
         {"rmdir",   nat_rmdir,   1},
         {"unlink",  nat_remove,  1},
-        {"replace", nat_rename,  2},
+        {"replace", nat_replace, 2},
         {"remove",  nat_remove,  1},
         {"rename",  nat_rename,  2},
         {"getenv",  nat_getenv, -1, ZEN_NATIVE_MAX(2)},

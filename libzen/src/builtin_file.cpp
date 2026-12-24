@@ -6,7 +6,9 @@
 **   f.read([n]), readline([n]), readlines(), write(s), writelines(it), flush(), seek(pos[, whence]), tell(), close()
 **   f.readbytes([n]) → Uint8Array, f.writebytes(buf); f.closed
 **
-** Every byte goes through the host's ZenIO callbacks.
+** Every byte goes through the host's ZenIO callbacks. On Windows a text file has "\r\n" on the disk and "\n" in the script, as in
+** CPython; the conversion is done here and the host always gets a binary mode, because the text mode of its C library gives
+** wrong positions for a file with plain "\n" and stops at a Ctrl-Z.
 ** ========================================================= */
 
 #include "vm.h"
@@ -29,6 +31,12 @@ namespace zen
             bool binary;
         };
 
+#if defined(_WIN32)
+        constexpr bool kDiskHasCrLf = true;
+#else
+        constexpr bool kDiskHasCrLf = false;
+#endif
+
         /* open() may collect and try again when the descriptors are used up; see zen_open_file */
         bool g_open_defer_emfile = false;
         bool g_open_emfile_hit = false;
@@ -47,7 +55,19 @@ namespace zen
 
             const ZenCallbacks &cb = vm->callbacks();
             errno = 0;
-            ZenFile h = cb.io.open(path, mode, cb.userdata);
+            char binary_mode[8];
+            const char *host_mode = mode;
+            if (kDiskHasCrLf && !strchr(mode, 'b') && strlen(mode) < sizeof binary_mode - 1)
+            {
+                size_t n = 0;
+                for (const char *m = mode; *m; m++)
+                    if (*m != 't')
+                        binary_mode[n++] = *m;
+                binary_mode[n++] = 'b';
+                binary_mode[n] = '\0';
+                host_mode = binary_mode;
+            }
+            ZenFile h = cb.io.open(path, host_mode, cb.userdata);
             const int open_errno = errno;
             const bool used_up = open_errno == EMFILE || open_errno == ENFILE;
             if (!h && g_open_defer_emfile && used_up)
@@ -102,9 +122,31 @@ namespace zen
             return nullptr;
         }
 
+        /* "\r\n" and "\r" become "\n" in buf[from, n), as in read_line; the new end. A last "\r" looks at the byte after it in
+        ** the file, and when a pipe cannot take that byte back it goes into buf, which has room for one more. */
+        long join_line_ends(const ZenCallbacks &cb, ZenFile h, char *buf, long from, long n)
+        {
+            long out = from;
+            for (long i = from; i < n; i++)
+            {
+                if (buf[i] != '\r')
+                {
+                    buf[out++] = buf[i];
+                    continue;
+                }
+                buf[out++] = '\n';
+                char next;
+                if (i + 1 < n)
+                    i += buf[i + 1] == '\n';
+                else if (cb.io.read(h, &next, 1, cb.userdata) == 1 && next != '\n' && cb.io.seek(h, -1, 1, cb.userdata) < 0)
+                    buf[out++] = next;
+            }
+            return out;
+        }
+
         /* The rest of the file, or `size` bytes of it when that is an int from 0 up: read(), read(-1) and read(None) go
         ** to the end, also of /proc files and pipes (no size from a seek). free() it. */
-        char *file_bytes(VM *vm, FileData *fd, const char *what, const Value *size, long *n)
+        char *file_bytes(VM *vm, FileData *fd, const char *what, const Value *size, long *n, bool raw = false)
         {
             const long want = size && is_int(*size) && size->as.integer >= 0 ? (long)size->as.integer : -1;
             char *buf = read_to_end(vm->callbacks(), fd->handle, want, 100L * 1024 * 1024, n);
@@ -112,6 +154,18 @@ namespace zen
                 vm->runtime_error("MemoryError: File.%s: out of memory", what);
             else if (!buf)
                 vm->runtime_error("OSError: File.%s: cannot read it (a directory%s", what, *n == -1 ? ", or over 100 MB)" : "?)");
+            else if (kDiskHasCrLf && !raw && !fd->binary)
+            {
+                const ZenCallbacks &cb = vm->callbacks();
+                *n = join_line_ends(cb, fd->handle, buf, 0, *n);
+                while (*n < want) /* the bytes that went give their place to the next ones */
+                {
+                    const long got = cb.io.read(fd->handle, buf + *n, want - *n, cb.userdata);
+                    if (got <= 0)
+                        break;
+                    *n = join_line_ends(cb, fd->handle, buf, *n, *n + got);
+                }
+            }
             return buf;
         }
 
@@ -131,7 +185,7 @@ namespace zen
         {
             FileData *fd = file_of(vm, args, "readbytes", READ);
             long n = 0;
-            char *raw = fd ? file_bytes(vm, fd, "readbytes", nargs >= 1 ? &args[0] : nullptr, &n) : nullptr;
+            char *raw = fd ? file_bytes(vm, fd, "readbytes", nargs >= 1 ? &args[0] : nullptr, &n, true) : nullptr;
             if (!raw)
                 return -1;
             ObjBuffer *buf = new_buffer(&vm->get_gc(), BUF_UINT8, (int32_t)n);
@@ -192,10 +246,27 @@ namespace zen
             return -1;
         }
 
+        /* The number of bytes of the text that were written */
+        long write_text(VM *vm, FileData *fd, const ObjString *s)
+        {
+            const ZenCallbacks &cb = vm->callbacks();
+            if (!kDiskHasCrLf || fd->binary || !memchr(s->chars, '\n', (size_t)s->length))
+                return cb.io.write(fd->handle, s->chars, (long)s->length, cb.userdata);
+            ct::String out;
+            for (int32_t i = 0; i < s->length; i++)
+            {
+                if (s->chars[i] == '\n')
+                    out += '\r';
+                out += s->chars[i];
+            }
+            const long done = cb.io.write(fd->handle, out.c_str(), (long)out.size(), cb.userdata);
+            return done == (long)out.size() ? (long)s->length : done;
+        }
+
         int file_writelines(VM *vm, Value *args, int nargs)
         {
             FileData *fd = file_of(vm, args, "writelines", WRITE);
-            return fd ? file_writelines_result(vm, args, nargs, fd->handle) : -1;
+            return fd ? file_writelines_result(vm, args, nargs, [&](const ObjString *s) { write_text(vm, fd, s); }) : -1;
         }
 
         int write_bytes(VM *vm, Value *args, FileData *fd, const void *data, long size)
@@ -211,7 +282,10 @@ namespace zen
             if (!fd)
                 return -1;
             if (nargs == 1 && is_string(args[0]))
-                return write_bytes(vm, args, fd, as_string(args[0])->chars, (long)as_string(args[0])->length);
+            {
+                args[0] = val_int((int64_t)write_text(vm, fd, as_string(args[0])));
+                return 1;
+            }
             vm->runtime_error("TypeError: File.write: argument must be str");
             return -1;
         }

@@ -697,6 +697,7 @@ namespace zen
         ZEN_FAILURE bool index_other(Value container, Value key, Value *out);
         ZEN_FAILURE bool set_index_other(Value container, Value key, Value val);
         int index_of(Value container, Value *key);
+        bool match_attr(Value v, Value *a);
         ZEN_FAILURE bool del_index_other(Value container, Value key);
         bool other_method(Value *slot, const char *name, int nargs);
         ZEN_FAILURE Value free_method_value(Value receiver, Value marker);

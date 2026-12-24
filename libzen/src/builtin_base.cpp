@@ -700,6 +700,9 @@ namespace zen
         }
         return -1;
     }
+
+    int zen_isinstance(VM *vm, Value obj, Value cls) { return py_isinstance_one(vm, obj, cls); }
+
     static int nat_isinstance(VM *vm, Value *args, int nargs)
     {
         const int r = nargs == 2 ? py_isinstance_one(vm, args[0], args[1]) : -1;

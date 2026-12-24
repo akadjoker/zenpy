@@ -2676,6 +2676,8 @@ namespace zen
     {
         if (is_vec(receiver))
             return true;
+        if (is_fiber(receiver))
+            return !strcmp(name, "send") || !strcmp(name, "throw") || !strcmp(name, "close") || !strcmp(name, "__next__");
         const int sel = find_selector(name, (int)strlen(name));
         if (sel >= 0)
         {

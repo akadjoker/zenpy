@@ -1592,6 +1592,67 @@
         return -1;
     }
 
+    /* a[0] = the attribute of v that the class a[0] calls a[1], a name or a position in a pattern; a[1] = it has one. */
+    bool VM::match_attr(Value v, Value *a)
+    {
+        const Value cls = a[0];
+        Value which = a[1];
+        a[1] = val_bool(false);
+        if (is_int(which))
+        {
+            const int64_t position = which.as.integer;
+            if (!is_class(cls)) /* int(n), str(s), list(xs): the value itself */
+            {
+                if (position > 0)
+                    runtime_error("TypeError: %s() accepts 1 positional sub-pattern", zen_type_name(v));
+                a[0] = v;
+                a[1] = val_bool(true);
+                return !had_error_;
+            }
+            ObjClass *klass = as_class(cls);
+            Value names = val_nil(), made;
+            ObjString *const rows = intern_string(&gc_, "_dc_fields", 10, hash_string("_dc_fields", 10));
+            if (class_attr(klass, make_string("__match_args__"), &names) != 1 && find_method_in_chain(klass, rows, &made))
+            {
+                names = call_fn(is_free_method(made) ? as_bound_method(made)->method : made, nullptr, 0);
+                if (had_error_)
+                    return false;
+            }
+            int64_t n = 0;
+            which = val_nil();
+            for (int32_t i = 0; is_array(names) && i < arr_count(as_array(names)); i++)
+            {
+                const Value one = as_array(names)->data[i];
+                const bool row = is_array(one) && arr_count(as_array(one)) > 1; /* a dataclass: [name, in __init__, ...] */
+                if (row && !is_truthy(as_array(one)->data[1]))
+                    continue;
+                if (n++ == position)
+                    which = row ? as_array(one)->data[0] : one;
+            }
+            if (position >= n)
+            {
+                runtime_error("TypeError: %s() accepts %d positional sub-patterns (%d given)", klass->name->chars, (int)n,
+                              (int)position + 1);
+                return false;
+            }
+            if (!is_string(which))
+            {
+                runtime_error("TypeError: __match_args__ elements must be strings (got %s)", zen_type_name(which));
+                return false;
+            }
+        }
+        Value out;
+        const int found = instance_attr(v, as_string(which), &out);
+        if (had_error_)
+            return false;
+        if (found == 1)
+        {
+            a[0] = out;
+            a[1] = val_bool(true);
+        }
+        return true;
+    }
+
     bool VM::cold_op(int kind, Value *a, Value *b)
     {
         switch (kind)
@@ -1612,6 +1673,35 @@
             a[2] = inst && inst->num_fields > 1 ? inst->fields[1] : val_nil(); /* kFieldTrace */
             return true;
         }
+        case COLD_MATCH_SEQ:
+        {
+            const int64_t want = a->as.integer, n = is_array(*b) ? arr_count(as_array(*b)) : -1;
+            *a = val_bool(n >= 0 && (want < 0 ? n >= -want - 1 : n == want));
+            return true;
+        }
+        case COLD_MATCH_MAP:
+            *a = val_bool(is_map(*b) && !as_map(*b)->is_module);
+            return true;
+        case COLD_MATCH_REST:
+        {
+            const ObjMap *from = as_map(*b);
+            ObjMap *copy = new_map(&gc_);
+            *a = val_obj((Obj *)copy);
+            for (int32_t i = 0; i < from->capacity; i++)
+                if (from->nodes[i].hash != 0xFFFFFFFFu)
+                    map_set(&gc_, copy, from->nodes[i].key, from->nodes[i].value);
+            return true;
+        }
+        case COLD_MATCH_CLASS:
+        {
+            const int is = zen_isinstance(this, *b, *a);
+            if (is < 0)
+                runtime_error("TypeError: called match pattern must be a class");
+            *a = val_bool(is == 1);
+            return is >= 0;
+        }
+        case COLD_MATCH_ATTR:
+            return match_attr(*b, a);
         case COLD_CLASS_DOC:
             if (is_class(*a) && is_string(*b))
                 as_class(*a)->doc = as_string(*b);

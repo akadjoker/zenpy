@@ -407,6 +407,11 @@ namespace zen
         COLD_ABSTRACT,    /* the method R[A] is under @abstractmethod */
         COLD_CLASS_DOC,   /* the class R[A] begins with the string R[B] */
         COLD_EXC_INFO,    /* R[A], R[A+1], R[A+2] = the class of the exception R[B], itself, its trace: what __exit__ gets */
+        COLD_MATCH_SEQ,   /* R[A] = R[B] is a list of R[A] items (of -R[A] - 1 or more when R[A] < 0) */
+        COLD_MATCH_MAP,   /* R[A] = R[B] is a dict */
+        COLD_MATCH_REST,  /* R[A] = a copy of the dict R[B] */
+        COLD_MATCH_CLASS, /* R[A] = isinstance(R[B], R[A]) */
+        COLD_MATCH_ATTR,  /* R[A], R[A+1] = what the class R[A] calls R[A+1] (a name, or a position) in R[B], was it there */
         COLD_COUNT
     };
 

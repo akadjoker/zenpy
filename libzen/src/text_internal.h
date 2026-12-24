@@ -129,15 +129,15 @@ namespace zen
         return 1;
     }
 
-    /* File.writelines(lines) on an open, writable file: each str as write() would, one at a time, nothing between */
-    inline int file_writelines_result(VM *vm, Value *args, int nargs, ZenFile h)
+    /* File.writelines(lines) on an open, writable file: each str to write(ObjString *), one at a time, nothing between */
+    template <typename Write>
+    int file_writelines_result(VM *vm, Value *args, int nargs, Write &&write)
     {
         if (nargs != 1)
         {
             vm->runtime_error("TypeError: File.writelines: expected one iterable of str");
             return -1;
         }
-        const ZenCallbacks &cb = vm->callbacks();
         Value src = args[0], pos = val_int(0), item;
         for (;;)
         {
@@ -153,7 +153,7 @@ namespace zen
                 vm->runtime_error("TypeError: File.writelines: every item must be str");
                 return -1;
             }
-            cb.io.write(h, as_string(item)->chars, (long)as_string(item)->length, cb.userdata);
+            write(as_string(item));
         }
     }
 
@@ -209,6 +209,7 @@ namespace zen
     /* builtin_file.cpp: open(path, mode="r"), and the File class it makes, defined as the global File */
     int zen_open_file(VM *vm, Value *args, int nargs);
     void zen_define_file_class(VM *vm);
+    int zen_isinstance(VM *vm, Value obj, Value cls); /* 1, 0, or -1: cls is no type and no tuple of types (no error set) */
     /* builtin_methods.cpp: self.name(args) for a builtin type, where OP_INVOKE has no case of its own. 1: done, the result
     ** in *out; 0: the type has no such method; -1: the error is set. It may run script code. */
     int zen_extra_method(VM *vm, Value self, const char *name, Value *args, int nargs, Value *out);

@@ -44,14 +44,6 @@ namespace zen
     static void sb_putc(StrBuf *sb, char c) { sb->push_back(c); }
     static void sb_puts(StrBuf *sb, const char *s, int n) { sb->append(s, (ct::String::size_type)n); }
 
-    static void sb_indent(StrBuf *sb, int depth, int width)
-    {
-        if (width <= 0 || depth <= 0)
-            return;
-        int n = depth * width;
-        sb->append((ct::String::size_type)n, ' ');
-    }
-
     /* =========================================================
     ** Stringify — value → JSON string
     ** ========================================================= */
@@ -66,11 +58,23 @@ namespace zen
         int indent_width;
         bool python_style; /* dumps(): ", " and ": " between items, 1.0 stays 1.0, floats read back exactly */
         bool sort_keys = false; /* dumps(sort_keys=True): each dict's keys in order (all strings, or all numbers) */
+        bool ascii = false;     /* dumps(ensure_ascii=True), the default: \\uXXXX for what is not ASCII */
+        const char *indent_text = nullptr; /* dumps(indent="\t"): repeated indent_width times a level */
+        const char *item_sep = ",", *key_sep = ":";
+        Value fallback = val_nil(); /* dumps(default=f): f(obj) for what has no JSON form */
         /* Cycle detection: simple stack of pointers */
         const void *stack[kMaxJsonDepth];
         int stack_depth;
         char error[256];
     };
+
+    static void sb_indent(StringifyCtx *ctx, StrBuf *sb, int depth)
+    {
+        for (int k = 0; ctx->indent_text && k < depth; k++)
+            sb->append(ctx->indent_text);
+        if (!ctx->indent_text && ctx->indent_width > 0 && depth > 0)
+            sb->append((ct::String::size_type)(depth * ctx->indent_width), ' ');
+    }
 
     static bool ctx_push(StringifyCtx *ctx, const void *ptr)
     {
@@ -78,7 +82,7 @@ namespace zen
         {
             if (ctx->stack[i] == ptr)
             {
-                snprintf(ctx->error, sizeof(ctx->error), "cyclic reference detected");
+                snprintf(ctx->error, sizeof(ctx->error), "Circular reference detected");
                 return false;
             }
         }
@@ -96,7 +100,7 @@ namespace zen
         ctx->stack_depth--;
     }
 
-    static void json_escape_string(StrBuf *sb, const char *s, int len)
+    static void json_escape_string(StrBuf *sb, const char *s, int len, bool ascii)
     {
         sb_putc(sb, '"');
         for (int i = 0; i < len; i++)
@@ -126,7 +130,22 @@ namespace zen
                 sb_puts(sb, "\\t", 2);
                 break;
             default:
-                if (c < 0x20)
+                if (ascii && c >= 0x7F)
+                {
+                    int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+                    uint32_t cp = more ? c & (0x3Fu >> more) : c;
+                    for (; more > 0 && i + 1 < len && ((unsigned char)s[i + 1] & 0xC0) == 0x80; more--)
+                        cp = (cp << 6) | ((unsigned char)s[++i] & 0x3Fu);
+                    char buf[16];
+                    int n;
+                    if (cp >= 0x10000)
+                        n = snprintf(buf, sizeof(buf), "\\u%04x\\u%04x", (unsigned)(0xD800 + ((cp - 0x10000) >> 10)),
+                                     (unsigned)(0xDC00 + ((cp - 0x10000) & 0x3FF)));
+                    else
+                        n = snprintf(buf, sizeof(buf), "\\u%04x", (unsigned)cp);
+                    sb_puts(sb, buf, n);
+                }
+                else if (c < 0x20)
                 {
                     char buf[8];
                     snprintf(buf, sizeof(buf), "\\u%04x", (unsigned)c);
@@ -160,7 +179,7 @@ namespace zen
             for (int i = 0; i < count; i++)
             {
                 if (ctx->pretty)
-                    sb_indent(sb, depth + 1, ctx->indent_width);
+                    sb_indent(ctx, sb, depth + 1);
 
                 if (!json_stringify_value(ctx, sb, arr->data[i], depth + 1))
                 {
@@ -170,9 +189,7 @@ namespace zen
 
                 if (i + 1 < count)
                 {
-                    sb_putc(sb, ',');
-                    if (ctx->python_style && !ctx->pretty)
-                        sb_putc(sb, ' ');
+                    sb->append(ctx->item_sep);
                 }
 
                 if (ctx->pretty)
@@ -180,7 +197,7 @@ namespace zen
             }
 
             if (ctx->pretty)
-                sb_indent(sb, depth, ctx->indent_width);
+                sb_indent(ctx, sb, depth);
         }
 
         sb_putc(sb, ']');
@@ -241,21 +258,19 @@ namespace zen
 
                 if (!first)
                 {
-                    sb_putc(sb, ',');
+                    sb->append(ctx->item_sep);
                     if (ctx->pretty)
                         sb_putc(sb, '\n');
-                    else if (ctx->python_style)
-                        sb_putc(sb, ' ');
                 }
 
                 if (ctx->pretty)
-                    sb_indent(sb, depth + 1, ctx->indent_width);
+                    sb_indent(ctx, sb, depth + 1);
 
                 /* Key must be string in JSON */
                 if (is_string(n->key))
                 {
                     ObjString *ks = as_string(n->key);
-                    json_escape_string(sb, ks->chars, ks->length);
+                    json_escape_string(sb, ks->chars, ks->length, ctx->ascii);
                 }
                 else if (is_int(n->key))
                 {
@@ -266,8 +281,11 @@ namespace zen
                 else if (is_float(n->key))
                 {
                     char buf[64];
-                    int kl = c_snprintf(buf, sizeof(buf), "\"%.17g\"", n->key.as.number);
+                    const int kl = ctx->python_style ? format_float_py(n->key.as.number, buf, sizeof(buf))
+                                                     : c_snprintf(buf, sizeof(buf), "%.17g", n->key.as.number);
+                    sb_putc(sb, '"');
                     sb_puts(sb, buf, kl);
+                    sb_putc(sb, '"');
                 }
                 else if (is_bool(n->key))
                 {
@@ -279,15 +297,13 @@ namespace zen
                 }
                 else
                 {
-                    snprintf(ctx->error, sizeof(ctx->error), "key of type '%s' is not JSON serializable (keys must be str, int, float, bool or None)",
+                    snprintf(ctx->error, sizeof(ctx->error), "keys must be str, int, float, bool or None, not %s",
                              zen_type_name(n->key));
                     ctx_pop(ctx);
                     return false;
                 }
 
-                sb_putc(sb, ':');
-                if (ctx->pretty || ctx->python_style)
-                    sb_putc(sb, ' ');
+                sb->append(ctx->key_sep);
 
                 if (!json_stringify_value(ctx, sb, n->value, depth + 1))
                 {
@@ -301,7 +317,7 @@ namespace zen
             if (ctx->pretty)
             {
                 sb_putc(sb, '\n');
-                sb_indent(sb, depth, ctx->indent_width);
+                sb_indent(ctx, sb, depth);
             }
         }
 
@@ -333,6 +349,11 @@ namespace zen
         case VAL_FLOAT:
         {
             double d = val.as.number;
+            if (!zen_isfinite(d) && ctx->python_style) /* JavaScript's names, as CPython (allow_nan=True) */
+            {
+                sb->append(d != d ? "NaN" : d > 0 ? "Infinity" : "-Infinity");
+                return true;
+            }
             if (!zen_isfinite(d))
             {
                 snprintf(ctx->error, sizeof(ctx->error), "cannot serialize NaN or Infinity");
@@ -390,7 +411,7 @@ namespace zen
             case OBJ_STRING:
             {
                 ObjString *s = (ObjString *)obj;
-                json_escape_string(sb, s->chars, s->length);
+                json_escape_string(sb, s->chars, s->length, ctx->ascii);
                 return true;
             }
             case OBJ_ARRAY:
@@ -398,15 +419,26 @@ namespace zen
             case OBJ_MAP:
                 return json_stringify_map(ctx, sb, (ObjMap *)obj, depth);
             default:
-                snprintf(ctx->error, sizeof(ctx->error),
-                         "type not JSON serializable");
-                return false;
+                break;
             }
+            break;
         }
         default:
-            snprintf(ctx->error, sizeof(ctx->error), "type not JSON serializable");
+            break;
+        }
+        if (is_nil(ctx->fallback))
+        {
+            snprintf(ctx->error, sizeof(ctx->error), "Object of type %.200s is not JSON serializable", zen_type_name(val));
             return false;
         }
+        if (is_obj(val) && !ctx_push(ctx, val.as.obj)) /* a default() that answers its own argument */
+            return false;
+        Value arg = val; /* a native default leaves its result here */
+        const Value other = ctx->vm->call_fn(ctx->fallback, &arg, 1);
+        const bool ok = !ctx->vm->had_error() && json_stringify_value(ctx, sb, other, depth);
+        if (is_obj(val))
+            ctx_pop(ctx);
+        return ok;
     }
 
     /* =========================================================
@@ -450,24 +482,27 @@ namespace zen
         return false;
     }
 
-    static void jp_error(JsonParser *p, const char *msg)
+    /* The first error, with CPython's words for the place; characters are counted, not bytes. `at`: not the read position */
+    static void jp_error(JsonParser *p, const char *msg, int at = -1)
     {
         if (p->error[0] != '\0')
             return;
-        int line = 1, col = 1;
-        for (int i = 0; i < p->pos && i < p->len; i++)
+        if (at < 0)
+            at = p->pos;
+        int line = 1, col = 1, chars = 0;
+        for (int i = 0; i < at && i < p->len; i++)
         {
+            if (((unsigned char)p->src[i] & 0xC0) == 0x80)
+                continue;
+            chars++;
+            col++;
             if (p->src[i] == '\n')
             {
                 line++;
                 col = 1;
             }
-            else
-            {
-                col++;
-            }
         }
-        snprintf(p->error, sizeof(p->error), "%s at line %d, col %d", msg, line, col);
+        snprintf(p->error, sizeof(p->error), "%s: line %d column %d (char %d)", msg, line, col, chars);
     }
 
     static bool jp_parse_value(JsonParser *p, Value *out);
@@ -534,10 +569,11 @@ namespace zen
     {
         if (!jp_consume(p, '"'))
         {
-            jp_error(p, "expected '\"'");
+            jp_error(p, "Expecting property name enclosed in double quotes");
             return false;
         }
 
+        const int start = p->pos - 1;
         /* Temporary buffer for parsed string content */
         int cap = 64;
         int len = 0;
@@ -640,7 +676,7 @@ namespace zen
                     continue; /* skip the putc below */
                 }
                 default:
-                    jp_error(p, "invalid escape sequence");
+                    jp_error(p, "Invalid \\escape", p->pos - 2);
                     free(buf);
                     return false;
                 }
@@ -648,7 +684,7 @@ namespace zen
             }
             else if ((unsigned char)c < 0x20)
             {
-                jp_error(p, "unescaped control character");
+                jp_error(p, "Invalid control character at", p->pos - 1);
                 free(buf);
                 return false;
             }
@@ -661,7 +697,7 @@ namespace zen
             buf[len++] = c;
         }
 
-        jp_error(p, "unterminated string");
+        jp_error(p, "Unterminated string starting at", start);
         free(buf);
         return false;
     }
@@ -673,60 +709,38 @@ namespace zen
         if (p->pos < p->len && p->src[p->pos] == '-')
             p->pos++;
 
-        if (p->pos >= p->len)
+        const auto digit_at = [p](int at) { return at < p->len && p->src[at] >= '0' && p->src[at] <= '9'; };
+        if (!digit_at(p->pos))
         {
-            jp_error(p, "invalid number");
+            jp_error(p, "Expecting value", start);
             return false;
         }
 
+        /* As CPython reads one: `01`, `1.` and `1e` end after the 0 or the 1, and what follows is the error. */
         if (p->src[p->pos] == '0')
-        {
             p->pos++;
-            if (p->pos < p->len && p->src[p->pos] >= '0' && p->src[p->pos] <= '9')
-            {
-                jp_error(p, "leading zeroes not allowed");
-                return false;
-            }
-        }
         else
-        {
-            if (p->src[p->pos] < '0' || p->src[p->pos] > '9')
-            {
-                jp_error(p, "invalid number");
-                return false;
-            }
-            while (p->pos < p->len && p->src[p->pos] >= '0' && p->src[p->pos] <= '9')
+            while (digit_at(p->pos))
                 p->pos++;
-        }
 
         bool has_frac = false, has_exp = false;
-
-        if (p->pos < p->len && p->src[p->pos] == '.')
+        if (p->pos < p->len && p->src[p->pos] == '.' && digit_at(p->pos + 1))
         {
             has_frac = true;
             p->pos++;
-            if (p->pos >= p->len || p->src[p->pos] < '0' || p->src[p->pos] > '9')
-            {
-                jp_error(p, "invalid fraction");
-                return false;
-            }
-            while (p->pos < p->len && p->src[p->pos] >= '0' && p->src[p->pos] <= '9')
+            while (digit_at(p->pos))
                 p->pos++;
         }
-
         if (p->pos < p->len && (p->src[p->pos] == 'e' || p->src[p->pos] == 'E'))
         {
-            has_exp = true;
-            p->pos++;
-            if (p->pos < p->len && (p->src[p->pos] == '+' || p->src[p->pos] == '-'))
-                p->pos++;
-            if (p->pos >= p->len || p->src[p->pos] < '0' || p->src[p->pos] > '9')
+            const bool sign = p->pos + 1 < p->len && (p->src[p->pos + 1] == '+' || p->src[p->pos + 1] == '-');
+            if (digit_at(p->pos + 1 + sign))
             {
-                jp_error(p, "invalid exponent");
-                return false;
+                has_exp = true;
+                p->pos += 1 + sign;
+                while (digit_at(p->pos))
+                    p->pos++;
             }
-            while (p->pos < p->len && p->src[p->pos] >= '0' && p->src[p->pos] <= '9')
-                p->pos++;
         }
 
         /* The number's text, however long: 70 digits were cut at 63. */
@@ -778,9 +792,7 @@ namespace zen
     {
         if (p->pos + n > p->len || memcmp(p->src + p->pos, lit, (size_t)n) != 0)
         {
-            char msg[64];
-            snprintf(msg, sizeof(msg), "expected '%s'", lit);
-            jp_error(p, msg);
+            jp_error(p, "Expecting value");
             return false;
         }
         p->pos += n;
@@ -832,7 +844,7 @@ namespace zen
             }
             if (!jp_consume(p, ','))
             {
-                jp_error(p, "expected ',' or ']'");
+                jp_error(p, "Expecting ',' delimiter");
                 return false;
             }
             jp_skip_ws(p);
@@ -878,7 +890,7 @@ namespace zen
             jp_skip_ws(p);
             if (!jp_consume(p, ':'))
             {
-                jp_error(p, "expected ':'");
+                jp_error(p, "Expecting ':' delimiter");
                 return false;
             }
 
@@ -903,7 +915,7 @@ namespace zen
             }
             if (!jp_consume(p, ','))
             {
-                jp_error(p, "expected ',' or '}'");
+                jp_error(p, "Expecting ',' delimiter");
                 return false;
             }
             jp_skip_ws(p);
@@ -915,7 +927,7 @@ namespace zen
         jp_skip_ws(p);
         if (p->pos >= p->len)
         {
-            jp_error(p, "unexpected end of input");
+            jp_error(p, "Expecting value");
             return false;
         }
 
@@ -942,10 +954,16 @@ namespace zen
             return jp_parse_literal(p, "false", 5, val_bool(false), out);
         case 'n':
             return jp_parse_literal(p, "null", 4, val_nil(), out);
+        case 'N':
+            return jp_parse_literal(p, "NaN", 3, val_float((double)NAN), out);
+        case 'I':
+            return jp_parse_literal(p, "Infinity", 8, val_float(HUGE_VAL), out);
         default:
+            if (c == '-' && p->pos + 1 < p->len && p->src[p->pos + 1] == 'I')
+                return jp_parse_literal(p, "-Infinity", 9, val_float(-HUGE_VAL), out);
             if (c == '-' || (c >= '0' && c <= '9'))
                 return jp_parse_number(p, out);
-            jp_error(p, "unexpected token");
+            jp_error(p, "Expecting value");
             return false;
         }
     }
@@ -957,7 +975,8 @@ namespace zen
     {
         if (nargs < 1 || !is_string(args[0]))
         {
-            vm->runtime_error("json.%s() expects a string.", fname);
+            vm->runtime_error("TypeError: the JSON object must be str, bytes or bytearray, not %s (json.%s)",
+                              nargs < 1 ? "nothing" : zen_type_name(args[0]), fname);
             return -1;
         }
 
@@ -976,7 +995,7 @@ namespace zen
         Value result;
         if (!jp_parse_value(&p, &result))
         {
-            vm->runtime_error("%s: json.%s: %s", p.too_deep ? "RecursionError" : "ValueError", fname, p.error);
+            vm->runtime_error("%s: %s", p.too_deep ? "RecursionError" : "ValueError", p.error);
             return -1;
         }
 
@@ -984,7 +1003,8 @@ namespace zen
         jp_skip_ws(&p);
         if (p.pos != p.len)
         {
-            vm->runtime_error("ValueError: json.%s: unexpected trailing characters at pos %d", fname, p.pos);
+            jp_error(&p, "Extra data");
+            vm->runtime_error("ValueError: %s", p.error);
             return -1;
         }
 
@@ -1043,6 +1063,9 @@ namespace zen
             }
         }
 
+        if (ctx.pretty)
+            ctx.key_sep = ": ";
+
         StrBuf sb;
         sb_init(&sb);
 
@@ -1059,84 +1082,91 @@ namespace zen
     }
 
     /* =========================================================
-    ** json.dumps(value, indent=None) → string, as Python's: ", " and ": " between items, indent=N
-    ** for N spaces per level (0 only puts each item on its own line), None for one line.
+    ** json.dumps(value, indent=None, sort_keys=False, ensure_ascii=True, separators=None, default=None) → string, as
+    ** Python's: ", " and ": " between items, indent=N for N spaces per level (0 only puts each item on its own line) or
+    ** the text of a level, None for one line.
     ** ========================================================= */
     static int nat_json_dumps(VM *vm, Value *args, int nargs)
     {
+        /* json.dump() sends one argument; Python's own dumps takes no more by position, zenpy's also the indent */
         if (nargs < 1 || nargs > 2)
         {
             vm->runtime_error("TypeError: json.dumps() takes a value and an optional indent (%d given)", nargs);
             return -1;
         }
-        Value indent = nargs == 2 ? args[1] : val_nil();
-        bool sort_keys = false;
-        ObjMap *kw = vm->kwargs();
-        if (kw && map_count(kw) > 0)
-        {
-            GC *gc = &vm->get_gc();
-            ObjArray *keys = new_array(gc);
-            Ref keep(*vm, val_obj((Obj *)keys));
-            map_keys(gc, kw, keys);
-            for (int k = 0; k < arr_count(keys); k++)
-            {
-                const char *key = is_string(keys->data[k]) ? as_string(keys->data[k])->chars : "?";
-                if (strcmp(key, "sort_keys") == 0)
-                {
-                    bool found = false;
-                    sort_keys = is_truthy(map_get(kw, keys->data[k], &found));
-                    continue;
-                }
-                if (strcmp(key, "indent") != 0)
-                {
-                    vm->runtime_error("TypeError: json.dumps() got an unexpected keyword argument '%s'; it takes indent and sort_keys", key);
-                    return -1;
-                }
-                if (nargs == 2)
-                {
-                    vm->runtime_error("TypeError: json.dumps() got indent twice");
-                    return -1;
-                }
-                bool found = false;
-                indent = map_get(kw, keys->data[k], &found);
-            }
-        }
-
         StringifyCtx ctx;
         ctx.vm = vm;
         ctx.gc = &vm->get_gc();
         ctx.pretty = false;
         ctx.indent_width = 0;
         ctx.python_style = true;
-        ctx.sort_keys = sort_keys;
         ctx.stack_depth = 0;
         ctx.error[0] = '\0';
-        if (is_int(indent))
+        ctx.ascii = true;
+
+        Value indent = nargs == 2 ? args[1] : val_nil(), separators = val_nil();
+        ObjMap *kw = vm->kwargs();
+        for (int32_t i = 0; kw && i < kw->capacity; i++)
         {
-            if (indent.as.integer < 0 || indent.as.integer > 64)
+            if (kw->nodes[i].hash == 0xFFFFFFFFu || !is_string(kw->nodes[i].key))
+                continue;
+            const char *key = as_string(kw->nodes[i].key)->chars;
+            const Value v = kw->nodes[i].value;
+            if (!strcmp(key, "sort_keys"))
+                ctx.sort_keys = is_truthy(v);
+            else if (!strcmp(key, "ensure_ascii"))
+                ctx.ascii = is_truthy(v);
+            else if (!strcmp(key, "separators"))
+                separators = v;
+            else if (!strcmp(key, "default"))
+                ctx.fallback = v;
+            else if (!strcmp(key, "indent") && nargs == 1)
+                indent = v;
+            else
             {
-                vm->runtime_error("ValueError: json.dumps(): indent must be between 0 and 64 (got %lld)", (long long)indent.as.integer);
+                vm->runtime_error("TypeError: json.dumps() got an unexpected keyword argument '%s'; it takes indent, sort_keys, "
+                                  "ensure_ascii, separators and default", key);
                 return -1;
             }
-            ctx.pretty = true;
-            ctx.indent_width = (int)indent.as.integer;
         }
+
+        if (is_string(indent))
+            ctx.indent_text = as_cstring(indent);
+        else if (is_int(indent))
+            ctx.indent_width = indent.as.integer < 0 ? 0 : indent.as.integer > 64 ? 64 : (int)indent.as.integer;
         else if (!is_nil(indent))
         {
-            vm->runtime_error("TypeError: json.dumps(): indent must be an int or None, not '%s'", zen_type_name(indent));
+            vm->runtime_error("TypeError: json.dumps(): indent must be an int, a str or None, not '%s'", zen_type_name(indent));
             return -1;
+        }
+        ctx.pretty = !is_nil(indent);
+        ctx.item_sep = ctx.pretty ? "," : ", ";
+        ctx.key_sep = ": ";
+        if (!is_nil(separators))
+        {
+            const ObjArray *pair = is_array(separators) ? as_array(separators) : nullptr;
+            if (!pair || arr_count(pair) != 2 || !is_string(pair->data[0]) || !is_string(pair->data[1]))
+            {
+                vm->runtime_error("TypeError: json.dumps(): separators must be (item_separator, key_separator)");
+                return -1;
+            }
+            ctx.item_sep = as_cstring(pair->data[0]);
+            ctx.key_sep = as_cstring(pair->data[1]);
         }
 
         StrBuf sb;
         sb_init(&sb);
         if (!json_stringify_value(&ctx, &sb, args[0], 0))
         {
-            sb_free(&sb);
-            vm->runtime_error("%s: json.dumps: %s", strstr(ctx.error, "serializable") || strstr(ctx.error, "not supported") ? "TypeError" : strstr(ctx.error, "too deep") ? "RecursionError" : "ValueError", ctx.error);
+            if (!vm->had_error()) /* else default() raised */
+                vm->runtime_error("%s: %s",
+                                  strstr(ctx.error, "serializable") || strstr(ctx.error, "not supported") || strstr(ctx.error, "keys must be")
+                                      ? "TypeError"
+                                  : strstr(ctx.error, "too deep") ? "RecursionError" : "ValueError",
+                                  ctx.error);
             return -1;
         }
         args[0] = val_obj((Obj *)vm->make_string(sb.data(), (int)sb.size()));
-        sb_free(&sb);
         return 1;
     }
 

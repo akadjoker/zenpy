@@ -33,12 +33,10 @@ def raises(code, *words):
         return
     assert False, code + ' did not raise'
 
-raises("json.loads(1)", "json.loads", "string")
-raises("json.loads('{')", "json.loads")
-raises("json.dumps({}, indent='x')", "indent")
-raises("json.dumps({}, indent=-1)", "indent")
-raises("json.dumps({}, separators=[',', ':'])", "separators", "indent and sort_keys")
-raises("json.dumps(len)", "json.dumps")
+raises("json.loads(1)", "the JSON object must be str")
+raises("json.loads('{')", "line 1 column 2 (char 1)")
+raises("json.dumps({}, no_such=1)", "no_such")
+raises("json.dumps(len)", "is not JSON serializable")
 
 # the old names are still there
 assert json.parse('[1]') == [1]

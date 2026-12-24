@@ -97,11 +97,11 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
   corridos**, só verificados com `check_syntax.sh`. Integração e comandos de amanhã em `J60_cpp_log.md`
 - [ ] **T3 (J62)**, ramo `j62-lacunas`: biblioteca escrita às 21:09 (`J62_lib_log.md`); VM e compilador a decorrer (agente a3551ec699ae74c8d,
   `J62_vm_log.md`), que ficou também com o que falta da biblioteca. 1.ª corrida na nuvem: 51667489465, sobre 8ed9efa
-- [x] **T5a (J60) e o tamanho (J61 ponto 4)** feitos e provados na nuvem, 22:00 (corridas 51672077510 e 51670798788, `J61_J60_log.md`):
+- [x] **T5a (J60) e o tamanho (J61 ponto 4)** feitos e provados na nuvem, 21:45 (corridas 51672077510 e 51670798788, `J61_J60_log.md`):
   371 testes passam, ASAN também. Binário sem símbolos, contra 1 073 008 bytes em 09a5547: normal 1 204 048 (+12,2 %) com `re`, `deque`, `copy`,
   `base64`, `hashlib`, `zlib` (com `decompress`, sem miniz) e 13 módulos em zenpy; pequeno 789 552 (-26,4 %). Sem os cortes seria +46 %. Velocidade:
   -0,04 % em média de 39 programas; `lib_compile` +1,53 % de instruções, tempo -0,2 %: aceite, é só ao importar sete módulos.
-- [ ] **T4 (J61), CI de todas as plataformas**: lançado em `j62-lacunas` às 22:00, corrida 1 de 6
+- [ ] **T4 (J61), CI de todas as plataformas**: lançado em `j62-lacunas` às 21:46, corrida 1 de 6 (51672613282)
 - Decisões do utilizador: ligar `ZEN_NO_LIBSTDCXX` nos releases (arranque com -73 % de instruções; falta experimentar com o plugin `zwv`);
   o `re` custa 103 KB no perfil normal (sem ele seria +2,6 %), fica dentro enquanto não disser o contrário.
 - Mudanças que se notam em scripts existentes, para dizer ao utilizador: `json.dumps` escapa os acentos como o CPython (`ensure_ascii=False`

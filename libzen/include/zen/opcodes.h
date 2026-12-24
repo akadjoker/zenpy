@@ -359,7 +359,11 @@ namespace zen
         ** 3n slots (n sources, n positions, n items), C: n | ZIP_COUNTS | ZIP_SPREAD, A: the pair, or with ZIP_SPREAD
         ** the first of n names. The arguments are stepped as the loop runs, so a list the body changes is seen. */
         OP_ZIPNEXT,
-        OP_LAST = OP_ZIPNEXT, /* s_opnames (debug.cpp) and dispatch_table (vm_execute.inl) are sized
+        /* More of the arithmetic with a constant operand (OP_MULI..OP_RSUBK): K[C] is an int. */
+        OP_BANDK,
+        OP_BORK,
+        OP_BXORK,
+        OP_LAST = OP_BXORK, /* s_opnames (debug.cpp) and dispatch_table (vm_execute.inl) are sized
                             ** against this one and static_assert on it. Add new opcodes above,
                             ** and their entry to both tables. */
     };

@@ -80,11 +80,10 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
 ## Estado
 - [x] T1 feita e com push às 18:05 (51914d1..09a5547): 372 testes passam, instruções -2,1 % em média; acima do limite só
   `method_call` +1,26 % e `call_m_typed` +1,21 % (registos do clang), aceite; `.text` +15 KB
-- [ ] **T2 (J59)**, só no ramo `j59-paginas`; a J62 **não** parte dela. Medida às 20:40 com o binário das 20:31 contra `zen.09a5547`:
-  `selffield`, `for_loop_local`, `method_call`, `objects` a 0,00 % de instruções (a 1.ª versão piorava até +7,8 %); `objs` -3,6 % e -12 %
-  de tempo; `strings_many` -2,6 % e +2,6 %; `bigheap` -1,8 % e +9,4 %, por faltas de página (26,6 k -> 56,9 k); memória de pico +3 a 7 %.
-  hard.py, masmorra e os três de objetos iguais ao python3. Causa das faltas corrigida a seguir (guardar as páginas até à próxima
-  recolha), ainda por medir: corrida na nuvem 51663550754
+- [x] **T2 (J59) aceite**, 20:52, ramo `j59-paginas`; juntar em `j62-lacunas` quando os agentes largarem os ficheiros da VM. Corrida na
+  nuvem 51663550754: 371 testes passam, com ASAN também, e os 239 programas com recolha forçada não caem. 33 programas contra 09a5547:
+  instruções -0,92 % em média, pior +0,11 %; `objs` -5,4 % (tempo -10 %), `strings_many` -4,7 % (-11 %), `binary_trees` -5,3 % (-7 %),
+  `bigheap` -2,8 % (-4 %). Memória de pico +1 a 3 %. As faltas de página do `bigheap` voltaram ao normal (25,5 k)
 - [x] T5b escrita e revista: `string`, `operator`, `functools`, `itertools`, `bisect`, `textwrap`, `statistics` (11 programas iguais ao
   CPython, `tests/manual/modapps/run.sh`). Falta embutir (T5a). O `copy.py` é provisório: o `deepcopy` marca as listas de origem
   enquanto corre e não copia instâncias; refazer em C++ (tabela por endereço, sem tocar na origem) antes de embutir.

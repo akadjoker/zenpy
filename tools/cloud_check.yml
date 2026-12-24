@@ -19,6 +19,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
       - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
       - run: cmake --build build
@@ -56,15 +58,18 @@ jobs:
       - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-DZEN_DEBUG_STRESS_GC
       - run: cmake --build build
-      - name: Every test, one collection in 20 allocations
-        env: { ZEN_GC_STRESS_EVERY: "20" }
+      - name: Every test, one collection in 20 allocations against (almost) none
         run: |
-          bad=0
+          bad=0; ran=0
           for f in tests/[0-9]*.py; do
-            timeout 60 ./bin/zen "$f" > /tmp/out 2>&1 < /dev/null; rc=$?
-            if [ $rc -ge 128 ]; then bad=1; echo "::error::$f died with $rc"; tail -3 /tmp/out; elif [ $rc -eq 124 ]; then echo "slow $f"; fi
+            ZEN_GC_STRESS_EVERY=1000000000 timeout 60 ./bin/zen "$f" > /tmp/want 2>&1 < /dev/null; want=$?
+            ZEN_GC_STRESS_EVERY=20 timeout 60 ./bin/zen "$f" > /tmp/out 2>&1 < /dev/null; rc=$?
+            ran=$((ran + 1))
+            if [ $rc -eq 124 ]; then echo "slow $f"
+            elif [ $rc -ne $want ]; then bad=1; echo "::error::$f ended with $rc, not $want"; tail -3 /tmp/out
+            elif ! cmp -s /tmp/want /tmp/out; then echo "output differs (time or addresses?): $f"; diff /tmp/want /tmp/out | head -4; fi
           done
-          exit $bad
+          echo "ran $ran"; exit $bad
 
   measure:
     runs-on: ubuntu-latest

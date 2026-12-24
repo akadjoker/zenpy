@@ -8,6 +8,7 @@
 ** handler for it; with none, the message is printed on the spot as before.
 ** ========================================================= */
 
+#include <cerrno>
 #include <ct/string.hpp>
 #include <cstdarg>
 #include <cstdio>
@@ -47,6 +48,9 @@ namespace zen
             {VM::EXC_OS, "OSError", VM::EXC_EXCEPTION},
             {VM::EXC_FILE_NOT_FOUND, "FileNotFoundError", VM::EXC_OS},
             {VM::EXC_PERMISSION, "PermissionError", VM::EXC_OS},
+            {VM::EXC_FILE_EXISTS, "FileExistsError", VM::EXC_OS},
+            {VM::EXC_IS_A_DIRECTORY, "IsADirectoryError", VM::EXC_OS},
+            {VM::EXC_NOT_A_DIRECTORY, "NotADirectoryError", VM::EXC_OS},
             {VM::EXC_TIMEOUT, "TimeoutError", VM::EXC_OS},
             {VM::EXC_RUNTIME, "RuntimeError", VM::EXC_EXCEPTION},
             {VM::EXC_NOT_IMPLEMENTED, "NotImplementedError", VM::EXC_RUNTIME},
@@ -191,10 +195,6 @@ namespace zen
             return 1;
         }
 
-        bool starts_with(const char *s, const char *prefix)
-        {
-            return strncmp(s, prefix, strlen(prefix)) == 0;
-        }
 
         /* The class for a runtime error's message and the text without any "Name: " prefix. */
         VM::ExcKind classify(const char *msg, const char **text)
@@ -450,6 +450,19 @@ namespace zen
             if (k == as_class(types))
                 return true;
         return false;
+    }
+
+    const char *zen_os_error_class(int code)
+    {
+        switch (code)
+        {
+        case ENOENT: return "FileNotFoundError";
+        case EACCES: case EPERM: return "PermissionError";
+        case EEXIST: return "FileExistsError";
+        case EISDIR: return "IsADirectoryError";
+        case ENOTDIR: return "NotADirectoryError";
+        default: return "OSError";
+        }
     }
 
     Value VM::make_exception(ExcKind kind, const char *message)

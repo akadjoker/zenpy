@@ -514,7 +514,8 @@ namespace zen
         {
             EXC_BASE, EXC_EXCEPTION, EXC_ARITHMETIC, EXC_ZERODIV, EXC_OVERFLOW, EXC_ASSERTION,
             EXC_ATTRIBUTE, EXC_EOF, EXC_IMPORT, EXC_MODULE_NOT_FOUND, EXC_LOOKUP, EXC_INDEX, EXC_KEY,
-            EXC_MEMORY, EXC_NAME, EXC_OS, EXC_FILE_NOT_FOUND, EXC_PERMISSION, EXC_TIMEOUT, EXC_RUNTIME,
+            EXC_MEMORY, EXC_NAME, EXC_OS, EXC_FILE_NOT_FOUND, EXC_PERMISSION, EXC_FILE_EXISTS,
+            EXC_IS_A_DIRECTORY, EXC_NOT_A_DIRECTORY, EXC_TIMEOUT, EXC_RUNTIME,
             EXC_NOT_IMPLEMENTED, EXC_RECURSION, EXC_STOP_ITERATION, EXC_SYNTAX, EXC_TYPE, EXC_VALUE,
             EXC_KEYBOARD_INTERRUPT, EXC_SYSTEM_EXIT, EXC_COUNT
         };
@@ -679,6 +680,7 @@ namespace zen
         int encode_call(Value *args, int nargs, ObjMap *kw);
         Value free_method_value(Value receiver, Value marker);
         bool cold_op(int kind, Value *a, Value *b);
+        int generator_method(ObjFiber *gen, const char *name, const Value *args, int nargs, Value *out);
         void generator_stop_error(ObjFiber *fiber);
         bool get_slice(Value container, const Value *bounds, Value *out);
         int get_by_slice(Value container, Value key, Value *out);

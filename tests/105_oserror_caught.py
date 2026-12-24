@@ -16,7 +16,7 @@ try:
     assert False
 except OSError as e:
     hits += 1
-    assert "cannot open" in str(e)
+    assert str(e) == "[Errno 2] No such file or directory: '/nonexistent_zz/none.txt'"
     assert isinstance(e, OSError)
 assert img.height() == 5
 

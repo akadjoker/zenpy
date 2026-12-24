@@ -214,6 +214,8 @@ namespace zen
     int zen_extra_method(VM *vm, Value self, const char *name, Value *args, int nargs, Value *out);
     /* Does zen_extra_method know the name, for a value or for the type function itself (str, dict)? */
     bool zen_has_extra_method(Value self, const char *name);
+    /* builtin_exceptions.cpp: the class of the OSError for an errno, as CPython picks it */
+    const char *zen_os_error_class(int code);
     /* The type name Python's messages use: 'NoneType', 'int', 'list', or a class's own name. */
     const char *zen_type_name(Value v);
 

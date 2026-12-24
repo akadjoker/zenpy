@@ -216,7 +216,37 @@ namespace zen
         int nat_nlargest(VM *vm, Value *args, int nargs) { return first_sorted(vm, args, nargs, "nlargest", true); }
         int nat_nsmallest(VM *vm, Value *args, int nargs) { return first_sorted(vm, args, nargs, "nsmallest", false); }
 
+        /* merge(*iterables, key=None, reverse=False). All the items are read at once: on sorted inputs a stable sort of
+        ** them one after another gives what the merge gives. */
+        int nat_merge(VM *vm, Value *args, int nargs)
+        {
+            GC *gc = &vm->get_gc();
+            Value key = val_nil(), reverse = val_bool(false);
+            if (ObjMap *kw = vm->kwargs())
+            {
+                bool found;
+                key = map_get(kw, val_obj((Obj *)vm->make_string("key")), &found);
+                if (!found)
+                    key = val_nil();
+                reverse = map_get(kw, val_obj((Obj *)vm->make_string("reverse")), &found);
+                if (!found)
+                    reverse = val_bool(false);
+            }
+            ObjArray *all = new_array(gc);
+            for (int i = 0; i < nargs; i++)
+            {
+                Value items;
+                if (!zen_spread_to_array(vm, args[i], &items))
+                    return -1;
+                array_append(gc, all, as_array(items));
+            }
+            if (!vm->sort_list(all, key, is_truthy(reverse)))
+                return -1;
+            return vm->iter_of(val_obj((Obj *)all), &args[0]) ? 1 : -1;
+        }
+
         const NativeReg heapq_functions[] = {
+            {"merge", nat_merge, -1},
             {"heappush", nat_heappush, 2},
             {"heappop", nat_heappop, 1},
             {"heapify", nat_heapify, 1},

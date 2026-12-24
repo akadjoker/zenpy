@@ -46,6 +46,7 @@ namespace zen
                 mode = as_cstring(args[1]);
 
             const ZenCallbacks &cb = vm->callbacks();
+            errno = 0;
             ZenFile h = cb.io.open(path, mode, cb.userdata);
             const int open_errno = errno;
             const bool used_up = open_errno == EMFILE || open_errno == ENFILE;
@@ -56,9 +57,12 @@ namespace zen
             }
             if (!h)
             {
-                vm->runtime_error("%s: File: cannot open '%s' (mode '%s')%s%s",
-                                  mode[0] == 'r' && !used_up ? "FileNotFoundError" : "OSError", path, mode,
-                                  used_up ? ": " : "", used_up ? strerror(open_errno) : "");
+                if (open_errno)
+                    vm->runtime_error("%s: [Errno %d] %s: '%s'", zen_os_error_class(open_errno), open_errno,
+                                      strerror(open_errno), path);
+                else /* a host whose open() gives no reason */
+                    vm->runtime_error("%s: cannot open '%s' (mode '%s')", mode[0] == 'r' ? "FileNotFoundError" : "OSError",
+                                      path, mode);
                 return nullptr;
             }
             FileData *fd = (FileData *)checked(malloc(sizeof(FileData)), sizeof(FileData));

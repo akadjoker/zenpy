@@ -15,6 +15,7 @@
 #include "memory.h"
 #include "platform_time.h"
 #include "text_internal.h"
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -449,6 +450,277 @@ namespace zen
         return give_struct(vm, args, nargs, true) < 0 ? -1 : nat_time_asctime(vm, args, 1);
     }
 
+    /* ---- strptime ---- */
+
+    struct ParsedTime
+    {
+        int64_t year = 1900, month = 1, day = 1, hour = 0, minute = 0, second = 0;
+        int64_t weekday = -1, yearday = 0, dst = -1, offset = 0;
+        bool has_year = false, has_month = false, has_day = false, hour12 = false, pm = false, has_offset = false;
+    };
+
+    static bool is_space(char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
+
+    /* As many digits as `most`, one less when the number passes `high`. False when there is none in range. */
+    static bool take_number(const char *&s, const char *end, int most, int64_t low, int64_t high, int64_t *out)
+    {
+        for (int want = most; want > 0; want--)
+        {
+            int64_t v = 0;
+            int n = 0;
+            while (n < want && s + n < end && s[n] >= '0' && s[n] <= '9')
+                v = v * 10 + (s[n++] - '0');
+            if (n == want && v >= low && v <= high)
+            {
+                *out = v;
+                s += n;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static bool take_text(const char *&s, const char *end, const char *text, size_t n)
+    {
+        if ((size_t)(end - s) < n)
+            return false;
+        for (size_t i = 0; i < n; i++)
+            if (tolower((unsigned char)s[i]) != tolower((unsigned char)text[i]))
+                return false;
+        s += n;
+        return true;
+    }
+
+    /* One of the English names, whole or its first three letters. */
+    static int take_name(const char *&s, const char *end, const char *const *names, int count, bool whole)
+    {
+        for (int i = 0; i < count; i++)
+            if (take_text(s, end, names[i], whole ? strlen(names[i]) : 3))
+                return i;
+        return -1;
+    }
+
+    /* 1: s matched to the end of the format; 0: it does not match; -1: a code strptime does not take (error set). */
+    static int parse_time(VM *vm, const char *&s, const char *end, const char *f, const char *fend, ParsedTime *t)
+    {
+        int64_t v;
+        for (; f < fend; f++)
+        {
+            if (is_space(*f))
+            {
+                if (s >= end || !is_space(*s))
+                    return 0;
+                while (f + 1 < fend && is_space(f[1]))
+                    f++;
+                while (s < end && is_space(*s))
+                    s++;
+                continue;
+            }
+            if (*f != '%' || f + 1 >= fend)
+            {
+                if (!take_text(s, end, f, 1))
+                    return 0;
+                continue;
+            }
+            const char *whole = nullptr; /* a code that stands for others */
+            switch (*++f)
+            {
+            case 'Y':
+                if (end - s < 4 || !take_number(s, end, 4, 0, 9999, &t->year))
+                    return 0;
+                t->has_year = true;
+                break;
+            case 'y':
+                if (end - s < 2 || !take_number(s, end, 2, 0, 99, &v))
+                    return 0;
+                t->year = v + (v <= 68 ? 2000 : 1900);
+                t->has_year = true;
+                break;
+            case 'm':
+                if (!take_number(s, end, 2, 1, 12, &t->month))
+                    return 0;
+                t->has_month = true;
+                break;
+            case 'd':
+                if (s < end && *s == ' ')
+                    s++;
+                if (!take_number(s, end, 2, 1, 31, &t->day))
+                    return 0;
+                t->has_day = true;
+                break;
+            case 'j':
+                if (!take_number(s, end, 3, 1, 366, &t->yearday))
+                    return 0;
+                break;
+            case 'H':
+                if (!take_number(s, end, 2, 0, 23, &t->hour))
+                    return 0;
+                t->hour12 = false;
+                break;
+            case 'I':
+                if (!take_number(s, end, 2, 1, 12, &t->hour))
+                    return 0;
+                t->hour12 = true;
+                break;
+            case 'M':
+                if (!take_number(s, end, 2, 0, 59, &t->minute))
+                    return 0;
+                break;
+            case 'S':
+                if (!take_number(s, end, 2, 0, 61, &t->second))
+                    return 0;
+                break;
+            case 'f': /* read, but a struct_time has no place for it */
+                if (!take_number(s, end, 6, 0, 999999, &v))
+                    return 0;
+                break;
+            case 'a': case 'A':
+                if ((t->weekday = take_name(s, end, kDays, 7, *f == 'A')) < 0)
+                    return 0;
+                break;
+            case 'b': case 'B':
+                if ((v = take_name(s, end, kMonths, 12, *f == 'B')) < 0)
+                    return 0;
+                t->month = v + 1;
+                t->has_month = true;
+                break;
+            case 'p':
+                if (take_text(s, end, "PM", 2))
+                    t->pm = true;
+                else if (!take_text(s, end, "AM", 2))
+                    return 0;
+                break;
+            case 'w':
+                if (!take_number(s, end, 1, 0, 6, &v))
+                    return 0;
+                t->weekday = (v + 6) % 7;
+                break;
+            case 'u':
+                if (!take_number(s, end, 1, 1, 7, &v))
+                    return 0;
+                t->weekday = v - 1;
+                break;
+            case 'z':
+            {
+                t->has_offset = true;
+                if (s < end && *s == 'Z')
+                {
+                    s++;
+                    break;
+                }
+                if (s >= end || (*s != '+' && *s != '-'))
+                    return 0;
+                const bool negative = *s++ == '-';
+                int64_t hours, minutes, seconds = 0;
+                if (end - s < 4 || !take_number(s, end, 2, 0, 99, &hours))
+                    return 0;
+                const bool colon = *s == ':';
+                s += colon;
+                if (end - s < 2 || !take_number(s, end, 2, 0, 59, &minutes))
+                    return 0;
+                if (colon && end - s >= 3 && *s == ':' && s[1] >= '0' && s[1] <= '5' && s[2] >= '0' && s[2] <= '9')
+                {
+                    s++;
+                    take_number(s, end, 2, 0, 59, &seconds);
+                }
+                t->offset = (hours * 3600 + minutes * 60 + seconds) * (negative ? -1 : 1);
+                break;
+            }
+            case 'Z':
+                if (!take_text(s, end, "UTC", 3) && !take_text(s, end, "GMT", 3))
+                    return 0;
+                t->dst = 0;
+                break;
+            case '%':
+                if (!take_text(s, end, "%", 1))
+                    return 0;
+                break;
+            case 'c': whole = "%a %b %d %H:%M:%S %Y"; break;
+            case 'x': whole = "%m/%d/%y"; break;
+            case 'X': whole = "%H:%M:%S"; break;
+            default:
+                vm->runtime_error("ValueError: '%c' is a bad directive in the format of strptime()", *f);
+                return -1;
+            }
+            if (whole)
+            {
+                const int r = parse_time(vm, s, end, whole, whole + strlen(whole), t);
+                if (r <= 0)
+                    return r;
+            }
+        }
+        return 1;
+    }
+
+    /* time.strptime(string[, format]) → struct_time */
+    static int nat_time_strptime(VM *vm, Value *args, int nargs)
+    {
+        for (int i = 0; i < nargs || i < 1; i++)
+            if (nargs < 1 || !is_string(args[i]))
+            {
+                vm->runtime_error("TypeError: strptime() argument %d must be str, not %s", i + 1,
+                                  nargs < 1 ? "nothing" : zen_type_name(args[i]));
+                return -1;
+            }
+        static const char kForm[] = "%a %b %d %H:%M:%S %Y";
+        const char *format = nargs >= 2 ? as_string(args[1])->chars : kForm;
+        const size_t format_len = nargs >= 2 ? (size_t)as_string(args[1])->length : sizeof kForm - 1;
+        const char *s = as_string(args[0])->chars, *end = s + as_string(args[0])->length;
+        ParsedTime t;
+        const int matched = parse_time(vm, s, end, format, format + format_len, &t);
+        if (matched < 0)
+            return -1;
+        if (matched == 0)
+        {
+            ct::String text;
+            text += "time data ";
+            zen_append_value(vm, text, args[0], true);
+            text += " does not match format ";
+            zen_append_value(vm, text, val_obj((Obj *)vm->make_string(format, (int)format_len)), true);
+            vm->runtime_error("ValueError: %s", text.c_str());
+            return -1;
+        }
+        if (s < end)
+        {
+            vm->runtime_error("ValueError: unconverted data remains: %s", s);
+            return -1;
+        }
+        if (t.hour12)
+            t.hour = t.hour % 12 + (t.pm ? 12 : 0);
+        /* February 29 with no year: 1900 has none, so the days are counted in 1904, as CPython does */
+        const int64_t year = !t.has_year && t.month == 2 && t.day == 29 ? 1904 : t.year;
+        const int64_t first = days_from_civil(year, 1, 1);
+        const bool leap = days_from_civil(year + 1, 1, 1) - first == 366;
+        static const int kLengths[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+        auto month_days = [&](int64_t month) { return kLengths[month - 1] + (month == 2 && leap ? 1 : 0); };
+        if (t.yearday > 0 && !t.has_month && !t.has_day)
+        {
+            int64_t left = t.yearday;
+            t.month = 1;
+            while (t.month < 12 && left > month_days(t.month))
+                left -= month_days(t.month++);
+            t.day = left;
+        }
+        if (t.day > month_days(t.month))
+        {
+            vm->runtime_error("ValueError: day is out of range for month");
+            return -1;
+        }
+        const int64_t days = days_from_civil(year, t.month, t.day);
+        if (t.yearday == 0)
+            t.yearday = days - first + 1;
+        if (t.weekday < 0)
+            t.weekday = ((days + 3) % 7 + 7) % 7; /* 1970-01-01 was a Thursday */
+        const int64_t v[kItems] = {t.year, t.month, t.day, t.hour, t.minute, t.second, t.weekday, t.yearday, t.dst};
+        ObjInstance *inst = new_instance(&vm->get_gc(), as_class(vm->get_global(vm->find_global(kStructClass))));
+        for (int i = 0; i < kItems; i++)
+            inst->fields[i] = val_int(v[i]);
+        inst->fields[kZone] = val_nil();
+        inst->fields[kOffset] = t.has_offset ? val_int(t.offset) : val_nil();
+        args[0] = val_obj((Obj *)inst);
+        return 1;
+    }
+
     /* ---- struct_time ---- */
 
     static int struct_time_getitem(VM *vm, Value *args, int nargs)
@@ -523,6 +795,7 @@ namespace zen
         {"gmtime",          nat_time_gmtime,       -1, ZEN_NATIVE_MAX(1)},
         {"mktime",          nat_time_mktime,       1},
         {"strftime",        nat_time_strftime,     -1, ZEN_NATIVE_MAX(2)},
+        {"strptime",        nat_time_strptime,     -1, ZEN_NATIVE_MAX(2)},
         {"asctime",         nat_time_asctime,      -1, ZEN_NATIVE_MAX(1)},
         {"ctime",           nat_time_ctime,        -1, ZEN_NATIVE_MAX(1)},
     };

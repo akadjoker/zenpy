@@ -25,6 +25,9 @@
 #include <cstdlib>
 #include <cstring>
 
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#endif
 #if defined(__APPLE__)
 #include <crt_externs.h>
 #elif !defined(_WIN32)
@@ -39,9 +42,7 @@ namespace zen
     static int os_error(VM *vm, const char *path)
     {
         const int code = errno ? errno : ENOENT;
-        vm->runtime_error("%s: [Errno %d] %s: '%s'",
-                          code == ENOENT ? "FileNotFoundError" : code == EACCES || code == EPERM ? "PermissionError" : "OSError",
-                          code, strerror(code), path);
+        vm->runtime_error("%s: [Errno %d] %s: '%s'", zen_os_error_class(code), code, strerror(code), path);
         return -1;
     }
 
@@ -260,11 +261,146 @@ namespace zen
         return 1;
     }
 
+    /* ---- os.walk ---- */
+
+    static const char *const kWalkClass = "os.walk"; /* a hidden global: one class per VM */
+    enum { kWalkTodo, kWalkLast, kWalkFollow }; /* the folders still to read, the last item, followlinks */
+
+    static bool is_link(const char *path)
+    {
+#if defined(_WIN32)
+        (void)path;
+        return false;
+#else
+        struct stat st;
+        return lstat(path, &st) == 0 && S_ISLNK(st.st_mode);
+#endif
+    }
+
+    /* The folders named in the last item come next (the script may have changed that list to skip some), then the item of
+    ** the first folder waiting. False at the end. The collector is paused. */
+    static bool walk_step(VM *vm, ObjInstance *self, bool backwards)
+    {
+        GC *gc = &vm->get_gc();
+        ObjArray *todo = as_array(self->fields[kWalkTodo]);
+        const Value last = self->fields[kWalkLast];
+        if (is_array(last) && arr_count(as_array(last)) == 3 && is_array(as_array(last)->data[1]))
+        {
+            const char *root = as_cstring(as_array(last)->data[0]);
+            const ObjArray *names = as_array(as_array(last)->data[1]);
+            const int32_t n = arr_count(names);
+            for (int32_t i = 0; i < n; i++)
+            {
+                const Value name = names->data[backwards ? i : n - 1 - i];
+                if (!is_string(name))
+                    continue;
+                ct::String path;
+                path += root;
+                if (path.size() == 0 || path[path.size() - 1] != '/')
+                    path += '/';
+                path += as_cstring(name);
+                if (is_truthy(self->fields[kWalkFollow]) || !is_link(path.c_str()))
+                    array_push(gc, todo, val_obj((Obj *)vm->make_string(path.c_str(), (int)path.size())));
+            }
+        }
+        self->fields[kWalkLast] = val_nil();
+        while (arr_count(todo) > 0)
+        {
+            const Value at = array_pop(todo);
+            PlatformDir dir(as_cstring(at));
+            if (!dir.is_open())
+                continue; /* as CPython without onerror: a folder that cannot be read is left out */
+            ObjArray *item = new_array(gc), *dirs = new_array(gc), *files = new_array(gc);
+            ct::String path;
+            while (const char *name = dir.next())
+            {
+                path.clear();
+                path += as_cstring(at);
+                path += '/';
+                path += name;
+                array_push(gc, platform_path_kind(path.c_str()) == PATH_DIR ? dirs : files,
+                           val_obj((Obj *)vm->make_string(name)));
+            }
+            array_push(gc, item, at);
+            array_push(gc, item, val_obj((Obj *)dirs));
+            array_push(gc, item, val_obj((Obj *)files));
+            self->fields[kWalkLast] = val_obj((Obj *)item);
+            gc_write_barrier(gc, (Obj *)self, (Obj *)item);
+            return true;
+        }
+        return false;
+    }
+
+    static int walk_iter(VM *, Value *args, int)
+    {
+        args[0] = args[-1];
+        return 1;
+    }
+
+    static int walk_next(VM *vm, Value *args, int)
+    {
+        ObjInstance *self = as_instance(args[-1]);
+        if (!walk_step(vm, self, false))
+        {
+            vm->runtime_error("StopIteration");
+            return -1;
+        }
+        args[0] = self->fields[kWalkLast];
+        return 1;
+    }
+
+    /* walk(top, topdown=True, onerror=None, followlinks=False): each folder below top as (path, folders, files) */
+    static int nat_walk(VM *vm, Value *args, int nargs)
+    {
+        if (!path_argument(vm, "walk", args, nargs))
+            return -1;
+        if (nargs >= 3 && !is_nil(args[2]))
+        {
+            vm->runtime_error("TypeError: walk() does not take onerror in zenpy");
+            return -1;
+        }
+        GC *gc = &vm->get_gc();
+        ObjInstance *self = new_instance(gc, as_class(vm->get_global(vm->find_global(kWalkClass))));
+        ObjArray *todo = new_array(gc);
+        array_push(gc, todo, args[0]);
+        self->fields[kWalkTodo] = val_obj((Obj *)todo);
+        self->fields[kWalkLast] = val_nil();
+        self->fields[kWalkFollow] = val_bool(nargs >= 4 && is_truthy(args[3]));
+        if (nargs >= 2 && !is_truthy(args[1]))
+        {
+            /* from the bottom up: the same walk with every list of folders read from its end, turned round */
+            ObjArray *all = new_array(gc);
+            while (walk_step(vm, self, true))
+                array_push(gc, all, self->fields[kWalkLast]);
+            for (int32_t i = 0, k = arr_count(all) - 1; i < k; i++, k--)
+            {
+                const Value v = all->data[i];
+                all->data[i] = all->data[k];
+                all->data[k] = v;
+            }
+            return vm->iter_of(val_obj((Obj *)all), &args[0]) ? 1 : -1;
+        }
+        args[0] = val_obj((Obj *)self);
+        return 1;
+    }
+
     /* os.path: exists, isfile and isdir of this module, and what the path module has (join,
     ** dirname, basename, splitext, ext, stem, isabs, norm), with Python's versions over them. Built when `import os` fills the
     ** module map; opened as plain globals there is no map to put it in. */
     static void os_init(VM *vm)
     {
+        if (vm->find_global(kWalkClass) < 0)
+        {
+            ObjClass *klass = vm->def_class("walk")
+                                  .field("__todo")
+                                  .field("__last")
+                                  .field("__follow")
+                                  .constructable(false)
+                                  .method("__iter__", walk_iter, 0)
+                                  .method("__next__", walk_next, 0)
+                                  .end(false);
+            vm->def_global(kWalkClass, val_obj((Obj *)klass));
+        }
         if (!vm->importing_module())
             return;
         GC *gc = &vm->get_gc();
@@ -319,6 +455,7 @@ namespace zen
         {"listdir", nat_listdir, -1, ZEN_NATIVE_GC_SAFE},
         {"mkdir",   nat_mkdir,  -1, ZEN_NATIVE_MAX(2)},
         {"makedirs", nat_makedirs, -1, ZEN_NATIVE_MAX(2)},
+        {"walk",    nat_walk,   -1, ZEN_NATIVE_MAX(4)},
         {"rmdir",   nat_rmdir,   1},
         {"unlink",  nat_remove,  1},
         {"replace", nat_rename,  2},

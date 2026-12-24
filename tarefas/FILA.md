@@ -17,6 +17,10 @@ Push do ramo depois de cada commit. Sem force, sem tags, sem releases, sem mudar
 **`main`:** não se junta durante a noite; fica pronto para de manhã, com a lista do que entra.
 
 ## Regras fixas (copiar para cada agente)
+- **ESTA NOITE NÃO HÁ BUILDS** (pedido do utilizador, 24/12 20h35): escreve-se código até às 7h, revê-se e confirma-se que não tem
+  erros com `tools/check_syntax.sh <ficheiro.cpp>` (só no fim de cada passo, um ficheiro de cada vez). Ninguém corre `tools/build.sh`,
+  `ninja`, `clang` ou medições. Os scripts de teste escrevem-se já, com o valor esperado tirado do `python3`, e correm amanhã.
+  Um commit por passo, para amanhã se achar depressa o passo que falhar; a mensagem diz "not built yet". Passo com risco: dizer qual.
 - **O PC não pode cair** (24/12 20:26: o systemd-oomd matou o VS Code, com 15 GB no grupo dele). Build só com `tools/build.sh`
   (lock da máquina, `-j2`, grupo próprio com teto de 2,5 GB, só arranca com 6 GB livres). Programas, testes, valgrind e compilações
   soltas só com `tools/run_capped.sh <comando>`, um de cada vez. Nunca `ninja`, `clang` ou `zen` diretos. Um só agente a compilar.

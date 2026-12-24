@@ -726,6 +726,30 @@ namespace zen
         }
     } /* namespace */
 
+    bool zen_has_extra_method(Value self, const char *name)
+    {
+        if (is_map(self) && as_map(self)->is_module)
+            return false;
+        const char *type = is_native(self) && as_native(self)->name ? as_native(self)->name->chars
+                           : is_bool(self) ? "int" : zen_type_name(self);
+        const char *names =
+            !strcmp(type, "str") ? " startswith endswith find rfind index rindex count removeprefix removesuffix casefold expandtabs"
+                                   " translate maketrans encode decode format_map isidentifier istitle isascii isprintable"
+                                   " isdecimal isnumeric "
+            : !strcmp(type, "list") || !strcmp(type, "tuple") ? " index extend "
+            : !strcmp(type, "dict") ? " fromkeys popitem "
+            : !strcmp(type, "set") ? " issubset issuperset isdisjoint pop union update intersection intersection_update difference"
+                                     " difference_update symmetric_difference symmetric_difference_update copy "
+            : !strcmp(type, "int") ? " bit_length bit_count is_integer conjugate "
+            : !strcmp(type, "float") ? " is_integer "
+            : !strcmp(type, "range") ? " index count " : "";
+        const size_t n = strlen(name);
+        for (const char *p = strstr(names, name); n > 0 && p; p = strstr(p + 1, name))
+            if (p > names && p[-1] == ' ' && p[n] == ' ')
+                return true;
+        return false;
+    }
+
     int zen_extra_method(VM *vm, Value self, const char *name, Value *args, int nargs, Value *out)
     {
         GC *gc = &vm->get_gc();

@@ -76,7 +76,7 @@ print("unit" in copy, copy == {"cents": -250})
 
 print(isinstance(None, type(None)), isinstance(5, type(3)), isinstance(Money, type), isinstance(3, (str, (int, float))))
 print(issubclass(Money, object), issubclass(bool, int), issubclass(Money, (int, Money)), issubclass(int, str))
-print(hasattr([], "append"), hasattr("", "nope"), hasattr(m, "cents"), getattr("a-b", "split")("-"), getattr(m, "zz", 7))
+print(hasattr([], "append"), hasattr("", "nope"), hasattr(m, "cents"), hasattr(5, "bit_length"), hasattr("", "ascii"), getattr("a-b", "split")("-"), getattr(m, "zz", 7))
 
 
 def message(f):

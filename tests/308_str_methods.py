@@ -2,6 +2,8 @@
 # expandtabs, is...(), methods taken from the type.
 s = "hello world"
 print(s.startswith(("hey", "hell")), s.startswith("world", 6), s.startswith("lo", 3, 5), s.startswith("lo", 3, 4))
+print("rug_red".startswith(("marks", "rug")), "rug_red".endswith(("blue", "red")), "rug_red".endswith(("rug", "x"), 0, 3),
+      "rug_red".startswith(("red", "x"), 4), "rug_red".endswith(("red", "x"), 0, 5))
 print(s.endswith(("ld", "x")), s.endswith("hello", 0, 5), s.endswith("o", None, -3), s.startswith(()))
 print("".startswith(""), "abc".startswith("", 3), "abc".startswith("", 4), "abc".endswith("", 4), "a".endswith("", 0, 9))
 print(s.find("o"), s.find("o", 5), s.find("o", 5, 7), s.find("o", -4), s.find("", 11), s.find("", 12), s.find("l", 0, -9))

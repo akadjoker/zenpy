@@ -74,5 +74,8 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
 - [x] T5e/f em parte: `csv`, `datetime`, `logging`, `collections` (sem `deque`) escritos, 17 programas iguais ao CPython. Por fazer
   em C++: hora local em `time` (`localtime`, `strftime`) para `datetime.now()`; `deque`; rever `collections` depois do `__delitem__`.
 - [x] T6 em parte: caça a bugs feita, `J63_caca_natural.md`: 0 de 8 scripts naturais correm à primeira; a J62 foi reescrita com isso
-- [ ] T5d adiantada: módulo `re` em C++ fora da árvore de build (`libzen/modules_new/`), desde as 18:13
+- [x] T5d escrita e revista: `re` em `libzen/modules_new/builtin_re.cpp` (111 717 de 112 000 padrões iguais ao CPython, os outros são recusas
+  claras; +89 KB, opção `ZEN_MODULE_RE`). Integrar na T5a pelos passos do `J60_re_log.md`, **depois** de o `match` servir como nome (J62 B8);
+  verificar o `obj_owns` novo da J59 com `Pattern` e `Match`
+- [ ] T5c/e em C++ adiantadas em `libzen/modules_new/`: `deque`, `copy`, `base64`, `hashlib`, `crc32`, desde as 19:45
 - [ ] T3  - [ ] T4  - [ ] T5  - [ ] T6

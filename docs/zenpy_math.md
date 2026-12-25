@@ -8,32 +8,33 @@ Import with: `import math` or `from math import sin, cos, pi`
 
 ## Trigonometric Functions
 
-All angles are in **degrees** (not radians).
+All angles are in **radians**, as in Python. Use `math.radians(d)` and `math.degrees(r)` to convert.
 
 | Function | Arity | Description |
 |----------|-------|-------------|
-| `sin` | 1 | Sine of angle (degrees). Returns float [-1, 1]. |
-| `cos` | 1 | Cosine of angle (degrees). Returns float [-1, 1]. |
-| `tan` | 1 | Tangent of angle (degrees). |
-| `asin` | 1 | Inverse sine. Returns angle in degrees [-90, 90]. |
-| `acos` | 1 | Inverse cosine. Returns angle in degrees [0, 180]. |
-| `atan` | 1 | Inverse tangent. Returns angle in degrees [-90, 90]. |
-| `atan2` | 2 | Two-argument inverse tangent: `atan2(y, x)`. Returns angle in degrees [-180, 180]. |
+| `sin` | 1 | Sine of angle (radians). Returns float [-1, 1]. |
+| `cos` | 1 | Cosine of angle (radians). Returns float [-1, 1]. |
+| `tan` | 1 | Tangent of angle (radians). |
+| `asin` | 1 | Inverse sine. Returns angle in radians [-π/2, π/2]. |
+| `acos` | 1 | Inverse cosine. Returns angle in radians [0, π]. |
+| `atan` | 1 | Inverse tangent. Returns angle in radians [-π/2, π/2]. |
+| `atan2` | 2 | Two-argument inverse tangent: `atan2(y, x)`. Returns angle in radians [-π, π]. |
+| `radians` | 1 | Degrees to radians. |
+| `degrees` | 1 | Radians to degrees. |
 
 **Example:**
 ```python
 import math
 
 # Basic trig
-sin_45 = math.sin(45)        # → 0.707...
-cos_0 = math.cos(0)          # → 1.0
-angle = math.asin(0.707)     # → 45
+sin_90 = math.sin(math.pi / 2)         # → 1.0
+sin_45 = math.sin(math.radians(45))    # → 0.707...
+cos_0 = math.cos(0)                    # → 1.0
+angle = math.asin(1)                   # → 1.570... (π/2)
 
 # Angle from coordinates
-angle = math.atan2(3, 4)     # → ~36.87° (arctan of 3/4)
-
-# Normalize to [-180, 180]
-angle = math.atan2(y, x)
+angle = math.atan2(1, 1)               # → 0.785... (π/4)
+angle = math.degrees(math.atan2(3, 4)) # → 36.869... degrees
 ```
 
 ---
@@ -177,10 +178,13 @@ curve = math.hermite(v1, tang1, v2, tang2, t)
 
 ## Angle Functions
 
+`angle_delta` and `lerp_angle` are Zen's own and take **degrees**: they wrap at 360. Convert with
+`math.radians` before passing the result to `sin` or `cos`.
+
 | Function | Arity | Description |
 |----------|-------|-------------|
-| `angle_delta` | 2 | Shortest angle difference: `angle_delta(from, to)`. Returns [-180, 180]. |
-| `lerp_angle` | 3 | Linear interpolation for angles: `lerp_angle(current, target, t)`. Handles angle wrapping. |
+| `angle_delta` | 2 | Shortest angle difference in degrees: `angle_delta(from, to)`. Returns [-180, 180]. |
+| `lerp_angle` | 3 | Linear interpolation for angles in degrees: `lerp_angle(current, target, t)`. Handles angle wrapping. |
 | `ping_pong` | 2 | Oscillate between 0 and length: `ping_pong(t, length)`. |
 
 **Example:**
@@ -243,7 +247,7 @@ if math.isinf(result):
 |----------|-------|-------------|
 | `pi` | 3.14159... | π (ratio of circle circumference to diameter). |
 | `e` | 2.71828... | Euler's number (base of natural logarithm). |
-| `tau` | 6.28318... | 2π (full circle in radians, though Zen uses degrees). |
+| `tau` | 6.28318... | 2π (full circle in radians). |
 | `inf` | ∞ | Positive infinity. |
 | `nan` | NaN | Not a Number. |
 
@@ -261,9 +265,9 @@ growth_factor = math.e
 time = 2
 result = 100 * math.pow(growth_factor, time)
 
-# Full circle (for reference, Zen uses degrees)
-full_circle = math.tau  # 360 degrees
-half_circle = math.pi   # 180 degrees
+# Full circle, in radians
+full_circle = math.tau  # the same as math.radians(360)
+half_circle = math.pi   # the same as math.radians(180)
 
 # Special values
 epsilon = 1e-10
@@ -295,7 +299,7 @@ dist = distance(0, 0, 3, 4)  # → 5.0
 import math
 
 def normalize_angle(angle):
-    # Keep in range [0, 360)
+    # Degrees, kept in range [0, 360)
     normalized = angle % 360
     if normalized < 0:
         normalized += 360
@@ -385,11 +389,11 @@ value = math.lerp(0, 100, eased)
 
 ## Notes
 
-- **Angles:** All functions use degrees, not radians. Convert: `radians = degrees * π / 180`
+- **Angles:** The trigonometric functions use radians, as in Python. Only `angle_delta` and `lerp_angle` use degrees.
 - **Random:** Not seeded by default. Add seed support via external module if needed.
 - **Performance:** All math functions are O(1) and very fast.
 - **Special Values:** `inf` and `nan` propagate through calculations (IEEE 754 rules).
-- **Integer/Float:** All functions return floats. Cast to `int()` if needed.
+- **Integer/Float:** `ceil` and `floor` return an int, as in Python. `abs`, `min`, `max`, `clamp` and `round` return a float, also for ints.
 
 ---
 

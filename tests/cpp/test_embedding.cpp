@@ -3615,7 +3615,7 @@ static void test_add_module_source()
         vm.register_lib(&zen_lib_sys);
         vm.set_import_sandbox(sandboxed != 0);
         TEST(sandboxed ? "sys.path opens no folder in an import sandbox" : "sys.path adds a folder");
-        run_source(vm, ("import sys\nsys.path.append('" + dir + "')\nsys.path.insert(0, '" + dir + "/.')\nn = len(sys.path)\nv = 0\n"
+        run_source(vm, ("import sys\nsys.path.append(r'" + dir + "')\nsys.path.insert(0, r'" + dir + "/.')\nn = len(sys.path)\nv = 0\n"
                         "try:\n    import zmem_g\n    v = zmem_g.VAL\nexcept ImportError:\n    v = -1\n").c_str(), "elsewhere.py");
         CHECK(!vm.had_error() && global_int(vm, "v") == (sandboxed ? -1 : 6) && global_int(vm, "n") == 3, "wrong folders");
         remove(file.c_str());

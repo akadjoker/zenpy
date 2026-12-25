@@ -3297,9 +3297,10 @@ namespace zen
     void Compiler::emit_import(int reg, const char *path, int len, int line)
     {
         const bool os_path = len == 7 && memcmp(path, "os.path", 7) == 0;
-        const char *name = os_path ? "os" : path;
-        const int name_len = os_path ? 2 : len;
-        refuse_shadowed_module(os_path ? "os" : path);
+        const bool abc = len == 15 && memcmp(path, "collections.abc", 15) == 0; /* the module typing has them all */
+        const char *name = os_path ? "os" : abc ? "typing" : path;
+        const int name_len = os_path ? 2 : abc ? 6 : len;
+        refuse_shadowed_module(name);
         ObjString *mod_str = intern_string(gc_, name, name_len, hash_string(name, name_len));
         state_->emitter.emit_abx(OP_IMPORT, reg, state_->emitter.add_constant(val_obj((Obj *)mod_str)), line);
         if (os_path)
@@ -3327,21 +3328,21 @@ namespace zen
             const char *alias_start = previous_.start;
             int alias_len = previous_.length;
             int line = previous_.line;
+            bool dotted = false;
             while (match(TOK_DOT))
             {
+                dotted = true;
                 consume(TOK_IDENTIFIER, "Expected identifier after '.' in module path.");
                 if (mlen < 254)
                     mod_path[mlen++] = '.';
                 int add = previous_.length < (254 - mlen) ? previous_.length : (254 - mlen);
                 memcpy(mod_path + mlen, previous_.start, add);
                 mlen += add;
-                /* The binding name is the last component */
-                alias_start = previous_.start;
-                alias_len = previous_.length;
             }
             mod_path[mlen] = '\0';
             if (match_as())
             {
+                dotted = false;
                 consume(TOK_IDENTIFIER, "Expected a name after 'as'.");
                 alias_start = previous_.start;
                 alias_len = previous_.length;
@@ -3351,14 +3352,24 @@ namespace zen
                 /* `import os.path` binds os, as in Python */
                 memcpy(mod_path, "os", 3);
                 mlen = 2;
-                alias_start = "os";
-                alias_len = 2;
+                dotted = false;
             }
 
+            /* "import pkg.utils" binds "pkg", which has utils; "import pkg.utils as u" binds "u" to the module itself */
             int reg = alloc_reg();
+            const int path_reg = dotted ? alloc_reg() : -1;
+            if (dotted)
+            {
+                state_->emitter.emit_abx(OP_LOADK, path_reg, state_->emitter.add_string_constant(mod_path, mlen), line);
+                state_->emitter.emit_abc(OP_COLD, reg, path_reg, COLD_IMPORT_OUTER, line);
+            }
             emit_import(reg, mod_path, mlen, line);
+            if (dotted)
+            {
+                state_->emitter.emit_abc(OP_COLD, reg, path_reg, COLD_IMPORT_LINK, line);
+                free_reg(path_reg);
+            }
 
-            /* "import pkg.utils" binds "utils"; "import pkg.utils as u" binds "u" */
             Token bound_name = previous_;
             bound_name.start = alias_start;
             bound_name.length = alias_len;
@@ -3412,6 +3423,7 @@ namespace zen
                 advance();
             return;
         }
+
         if (strcmp(mod_path, "collections.abc") == 0) /* names for annotations: the module typing has them all */
         {
             strcpy(mod_path, "typing");

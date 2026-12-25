@@ -558,6 +558,7 @@ namespace zen
         Value late_builtin(const char *name);
         Value handled_exception(int *below);
         ObjMap *script_names(const char *file, bool module);
+        bool import_packages(Value *module, ObjString *path, bool link);
         bool as_index(Value *v);
         ZEN_FAILURE bool range_arguments(Value *v);
         void note_script_globals() { if (!first_script_global_) first_script_global_ = num_globals_; }

@@ -459,6 +459,66 @@
         return val_undefined_global();
     }
 
+    /* `import a.b.c` binds a, with b and c reachable in it. Before the module runs, a and a.b do (a folder without
+    ** __init__.py has nothing to run); after it, each one gets the next as an attribute. */
+    bool VM::import_packages(Value *module, ObjString *path, bool link)
+    {
+        char name[256];
+        const int length = path->length < 255 ? path->length : 255;
+        memcpy(name, path->chars, (size_t)length);
+        name[length] = '\0';
+        if (!link)
+        {
+            for (int i = 0; i < length; i++)
+            {
+                if (name[i] != '.')
+                    continue;
+                name[i] = '\0';
+                int slot = find_global(name);
+                if ((slot < 0 || !is_map(globals_[slot])) && !find_lib(name))
+                {
+                    ObjMap *package = import_script_module(name);
+                    if (package)
+                    {
+                        slot = def_global(name, val_obj((Obj *)package));
+                        remember_script_module(slot);
+                    }
+                    else if (import_error_reported_)
+                    {
+                        import_error_reported_ = false;
+                        runtime_error("ImportError: cannot import module '%s' (its own error is shown above)", name);
+                        return false;
+                    }
+                    else if (had_error_ || !is_nil(pending_exception_))
+                        return false;
+                }
+                name[i] = '.';
+            }
+            return true;
+        }
+        gc_pause(&gc_);
+        for (int i = length - 1; i > 0; i--)
+        {
+            if (name[i] != '.')
+                continue;
+            name[i] = '\0';
+            int slot = find_global(name);
+            if (slot < 0 || !is_map(globals_[slot]))
+            {
+                ObjMap *folder = new_map(&gc_);
+                folder->is_module = true;
+                slot = def_global(name, val_obj((Obj *)folder));
+                remember_script_module(slot);
+            }
+            if (slot < 0)
+                break;
+            map_set(&gc_, as_map(globals_[slot]), val_obj((Obj *)make_string(name + i + 1)), *module);
+            *module = globals_[slot];
+        }
+        gc_resume(&gc_);
+        return !had_error_;
+    }
+
     /* The global names of a file and their values. An imported module's are called "<file>:<name>". module: as a
     ** module object, that reads and writes the names themselves. */
     ObjMap *VM::script_names(const char *file, bool module)
@@ -2657,6 +2717,9 @@
                 runtime_error("TypeError: bad operand type for unary +: '%s'", zen_type_name(*b));
             return !had_error_;
         }
+        case COLD_IMPORT_OUTER:
+        case COLD_IMPORT_LINK:
+            return import_packages(a, as_string(*b), kind == COLD_IMPORT_LINK);
         case COLD_DROP_ITER:
             drop_iterator(a[0], (int)(a - current_fiber_->frames[current_fiber_->frame_count - 1].base));
             return !had_error_;

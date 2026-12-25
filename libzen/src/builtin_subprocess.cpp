@@ -779,6 +779,7 @@ namespace zen
 
         PopenState *start_child(VM *vm, const Launch &L)
         {
+            zen_write_out_files(vm); /* the child may read them */
             proc::SpawnRequest rq;
             rq.argv = L.argv.data();
             rq.argc = (int)L.argv.size();

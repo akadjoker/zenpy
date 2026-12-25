@@ -29,6 +29,7 @@ namespace zen
     /* Opaque file handle returned by open(). */
     typedef void *ZenFile;
 
+    struct OpenFile; /* builtin_file.cpp */
     struct ZenIO
     {
         /* Open a file. mode: "r", "rb", "w", "wb", "a", "ab".
@@ -668,6 +669,8 @@ namespace zen
         ** header does not pull in the ct containers; defined in vm.cpp. */
         struct HostRefs;
         HostRefs *host_refs_;
+        friend struct OpenFile;
+        OpenFile *unwritten_files_ = nullptr; /* open files of the script written to since their last flush (builtin_file.cpp) */
         ObjClass **bound_types_ = nullptr; /* indexed by ClassOf<T>::id(); marked as roots */
         int32_t bound_types_n_ = 0;
 

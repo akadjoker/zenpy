@@ -224,6 +224,9 @@ namespace zen
     bool zen_fspath(VM *vm, Value *v);
     inline bool zen_path_arg(VM *vm, Value *v) { return is_string(*v) || zen_fspath(vm, v); }
     void zen_define_file_class(VM *vm);
+    /* Before anything that looks at the disk: what the script's open files still hold goes to the system. A file the
+    ** script dropped is closed by the collector, later than CPython does it: `open(p, "w").write(s)`, then read p. */
+    void zen_write_out_files(VM *vm);
     /* The lines of raw[0..n), each with its "\n", as a new list in *root (a register or a rooted slot); "\r\n" and "\r"
     ** end one too when `text`. Writes in raw. */
     void zen_lines(VM *vm, char *raw, long n, bool text, Value *root);

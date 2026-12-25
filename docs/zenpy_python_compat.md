@@ -249,8 +249,10 @@ shows the file, the line, the function, the line of source and a caret under the
 - A generator left by a `break` or a `return` out of the `for` that called it runs its `finally` (and the `__exit__` of a
   `with` it is inside) at once, as in Python. When another name held it, or an exception ended the loop, it runs at the
   next collection that finds it unreachable (`gc.collect()` is one), or at the end of the program.
-- A file opened for writing and not closed is flushed when the collector frees it or when the VM ends, not when
-  the last reference goes: use `with` or `close()` before reading it back.
+- A file opened for writing and not closed is closed when the collector frees it or when the VM ends, not when the last
+  reference goes. What was written goes to the disk before the script's next look at it (`open`, `os.stat`, `shutil`, a
+  subprocess...), so `open(p, "w").write(s)` and then reading `p` works. The same holds for a file that is still open, whose
+  text CPython keeps back until `flush()`. A native module of the host that opens the path itself does not see it: use `with`.
 - `repr`, `==` and dict-key comparison of lists nested more than 1000 levels deep raise `RecursionError` (as CPython's
   recursion limit), and so do `json.loads` / `json.dumps` past 1000 levels. Two lists that each hold themselves are
   equal (CPython overflows its recursion).

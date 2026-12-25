@@ -35,12 +35,18 @@ namespace zen
     ** ============================================================ */
 
     ZEN_SMALL_BEGIN
+    static const ZenCallbacks &disk_of(VM *vm)
+    {
+        zen_write_out_files(vm);
+        return vm->callbacks();
+    }
+
     /* io.read(path) → string */
     static int nat_read(VM *vm, Value *args, int nargs)
     {
         if (nargs != 1 || !is_string(args[0]))
         { vm->runtime_error("io.read: expected string path"); return -1; }
-        const ZenCallbacks &cb = vm->callbacks();
+        const ZenCallbacks &cb = disk_of(vm);
         ZenFile f = cb.io.open(as_cstring(args[0]), "rb", cb.userdata);
         if (!f) { vm->runtime_error("FileNotFoundError: io.read: cannot open '%s'", as_cstring(args[0])); return -1; }
         long n = 0;
@@ -58,7 +64,7 @@ namespace zen
     {
         if (nargs != 2 || !is_string(args[0]) || !is_string(args[1]))
         { vm->runtime_error("io.write: expected (string, string)"); return -1; }
-        const ZenCallbacks &cb = vm->callbacks();
+        const ZenCallbacks &cb = disk_of(vm);
         ZenFile f = cb.io.open(as_cstring(args[0]), "wb", cb.userdata);
         if (!f) { vm->runtime_error("OSError: io.write: cannot open '%s'", as_cstring(args[0])); return -1; }
         ObjString *data = as_string(args[1]);
@@ -72,7 +78,7 @@ namespace zen
     {
         if (nargs != 2 || !is_string(args[0]) || !is_string(args[1]))
         { vm->runtime_error("io.append: expected (string, string)"); return -1; }
-        const ZenCallbacks &cb = vm->callbacks();
+        const ZenCallbacks &cb = disk_of(vm);
         ZenFile f = cb.io.open(as_cstring(args[0]), "ab", cb.userdata);
         if (!f) { vm->runtime_error("OSError: io.append: cannot open '%s'", as_cstring(args[0])); return -1; }
         ObjString *data = as_string(args[1]);
@@ -86,7 +92,7 @@ namespace zen
     {
         if (nargs != 1 || !is_string(args[0]))
         { vm->runtime_error("io.readbytes: expected string path"); return -1; }
-        const ZenCallbacks &cb = vm->callbacks();
+        const ZenCallbacks &cb = disk_of(vm);
         ZenFile f = cb.io.open(as_cstring(args[0]), "rb", cb.userdata);
         if (!f) { vm->runtime_error("FileNotFoundError: io.readbytes: cannot open '%s'", as_cstring(args[0])); return -1; }
         long n = 0;
@@ -105,7 +111,7 @@ namespace zen
     {
         if (nargs != 2 || !is_string(args[0]) || !is_buffer(args[1]))
         { vm->runtime_error("io.writebytes: expected (string, buffer)"); return -1; }
-        const ZenCallbacks &cb = vm->callbacks();
+        const ZenCallbacks &cb = disk_of(vm);
         ZenFile f = cb.io.open(as_cstring(args[0]), "wb", cb.userdata);
         if (!f) { vm->runtime_error("OSError: io.writebytes: cannot open '%s'", as_cstring(args[0])); return -1; }
         ObjBuffer *buf = as_buffer(args[1]);
@@ -120,7 +126,7 @@ namespace zen
     {
         if (nargs != 1 || !is_string(args[0]))
         { vm->runtime_error("io.exists: expected string path"); return -1; }
-        const ZenCallbacks &cb = vm->callbacks();
+        const ZenCallbacks &cb = disk_of(vm);
         args[0] = val_bool(cb.io.exists(as_cstring(args[0]), cb.userdata) != 0);
         return 1;
     }
@@ -130,7 +136,7 @@ namespace zen
     {
         if (nargs != 1 || !is_string(args[0]))
         { vm->runtime_error("io.size: expected string path"); return -1; }
-        const ZenCallbacks &cb = vm->callbacks();
+        const ZenCallbacks &cb = disk_of(vm);
         ZenFile f = cb.io.open(as_cstring(args[0]), "rb", cb.userdata);
         if (!f) { vm->runtime_error("FileNotFoundError: io.size: cannot open '%s'", as_cstring(args[0])); return -1; }
         const int64_t sz = cb.io.seek(f, 0, 2, cb.userdata);
@@ -144,7 +150,7 @@ namespace zen
     {
         if (nargs != 1 || !is_string(args[0]))
         { vm->runtime_error("io.readlines: expected string path"); return -1; }
-        const ZenCallbacks &cb = vm->callbacks();
+        const ZenCallbacks &cb = disk_of(vm);
         ZenFile f = cb.io.open(as_cstring(args[0]), "rb", cb.userdata);
         if (!f) { vm->runtime_error("FileNotFoundError: io.readlines: cannot open '%s'", as_cstring(args[0])); return -1; }
         long n = 0;

@@ -20,19 +20,60 @@
 
 namespace zen
 {
+    struct OpenFile
+    {
+        ZenFile handle;
+        bool closed;
+        bool readable;
+        bool writable;
+        bool binary;
+        LineEnds ends;
+        const char *write_end; /* what a "\n" becomes when it is written; nullptr: it stays */
+        /* The list of its VM's files written to since they were last flushed. */
+        OpenFile *next;
+        OpenFile **link; /* what points here; nullptr: not in the list */
+
+        static OpenFile *&first(VM *vm) { return vm->unwritten_files_; }
+
+        void written(VM *vm)
+        {
+            if (link)
+                return;
+            link = &first(vm);
+            next = *link;
+            if (next)
+                next->link = &next;
+            *link = this;
+        }
+        void flushed()
+        {
+            if (!link)
+                return;
+            *link = next;
+            if (next)
+                next->link = link;
+            link = nullptr;
+        }
+        /* A move to where the file already is hands what was written to the system (C's fseek does); a pipe cannot move,
+        ** and what it answers does not matter. A file that cannot be written keeps its text until its own flush or close. */
+        void flush(const ZenCallbacks &cb)
+        {
+            flushed();
+            cb.io.seek(handle, 0, 1, cb.userdata);
+        }
+    };
+
+    ZEN_SMALL_BEGIN
+    void zen_write_out_files(VM *vm)
+    {
+        while (OpenFile *file = OpenFile::first(vm))
+            file->flush(vm->callbacks());
+    }
+    ZEN_SMALL_END
+
     namespace
     {
         ZEN_SMALL_BEGIN
-        struct FileData
-        {
-            ZenFile handle;
-            bool closed;
-            bool readable;
-            bool writable;
-            bool binary;
-            LineEnds ends;
-            const char *write_end; /* what a "\n" becomes when it is written; nullptr: it stays */
-        };
 
 #if defined(_WIN32)
         constexpr bool kDiskHasCrLf = true;
@@ -57,7 +98,6 @@ namespace zen
                 mode = as_cstring(args[1]);
 
             const ZenCallbacks &cb = vm->callbacks();
-            errno = 0;
             char binary_mode[8];
             const char *host_mode = mode;
             if (kDiskHasCrLf && !strchr(mode, 'b') && strlen(mode) < sizeof binary_mode - 1)
@@ -70,6 +110,8 @@ namespace zen
                 binary_mode[n] = '\0';
                 host_mode = binary_mode;
             }
+            zen_write_out_files(vm);
+            errno = 0;
             ZenFile h = cb.io.open(path, host_mode, cb.userdata);
             const int open_errno = errno;
             const bool used_up = open_errno == EMFILE || open_errno == ENFILE;
@@ -88,9 +130,10 @@ namespace zen
                                       path, mode);
                 return nullptr;
             }
-            FileData *fd = (FileData *)checked(malloc(sizeof(FileData)), sizeof(FileData));
+            OpenFile *fd = (OpenFile *)checked(malloc(sizeof(OpenFile)), sizeof(OpenFile));
             fd->handle = h;
             fd->closed = false;
+            fd->link = nullptr;
             fd->readable = strchr(mode, 'r') || strchr(mode, '+');
             fd->writable = strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, 'x') || strchr(mode, '+');
             fd->binary = strchr(mode, 'b') != nullptr;
@@ -101,10 +144,11 @@ namespace zen
 
         void file_dtor(VM *vm, void *data)
         {
-            FileData *fd = (FileData *)data;
+            OpenFile *fd = (OpenFile *)data;
             if (vm && fd && !fd->closed && fd->handle) /* no VM: no callbacks to close with */
             {
                 const ZenCallbacks &cb = vm->callbacks();
+                fd->flushed();
                 cb.io.close(fd->handle, cb.userdata);
             }
             free(fd);
@@ -113,9 +157,9 @@ namespace zen
         enum Need { ANY, READ, WRITE };
 
         /* The open file behind self, or null with the error set. */
-        FileData *file_of(VM *vm, Value *args, const char *what, Need need)
+        OpenFile *file_of(VM *vm, Value *args, const char *what, Need need)
         {
-            FileData *fd = zen_instance_data<FileData>(args[-1]);
+            OpenFile *fd = zen_instance_data<OpenFile>(args[-1]);
             if (!fd || fd->closed)
                 vm->runtime_error("ValueError: I/O operation on closed file (File.%s)", what);
             else if (need == READ && !fd->readable)
@@ -154,7 +198,7 @@ namespace zen
 
         /* The rest of the file, or `size` bytes of it when that is an int from 0 up: read(), read(-1) and read(None) go
         ** to the end, also of /proc files and pipes (no size from a seek). free() it. */
-        char *file_bytes(VM *vm, FileData *fd, const char *what, const Value *size, long *n, bool raw = false)
+        char *file_bytes(VM *vm, OpenFile *fd, const char *what, const Value *size, long *n, bool raw = false)
         {
             const long want = size && is_int(*size) && size->as.integer >= 0 ? (long)size->as.integer : -1;
             char *buf = read_to_end(vm->callbacks(), fd->handle, want, 100L * 1024 * 1024, n);
@@ -181,7 +225,7 @@ namespace zen
 
         int file_read(VM *vm, Value *args, int nargs)
         {
-            FileData *fd = file_of(vm, args, "read", READ);
+            OpenFile *fd = file_of(vm, args, "read", READ);
             long n = 0;
             char *buf = fd ? file_bytes(vm, fd, "read", nargs >= 1 ? &args[0] : nullptr, &n) : nullptr;
             if (!buf)
@@ -193,7 +237,7 @@ namespace zen
 
         int file_readbytes(VM *vm, Value *args, int nargs)
         {
-            FileData *fd = file_of(vm, args, "readbytes", READ);
+            OpenFile *fd = file_of(vm, args, "readbytes", READ);
             long n = 0;
             char *raw = fd ? file_bytes(vm, fd, "readbytes", nargs >= 1 ? &args[0] : nullptr, &n, true) : nullptr;
             if (!raw)
@@ -207,7 +251,7 @@ namespace zen
 
         int file_readlines(VM *vm, Value *args, int)
         {
-            FileData *fd = file_of(vm, args, "readlines", READ);
+            OpenFile *fd = file_of(vm, args, "readlines", READ);
             if (fd && fd->ends != ENDS_JOINED && fd->ends != ENDS_LF)
             {
                 GC *gc = &vm->get_gc();
@@ -239,7 +283,7 @@ namespace zen
         ZEN_SMALL_END
         int file_readline(VM *vm, Value *args, int nargs)
         {
-            FileData *fd = file_of(vm, args, "readline", READ);
+            OpenFile *fd = file_of(vm, args, "readline", READ);
             return fd ? file_readline_result(vm, args, nargs, fd->handle, fd->ends) : -1;
         }
 
@@ -254,7 +298,7 @@ namespace zen
         ZEN_SMALL_END
         int file_next(VM *vm, Value *args, int)
         {
-            FileData *fd = file_of(vm, args, "__next__", READ);
+            OpenFile *fd = file_of(vm, args, "__next__", READ);
             if (!fd || file_readline_result(vm, args, 0, fd->handle, fd->ends) < 0)
                 return -1;
             if (as_string(args[0])->length > 0)
@@ -264,9 +308,10 @@ namespace zen
         }
 
         /* The number of bytes of the text that were written */
-        long write_text(VM *vm, FileData *fd, const ObjString *s)
+        long write_text(VM *vm, OpenFile *fd, const ObjString *s)
         {
             const ZenCallbacks &cb = vm->callbacks();
+            fd->written(vm);
             if (!fd->write_end || !memchr(s->chars, '\n', (size_t)s->length))
                 return cb.io.write(fd->handle, s->chars, (long)s->length, cb.userdata);
             ct::String out;
@@ -284,13 +329,14 @@ namespace zen
         ZEN_SMALL_BEGIN
         int file_writelines(VM *vm, Value *args, int nargs)
         {
-            FileData *fd = file_of(vm, args, "writelines", WRITE);
+            OpenFile *fd = file_of(vm, args, "writelines", WRITE);
             return fd ? file_writelines_result(vm, args, nargs, [&](const ObjString *s) { write_text(vm, fd, s); }) : -1;
         }
 
-        int write_bytes(VM *vm, Value *args, FileData *fd, const void *data, long size)
+        int write_bytes(VM *vm, Value *args, OpenFile *fd, const void *data, long size)
         {
             const ZenCallbacks &cb = vm->callbacks();
+            fd->written(vm);
             args[0] = val_int((int64_t)cb.io.write(fd->handle, data, size, cb.userdata));
             return 1;
         }
@@ -298,7 +344,7 @@ namespace zen
         ZEN_SMALL_END
         int file_write(VM *vm, Value *args, int nargs)
         {
-            FileData *fd = file_of(vm, args, "write", WRITE);
+            OpenFile *fd = file_of(vm, args, "write", WRITE);
             if (!fd)
                 return -1;
             if (nargs == 1 && is_string(args[0]))
@@ -313,7 +359,7 @@ namespace zen
         ZEN_SMALL_BEGIN
         int file_writebytes(VM *vm, Value *args, int nargs)
         {
-            FileData *fd = file_of(vm, args, "writebytes", WRITE);
+            OpenFile *fd = file_of(vm, args, "writebytes", WRITE);
             if (!fd)
                 return -1;
             if (nargs == 1 && is_buffer(args[0]))
@@ -325,7 +371,7 @@ namespace zen
             return -1;
         }
 
-        int move_to(VM *vm, Value *args, FileData *fd, int64_t offset, int whence)
+        int move_to(VM *vm, Value *args, OpenFile *fd, int64_t offset, int whence)
         {
             const ZenCallbacks &cb = vm->callbacks();
             const int64_t pos = cb.io.seek(fd->handle, offset, whence, cb.userdata);
@@ -341,7 +387,7 @@ namespace zen
         /* f.seek(offset, whence=0): 0 from the start, 1 from here, 2 from the end; the new position */
         int file_seek(VM *vm, Value *args, int nargs)
         {
-            FileData *fd = file_of(vm, args, "seek", ANY);
+            OpenFile *fd = file_of(vm, args, "seek", ANY);
             if (!fd)
                 return -1;
             if ((unsigned)(nargs - 1) > 1u || !is_int(args[0]) || (nargs == 2 && !is_int(args[1])))
@@ -354,29 +400,27 @@ namespace zen
 
         int file_tell(VM *vm, Value *args, int)
         {
-            FileData *fd = file_of(vm, args, "tell", ANY);
+            OpenFile *fd = file_of(vm, args, "tell", ANY);
             return fd ? move_to(vm, args, fd, 0, 1) : -1;
         }
 
-        /* A move to where the file already is hands what was written to the system (C's fseek does); a pipe cannot move,
-        ** and what it answers does not matter. */
         int file_flush(VM *vm, Value *args, int)
         {
-            FileData *fd = file_of(vm, args, "flush", ANY);
+            OpenFile *fd = file_of(vm, args, "flush", ANY);
             if (!fd)
                 return -1;
-            const ZenCallbacks &cb = vm->callbacks();
             if (fd->writable)
-                cb.io.seek(fd->handle, 0, 1, cb.userdata);
+                fd->flush(vm->callbacks());
             return 0;
         }
 
         int file_close(VM *vm, Value *args, int)
         {
-            FileData *fd = zen_instance_data<FileData>(args[-1]);
+            OpenFile *fd = zen_instance_data<OpenFile>(args[-1]);
             if (!fd || fd->closed)
                 return 0;
             const ZenCallbacks &cb = vm->callbacks();
+            fd->flushed();
             cb.io.close(fd->handle, cb.userdata);
             fd->closed = true;
             return 0;
@@ -384,7 +428,7 @@ namespace zen
 
         int file_closed(VM *, Value *args, int)
         {
-            const FileData *fd = zen_instance_data<FileData>(args[-1]);
+            const OpenFile *fd = zen_instance_data<OpenFile>(args[-1]);
             args[0] = val_bool(!fd || fd->closed);
             return 1;
         }
@@ -498,7 +542,7 @@ namespace zen
                 return -1;
             if (!is_nil(newline) && ctor_src->native_ctor == file_ctor)
             {
-                FileData *fd = (FileData *)inst->native_data;
+                OpenFile *fd = (OpenFile *)inst->native_data;
                 const char *text = as_cstring(newline);
                 fd->ends = !*text ? ENDS_ANY : *text == '\n' ? ENDS_LF : text[1] ? ENDS_CRLF : ENDS_CR;
                 fd->write_end = strcmp(text, "\r") == 0 ? "\r" : strcmp(text, "\r\n") == 0 ? "\r\n" : nullptr;

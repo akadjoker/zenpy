@@ -27,6 +27,7 @@
 #include "module.h"
 #include "vm.h"
 #include "memory.h"
+#include "text_internal.h"
 
 #include <platform.h>
 
@@ -353,6 +354,7 @@ namespace zen
 
         const char *host_path(VM *vm, const char *path, char *buf, int cap)
         {
+            zen_write_out_files(vm);
             const ZenCallbacks &cb = vm->callbacks();
             if (!cb.resolve_path)
                 return path;

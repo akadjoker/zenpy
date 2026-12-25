@@ -65,7 +65,10 @@ namespace zen
     static bool path_argument(VM *vm, const char *who, Value *args, int nargs)
     {
         if (nargs >= 1 && zen_path_arg(vm, &args[0]))
+        {
+            zen_write_out_files(vm);
             return true;
+        }
         if (nargs < 1)
             vm->runtime_error("TypeError: %s() missing required argument 'path' (pos 1)", who);
         else
@@ -418,7 +421,8 @@ namespace zen
             vm->runtime_error("TypeError: system() takes a command, a str");
             return -1;
         }
-        fflush(nullptr);
+        fflush(stdout); /* not every stream: another thread of the host may hold one, waiting for input */
+        zen_write_out_files(vm);
         args[0] = val_int(system(as_cstring(args[0])));
         return 1;
     }

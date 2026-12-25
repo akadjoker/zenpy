@@ -3258,6 +3258,7 @@ namespace zen
     char *VM::try_read_cb(const char *path, long *out_size)
     {
         void *ud = callbacks_.userdata;
+        zen_write_out_files(this);
         ZenFile f = callbacks_.io.open(path, "rb", ud);
         if (!f)
             return nullptr;

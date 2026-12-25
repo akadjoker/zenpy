@@ -66,6 +66,11 @@ case MAP_KEYS:
 {
     /* map.keys() → array of keys */
     NO_ARGS();
+    if (ZEN_OP(ip[1]) == OP_CONTAINS && ZEN_A(ip[1]) == base && ZEN_C(ip[1]) == base && ZEN_B(ip[1]) != base)
+    {
+        R[base] = receiver; /* `k in d.keys()` writes over the keys: the dict answers it, with no list made */
+        break;
+    }
     ObjArray *result = new_array(&gc_);
     R[base] = val_obj((Obj *)result);
     map_keys(&gc_, map, as_array(R[base]));

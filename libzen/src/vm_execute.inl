@@ -886,6 +886,11 @@
             }
             else if (is_set(vb) && is_set(vc))
             {
+                if (ZEN_OP(i) == OP_SUB_AUG && set_update_in_place(&gc_, as_set(vb), as_set(vc), 2))
+                {
+                    R[ZEN_A(i)] = vb;
+                    NEXT();
+                }
                 gc_pause(&gc_);
                 ObjSet *diff = set_binop(&gc_, as_set(vb), as_set(vc), 2);
                 if (ZEN_OP(i) == OP_SUB_AUG)

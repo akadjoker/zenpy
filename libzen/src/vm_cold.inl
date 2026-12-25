@@ -1161,6 +1161,27 @@
         const Value a = frame->base[ZEN_B(w)], b = small ? val_int((int8_t)ZEN_C(w)) : frame->base[ZEN_C(w)];
         bool in_place = false;
         const char *const sign = arithmetic_sign(op, &in_place);
+        if (op == OP_MUL_AUG && is_array(a) && !is_tuple(a) && (is_int(b) || is_bool(b))) /* xs *= n: every name of the list sees it */
+        {
+            ObjArray *const list = as_array(a);
+            const int64_t n = is_bool(b) ? b.as.boolean : b.as.integer;
+            const int32_t count = arr_count(list);
+            int64_t total = 0;
+            if (n <= 0)
+                list->end = list->data;
+            else if (mul_overflow_i64((int64_t)count, n, &total) || total > 0x7FFFFFFF)
+                runtime_error("MemoryError: list repetition too large");
+            else if (count > 0 && check_alloc((size_t)total * sizeof(Value)))
+            {
+                array_reserve(&gc_, list, (int32_t)total); /* it is read while it grows */
+                for (int64_t k = 1; k < n; k++)
+                    array_push_n(&gc_, list, list->data, count);
+            }
+            if (had_error_)
+                return false;
+            frame->base[ZEN_A(w)] = a;
+            return true;
+        }
         if (op == OP_ADD_AUG && is_array(a) && !is_tuple(a))
         {
             Value items = b;

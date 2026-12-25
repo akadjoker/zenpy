@@ -397,6 +397,7 @@ namespace zen
 
         /* --- Declarations --- */
         void declaration();
+        void declare_decorated_local();
         void fun_declaration(bool force_async = false);
         void param_type_hint(int param_reg);
         void end_statement();

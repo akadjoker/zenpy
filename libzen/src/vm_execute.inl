@@ -286,97 +286,59 @@
         }                                                                 \
     } while (0)
 
-/* Aritmética helpers — use int64_t wrapping via unsigned cast to avoid UB */
-/* int op int stays int; bool counts as 0/1 (True + True == 2, as in Python);
-** anything else numeric goes through double; a non-number is an error, not
-** a silent 0. */
+/* int op int stays int, and past 64 bits goes to op_wide; bool counts as 0/1 (True + True == 2, as in Python); anything
+** else numeric goes through double; a non-number is an error, not a silent 0 (op_operand_error). */
 #define ZEN_INTLIKE(v) ((v).type == VAL_INT || (v).type == VAL_BOOL)
 #define ZEN_INTVAL(v) ((v).type == VAL_INT ? (v).as.integer : (int64_t)((v).as.boolean ? 1 : 0))
-#define NUM_BINOP(op)                                                         \
-    do                                                                        \
-    {                                                                         \
-        Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];                             \
-        if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))    \
-            R[ZEN_A(i)] = val_int((int64_t)((uint64_t)vb.as.integer           \
-                                                op(uint64_t) vc.as.integer)); \
-        else if (ZEN_INTLIKE(vb) && ZEN_INTLIKE(vc))                          \
-            R[ZEN_A(i)] = val_int((int64_t)((uint64_t)ZEN_INTVAL(vb)          \
-                                                op(uint64_t) ZEN_INTVAL(vc))); \
-        else if (__builtin_expect(is_numeric_like(vb) && is_numeric_like(vc), 1)) \
-            R[ZEN_A(i)] = val_float(to_number(vb) op to_number(vc));          \
-        else                                                                  \
-            RT_ERROR("unsupported operand type(s) for " #op ": '%s' and '%s'",    \
-                     zen_type_name_of(vb), zen_type_name_of(vc));             \
+/* Two ints or two floats, before anything else is looked at: the operands stay in the registers of the script. */
+#define NUM_FAST(op, OVF)                                                                 \
+    do                                                                                    \
+    {                                                                                     \
+        const Value *const pb_ = &R[ZEN_B(i)], *const pc_ = &R[ZEN_C(i)];                 \
+        if (pb_->type == VAL_INT)                                                         \
+        {                                                                                 \
+            if (__builtin_expect(pc_->type == VAL_INT, 1))                                \
+            {                                                                             \
+                int64_t r_;                                                               \
+                if (__builtin_expect(OVF(pb_->as.integer, pc_->as.integer, &r_), 0))      \
+                    goto op_wide;                                                         \
+                R[ZEN_A(i)] = val_int(r_);                                                \
+                NEXT();                                                                   \
+            }                                                                             \
+        }                                                                                 \
+        else if (pb_->type == VAL_FLOAT && pc_->type == VAL_FLOAT)                        \
+        {                                                                                 \
+            R[ZEN_A(i)] = val_float(pb_->as.number op pc_->as.number);                    \
+            NEXT();                                                                       \
+        }                                                                                 \
     } while (0)
-
-/* int op int that does not fit in 64 bits: OverflowError (as //, divmod and <<
-** already do); the test is the CPU's overflow flag, the error is out of line. */
-#define ZEN_INT_OVERFLOW(opstr, x, y)                                               \
-    RT_ERROR("OverflowError: %lld " opstr " %lld does not fit in a 64-bit integer", \
-             (long long)(x), (long long)(y))
-#define ZEN_CHECKED(OVF, opstr, x, y, out)                     \
-    do                                                         \
-    {                                                          \
-        const int64_t x_ = (x), y_ = (y);                      \
-        if (__builtin_expect(OVF(x_, y_, &(out)), 0))          \
-            ZEN_INT_OVERFLOW(opstr, x_, y_);                   \
-    } while (0)
-/* The same for an instruction of its own: `(a * b + c) % m` past 64 bits goes on in wide_product(). */
-#define ZEN_CHECKED_WIDE(OVF, opstr, x, y, out)                \
-    do                                                         \
-    {                                                          \
-        const int64_t x_ = (x), y_ = (y);                      \
-        if (__builtin_expect(OVF(x_, y_, &(out)), 0))          \
-        {                                                      \
-            SAVE_IP();                                         \
-            if (!wide_product(x_, y_))                         \
-                ERROR_EXIT();                                  \
-            LOAD_STATE();                                      \
-            DISPATCH();                                        \
-        }                                                      \
-    } while (0)
-/* NUM_BINOP with the int results checked: OVF is mul_overflow_i64 */
-#define NUM_BINOP_OVF(op, OVF)                                                \
-    do                                                                        \
-    {                                                                         \
-        Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];                             \
-        int64_t r_;                                                           \
-        if (__builtin_expect(vb.type == VAL_INT && vc.type == VAL_INT, 1))    \
-        {                                                                     \
-            ZEN_CHECKED_WIDE(OVF, #op, vb.as.integer, vc.as.integer, r_);     \
-            R[ZEN_A(i)] = val_int(r_);                                        \
-        }                                                                     \
-        else if (ZEN_INTLIKE(vb) && ZEN_INTLIKE(vc))                          \
-        {                                                                     \
-            ZEN_CHECKED_WIDE(OVF, #op, ZEN_INTVAL(vb), ZEN_INTVAL(vc), r_);   \
-            R[ZEN_A(i)] = val_int(r_);                                        \
-        }                                                                     \
-        else if (__builtin_expect(is_numeric_like(vb) && is_numeric_like(vc), 1)) \
-            R[ZEN_A(i)] = val_float(to_number(vb) op to_number(vc));          \
-        else                                                                  \
-            RT_ERROR("unsupported operand type(s) for " #op ": '%s' and '%s'",    \
-                     zen_type_name_of(vb), zen_type_name_of(vc));             \
+/* The other pairs of numeric types: mixed, bools, None. */
+#define NUM_MIXED(op, OVF)                                                                \
+    do                                                                                    \
+    {                                                                                     \
+        if (ZEN_INTLIKE(vb) && ZEN_INTLIKE(vc))                                           \
+        {                                                                                 \
+            int64_t r_;                                                                   \
+            if (__builtin_expect(OVF(to_integer(vb), to_integer(vc), &r_), 0))            \
+                goto op_wide;                                                             \
+            R[ZEN_A(i)] = val_int(r_);                                                    \
+        }                                                                                 \
+        else if (__builtin_expect(is_numeric_like(vb) && is_numeric_like(vc), 1))         \
+            R[ZEN_A(i)] = val_float(to_number(vb) op to_number(vc));                      \
+        else                                                                              \
+            goto op_operand_error;                                                        \
     } while (0)
 
 /* A vector operand reached the slow branch of an arithmetic opcode:
 ** R[A] = vb <op> vc, or the error. */
-#define VEC_BINOP(VOP, OPSTR)                                                 \
-    do                                                                        \
-    {                                                                         \
-        Value vr_;                                                            \
-        int vst_ = vec_arith(VOP, vb, vc, &vr_);                              \
-        if (__builtin_expect(vst_ == 0, 1))                                   \
-            R[ZEN_A(i)] = vr_;                                                \
-        else if (vst_ == 2)                                                   \
-            RT_ERROR((is_float(vb) || is_float(vc)) ? "float division by zero" : "division by zero");                                     \
-        else                                                                  \
-            RT_ERROR("unsupported operand type(s) for " OPSTR ": '%s' and '%s'",  \
-                     zen_type_name_of(vb), zen_type_name_of(vc));             \
+#define VEC_BINOP(VOP)                                    \
+    do                                                    \
+    {                                                     \
+        Value vr_;                                        \
+        if (vec_arith(VOP, vb, vc, &vr_) != 0)            \
+            goto op_operand_error;                        \
+        R[ZEN_A(i)] = vr_;                                \
     } while (0)
-
-#define BAD_OPERANDS(OPSTR)                                                    \
-    RT_ERROR("TypeError: unsupported operand type(s) for %s: '%s' and '%s'", OPSTR, \
-             zen_type_name_of(vb), zen_type_name_of(vc))
 /* word1 of a constant-operand pair saw a non-number: the constant goes to the register word2
 ** reads (the operand of word2 that is not word1's B), and word2 runs. */
 #define ZEN_CONST_DEOPT(constant)                                              \
@@ -753,10 +715,11 @@
         CASE(OP_ADD)
         {
             uint32_t i = *ip;
+            NUM_FAST(+, add_overflow_i64);
             Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
-            if (__builtin_expect(is_numeric_type(vb) && is_numeric_type(vc), 1))
+            if (is_numeric_type(vb) && is_numeric_type(vc))
             {
-                NUM_BINOP(+);
+                NUM_MIXED(+, add_overflow_i64);
             }
             else if (is_string(vb) && is_string(vc))
             {
@@ -898,26 +861,14 @@
                     R[ZEN_A(i)] = result;
                 }
                 else
-                {
-                    LOAD_STATE();
-                    add_error(vb, vc, ZEN_OP(i) == OP_ADD_AUG);
-                    ERROR_EXIT();
-                }
-            }
-            else if (is_string(vb) || is_string(vc))
-            {
-                SAVE_IP();
-                add_error(vb, vc, ZEN_OP(i) == OP_ADD_AUG);
-                ERROR_EXIT();
+                    goto op_operand_error;
             }
             else if (is_vec(vb) || is_vec(vc))
             {
-                VEC_BINOP(VOP_ADD, "+");
+                VEC_BINOP(VOP_ADD);
             }
             else
-            {
-                NUM_BINOP(+);
-            }
+                goto op_operand_error;
             NEXT();
         }
 #ifndef ZEN_COMPUTED_GOTO
@@ -927,10 +878,11 @@
         CASE(OP_SUB)
         {
             uint32_t i = *ip;
+            NUM_FAST(-, sub_overflow_i64);
             Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
-            if (__builtin_expect(is_numeric_type(vb) && is_numeric_type(vc), 1))
+            if (is_numeric_type(vb) && is_numeric_type(vc))
             {
-                NUM_BINOP(-);
+                NUM_MIXED(-, sub_overflow_i64);
             }
             else if (is_set(vb) && is_set(vc))
             {
@@ -957,29 +909,24 @@
                     R[ZEN_A(i)] = result;
                 }
                 else
-                {
-                    LOAD_STATE();
-                    NUM_BINOP(-);
-                }
+                    goto op_operand_error;
             }
             else if (is_vec(vb) || is_vec(vc))
             {
-                VEC_BINOP(VOP_SUB, "-");
+                VEC_BINOP(VOP_SUB);
             }
             else if (is_array(vb) || is_array(vc))
             {
                 Value left;
                 SAVE_IP();
                 if (!view_operator(&gc_, vb, vc, 2, &left))
-                    RT_ERROR("TypeError: unsupported operand type(s) for -: '%s' and '%s'", zen_type_name_of(vb), zen_type_name_of(vc));
+                    goto op_operand_error;
                 if (had_error_)
                     ERROR_EXIT();
                 R[ZEN_A(i)] = left;
             }
             else
-            {
-                NUM_BINOP(-);
-            }
+                goto op_operand_error;
             NEXT();
         }
 #ifndef ZEN_COMPUTED_GOTO
@@ -989,10 +936,11 @@
         CASE(OP_MUL)
         {
             uint32_t i = *ip;
+            NUM_FAST(*, mul_overflow_i64);
             Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
-            if (__builtin_expect(is_numeric_type(vb) && is_numeric_type(vc), 1))
+            if (is_numeric_type(vb) && is_numeric_type(vc))
             {
-                NUM_BINOP_OVF(*, mul_overflow_i64);
+                NUM_MIXED(*, mul_overflow_i64);
             }
             else if ((is_string(vb) && is_int(vc)) || (is_int(vb) && is_string(vc)))
             {
@@ -1073,14 +1021,11 @@
                     R[ZEN_A(i)] = result;
                 }
                 else
-                {
-                    LOAD_STATE();
-                    NUM_BINOP_OVF(*, mul_overflow_i64);
-                }
+                    goto op_operand_error;
             }
             else if (is_vec(vb) || is_vec(vc))
             {
-                VEC_BINOP(VOP_MUL, "*");
+                VEC_BINOP(VOP_MUL);
             }
             else if ((is_string(vb) && is_bool(vc)) || (is_bool(vb) && is_string(vc)))
             {
@@ -1090,9 +1035,7 @@
                 R[ZEN_A(i)] = (is_bool(vb) ? vb : vc).as.boolean ? text : val_obj((Obj *)new_string(&gc_, "", 0));
             }
             else
-            {
-                NUM_BINOP_OVF(*, mul_overflow_i64);
-            }
+                goto op_operand_error;
             NEXT();
         }
 #ifndef ZEN_COMPUTED_GOTO
@@ -1106,15 +1049,9 @@
             if (__builtin_expect(is_numeric_type(vb) && is_numeric_type(vc), 1))
             {
                 double divisor = to_number(vc);
-                if (divisor == 0.0)
-                {
-                    if (is_nil(vb) || is_nil(vc))
-                        BAD_OPERANDS("/");
-                    RT_ERROR((is_float(vb) || is_float(vc)) ? "float division by zero" : "division by zero");
-                }
                 double dividend;
-                if (__builtin_expect(!arith_number(vb, &dividend), 0))
-                    BAD_OPERANDS("/");
+                if (__builtin_expect(divisor == 0.0 || !arith_number(vb, &dividend), 0))
+                    goto op_operand_error;
                 R[ZEN_A(i)] = val_float(dividend / divisor);
             }
             else if (is_instance(vb) || is_instance(vc))
@@ -1122,7 +1059,7 @@
                 Value result;
                 SAVE_IP();
                 if (!instance_operator(this, ZEN_OP(i), vb, vc, SLOT_DIV, SLOT_RDIV, &result))
-                    BAD_OPERANDS("/");
+                    goto op_operand_error;
                 if (had_error_)
                     ERROR_EXIT();
                 LOAD_STATE();
@@ -1130,12 +1067,10 @@
             }
             else if (is_vec(vb) || is_vec(vc))
             {
-                VEC_BINOP(VOP_DIV, "/");
+                VEC_BINOP(VOP_DIV);
             }
             else
-            {
-                BAD_OPERANDS("/");
-            }
+                goto op_operand_error;
             NEXT();
         }
 #ifndef ZEN_COMPUTED_GOTO
@@ -1149,18 +1084,15 @@
             {
                 if (vb.type == VAL_INT && vc.type == VAL_INT)
                 {
+                idiv_ints:
                     int64_t b = vb.as.integer, c = vc.as.integer;
-                    if (c == 0)
-                    {
-                        RT_ERROR("integer division or modulo by zero");
-                    }
+                    if (__builtin_expect(c == 0, 0))
+                        goto op_operand_error;
                     int64_t q;
                     if (c == -1)
                     {
                         if (b == INT64_MIN) /* would trap (UB); CPython's answer does not fit in 64 bits */
-                        {
-                            RT_ERROR("OverflowError: integer division result too large for a 64-bit integer");
-                        }
+                            goto op_operand_error;
                         q = -b;
                     }
                     else
@@ -1171,18 +1103,17 @@
                     }
                     R[ZEN_A(i)] = val_int(q);
                 }
+                else if (ZEN_INTLIKE(vb) && ZEN_INTLIKE(vc)) /* True // 2 is an int */
+                {
+                    vb = val_int(to_integer(vb));
+                    vc = val_int(to_integer(vc));
+                    goto idiv_ints;
+                }
                 else
                 {
-                    double b = to_number(vc);
-                    if (b == 0.0)
-                    {
-                        if (is_nil(vb) || is_nil(vc))
-                            BAD_OPERANDS("//");
-                        RT_ERROR("float floor division by zero");
-                    }
-                    double a;
-                    if (__builtin_expect(!arith_number(vb, &a), 0))
-                        BAD_OPERANDS("//");
+                    double a, b = to_number(vc);
+                    if (__builtin_expect(b == 0.0 || !arith_number(vb, &a), 0))
+                        goto op_operand_error;
                     double m;
                     R[ZEN_A(i)] = val_float(float_floordiv(a, b, &m));
                 }
@@ -1192,7 +1123,7 @@
                 Value result;
                 SAVE_IP();
                 if (!instance_operator(this, ZEN_OP(i), vb, vc, SLOT_IDIV, -1, &result))
-                    BAD_OPERANDS("//");
+                    goto op_operand_error;
                 if (had_error_)
                     ERROR_EXIT();
                 LOAD_STATE();
@@ -1212,37 +1143,31 @@
             {
                 if (vb.type == VAL_INT && vc.type == VAL_INT)
                 {
+                mod_ints:
                     int64_t divisor = vc.as.integer;
-                    if (divisor == 0)
-                        RT_ERROR("integer modulo by zero");
-                    else
-                    {
-
-                        /* x % -1 is always 0; INT64_MIN % -1 would trap (UB) */
-                        int64_t r = divisor == -1 ? 0 : vb.as.integer % divisor;
-                        R[ZEN_A(i)] = val_int(r != 0 && (r ^ divisor) < 0 ? r + divisor : r);
-                    }
+                    if (__builtin_expect(divisor == 0, 0))
+                        goto op_operand_error;
+                    /* x % -1 is always 0; INT64_MIN % -1 would trap (UB) */
+                    int64_t r = divisor == -1 ? 0 : vb.as.integer % divisor;
+                    R[ZEN_A(i)] = val_int(r != 0 && (r ^ divisor) < 0 ? r + divisor : r);
+                }
+                else if (ZEN_INTLIKE(vb) && ZEN_INTLIKE(vc))
+                {
+                    vb = val_int(to_integer(vb));
+                    vc = val_int(to_integer(vc));
+                    goto mod_ints;
                 }
                 else
                 {
                     double a, b = to_number(vc);
-                    if (__builtin_expect(!arith_number(vb, &a), 0))
-                        BAD_OPERANDS("%");
-                    if (b == 0.0)
-                    {
-                        if (is_nil(vc))
-                            BAD_OPERANDS("%");
-                        RT_ERROR("float modulo by zero");
-                    }
-                    else
-                    {
-                        double r = fmod(a, b);
-                        if (r == 0.0)
-                            r = copysign(0.0, b); /* Python: the result takes the divisor's sign */
-                        else if ((r < 0.0) != (b < 0.0))
-                            r += b;
-                        R[ZEN_A(i)] = val_float(r);
-                    }
+                    if (__builtin_expect(b == 0.0 || !arith_number(vb, &a), 0))
+                        goto op_operand_error;
+                    double r = fmod(a, b);
+                    if (r == 0.0)
+                        r = copysign(0.0, b); /* Python: the result takes the divisor's sign */
+                    else if ((r < 0.0) != (b < 0.0))
+                        r += b;
+                    R[ZEN_A(i)] = val_float(r);
                 }
             }
             else
@@ -1254,7 +1179,7 @@
                 if (is_string(vb))
                     result = zen_percent_format(this, vb, vc);
                 else if (!instance_operator(this, ZEN_OP(i), vb, vc, SLOT_MOD, SLOT_RMOD, &result))
-                    BAD_OPERANDS("%");
+                    goto op_operand_error;
                 if (had_error_)
                     ERROR_EXIT();
                 LOAD_STATE();
@@ -1270,12 +1195,12 @@
             uint32_t i = *ip;
             Value vb = R[ZEN_B(i)], vc = R[ZEN_C(i)];
             /* Integer power: if both are int and exponent >= 0, compute int result */
-            if (vb.type == VAL_INT && vc.type == VAL_INT && vc.as.integer >= 0)
+            if (ZEN_INTLIKE(vb) && ZEN_INTLIKE(vc) && to_integer(vc) >= 0)
             {
                 /* by squaring: the old loop ran `exp` times (1 ** 10**10 hung) and missed a negative overflow
                 ** ((-3) ** 40 was -6289078614652622815) */
-                int64_t base = vb.as.integer;
-                int64_t exp = vc.as.integer;
+                int64_t base = to_integer(vb);
+                int64_t exp = to_integer(vc);
                 int64_t result = 1;
                 bool overflow = false;
                 while (exp > 0 && !overflow)
@@ -1297,7 +1222,7 @@
                 Value result;
                 SAVE_IP();
                 if (!instance_operator(this, ZEN_OP(i), vb, vc, SLOT_POW, -1, &result))
-                    BAD_OPERANDS("** or pow()");
+                    goto op_operand_error;
                 if (had_error_)
                     ERROR_EXIT();
                 LOAD_STATE();
@@ -1305,14 +1230,13 @@
                 NEXT();
             }
             double base_value, exp_value;
-            if (__builtin_expect(!arith_number(vb, &base_value) || !arith_number(vc, &exp_value), 0))
-                BAD_OPERANDS("** or pow()");
-            if (__builtin_expect(base_value == 0.0 && exp_value < 0.0, 0))
-                RT_ERROR("ZeroDivisionError: 0.0 cannot be raised to a negative power");
+            if (__builtin_expect(!arith_number(vb, &base_value) || !arith_number(vc, &exp_value) ||
+                                     (base_value == 0.0 && exp_value < 0.0), 0))
+                goto op_operand_error;
             {
                 double powr = pow(base_value, exp_value);
                 if (__builtin_expect(std::isinf(powr), 0) && std::isfinite(base_value) && std::isfinite(exp_value))
-                    RT_ERROR("OverflowError: (34, 'Numerical result out of range')");
+                    goto op_operand_error;
                 R[ZEN_A(i)] = val_float(powr);
             }
             NEXT();
@@ -1325,7 +1249,12 @@
             if (__builtin_expect(is_numeric_type(v), 1))
             {
                 if (v.type == VAL_INT)
-                    R[ZEN_A(i)] = val_int((int64_t)(-(uint64_t)v.as.integer));
+                {
+                    int64_t r;
+                    if (__builtin_expect(sub_overflow_i64(0, v.as.integer, &r), 0))
+                        goto op_wide;
+                    R[ZEN_A(i)] = val_int(r);
+                }
                 else if (__builtin_expect(v.type == VAL_FLOAT, 1))
                     R[ZEN_A(i)] = val_float(-v.as.number);
                 else if (v.type == VAL_BOOL)
@@ -1364,38 +1293,33 @@
         {
             /* R[A] = R[B] + imm. The compiler folds `x + <small int literal>`
             ** into this without knowing x's type, so every path here must
-            ** produce exactly what OP_ADD would with vc = val_int(imm). The
-            ** two numeric paths below ARE NUM_BINOP(+) specialised for an
-            ** int right operand; the object path mirrors OP_ADD's remaining
-            ** branches (instance operator overload, everything else
-            ** an error). */
+            ** produce exactly what OP_ADD would with vc = val_int(imm). */
             uint32_t i = *ip;
-            Value vb = R[ZEN_B(i)];
-            int8_t imm = (int8_t)ZEN_C(i);
+            const Value &vb = R[ZEN_B(i)];
+            const int64_t imm = (int8_t)ZEN_C(i);
             if (__builtin_expect(vb.type == VAL_INT, 1))
-                R[ZEN_A(i)] = val_int((int64_t)((uint64_t)vb.as.integer + (int64_t)imm));
+            {
+                int64_t r;
+                if (__builtin_expect(add_overflow_i64(vb.as.integer, imm, &r), 0))
+                    goto op_wide;
+                R[ZEN_A(i)] = val_int(r);
+            }
             else if (vb.type == VAL_BOOL)
-                R[ZEN_A(i)] = val_int((int64_t)(vb.as.boolean ? 1 : 0) + (int64_t)imm);
+                R[ZEN_A(i)] = val_int((int64_t)(vb.as.boolean ? 1 : 0) + imm);
             else if (__builtin_expect(vb.type == VAL_FLOAT, 1))
-                R[ZEN_A(i)] = val_float(vb.as.number + imm);
-            else if (!is_obj(vb))
-                RT_ERROR("unsupported operand type(s) for +: '%s' and 'int'", zen_type_name_of(vb));
+                R[ZEN_A(i)] = val_float(vb.as.number + (double)imm);
             else if (is_instance(vb))
             {
                 Value result;
                 SAVE_IP();
-                if (!instance_operator(this, ZEN_OP(i), vb, val_int((int64_t)imm), SLOT_ADD, SLOT_RADD, &result))
-                    RT_ERROR("TypeError: unsupported operand type(s) for +: '%s' and 'int'", zen_type_name_of(vb));
+                if (!instance_operator(this, ZEN_OP(i), vb, val_int(imm), SLOT_ADD, SLOT_RADD, &result))
+                    goto op_operand_error;
                 if (had_error_) ERROR_EXIT();
                 LOAD_STATE();
                 R[ZEN_A(i)] = result;
             }
             else
-            {
-                SAVE_IP();
-                add_error(vb, val_int(imm), ZEN_OP(i) == OP_ADDI_AUG);
-                ERROR_EXIT();
-            }
+                goto op_operand_error;
             NEXT();
         }
 #ifndef ZEN_COMPUTED_GOTO
@@ -1407,35 +1331,37 @@
             ** OP_SUB with vc = val_int(imm), including the instance
             ** operator-overload path and the error without __sub__/__rsub__. */
             uint32_t i = *ip;
-            Value vb = R[ZEN_B(i)];
-            int8_t imm = (int8_t)ZEN_C(i);
+            const Value &vb = R[ZEN_B(i)];
+            const int64_t imm = (int8_t)ZEN_C(i);
             if (__builtin_expect(vb.type == VAL_INT, 1))
-                R[ZEN_A(i)] = val_int((int64_t)((uint64_t)vb.as.integer - (int64_t)imm));
+            {
+                int64_t r;
+                if (__builtin_expect(sub_overflow_i64(vb.as.integer, imm, &r), 0))
+                    goto op_wide;
+                R[ZEN_A(i)] = val_int(r);
+            }
             else if (vb.type == VAL_BOOL)
-                R[ZEN_A(i)] = val_int((int64_t)(vb.as.boolean ? 1 : 0) - (int64_t)imm);
+                R[ZEN_A(i)] = val_int((int64_t)(vb.as.boolean ? 1 : 0) - imm);
             else if (__builtin_expect(vb.type == VAL_FLOAT, 1))
-                R[ZEN_A(i)] = val_float(vb.as.number - imm);
-            else if (!is_obj(vb))
-                RT_ERROR("unsupported operand type(s) for -: '%s' and 'int'", zen_type_name_of(vb));
+                R[ZEN_A(i)] = val_float(vb.as.number - (double)imm);
             else if (is_instance(vb))
             {
                 Value result;
                 SAVE_IP();
-                if (!instance_operator(this, ZEN_OP(i), vb, val_int((int64_t)imm), SLOT_SUB, SLOT_RSUB, &result))
-                    RT_ERROR("unsupported operand type(s) for -: '%s' and 'int'", zen_type_name_of(vb));
+                if (!instance_operator(this, ZEN_OP(i), vb, val_int(imm), SLOT_SUB, SLOT_RSUB, &result))
+                    goto op_operand_error;
                 if (had_error_) ERROR_EXIT();
                 LOAD_STATE();
                 R[ZEN_A(i)] = result;
             }
             else
             {
-                RT_ERROR("unsupported operand type(s) for -: '%s' and 'int'", zen_type_name_of(vb));
+                goto op_operand_error;
             }
             NEXT();
         }
 
         /* --- Arithmetic with a constant operand: see opcodes.h --- */
-#define ZEN_WRAP(x, op, y) ((int64_t)((uint64_t)(x)op(uint64_t)(y)))
         CASE(OP_MULI)
         {
             uint32_t i = *ip;
@@ -1444,7 +1370,8 @@
             if (__builtin_expect(vb.type == VAL_INT, 1))
             {
                 int64_t r;
-                ZEN_CHECKED_WIDE(mul_overflow_i64, "*", vb.as.integer, k, r);
+                if (__builtin_expect(mul_overflow_i64(vb.as.integer, k, &r), 0))
+                    goto op_wide;
                 R[ZEN_A(i)] = val_int(r);
             }
             else if (vb.type == VAL_FLOAT)
@@ -1478,38 +1405,38 @@
             ++ip;
             NEXT();
         }
-/* int with int stays int; an int or float with a float or int is a float */
-#define ZEN_CONST_ARITH(OPNAME, op, LEFT, OVF)                                                \
-        CASE(OPNAME)                                                                          \
-        {                                                                                     \
-            uint32_t i = *ip;                                                                 \
-            const Value vb = R[ZEN_B(i)], k = K[ZEN_C(i)];                                    \
-            if (__builtin_expect(vb.type == VAL_INT && k.type == VAL_INT, 1))                 \
-            {                                                                                 \
-                int64_t r;                                                                    \
-                if (LEFT)                                                                     \
-                    ZEN_CHECKED_WIDE(OVF, #op, k.as.integer, vb.as.integer, r);               \
-                else                                                                          \
-                    ZEN_CHECKED_WIDE(OVF, #op, vb.as.integer, k.as.integer, r);               \
-                R[ZEN_A(i)] = val_int(r);                                                     \
-            }                                                                                 \
-            else if (vb.type == VAL_FLOAT || (vb.type == VAL_INT && k.type == VAL_FLOAT))     \
-                R[ZEN_A(i)] = val_float((LEFT) ? to_number(k) op to_number(vb)                \
-                                               : to_number(vb) op to_number(k));              \
-            else                                                                              \
-                ZEN_CONST_DEOPT(k);                                                           \
-            ++ip;                                                                             \
-            NEXT();                                                                           \
+/* k (an int or a float) is the left operand in x - y written k - x: LEFT */
+#define ZEN_CONST_ARITH(OPNAME, op, LEFT, OVF)                                                       \
+        CASE(OPNAME)                                                                                 \
+        {                                                                                            \
+            uint32_t i = *ip;                                                                        \
+            const Value *const vb = &R[ZEN_B(i)], *const k = &K[ZEN_C(i)];                           \
+            if (vb->type == VAL_INT)                                                                 \
+            {                                                                                        \
+                if (__builtin_expect(k->type == VAL_INT, 1))                                         \
+                {                                                                                    \
+                    int64_t r;                                                                       \
+                    if (__builtin_expect((LEFT) ? OVF(k->as.integer, vb->as.integer, &r)             \
+                                                : OVF(vb->as.integer, k->as.integer, &r), 0))        \
+                        goto op_wide;                                                                \
+                    R[ZEN_A(i)] = val_int(r);                                                        \
+                }                                                                                    \
+                else                                                                                 \
+                    R[ZEN_A(i)] = val_float((LEFT) ? k->as.number op (double)vb->as.integer          \
+                                                   : (double)vb->as.integer op k->as.number);        \
+            }                                                                                        \
+            else if (__builtin_expect(vb->type == VAL_FLOAT, 1))                                     \
+                R[ZEN_A(i)] = val_float((LEFT) ? to_number(*k) op vb->as.number                      \
+                                               : vb->as.number op to_number(*k));                    \
+            else                                                                                     \
+                ZEN_CONST_DEOPT(*k);                                                                 \
+            ++ip;                                                                                    \
+            NEXT();                                                                                  \
         }
-/* + and - keep wrapping around: the test never fires */
-#define ZEN_WRAP_ADD(x, y, r) (*(r) = ZEN_WRAP(x, +, y), false)
-#define ZEN_WRAP_SUB(x, y, r) (*(r) = ZEN_WRAP(x, -, y), false)
-        ZEN_CONST_ARITH(OP_ADDK, +, false, ZEN_WRAP_ADD)
-        ZEN_CONST_ARITH(OP_SUBK, -, false, ZEN_WRAP_SUB)
+        ZEN_CONST_ARITH(OP_ADDK, +, false, add_overflow_i64)
+        ZEN_CONST_ARITH(OP_SUBK, -, false, sub_overflow_i64)
         ZEN_CONST_ARITH(OP_MULK, *, false, mul_overflow_i64)
-        ZEN_CONST_ARITH(OP_RSUBK, -, true, ZEN_WRAP_SUB)
-#undef ZEN_WRAP_ADD
-#undef ZEN_WRAP_SUB
+        ZEN_CONST_ARITH(OP_RSUBK, -, true, sub_overflow_i64)
 #undef ZEN_CONST_ARITH
         CASE(OP_MODK)
         {
@@ -1543,7 +1470,6 @@
             ++ip;
             NEXT();
         }
-#undef ZEN_WRAP
 #undef ZEN_CONST_DEOPT
 
         /* --- Bitwise --- */
@@ -5716,24 +5642,8 @@
                 ObjString *result = new_string_concat(&gc_, as_string(va), as_string(vb));
                 R[a] = val_obj((Obj *)result);
             }
-            else if (is_string(va) || is_string(vb))
-            {
-                SAVE_IP();
-                add_error(va, vb, false);
-                ERROR_EXIT();
-            }
             else
-            {
-                /* Both numeric — regular addition */
-                if (is_int(va) && is_int(vb))
-                    R[a] = val_int(va.as.integer + vb.as.integer);
-                else
-                {
-                    double da = is_int(va) ? (double)va.as.integer : va.as.number;
-                    double db = is_int(vb) ? (double)vb.as.integer : vb.as.number;
-                    R[a] = val_float(da + db);
-                }
-            }
+                RT_ERROR("TypeError: unsupported operand type(s) for +: '%s' and '%s'", zen_type_name(va), zen_type_name(vb));
             NEXT();
         }
 
@@ -6228,7 +6138,8 @@
                 if (vb.type == VAL_INT && vc.type == VAL_INT)
                 {
                     int64_t r;
-                    ZEN_CHECKED_WIDE(mul_overflow_i64, "*", vb.as.integer, vc.as.integer, r);
+                    if (__builtin_expect(mul_overflow_i64(vb.as.integer, vc.as.integer, &r), 0))
+                        goto op_wide;
                     R[ZEN_A(i2)] = val_int(r);
                 }
                 else
@@ -6256,7 +6167,12 @@
             uint32_t i2 = *ip;
             Value vb = R[ZEN_B(i2)], vc = R[ZEN_C(i2)];
             if (vb.type == VAL_INT && vc.type == VAL_INT)
-                R[ZEN_A(i2)] = val_int((int64_t)((uint64_t)vb.as.integer - (uint64_t)vc.as.integer));
+            {
+                int64_t r;
+                if (__builtin_expect(sub_overflow_i64(vb.as.integer, vc.as.integer, &r), 0))
+                    goto op_wide;
+                R[ZEN_A(i2)] = val_int(r);
+            }
             else if (__builtin_expect(ZEN_INT_OR_FLOAT(vb) && ZEN_INT_OR_FLOAT(vc), 1))
                 R[ZEN_A(i2)] = val_float(to_number(vb) - to_number(vc));
             else
@@ -6286,23 +6202,28 @@
             Value dt = R[ZEN_C(mul)];
             if (__builtin_expect(ZEN_INT_OR_FLOAT(x) && ZEN_INT_OR_FLOAT(v) && ZEN_INT_OR_FLOAT(dt), 1))
             {
-                Value product;
+                Value sum;
+                bool fits = true; /* past 64 bits: the plain words below raise it */
                 if (v.type == VAL_INT && dt.type == VAL_INT)
                 {
                     int64_t r;
-                    ZEN_CHECKED(mul_overflow_i64, "*", v.as.integer, dt.as.integer, r);
-                    product = val_int(r);
+                    fits = !mul_overflow_i64(v.as.integer, dt.as.integer, &r);
+                    if (x.type == VAL_FLOAT)
+                        sum = val_float(x.as.number + (double)r);
+                    else
+                    {
+                        fits = fits && !add_overflow_i64(x.as.integer, r, &r);
+                        sum = val_int(r);
+                    }
                 }
                 else
-                    product = val_float(to_number(v) * to_number(dt));
-
-                if (x.type == VAL_INT && product.type == VAL_INT)
-                    inst->fields[ZEN_C(load_x)] = val_int((int64_t)((uint64_t)x.as.integer +
-                                                                     (uint64_t)product.as.integer));
-                else
-                    inst->fields[ZEN_C(load_x)] = val_float(to_number(x) + to_number(product));
-                ip += 4;
-                NEXT();
+                    sum = val_float(to_number(x) + to_number(v) * to_number(dt));
+                if (__builtin_expect(fits, 1))
+                {
+                    inst->fields[ZEN_C(load_x)] = sum;
+                    ip += 4;
+                    NEXT();
+                }
             }
 
             /* Deopt: first instruction behaved as GETFIELD_IDX (a field never
@@ -6520,6 +6441,23 @@
         }
 #endif
 
+        /* The instruction at ip has two ints whose result does not fit in 64 bits; nothing is stored yet. */
+        op_wide:
+        {
+            SAVE_IP();
+            if (!wide_result())
+                ERROR_EXIT();
+            ip = frame->ip;
+            DISPATCH();
+        }
+
+        /* The arithmetic instruction at ip cannot take its operands: operand_error() reads them again and says why. */
+        op_operand_error:
+            frame = &fiber->frames[fiber->frame_count - 1]; /* a method that ran may have moved it */
+            SAVE_IP();
+            operand_error();
+            ERROR_EXIT();
+
         /* A call relay_call laid out again: from memory, so that the hot calls keep their registers. */
         call_relaid:
             LOAD_STATE();
@@ -6640,8 +6578,9 @@
 #undef NEXT
 #undef LOAD_STATE
 #undef SAVE_IP
-#undef NUM_BINOP
-#undef BAD_OPERANDS
+#undef NUM_FAST
+#undef NUM_MIXED
+#undef VEC_BINOP
 #undef BAD_NEG_OPERAND
     }
 

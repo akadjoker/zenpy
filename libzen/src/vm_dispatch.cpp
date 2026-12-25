@@ -525,7 +525,7 @@ namespace zen
         if (first)
         {
             item[0] = slots[0];
-            slots[0] = val_int(slots[0].as.integer + 1);
+            slots[0] = val_int((int64_t)((uint64_t)slots[0].as.integer + 1));
         }
         if (cfg & ZIP_SPREAD)
         {

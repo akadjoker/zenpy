@@ -706,7 +706,7 @@ namespace zen
         Value call_other(Value callee, bool bound, Value self, const Value *args, int nargs);
         bool prepare_call(Value callee, const Value *self, Value *slot, int nargs, ObjMap *kw, const Value *stack_end, int *count);
         int encode_call(Value *args, int nargs, ObjMap *kw);
-        ZEN_FAILURE bool wide_product(int64_t x, int64_t y);
+        ZEN_FAILURE bool wide_result();
         ZEN_FAILURE int relay_call(Value callee, bool has_self, Value *slot, int a, int nargs, int nresults, ObjMap *kw, const char *method);
         ZEN_FAILURE bool relay_field_call(ObjString *name, Value *slot, int a, int nargs, int nresults, ObjMap *kw);
         ZEN_FAILURE bool construct_native_kw(ObjClass *klass, Value *slot, int nargs, ObjMap *kw);
@@ -1002,7 +1002,7 @@ namespace zen
         bool delete_field(Value receiver, ObjString *name); /* `del obj.name`: raises as CPython */
         int instance_set_attr(Value receiver, ObjString *name, Value val);
         bool stores_back(ObjClass *klass, ObjString *name, Value val);
-        ZEN_FAILURE void add_error(Value a, Value b, bool in_place); /* the TypeError of a + b */
+        ZEN_FAILURE void operand_error(); /* why the arithmetic instruction at frame->ip cannot take its operands */
 
         /* Intern a method name → slot index (0..255). Same name → same slot. */
         int intern_selector(const char *name, int len);

@@ -752,7 +752,7 @@
         return true;
     }
 
-    /* ---- a product past 64 bits ---- */
+    /* ---- arithmetic past 64 bits, and its errors ---- */
 
     /* 128 bits, two's complement: only what the end of `(a * b + c) % m` needs. */
     struct Wide
@@ -836,11 +836,67 @@
         return n == 0 ? a : Wide{(a.hi >> n) | (sign << (64 - n)), (a.lo >> n) | (a.hi << (64 - n))};
     }
 
-    /* x * y does not fit in an int. In CPython it is a longer int, and most programs cut it at once: `(a * b + c) % m`,
-    ** `(h * p) & mask`. The instructions that follow are read here with 128 bits until the value fits again; frame->ip is
+    /* How an arithmetic instruction is written, for its errors. */
+    static const char *arithmetic_sign(int op, bool *in_place)
+    {
+        switch (op)
+        {
+        case OP_ADD_AUG: case OP_ADDI_AUG: *in_place = true; return "+";
+        case OP_SUB_AUG: case OP_SUBI_AUG: *in_place = true; return "-";
+        case OP_MUL_AUG: *in_place = true; return "*";
+        case OP_DIV_AUG: *in_place = true; return "/";
+        case OP_IDIV_AUG: *in_place = true; return "//";
+        case OP_MOD_AUG: *in_place = true; return "%";
+        case OP_POW_AUG: *in_place = true; return "**";
+        case OP_MUL: case OP_MUL_OBJ: case OP_MULI: case OP_MULK: return "*";
+        case OP_SUB: case OP_SUB_OBJ: case OP_SUBI: case OP_SUBK: case OP_RSUBK: case OP_NEG: case OP_NEG_OBJ: return "-";
+        case OP_DIV: case OP_DIV_OBJ: return "/";
+        case OP_IDIV: return "//";
+        case OP_MOD: case OP_MOD_OBJ: return "%";
+        case OP_POW: return "** or pow()";
+        default: return "+";
+        }
+    }
+
+    void VM::operand_error()
+    {
+        const CallFrame *frame = &current_fiber_->frames[current_fiber_->frame_count - 1];
+        const uint32_t w = *frame->ip;
+        const int op = ZEN_OP(w);
+        const bool small = op == OP_ADDI || op == OP_ADDI_AUG || op == OP_SUBI || op == OP_SUBI_AUG;
+        const Value a = frame->base[ZEN_B(w)], b = small ? val_int((int8_t)ZEN_C(w)) : frame->base[ZEN_C(w)];
+        bool in_place = false;
+        const char *const sign = arithmetic_sign(op, &in_place);
+        if (is_numeric_like(b) && (is_numeric_like(a) || (is_vec(a) && *sign == '/' && !sign[1])))
+        {
+            const bool real = is_float(a) || is_float(b);
+            if (sign[0] == '*')
+                runtime_error(to_number(a) == 0.0 ? "ZeroDivisionError: 0.0 cannot be raised to a negative power"
+                                                  : "OverflowError: (34, 'Numerical result out of range')");
+            else if (to_number(b) != 0.0)
+                runtime_error("OverflowError: integer division result too large for a 64-bit integer");
+            else if (sign[0] == '%')
+                runtime_error(real ? "float modulo by zero" : "integer modulo by zero");
+            else if (sign[1])
+                runtime_error(real ? "float floor division by zero" : "integer division or modulo by zero");
+            else
+                runtime_error(real ? "float division by zero" : "division by zero");
+        }
+        else if (sign[0] == '+' && (is_string(a) || is_array(a)))
+        {
+            const char *const type = zen_type_name(a);
+            runtime_error("TypeError: can only concatenate %s (not \"%s\") to %s", type, zen_type_name(b), type);
+        }
+        else
+            runtime_error("TypeError: unsupported operand type(s) for %s%s: '%s' and '%s'", sign, in_place ? "=" : "",
+                          zen_type_name(a), zen_type_name(b));
+    }
+
+    /* The instruction at frame->ip has two ints and a result that does not fit in one. In CPython it is a longer int, and
+    ** most programs cut it at once: `(a * b + c) % m`, `(h + x) & mask`. The instructions that follow are read here with 128 bits until the value fits again; frame->ip is
     ** then the one after. Nothing is stored before that, so an OverflowError leaves the registers as they were: the value
     ** does not come back to 64 bits, or something else needs it first. */
-    bool VM::wide_product(int64_t x, int64_t y)
+    bool VM::wide_result()
     {
         CallFrame *frame = &current_fiber_->frames[current_fiber_->frame_count - 1];
         const ObjFunc *fn = frame->func;
@@ -852,10 +908,27 @@
             return op == OP_MULI || op == OP_MULK || op == OP_ADDK || op == OP_SUBK || op == OP_RSUBK || op == OP_MODI ||
                    op == OP_MODK || op == OP_IDIVI || op == OP_IDIVK;
         };
-        const bool negative = (x < 0) != (y < 0);
-        Wide wide = wide_mul64(magnitude(x), magnitude(y));
-        if (negative)
-            wide = wide_neg(wide);
+        const int first = ZEN_OP(*ip);
+        int64_t x = to_integer(R[ZEN_B(*ip)]), y;
+        switch (first)
+        {
+        case OP_ADDI: case OP_ADDI_AUG: case OP_SUBI: case OP_SUBI_AUG: case OP_MULI: y = (int8_t)ZEN_C(*ip); break;
+        case OP_ADDK: case OP_SUBK: case OP_MULK: y = K[ZEN_C(*ip)].as.integer; break;
+        case OP_RSUBK: y = x; x = K[ZEN_C(*ip)].as.integer; break;
+        case OP_NEG: case OP_NEG_OBJ: y = x; x = 0; break;
+        default: y = to_integer(R[ZEN_C(*ip)]); break;
+        }
+        bool in_place = false;
+        const char *const sign = arithmetic_sign(first, &in_place);
+        Wide wide;
+        if (*sign == '*')
+        {
+            wide = wide_mul64(magnitude(x), magnitude(y));
+            if ((x < 0) != (y < 0))
+                wide = wide_neg(wide);
+        }
+        else
+            wide = wide_add(wide_of(x), *sign == '+' ? wide_of(y) : wide_neg(wide_of(y)));
         int at = ZEN_A(*ip); /* the register that would hold it */
         ip += two_words(*ip) ? 2 : 1;
 
@@ -927,7 +1000,10 @@
                         break;
                 }
                 else if (op == OP_ADDI || op == OP_SUBI)
-                    k = (int64_t)(op == OP_ADDI ? (uint64_t)k + (uint64_t)(int64_t)(int8_t)c : (uint64_t)k - (uint64_t)(int64_t)(int8_t)c);
+                {
+                    if (op == OP_ADDI ? add_overflow_i64(k, (int8_t)c, &k) : sub_overflow_i64(k, (int8_t)c, &k))
+                        break;
+                }
                 if (a == at || held_count == 4 || is_variable(a))
                     break;
                 held[held_count++] = {a, k};
@@ -1015,7 +1091,10 @@
             if (((wide.hi >> 62) & 1) != (wide.hi >> 63)) /* the next sum could pass 127 bits */
                 break;
         }
-        runtime_error("OverflowError: %lld * %lld does not fit in a 64-bit integer", (long long)x, (long long)y);
+        if (first == OP_NEG || first == OP_NEG_OBJ)
+            runtime_error("OverflowError: -(%lld) does not fit in a 64-bit integer", (long long)y);
+        else
+            runtime_error("OverflowError: %lld %s %lld does not fit in a 64-bit integer", (long long)x, sign, (long long)y);
         return false;
     }
 
@@ -1198,16 +1277,6 @@
         else
             runtime_error("TypeError: '%s' object is not callable", zen_type_name(callee));
         return 0;
-    }
-
-    void VM::add_error(Value a, Value b, bool in_place)
-    {
-        const char *const type = is_string(a) ? "str" : is_array(a) ? zen_type_name(a) : nullptr;
-        if (type)
-            runtime_error("TypeError: can only concatenate %s (not \"%s\") to %s", type, zen_type_name(b), type);
-        else
-            runtime_error("TypeError: unsupported operand type(s) for %s: '%s' and '%s'", in_place ? "+=" : "+",
-                          zen_type_name(a), zen_type_name(b));
     }
 
     /* obj.name(...) with no method of that name: a field, or a property, that holds something callable. */

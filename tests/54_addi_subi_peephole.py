@@ -25,10 +25,13 @@ assert i + 127 == 132
 assert i - 128 == -123
 assert i + 128 == 133          # 128 doesn't fit int8: stays ADD, same result
 
-# --- int wraparound matches OP_ADD's (uint64 wrap) ---
+# --- past 64 bits: the OverflowError of OP_ADD (test 291) ---
 big = 9223372036854775807
-assert big + 1 == big + one
-assert (0 - big) - 2 == (0 - big) - two
+for past in (lambda: big + 1, lambda: big + one, lambda: (0 - big) - 2, lambda: (0 - big) - two):
+    try:
+        assert abs(past()) > big
+    except OverflowError:
+        pass
 
 # --- float left operand ---
 f = 1.5

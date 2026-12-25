@@ -19,7 +19,7 @@ Differences:
 
 - `methodcaller` works on instances and modules. It raises `AttributeError` for a method of a builtin type
   (`methodcaller("upper")("a")`): zen cannot read those as values. Write `lambda s: s.upper()`.
-- The operators behave as zen's do: `add(2 ** 62, 2 ** 62)` wraps around.
+- The operators behave as zen's do: `add(2 ** 62, 2 ** 62)` is an `OverflowError`.
 
 Not implemented: `matmul`, `imatmul`, `ipow`, `iand`, `ior`, `ixor`, `ilshift`, `irshift`, `length_hint`, `call`, and
 the dunder aliases (`__add__`...).

@@ -189,22 +189,11 @@ shows the file, the line, the function, the line of source and a caret under the
   `lower()`; the `is...()` tests take any character outside ASCII for a letter.
 - `s.startswith(...)` and `s.endswith(...)` take a string or a tuple of them, with start and end. A tuple is a list here, so a
   real list is accepted as well: `s.startswith(["a", "b"])` answers as for the tuple, where CPython raises `TypeError`.
-- Integer overflow is not uniform. `*` past 64 bits is an `OverflowError` (`2**40 * 2**40`), as are `//` (`-2**63 // -1`), `divmod`,
-  `math.prod`, `int("9" * 40)` and `1 << 64`. `+`, `-`, unary `-` and `sum()` still wrap around silently: testing them
-  too made the benchmarks 1% slower on average and tight counting loops 4%. `**` and `2 ** 63 - 1` become floats (an `OverflowError` past the double range). An integer literal past
+- Ints have 64 bits. A result past them is an `OverflowError` where CPython goes on with a longer int: `+`, `-`, unary `-`, `*`
+  (`2**40 * 2**40`), `//` (`-2**63 // -1`), `divmod`, `sum()`, `math.prod`, `int("9" * 40)` and `1 << 64`. When the same
+  expression cuts it at once (`(h * 31 + c) % m`, `(a + b) & mask`), the value is CPython's.
+  `**` and `2 ** 63 - 1` become floats (an `OverflowError` past the double range). An integer literal past
   64 bits is a compile error ("Integer literal too large"); `-9223372036854775808` is fine.
-- A hash or a random generator that counted on `*` wrapping around must keep its numbers small. Cut before the product, and
-  use a multiplier that fits in 64 bits with the mask:
-
-  ```python
-  h = 2166136261                                # FNV-1a, 32 bits: the same value as in CPython
-  for c in text:
-      h = ((h ^ ord(c)) * 16777619) & 0xFFFFFFFF
-  seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
-  ```
-
-  With `h` below 2**32 and a multiplier below 2**31 the product always fits. A mask after the product does not help
-  when the product itself is past 64 bits: `(h * 1000003) % (1 << 61)` needs `h` below 2**43.
 - `math.dist` and `math.hypot` can differ from CPython in the last digit: CPython rounds the norm correctly, zen sums
   scaled squares (`dist`) or uses the C library's `hypot`.
 - In `obj.missing_name(f())` the argument `f()` runs before the `AttributeError` (CPython looks the method up first):

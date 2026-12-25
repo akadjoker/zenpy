@@ -63,6 +63,39 @@ namespace zen
 #endif
     }
 
+    /* The same for a + b and a - b. */
+    inline bool add_overflow_i64_plain(int64_t a, int64_t b, int64_t *out)
+    {
+        const uint64_t r = (uint64_t)a + (uint64_t)b;
+        *out = (int64_t)r;
+        return ((((uint64_t)a ^ r) & ((uint64_t)b ^ r)) >> 63) != 0; /* both signs differ from the result's */
+    }
+
+    inline bool sub_overflow_i64_plain(int64_t a, int64_t b, int64_t *out)
+    {
+        const uint64_t r = (uint64_t)a - (uint64_t)b;
+        *out = (int64_t)r;
+        return ((((uint64_t)a ^ (uint64_t)b) & ((uint64_t)a ^ r)) >> 63) != 0;
+    }
+
+    inline bool add_overflow_i64(int64_t a, int64_t b, int64_t *out)
+    {
+#if defined(__GNUC__) || defined(__clang__)
+        return __builtin_add_overflow(a, b, out);
+#else
+        return add_overflow_i64_plain(a, b, out);
+#endif
+    }
+
+    inline bool sub_overflow_i64(int64_t a, int64_t b, int64_t *out)
+    {
+#if defined(__GNUC__) || defined(__clang__)
+        return __builtin_sub_overflow(a, b, out);
+#else
+        return sub_overflow_i64_plain(a, b, out);
+#endif
+    }
+
     inline bool mul_overflow_u64(uint64_t a, uint64_t b, uint64_t *out)
     {
 #if defined(__GNUC__) || defined(__clang__)

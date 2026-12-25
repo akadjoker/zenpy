@@ -107,8 +107,12 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
   verificar o `obj_owns` novo da J59 com `Pattern` e `Match`
 - [x] T5c/e em C++ escritos e revistos por leitura: `deque`, `copy`, `base64`, `hashlib`, `zlib` (só crc32/adler32). **Nunca ligados nem
   corridos**, só verificados com `check_syntax.sh`. Integração e comandos de amanhã em `J60_cpp_log.md`
-- [ ] **T3 (J62)**, ramo `j62-lacunas`: biblioteca escrita às 21:09 (`J62_lib_log.md`); VM e compilador a decorrer (agente a3551ec699ae74c8d,
-  `J62_vm_log.md`), que ficou também com o que falta da biblioteca. 1.ª corrida na nuvem: 51667489465, sobre 8ed9efa
+- [x] **T3 (J62)**, 01:15, commit ec327b2, corrida 51698998322: 411 de 411 testes, ASAN e recolha forçada; `natural2/*.first.py` **8 de 8**
+  (eram 0); `natural3` 9 de 10; TheAlgorithms 798 iguais (eram 542, contagem de outra ferramenta); instruções -3,4 % em média, pior +0,84 %. O chefe
+  correu um programa próprio com 40 casos: igual ao CPython à primeira. Animator e cocoshape avisados. Adotado: tuplos escritos como
+  tuplos (2e13514), `KeyError` (5ca6c16), variáveis de classe partilhadas (e82dfec), `readlines` com `\n` (c44ae72), `"a" + 1` `TypeError` (ec327b2)
+- [ ] **J64**, desde a 01:20: agente novo na VM (`+`/`-` acima de 64 bits, tamanho, `traceback`...), log `J64_vm_log.md`; e um revisor independente
+  de 09a5547..ec327b2, só leitura
 - [x] **T5a (J60) e o tamanho (J61 ponto 4)** feitos e provados na nuvem, 21:45 (corridas 51672077510 e 51670798788, `J61_J60_log.md`):
   371 testes passam, ASAN também. Binário sem símbolos, contra 1 073 008 bytes em 09a5547: normal 1 204 048 (+12,2 %) com `re`, `deque`, `copy`,
   `base64`, `hashlib`, `zlib` (com `decompress`, sem miniz) e 13 módulos em zenpy; pequeno 789 552 (-26,4 %). Sem os cortes seria +46 %. Velocidade:

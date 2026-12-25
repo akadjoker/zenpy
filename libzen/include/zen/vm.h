@@ -133,7 +133,8 @@ namespace zen
 #ifdef ZEN_COMPUTED_GOTO
         /* execute_plain's table of labels, filled when it first runs. First, so that its address is `this`: the loop keeps
         ** one register for both. */
-        const void *dispatch_[OP_LAST + 1] = {};
+        static constexpr size_t kMeteredLabels = 256;
+        const void *dispatch_[kMeteredLabels + OP_LAST + 1] = {}; /* the second half is for a metered VM: lbl_meter */
 #endif
 
     public:
@@ -595,6 +596,7 @@ namespace zen
         int64_t budget_left_ = 0;
         int64_t meter_chunk_ = 0;
         int64_t meter_left_ = 0;
+        size_t meter_labels_ = 256; /* kMeteredLabels */
         std::atomic<bool> stop_requested_{false};
         bool meter_refill();
 

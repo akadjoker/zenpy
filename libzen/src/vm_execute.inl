@@ -581,11 +581,14 @@
 #else
 /* The loop jumps through a copy of the table at the start of the VM: its address is `this`, which every handler
 ** has at hand, so it needs no register of its own (LuaJIT keeps its table beside the state for the same).
-** Metered, every slot of the copy is lbl_meter, which counts and goes on through dispatch_table. */
-        static_assert(sizeof(dispatch_table) <= sizeof(dispatch_), "a slot for every opcode");
+** Metered, every slot of the first half is lbl_meter, which counts and goes on through the second half. */
+        static_assert(OP_LAST < kMeteredLabels && (kMeteredLabels & (kMeteredLabels - 1)) == 0, "a slot for every opcode");
         if (__builtin_expect(dispatch_[0] != (metered_ ? &&lbl_meter : dispatch_table[0]), 0))
             for (size_t d = 0; d < sizeof(dispatch_table) / sizeof(dispatch_table[0]); ++d)
+            {
                 dispatch_[d] = metered_ ? &&lbl_meter : dispatch_table[d];
+                dispatch_[kMeteredLabels + d] = dispatch_table[d];
+            }
 #define DISPATCH() goto *dispatch_[ZEN_OP(*ip)]
 #endif
 #define CASE(op) lbl_##op:
@@ -6503,7 +6506,9 @@
                 if (!meter_refill())
                     return;
             }
-            goto *dispatch_table[ZEN_OP(*ip)];
+            /* the jump of every handler with another index: with another table, LLVM (one indirect jump for the whole
+            ** function until the end) would add two instructions to each. meter_labels_ is a member so that it is not seen. */
+            goto *dispatch_[ZEN_OP(*ip) | meter_labels_];
         }
 #elif ZEN_METERED
         op_meter:

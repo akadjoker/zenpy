@@ -120,6 +120,7 @@ namespace zen
             **   def name(...): ...
             */
             pending_decorator_count_ = 0;
+            declare_decorated_local();
             const int top = state_->next_reg;
             while (match(TOK_AT))
             {
@@ -1622,6 +1623,23 @@ namespace zen
             state_->emitter.emit_abc(OP_CALL, regs[i], 1, 1, name.line);
         state_->emitter.emit_abx(OP_SETGLOBAL, regs[0], gidx, name.line);
         store_nonlocal(name, regs[0]);
+    }
+
+    /* A decorated def inside a function: its name is made a local before the decorators take registers. Above them, it
+    ** would be in the window of the calls, and a def that calls itself found there what the decorator left behind. */
+    void Compiler::declare_decorated_local()
+    {
+        if (state_->parent == nullptr)
+            return;
+        const LexerState at = lexer_.save_state();
+        Token t = current_;
+        while (t.type != TOK_DEF && t.type != TOK_CLASS && t.type != TOK_EOF && t.type != TOK_ERROR)
+            t = lexer_.next_token();
+        const bool function = t.type == TOK_DEF;
+        const Token name = lexer_.next_token();
+        lexer_.restore_state(at);
+        if (function && name.type == TOK_IDENTIFIER && !is_declared_global(name) && resolve_local(state_, name) < 0)
+            add_function_local(name);
     }
 
     void Compiler::fun_declaration(bool force_async)

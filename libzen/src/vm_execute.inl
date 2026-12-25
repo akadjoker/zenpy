@@ -973,6 +973,8 @@
             else if ((is_array(vb) && ZEN_INTLIKE(vc)) || (ZEN_INTLIKE(vb) && is_array(vc)))
             {
                 /* [0] * n / n * [0]: n shallow copies of the elements */
+                if (ZEN_OP(i) == OP_MUL_AUG && is_array(vb) && !is_tuple(vb))
+                    goto op_operand_error; /* xs *= n changes xs: done there, as code here costs the hot handlers 11 % */
                 ObjArray *src = is_array(vb) ? as_array(vb) : as_array(vc);
                 int64_t n = is_array(vb) ? ZEN_INTVAL(vc) : ZEN_INTVAL(vb);
                 int32_t cnt = arr_count(src);
@@ -983,15 +985,9 @@
                 if (n > 0 && !check_alloc((size_t)((int64_t)cnt * n) * sizeof(Value)))
                     ERROR_EXIT();
                 gc_pause(&gc_);
-                const bool grows = ZEN_OP(i) == OP_MUL_AUG && is_array(vb) && !is_tuple(vb); /* xs *= n: every alias sees it */
-                ObjArray *r = grows ? src : new_array(&gc_);
-                if (!grows)
-                    array_same_kind(r, src);
-                else if (n <= 0)
-                    src->end = src->data;
-                else
-                    array_reserve(&gc_, src, (int32_t)total64); /* it is read while it grows */
-                for (int64_t k = grows; k < n && cnt > 0; k++)
+                ObjArray *r = new_array(&gc_);
+                array_same_kind(r, src);
+                for (int64_t k = 0; k < n && cnt > 0; k++)
                     array_push_n(&gc_, r, src->data, cnt);
                 /* Rooted before the resume so the collection below cannot
                 ** take it.

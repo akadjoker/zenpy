@@ -22,6 +22,7 @@ namespace zen
 {
     namespace
     {
+        ZEN_SMALL_BEGIN
         struct ExcSpec
         {
             VM::ExcKind kind;
@@ -79,6 +80,7 @@ namespace zen
             return val_obj((Obj *)list);
         }
 
+        ZEN_SMALL_END
         int exc_init(VM *vm, Value *args, int nargs)
         {
             ObjInstance *self = self_of(args);
@@ -102,6 +104,7 @@ namespace zen
         ** CPython. The two file names have fields of their own. */
         const int kFieldFilename = 2, kFieldFilename2 = 3;
 
+        ZEN_SMALL_BEGIN
         VM::ExcKind os_kind(int64_t code)
         {
             switch (code)
@@ -195,6 +198,7 @@ namespace zen
             exc->fields[kFieldArgs] = pack_args(vm, parts, 2);
         }
 
+        ZEN_SMALL_END
         /* BaseException.__new__: a script class whose __init__ never calls super().__init__ still has args and str(e).
         ** The VM runs it with the new instance in the register before the arguments; a call from C++ has them
         ** elsewhere, and there the class's __init__ is all that runs. */
@@ -242,6 +246,7 @@ namespace zen
             return 1;
         }
 
+        ZEN_SMALL_BEGIN
         int key_error_str(VM *vm, Value *args, int)
         {
             ct::String out;
@@ -427,6 +432,7 @@ namespace zen
             }
         }
 
+        ZEN_SMALL_END
         /* The frames of a raise, innermost first, as one flat list [file, line, function, ...]
         ** (file and function a str or None): one allocation and no formatting, because most
         ** exceptions are caught and their trace never shown. trace_render makes the text. */
@@ -453,6 +459,7 @@ namespace zen
             return val_obj((Obj *)list);
         }
 
+        ZEN_SMALL_BEGIN
         /* The text of a trace_capture list, the same lines trace_text writes; a str is shown as it is. */
         void trace_render(Value trace, ct::String &out)
         {
@@ -475,8 +482,10 @@ namespace zen
                 out.append(buf, (size_t)(n < (int)sizeof buf ? n : (int)sizeof buf - 1));
             }
         }
+        ZEN_SMALL_END
     } /* namespace */
 
+    ZEN_SMALL_BEGIN
     const char *zen_type_name(Value v)
     {
         if (is_nil(v)) return "NoneType";
@@ -1046,5 +1055,6 @@ namespace zen
         memory_exceeded();
         return false;
     }
+    ZEN_SMALL_END
 
 } /* namespace zen */

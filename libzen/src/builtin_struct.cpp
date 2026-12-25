@@ -29,6 +29,7 @@ namespace zen
 {
     /* ---- endian helpers ---- */
 
+    ZEN_SMALL_BEGIN
     static inline bool is_big_endian()
     {
         uint16_t x = 1;
@@ -152,6 +153,7 @@ namespace zen
         return n;
     }
 
+    ZEN_SMALL_END
     /* ---- pack a single value into buf at offset ---- */
     static bool pack_one(uint8_t *buf, int offset, const FmtEntry &e,
                          Value val, bool need_swap, VM *vm)
@@ -391,6 +393,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_BEGIN
     /* struct.calcsize(fmt) → int */
     static int nat_struct_calcsize(VM *vm, Value *args, int nargs)
     {
@@ -515,6 +518,7 @@ namespace zen
         args[0] = val_obj((Obj *)result);
         return 1;
     }
+    ZEN_SMALL_END
 
     /* ---- module definition ---- */
 

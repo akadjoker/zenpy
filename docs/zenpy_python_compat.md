@@ -145,8 +145,9 @@ sign, `#`, `0`, width, `,` and `_`, precision, types `b c d e E f F g G n o s x 
   all its inputs at once.
 - `abc`: a class with an `@abstractmethod` left makes no instances, as in Python. The names of `typing` stand for
   nothing. `asyncio`, `threading` and `unittest` are not there; the `ModuleNotFoundError` says what to write.
-- `enum` has `Enum`, `IntEnum`, `auto` and `unique`, not `Flag`, `StrEnum` or `Enum("Name", "A B")`. A member of an
-  `IntEnum` compares, counts, formats and indexes as its number but `isinstance(member, int)` is `False`.
+- `enum` has `Enum`, `IntEnum`, `StrEnum`, `Flag`, `IntFlag`, `auto`, `unique`, `class C(str, Enum)`, `class C(int, Enum)`,
+  `_missing_` and `_generate_next_value_`, not `Enum("Name", "A B")`. A member of an `IntEnum` compares, counts, formats and
+  indexes as its number but `isinstance(member, int)` is `False`.
 - `dataclasses` has `@dataclass` (`init`, `repr`, `eq`, `order`, `frozen`, `unsafe_hash`, `kw_only`), `field`, `fields`,
   `asdict`, `astuple`, `replace`, `is_dataclass`, `InitVar` and `KW_ONLY`, not `make_dataclass` or `slots=`. The methods are written when the
   file is compiled, so a base that is a dataclass has to be in the same file. The fields of a `frozen=True` class are
@@ -219,7 +220,7 @@ shows the file, the line, the function, the line of source and a caret under the
 - A `*` width or precision in `%` formatting (`"%*d"`) is a `ValueError` (build the format string or use `str.format`);
   `frozenset` is a `set`: it can be changed and prints as one; a set can be a key, by
   value.
-- `iter(callable, sentinel)` is not there. `collect()` called under a native (a callback of `map` or `sorted`) returns 0
+- `collect()` called under a native (a callback of `map` or `sorted`) returns 0
   and collects nothing.
 - `vars(obj)` and `obj.__dict__` are a new dict: writing to `d = vars(obj)` does not change `obj`; `obj.__dict__[k] = v` and
   `obj.__dict__.update(...)` written like that do. An attribute whose value is still the one the class body gave is not in it.
@@ -240,8 +241,6 @@ shows the file, the line, the function, the line of source and a caret under the
   list first.
 - `%d`/`%i`/`%u` of something that is not a number, `%x`/`%o` of a float and `%f`/`%e`/`%g` of a non-number are a
   `TypeError`, as in Python (it used to print 0).
-- Outside strict mode `+` of a string and something else converts the other side (`"a" + None` is `"anil"`,
-  `1 + "a"` is `"1a"`, `"a" + obj` uses `__str__`); with no string on either side it is a `TypeError`; with `set_strict` (`zen --strict`) it is the `TypeError` Python gives.
 - A `for` over a dict that gains keys goes through the keys it had at the start and then raises `RuntimeError`
   (Python raises on the next step). A set raises only when its table has to grow; until then the walk may visit the
   new items, and it ends. `clear()` keeps the table's memory.
@@ -275,10 +274,16 @@ shows the file, the line, the function, the line of source and a caret under the
   passes them on.
 - `readline(size)` counts bytes.
 - A module is a dict: `math["pi"]` reads the name, where Python raises `TypeError`.
-- A class inside a class body, `x = property(f)` in one, a metaclass, a subclass of a builtin type (`class C(dict)`) and
-  descriptors (`__get__`, `__set__`, `__set_name__`) are compile errors or a `TypeError` that says so.
-- `__new__` and `__init_subclass__` work, also through `super()`; `object.__new__` of a class over a native one (an
-  exception) is a `TypeError`, and a class statement takes no keywords for `__init_subclass__`.
+- `x = property(f)` in a class body, a metaclass, a subclass of `int`, `float`, `str` or `set` and descriptors (`__get__`,
+  `__set__`, `__set_name__`) are compile errors or a `TypeError` that says so.
+- `class C(dict)`, `class C(list)` and `class C(tuple)` hold a plain dict, list or tuple in the attribute `_held_`, which
+  `vars(obj)` shows. They work where the plain one does in scripts (`**obj`, `json.dumps`, `isinstance`, `match`, `==`, `sorted`...),
+  with `__missing__`; a native function of a host that asks for a dict or a list does not take them.
+- A class inside a class body is a global named `Outer.Inner`: its methods read it as `Outer.Inner` or `self.Inner`, as in Python.
+- `Stack[int]` of a class is the class itself, unless it has a `__class_getitem__`.
+- `__new__` and `__init_subclass__` work, also through `super()` and with the keywords of the class statement; `object.__new__` of a
+  class over a native one (an exception) is a `TypeError`.
+- `__getattr__` is asked only for an attribute that does not exist; `__getattribute__` is never called.
 - `d.keys()` and `d.items()` are lists that take `&`, `|`, `-`, `^` and `==` as Python's views do. They print as lists
   and do not follow later changes of the dict.
 - `class P(NamedTuple)` (from `typing`) gives a class with the methods of a namedtuple: `isinstance(p, tuple)` is `False`

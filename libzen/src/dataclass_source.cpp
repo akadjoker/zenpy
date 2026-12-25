@@ -559,11 +559,17 @@ namespace zen
                 {
                     if (!f.compare || f.init_var)
                         continue;
-                    out_ += any ? " and " : "";
+                    /* as the tuples Python compares: an item that is the same object is equal */
+                    out_ += any ? " and (" : "(";
                     any = true;
+                    slot(c, f, "self");
+                    out_ += " is ";
+                    slot(c, f, "other");
+                    out_ += " or ";
                     slot(c, f, "self");
                     out_ += " == ";
                     slot(c, f, "other");
+                    out_ += ')';
                 }
                 out_ += any ? ")" : "True)";
                 out_ += same_class;

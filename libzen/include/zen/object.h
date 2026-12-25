@@ -661,6 +661,8 @@ namespace zen
         Obj *setter;
     };
 
+    enum : uint8_t { STANDS_FOR_NONE, STANDS_FOR_DICT, STANDS_FOR_LIST, STANDS_FOR_TUPLE, STANDS_FOR_STR, STANDS_FOR_INT, STANDS_FOR_COUNT };
+
     struct ObjClass
     {
         Obj obj;
@@ -696,6 +698,9 @@ namespace zen
         ** This is a deliberate engine-VM contract: method layout is fixed
         ** before gameplay starts, which lets compiled call sites use slots. */
         bool sealed;
+        /* The builtin type its instances stand for: `class Scope(dict)`, a member of IntEnum. The method of that name
+        ** (plain_method) gives the value. The byte is in the padding: no offset moves. */
+        uint8_t stands_for;
         /* Fields from this index on were added to instances at run time; delattr takes only those. */
         int32_t first_dynamic_field;
         /* The vtable slots ever written (class_vtable_set): what the collector marks. At the end: the call paths

@@ -373,7 +373,12 @@ namespace zen
         /* One opcode for the rare work that needs the VM but no speed: C is a ColdOp, A and B its registers. */
         OP_COLD,
         OP_NEWTUPLE, /* OP_NEWARRAY for a tuple */
-        OP_LAST = OP_NEWTUPLE, /* s_opnames (debug.cpp) and dispatch_table (vm_execute.inl) are sized
+        /* After `parent.f.x = v` and `parent[k].x = v`: the value `parent.f` gave goes back to it, for the values that are
+        ** copies (a Vec). The handlers of OP_SETFIELD and OP_SETINDEX, whose failure branches tell them apart: a property
+        ** without a setter or a __setitem__ is not asked to store an object back. */
+        OP_SETFIELD_BACK,
+        OP_SETINDEX_BACK,
+        OP_LAST = OP_SETINDEX_BACK, /* s_opnames (debug.cpp) and dispatch_table (vm_execute.inl) are sized
                             ** against this one and static_assert on it. Add new opcodes above,
                             ** and their entry to both tables. */
     };
@@ -417,6 +422,8 @@ namespace zen
         COLD_VARS_UPDATE, /* R[A].__dict__.update(R[B]) */
         COLD_VARS_SET,    /* R[A].__dict__[R[B]] = R[B+1] */
         COLD_CAUSE,       /* R[A].__cause__ = R[B], for `raise R[A] from R[B]` */
+        COLD_MAKE_SLICE,  /* R[A] = slice(R[B], R[B+1], R[B+2]), for m[:, 1:] */
+        COLD_BY_ANNOTATION, /* R[A] = R[B] is the register() of a singledispatch */
         COLD_COUNT
     };
 

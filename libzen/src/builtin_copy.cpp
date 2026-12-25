@@ -43,9 +43,13 @@ namespace zen
 
         /* An instance that is its fields and nothing else: no C++ object behind it, none the class would free. The exceptions
         ** have a constructor in C++ that leaves none. */
-        bool plain_instance(const ObjInstance *inst)
+        bool plain_instance(VM *vm, const ObjInstance *inst)
         {
-            if (inst->native_data || inst->klass->persistent || !inst->klass->constructable)
+            if (inst->native_data || inst->klass->persistent)
+                return false;
+            Value made_by;
+            if (!inst->klass->constructable && /* or a class of the script with a __new__ */
+                !(vm->find_instance_method(val_obj((Obj *)inst), "__new__", &made_by) && is_closure(made_by)))
                 return false;
             for (const ObjClass *k = inst->klass; k; k = k->parent)
                 if (k->native_dtor)
@@ -403,7 +407,7 @@ namespace zen
                     f[F_A] = r;
                     return PUSHED;
                 }
-                if (!plain_instance(as_instance(v)))
+                if (!plain_instance(vm_, as_instance(v)))
                 {
                     cannot_copy(vm_, v);
                     return FAILED;
@@ -839,6 +843,7 @@ namespace zen
         ** the module
         ** ========================================================= */
 
+        ZEN_SMALL_BEGIN
         int nat_deepcopy(VM *vm, Value *args, int nargs)
         {
             static const NativeSignature sig = {"deepcopy", {"x", "memo", "_nil"}, 3, 1, ARGS_DEF, 0};
@@ -951,6 +956,8 @@ namespace zen
             vm->module_define("Error", error);
             vm->module_define("error", error);
         }
+
+        ZEN_SMALL_END
 
         const NativeReg copy_functions[] = {
             {"copy", nat_copy, -1, ZEN_NATIVE_GC_SAFE},

@@ -68,6 +68,7 @@ namespace ct
         }
     }
 
+    ZEN_SMALL_BEGIN
     template <>
     class Vector<detail::re::Frame, HeapAlloc>
     {
@@ -171,6 +172,7 @@ namespace ct
         cap_ = block + want;
         return true;
     }
+    ZEN_SMALL_END
 }
 
 namespace zen
@@ -202,6 +204,7 @@ namespace zen
             RE_A = 256
         };
 
+        ZEN_SMALL_BEGIN
         struct Group
         {
             ct::String name;     /* "" when it has none */
@@ -1468,7 +1471,7 @@ namespace zen
             }
         };
 
-        bool compile_pattern(VM *vm, ct::StringView pattern, int64_t flags, PatternData *data, ReError *err)
+        ZEN_NOINLINE bool compile_pattern(VM *vm, ct::StringView pattern, int64_t flags, PatternData *data, ReError *err)
         {
             Translator first(vm, pattern, flags, data, err);
             if (!first.run())
@@ -1525,6 +1528,7 @@ namespace zen
             return bytes / sizeof(engine::Frame);
         }
 
+        ZEN_SMALL_END
         class Matcher
         {
         public:
@@ -1592,6 +1596,7 @@ namespace zen
             ST_COUNT = ST_CACHE + kCacheSlots
         };
 
+        ZEN_SMALL_BEGIN
         ObjArray *state_of(VM *vm)
         {
             /* where it was last time: right for as long as one VM runs on the thread, checked by name */
@@ -1970,6 +1975,7 @@ namespace zen
 
         void match_dtor(VM *, void *data) { free(data); }
 
+        ZEN_SMALL_END
         MatchData *match_data(Value v)
         {
             if (!is_instance(v))
@@ -2098,6 +2104,7 @@ namespace zen
             return 1;
         }
 
+        ZEN_SMALL_BEGIN
         int match_groups(VM *vm, Value *args, int nargs)
         {
             static const Signature sig = {"groups", {"default"}, 1, 0, false};
@@ -2422,7 +2429,7 @@ namespace zen
         };
 
         /* The template of `repl`, or the error raised with `repl` as its pattern. */
-        bool make_template(VM *vm, Value repl, const PatternData *p, Template *t)
+        ZEN_NOINLINE bool make_template(VM *vm, Value repl, const PatternData *p, Template *t)
         {
             if (!is_string(repl))
             {
@@ -2477,6 +2484,7 @@ namespace zen
             size_t to;
         };
 
+        ZEN_SMALL_END
         /* state_init: pos and endpos cut to the text. False: nothing can match (pos after endpos). */
         bool range_of(const ObjString *s, int64_t pos, int64_t endpos, Range *r)
         {
@@ -2561,6 +2569,7 @@ namespace zen
             return 1;
         }
 
+        ZEN_SMALL_BEGIN
         int do_split(VM *vm, Value *args, Value pattern, Value text, int64_t maxsplit)
         {
             GC *gc = &vm->get_gc();
@@ -2589,6 +2598,7 @@ namespace zen
 
         bool callable(Value v) { return is_closure(v) || is_native(v) || is_class(v) || is_bound_method(v); }
 
+        ZEN_SMALL_END
         /* sub and subn. The collector runs while the function in `repl` does: the three values are rooted here, as the
         ** cache may let go of the pattern meanwhile. */
         int do_sub(VM *vm, Value *args, Value pattern, Value repl, Value text, int64_t count, bool with_count)
@@ -2691,6 +2701,7 @@ namespace zen
             IF_STRING
         };
 
+        ZEN_SMALL_BEGIN
         struct IterData
         {
             Walk walk;
@@ -3139,6 +3150,7 @@ namespace zen
             vm->module_define("Match", state->data[ST_MATCH]);
             vm->module_define("error", state->data[ST_ERROR]);
         }
+        ZEN_SMALL_END
 
         const NativeReg re_functions[] = {
             {"compile", nat_compile, -1, 0},

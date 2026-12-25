@@ -376,6 +376,9 @@ namespace ct
                 F_Ascii = 16
             };
 
+#if defined(__clang__) /* zen: runs once a pattern, so for size; the Runner stays at the level of the file */
+#pragma clang attribute push(__attribute__((minsize)), apply_to = function)
+#endif
             class Parser
             {
             public:
@@ -1768,6 +1771,9 @@ namespace ct
                 }
             };
 
+#if defined(__clang__)
+#pragma clang attribute pop
+#endif
             enum FrameKind : std::uint32_t
             {
                 Fr_Alt,

@@ -18,6 +18,7 @@ namespace zen
 {
     namespace
     {
+        ZEN_SMALL_BEGIN
         /* One call: 1 done (*out set), 0 the type has no such method, -1 the error is set */
         struct MethodCall
         {
@@ -158,6 +159,7 @@ namespace zen
             return c.give(val_bool(false));
         }
 
+        ZEN_SMALL_END
         /* The text as CPython's is...() see it: ASCII classes, and the bytes of any other character count as letters. */
         int str_test(MethodCall &c, const ObjString *s)
         {
@@ -192,6 +194,7 @@ namespace zen
             return c.give(val_bool(ok && (cased || !title)));
         }
 
+        ZEN_SMALL_BEGIN
         int64_t code_point(const char *&p, const char *end)
         {
             const unsigned char b = (unsigned char)*p++;
@@ -430,12 +433,14 @@ namespace zen
             {
                 if (!c.count(1, 1))
                     return -1;
-                if (!is_map(c.args[0]))
+                ObjMap *const named = c.vm->mapping_of(c.args[0]);
+                if (!named)
                 {
-                    c.vm->runtime_error("TypeError: format_map() needs a dict, not '%s'", zen_type_name(c.args[0]));
+                    if (!c.vm->had_error())
+                        c.vm->runtime_error("TypeError: format_map() needs a dict, not '%s'", zen_type_name(c.args[0]));
                     return -1;
                 }
-                *c.out = zen_str_format(c.vm, as_string(c.self), nullptr, 0, as_map(c.args[0]));
+                *c.out = zen_str_format(c.vm, as_string(c.self), nullptr, 0, named);
                 return c.vm->had_error() ? -1 : 1;
             }
             return c.name[0] == 'i' && c.name[1] == 's' ? str_test(c, s) : 0;
@@ -724,8 +729,10 @@ namespace zen
             MethodCall direct = {c.vm, c.gc, self, c.name, c.args + 1, c.nargs - 1, c.out};
             return dispatch(direct);
         }
+        ZEN_SMALL_END
     } /* namespace */
 
+    ZEN_SMALL_BEGIN
     bool zen_has_extra_method(Value self, const char *name)
     {
         if (is_map(self) && as_map(self)->is_module)
@@ -761,4 +768,5 @@ namespace zen
             vm->key_error_ = false; /* the error a __hash__ or __eq__ left is raised now */
         return done;
     }
+    ZEN_SMALL_END
 } /* namespace zen */

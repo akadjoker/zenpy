@@ -1,6 +1,7 @@
-# expect: A class inside a class body is not supported; define it at module level.
+# expect: Expected 'def' after the decorator.
 class Outer:
     x = 1
 
+    @staticmethod
     class Inner:
         y = 2

@@ -26,8 +26,8 @@ Differences:
 - `partial` returns a plain function with `.func`, `.args` and `.keywords`; it prints as a function.
 - `total_ordering` is written out by the compiler: only as `@total_ordering` or `@functools.total_ordering` above a class.
 - `cached_property` keeps its value in the attribute `_cached_<name>`; `del obj.name` does not forget it.
-- `singledispatch` reads the type given to `register(cls)`, not the annotation of the function: a bare
-  `@f.register` is a `TypeError` that says so.
+- `singledispatch` takes the type from `register(cls)` or, for a bare `@f.register`, from the annotation of the first
+  parameter, which has to be a name (or a union of names), not a string.
 - For a function the compiler can see, it turns keyword arguments into positions before the decorator gets them, so
   `f(1, 2)` and `f(1, b=2)` share a cache entry (Python keeps two). The results are the same.
 

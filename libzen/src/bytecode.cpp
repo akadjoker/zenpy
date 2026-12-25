@@ -549,7 +549,7 @@ namespace
         if (!w.write_u8(fn->is_generator ? 1 : 0))
             return false;
 
-        if (!write_optional_string(w, strip_debug ? nullptr : fn->name, stats, err, err_len) ||
+        if (!write_optional_string(w, fn->name, stats, err, err_len) || /* f.__name__ */
             !write_optional_string(w, strip_debug ? nullptr : fn->source, stats, err, err_len))
             return false;
 
@@ -582,6 +582,15 @@ namespace
                 !w.write_i32(h.exc_reg) || !w.write_i32(h.close_reg))
                 return false;
         }
+
+        /* minor 26: where a register is a variable of the program, without its name. Not for a debugger alone:
+        ** VM::wide_result() does not leave out a value that a variable holds. */
+        if (!w.write_i32(fn->locvar_count))
+            return false;
+        for (int32_t i = 0; i < fn->locvar_count; i++)
+            if (!w.write_u8((uint8_t)fn->locvars[i].reg) || !w.write_i32(fn->locvars[i].start_pc) ||
+                !w.write_i32(fn->locvars[i].end_pc))
+                return false;
 
         return true;
     }
@@ -1291,6 +1300,31 @@ namespace
                         set_error(err, err_len, "truncated handler table");
                         return nullptr;
                     }
+                }
+            }
+        }
+
+        if (minor >= 26)
+        {
+            int32_t count = 0;
+            if (!r.read_i32(&count) || count < 0 || !r.fits(count, 9))
+            {
+                set_error(err, err_len, "invalid variable count");
+                return nullptr;
+            }
+            if (count > 0)
+            {
+                fn->locvars = (LocVar *)zen_alloc(gc, sizeof(LocVar) * (size_t)count);
+                fn->locvar_count = count;
+                for (int32_t i = 0; i < count; i++)
+                {
+                    LocVar &var = fn->locvars[i];
+                    uint8_t reg = 0;
+                    var.name = nullptr;
+                    r.read_u8(&reg); /* the size was checked above */
+                    r.read_i32(&var.start_pc);
+                    r.read_i32(&var.end_pc);
+                    var.reg = reg;
                 }
             }
         }

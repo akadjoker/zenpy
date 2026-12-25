@@ -477,6 +477,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_BEGIN
     /* =========================================================
     ** input(prompt?) → string (reads line from stdin; EOFError at its end)
     ** ========================================================= */
@@ -516,6 +517,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_END
     /* =========================================================
     ** assert(cond, msg?) → nil or runtime error
     ** ========================================================= */
@@ -663,6 +665,7 @@ namespace zen
         return is_instance(v) && vm->find_instance_method(v, method, &fn);
     }
 
+    ZEN_SMALL_BEGIN
     /* The classes of collections.abc (typing.py): what obj can do counts, not its class. */
     static bool follows_protocol(VM *vm, Value obj, const char *name)
     {
@@ -697,6 +700,7 @@ namespace zen
         return is("Reversible") && (dict || sequence || has("__reversed__"));
     }
 
+    ZEN_SMALL_END
     /* Is obj of the class `cls`, of a builtin type (its function: isinstance(1, int), or its name, which is what type(1)
     ** gives), or of one in a tuple of them? -1: cls is none of these. */
     static int py_isinstance_one(VM *vm, Value obj, Value cls, int depth = 0)
@@ -885,6 +889,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_BEGIN
     /* vars(obj): a new dict with what the instance (or the module) holds; writing to it changes nothing in obj. */
     bool zen_vars(VM *vm, Value subject, Value *result)
     {
@@ -919,6 +924,7 @@ namespace zen
         return true;
     }
 
+    ZEN_SMALL_END
     static int nat_vars(VM *vm, Value *args, int nargs)
     {
         if (nargs == 1)
@@ -1001,6 +1007,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_BEGIN
     /* For a class whose parent the compiler did not know (class_layout_open_). `(cls)` gives it the parent's
     ** slots, which the parent's methods index; `(cls, name, value)` a class variable, in the slot of that name or a
     ** new one. */
@@ -1080,6 +1087,7 @@ namespace zen
         return 0;
     }
 
+    ZEN_SMALL_END
     static int nat_format_spec(VM *vm, Value *args, int nargs)
     {
         /* A third argument is the !r / !s conversion of an f-string field. */
@@ -1107,6 +1115,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_BEGIN
     /* "%-8.3s" of UTF-8 text as Python counts it: precision and width in
     ** characters (code points), not bytes. spec is "%[flags][width][.prec]x".
     ** Returns the byte length of the text part and the pads to put around it. */
@@ -1140,6 +1149,7 @@ namespace zen
         *rpad = left ? (int)pad : 0;
     }
 
+    ZEN_SMALL_END
     /* consumed: how many of args the printf-style form used, nargs when it is not that form. percent: `fmt % args`,
     ** always the printf-style form. */
     static int format_impl(VM *vm, Value *args, int nargs, int *consumed, bool percent = false)
@@ -2556,6 +2566,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_BEGIN
     static int nat_reversed(VM *vm, Value *args, int nargs)
     {
         if (!one_argument(vm, "reversed", nargs)) return -1;
@@ -2594,6 +2605,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_END
     /* any() and all() stop at the item that decides, so an endless generator is fine. */
     static int any_all(VM *vm, Value *args, bool want)
     {
@@ -2669,6 +2681,7 @@ namespace zen
         return !key_failed(vm);
     }
 
+    ZEN_SMALL_BEGIN
     bool zen_map_fill(VM *vm, ObjMap *m, Value src)
     {
         GC *gc = &vm->get_gc();
@@ -2730,6 +2743,7 @@ namespace zen
         return !key_failed(vm);
     }
 
+    ZEN_SMALL_END
     static int nat_dict(VM *vm, Value *args, int nargs)
     {
         ObjMap *m = new_map(&vm->get_gc());
@@ -2749,6 +2763,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_BEGIN
     static int nat_basefmt(VM *vm, Value *args, int nargs, const char *prefix, int base)
     {
         const char *name = base == 16 ? "hex" : base == 8 ? "oct" : "bin";
@@ -2774,6 +2789,7 @@ namespace zen
         args[0] = val_obj((Obj *)vm->make_string(out.c_str(), (int)out.size()));
         return 1;
     }
+    ZEN_SMALL_END
     static int nat_hex(VM *vm, Value *args, int nargs) { return nat_basefmt(vm, args, nargs, "0x", 16); }
     static int nat_oct(VM *vm, Value *args, int nargs) { return nat_basefmt(vm, args, nargs, "0o", 8); }
     static int nat_bin(VM *vm, Value *args, int nargs) { return nat_basefmt(vm, args, nargs, "0b", 2); }
@@ -3048,6 +3064,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_BEGIN
     /* "fmt" % rhs for OP_MOD: rhs is one value or a tuple (array) of them. */
     Value zen_percent_format(VM *vm, Value fmt, Value rhs)
     {
@@ -3140,6 +3157,7 @@ namespace zen
         return n > 0 ? args[0] : val_nil();
     }
 
+    ZEN_SMALL_END
     /* Keyword arguments of the native call in progress (vm->kwargs()). */
     static bool kwarg_get(VM *vm, const char *name, Value *out)
     {
@@ -3191,6 +3209,7 @@ namespace zen
         array_push(gc, out, name);
     }
 
+    ZEN_SMALL_BEGIN
     static void dir_add_map_keys(GC *gc, ObjArray *out, ObjMap *map)
     {
         for (int32_t i = 0; i < map->capacity; i++)
@@ -3254,6 +3273,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_END
     /* __print_to__(value, out): one piece of print(..., file=out), out.write(str(value)) on whatever has a write
     ** method; out None is the standard output. */
     static int nat_print_to(VM *vm, Value *args, int)
@@ -3489,6 +3509,7 @@ namespace zen
         return 0;
     }
 
+    ZEN_SMALL_BEGIN
     static void base_lib_init(VM *vm)
     {
         zen_define_file_class(vm);
@@ -3510,6 +3531,7 @@ namespace zen
         ** the module's own name while a module runs. */
         vm->def_global("__name__", val_obj((Obj *)vm->make_string("__main__")));
     }
+    ZEN_SMALL_END
 
     const NativeLib zen_lib_base = {
         "base",

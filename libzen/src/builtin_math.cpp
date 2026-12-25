@@ -47,6 +47,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_BEGIN
     /* What is not a plain number: an object with __float__ becomes one (true, when all of them do); the rest is an error. */
     static ZEN_NOINLINE bool math_numbers_slow(VM *vm, const char *name, Value *args, int nargs, int n, double *x)
     {
@@ -71,6 +72,7 @@ namespace zen
         return false;
     }
 
+    ZEN_SMALL_END
     /* The `n` arguments of a fixed-arity math function as numbers (the call does not count them). */
     static ZEN_ALWAYS_INLINE bool math_numbers(VM *vm, const char *name, Value *args, int nargs, int n, double *x)
     {
@@ -250,6 +252,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_BEGIN
     static int nat_math_hermite(VM *vm, Value *args, int nargs)
     {
         double x[5];
@@ -279,6 +282,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_END
     static int nat_math_smooth_step(VM *vm, Value *args, int nargs)
     {
         double x[3];
@@ -298,6 +302,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_BEGIN
     static int nat_math_ping_pong(VM *vm, Value *args, int nargs)
     {
         double x[2];
@@ -318,6 +323,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_END
     static double shortest_angle_delta(double from_deg, double to_deg)
     {
         double delta = to_deg - from_deg;
@@ -498,6 +504,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_BEGIN
     static int nat_math_ldexp(VM *vm, Value *args, int nargs)
     {
         double x[2];
@@ -530,6 +537,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_END
     static Value math_pair(VM *vm, Value first, Value second)
     {
         GC *gc = &vm->get_gc();
@@ -539,6 +547,7 @@ namespace zen
         return val_obj((Obj *)r);
     }
 
+    ZEN_SMALL_BEGIN
     static int nat_math_modf(VM *vm, Value *args, int nargs)
     {
         double x[1];
@@ -602,6 +611,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_END
     static bool math_int_args(VM *vm, const char *who, Value *args, int n)
     {
         for (int i = 0; i < n; i++)
@@ -628,6 +638,7 @@ namespace zen
 
     static uint64_t math_abs_u(int64_t v) { return v < 0 ? 0 - (uint64_t)v : (uint64_t)v; }
 
+    ZEN_SMALL_BEGIN
     static int nat_math_gcd(VM *vm, Value *args, int nargs)
     {
         if (!math_int_args(vm, "gcd", args, nargs))
@@ -690,6 +701,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_END
     static bool math_mul_checked(uint64_t a, uint64_t b, uint64_t *out)
     {
         if (a != 0 && b > (uint64_t)INT64_MAX / a)
@@ -698,6 +710,7 @@ namespace zen
         return true;
     }
 
+    ZEN_SMALL_BEGIN
     static int nat_math_factorial(VM *vm, Value *args, int nargs)
     {
         (void)nargs;
@@ -722,6 +735,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_END
     static bool math_perm_comb(VM *vm, const char *who, int64_t n, int64_t k, bool comb, int64_t *out)
     {
         if (n < 0 || k < 0)
@@ -762,6 +776,7 @@ namespace zen
         return true;
     }
 
+    ZEN_SMALL_BEGIN
     static int nat_math_comb(VM *vm, Value *args, int nargs)
     {
         (void)nargs;
@@ -942,6 +957,7 @@ namespace zen
         args[0] = val_float(::sqrt(sum) * maxv);
         return 1;
     }
+    ZEN_SMALL_END
 
     /* ----- function table ----- */
 

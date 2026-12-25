@@ -16,6 +16,7 @@ namespace zen
 {
     namespace
     {
+        ZEN_SMALL_BEGIN
         inline uint32_t rol(uint32_t x, int n) { return x << n | x >> (32 - n); }
         inline uint32_t ror(uint32_t x, int n) { return x >> n | x << (32 - n); }
         inline uint64_t ror(uint64_t x, int n) { return x >> n | x << (64 - n); }
@@ -567,6 +568,7 @@ namespace zen
             }
             gc_resume(gc);
         }
+        ZEN_SMALL_END
 
         const NativeReg hashlib_functions[] = {
             {"new", nat_new, -1, 0},       {"md5", nat_md5, -1, 0},       {"sha1", nat_sha1, -1, 0},

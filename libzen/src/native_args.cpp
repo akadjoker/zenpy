@@ -1,6 +1,7 @@
 /* The parts of native_args.h that several modules share and no loop needs inline. */
 
 #include "native_args.h"
+#include <ct/string.hpp>
 #include "module.h"
 #include "vm.h"
 #include "memory.h"
@@ -50,21 +51,41 @@ namespace zen
             }
             if (given[at])
             {
-                vm->runtime_error("TypeError: %s() got multiple values for argument '%s'", sig.name, shown);
+                if (sig.style == ARGS_DEF)
+                    vm->runtime_error("TypeError: %s() got multiple values for argument '%s'", sig.name, shown);
+                else
+                    vm->runtime_error("TypeError: argument for %s() given by name ('%s') and position (%d)", sig.name, shown, at + 1);
                 return false;
             }
             out[at] = kw->nodes[i].value;
             given[at] = true;
         }
+        ct::String missing; /* 'a', 'b', and 'c' */
+        int left = 0;
         for (int i = 0; i < sig.required; i++)
-            if (!given[i])
+            left += !given[i];
+        const int lost = left;
+        for (int i = 0; left > 0; i++)
+        {
+            if (given[i])
+                continue;
+            if (sig.style == ARGS_C)
             {
-                if (sig.style == ARGS_DEF)
-                    vm->runtime_error("TypeError: %s() missing 1 required positional argument: '%s'", sig.name, sig.params[i]);
-                else
-                    vm->runtime_error("TypeError: %s() missing required argument '%s' (pos %d)", sig.name, sig.params[i], i + 1);
+                vm->runtime_error("TypeError: %s() missing required argument '%s' (pos %d)", sig.name, sig.params[i], i + 1);
                 return false;
             }
+            missing += '\'';
+            missing += sig.params[i];
+            missing += '\'';
+            if (--left)
+                missing += left > 1 ? ", " : lost > 2 ? ", and " : " and ";
+        }
+        if (lost)
+        {
+            vm->runtime_error("TypeError: %s() missing %d required positional argument%s: %s", sig.name, lost, lost == 1 ? "" : "s",
+                              missing.c_str());
+            return false;
+        }
         return true;
     }
 

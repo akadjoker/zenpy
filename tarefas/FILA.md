@@ -94,6 +94,8 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
   verde, build local e **444 testes, 0 falhas**, os 1072 scripts dos projetos dão o mesmo. CI completo: corrida 51742271957. Nada em curso, nenhum agente ativo.
   **Por fazer de dia:** replay com o animator e o coco compilados, depois `main`; `ZEN_NO_LIBSTDCXX` com o plugin `zwv`; `bytes` (`J65_bytes.md`); inteiros grandes; duas
   classes de base; `threading.Thread`; descritores (`__set_name__`); `locals()`; no kinetix2d, três nativas ignoram em silêncio o que não é lista (`J66_lazy.md`, secção 9)
+- [x] **Versão provada mais recente: cf0d478, ramo `j66-lazy`**, 25/12 08:41. CI completo 51754043809 verde em todas as plataformas; nuvem 51753358909 (ASAN, recolha
+  forçada, MSVC) verde; velocidade igual (−0,09 %, 47 programas); 448 testes locais, 0 falham. Traz as correções da J67 e o `import *` dentro de módulos
 - [x] **Versão provada da noite: bb1f315, ramo `j66-lazy`**, 06:14. CI completo 51736550549 verde em todas as plataformas; build local às 06:13 e **443 testes passam, 0 falham**; ASAN e
   recolha forçada verdes (51734689521, 51734926832), já com os dois erros de memória dos iteradores corrigidos (f1ba350). 1 195 760 bytes (+11,4 % face a 09a5547).
   Traz o que dcb4866 tem e mais: iteradores preguiçosos, ficheiros largados sem `close()`, `OSError` com o disco cheio, `Enum.__members__`, variáveis sem valor.

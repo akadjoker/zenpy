@@ -559,6 +559,7 @@ namespace zen
         Value handled_exception(int *below);
         ObjMap *script_names(const char *file, bool module);
         bool import_packages(Value *module, ObjString *path, bool link);
+        bool import_from(Value *module, ObjString *path);
         bool as_index(Value *v);
         ZEN_FAILURE bool range_arguments(Value *v);
         void note_script_globals() { if (!first_script_global_) first_script_global_ = num_globals_; }
@@ -674,6 +675,7 @@ namespace zen
                                  const char *name);
         /* `mod.name` the module does not have: `__name__`, else the AttributeError (false). */
         bool module_missing_attr(ObjMap *module, ObjString *name, Value *out);
+        bool reads_from_import() const;
         char *read_import_file(const char *path, long *out_size, char *resolved_path, int resolved_max);
         bool import_error_reported_ = false; /* the module was found but failed: its own error was already printed */
         ObjMap *import_module_ = nullptr; /* the module map OP_IMPORT is filling while init_fn runs */

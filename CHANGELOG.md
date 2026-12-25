@@ -40,6 +40,10 @@ All notable changes to Zen are documented in this file.
   annotation, `tests/281_register_by_annotation.py`; `enum.Flag`, `IntFlag`, `class C(str, Enum)` and `_missing_`, `tests/283_flags.py`.
 - New modules `argparse`, `pathlib`, `shutil`, `tempfile`, `fractions` and `threading` (locks only: there is one thread);
   the used part of `warnings`, `types`, `platform`, `timeit`, `pprint`, `html`, `shlex`, `getopt`, `queue` and `binascii`; `enum.StrEnum`.
+- New modules `unittest` (`TestCase`, its assertions, fixtures, `subTest`, the runner and its options; `tests/357_unittest.py`),
+  `optparse` (`tests/359_optparse.py`) and `urllib.parse` (`tests/358_urllib_parse.py`). `timeit` takes text, with `setup` and `globals`,
+  and has `Timer` (`tests/361_timeit_text.py`). `os.urandom`.
+- `a.difference_update(b)`, `isdisjoint` and `intersection` walk the smaller set. `tests/360_set_sizes.py`.
 - `sys.path` (a folder put there is one `import` looks in), `sys.executable`, `sys.stdout.isatty()`, `get`/`setrecursionlimit`;
   `os.system`, `os.scandir`, `os.cpu_count`. `isinstance(x, Mapping)` and the other classes of `collections.abc`, which can be base classes.
 - `json.JSONDecodeError` is a class of its own, under `ValueError`, with `msg`, `lineno`, `colno` and `pos`; `json.dumps(cls=...)`.

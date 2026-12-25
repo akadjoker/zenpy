@@ -41,6 +41,9 @@ Corrida `51719074120` (`3ac9b96`), instruções contra `09a5547`: média -7,8 %,
 `builtin_struct.cpp`). Binário sem símbolos: 1 187 568 bytes (+10,7 %; a meta era 15 %). O ZEN_SMALL nas funções raras da VM (`17aa26f`) compensou
 quase todo o código novo dessa altura: 1 163 008 bytes antes e 1 167 152 depois, com os testes 298 a 403.
 
+Corrida final `51724819702` (`20e23ea`): tests (437), sanitizers, gc-stress, measure, algos, msvc e web verdes; nas opções de tamanho só falha a 15
+(`ZEN_GC_SKIP_MAIN_FIBER`, desligada de origem), que já falhava. Binário sem símbolos: 1 191 664 bytes (+11,1 %).
+
 ## Fica por fazer
 
 - `C.__members__["X"] = 5` já não rebenta, mas `list(C)` perde o membro X (no CPython é TypeError): `__members__` é o próprio dict da classe e

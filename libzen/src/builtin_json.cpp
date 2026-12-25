@@ -62,6 +62,7 @@ namespace zen
         const char *indent_text = nullptr; /* dumps(indent="\t"): repeated indent_width times a level */
         const char *item_sep = ",", *key_sep = ":";
         Value fallback = val_nil(); /* dumps(default=f): f(obj) for what has no JSON form */
+        Value encoder = val_nil();  /* dumps(cls=C): an instance of C, whose default() does the same */
         /* Cycle detection: simple stack of pointers */
         const void *stack[kMaxJsonDepth];
         int stack_depth;
@@ -426,7 +427,7 @@ namespace zen
         default:
             break;
         }
-        if (is_nil(ctx->fallback))
+        if (is_nil(ctx->fallback) && is_nil(ctx->encoder))
         {
             snprintf(ctx->error, sizeof(ctx->error), "Object of type %.200s is not JSON serializable", zen_type_name(val));
             return false;
@@ -434,7 +435,9 @@ namespace zen
         if (is_obj(val) && !ctx_push(ctx, val.as.obj)) /* a default() that answers its own argument */
             return false;
         Value arg = val; /* a native default leaves its result here */
-        const Value other = ctx->vm->call_fn(ctx->fallback, &arg, 1);
+        Value method;
+        const bool own = is_nil(ctx->fallback) && ctx->vm->find_instance_method(ctx->encoder, "default", &method);
+        const Value other = own ? ctx->vm->call_method(ctx->encoder, method, &arg, 1) : ctx->vm->call_fn(ctx->fallback, &arg, 1);
         const bool ok = !ctx->vm->had_error() && json_stringify_value(ctx, sb, other, depth);
         if (is_obj(val))
             ctx_pop(ctx);
@@ -968,6 +971,61 @@ namespace zen
         }
     }
 
+    /* ---- JSONDecodeError: a ValueError whose msg, pos, lineno and colno are read from its text ---- */
+
+    static const char *const kDecodeError = "json.JSONDecodeError"; /* a hidden global: one class per VM */
+
+    /* what: 0 msg, 1 lineno, 2 colno, 3 pos */
+    static int decode_error_part(VM *vm, Value *args, int what)
+    {
+        const ObjInstance *self = as_instance(args[-1]);
+        const Value list = self->fields[0]; /* args */
+        const char *text = is_array(list) && arr_count(as_array(list)) > 0 && is_string(as_array(list)->data[0])
+                               ? as_cstring(as_array(list)->data[0]) : "";
+        const char *place = nullptr;
+        for (const char *p = strstr(text, ": line "); p; p = strstr(p + 1, ": line "))
+            place = p;
+        int part[4] = {0, 1, 1, 0};
+        if (place)
+            sscanf(place, ": line %d column %d (char %d)", &part[1], &part[2], &part[3]);
+        args[0] = what > 0 ? val_int(part[what])
+                           : val_obj((Obj *)vm->make_string(text, (int)(place ? place - text : (ptrdiff_t)strlen(text))));
+        return 1;
+    }
+    static int decode_error_msg(VM *vm, Value *args, int) { return decode_error_part(vm, args, 0); }
+    static int decode_error_lineno(VM *vm, Value *args, int) { return decode_error_part(vm, args, 1); }
+    static int decode_error_colno(VM *vm, Value *args, int) { return decode_error_part(vm, args, 2); }
+    static int decode_error_pos(VM *vm, Value *args, int) { return decode_error_part(vm, args, 3); }
+
+    static ObjClass *decode_error_class(VM *vm)
+    {
+        int at = vm->find_global(kDecodeError);
+        if (at < 0)
+        {
+            ObjClass *klass = vm->def_class("JSONDecodeError")
+                                  .parent(vm->exception_class(VM::EXC_VALUE))
+                                  .field("args")
+                                  .field("__traceback__")
+                                  .property("msg", decode_error_msg)
+                                  .property("lineno", decode_error_lineno)
+                                  .property("colno", decode_error_colno)
+                                  .property("pos", decode_error_pos)
+                                  .end(false);
+            vm->def_global(kDecodeError, val_obj((Obj *)klass));
+            at = vm->find_global(kDecodeError);
+        }
+        return as_class(vm->get_global(at));
+    }
+
+    static int decode_error(VM *vm, const char *text)
+    {
+        ObjClass *klass = decode_error_class(vm);
+        const Value exc = vm->make_exception(VM::EXC_VALUE, text);
+        as_instance(exc)->klass = klass; /* the same fields */
+        vm->raise_value(exc, false);
+        return -1;
+    }
+
     /* =========================================================
     ** json.parse(string) → value
     ** ========================================================= */
@@ -995,8 +1053,7 @@ namespace zen
         Value result;
         if (!jp_parse_value(&p, &result))
         {
-            vm->runtime_error("%s: %s", p.too_deep ? "RecursionError" : "ValueError", p.error);
-            return -1;
+            return p.too_deep ? (vm->runtime_error("RecursionError: %s", p.error), -1) : decode_error(vm, p.error);
         }
 
         /* Check trailing chars */
@@ -1004,8 +1061,7 @@ namespace zen
         if (p.pos != p.len)
         {
             jp_error(&p, "Extra data");
-            vm->runtime_error("ValueError: %s", p.error);
-            return -1;
+            return decode_error(vm, p.error);
         }
 
         args[0] = result;
@@ -1104,7 +1160,7 @@ namespace zen
         ctx.error[0] = '\0';
         ctx.ascii = true;
 
-        Value indent = nargs == 2 ? args[1] : val_nil(), separators = val_nil();
+        Value indent = nargs == 2 ? args[1] : val_nil(), separators = val_nil(), encoder = val_nil();
         ObjMap *kw = vm->kwargs();
         for (int32_t i = 0; kw && i < kw->capacity; i++)
         {
@@ -1122,10 +1178,12 @@ namespace zen
                 ctx.fallback = v;
             else if (!strcmp(key, "indent") && nargs == 1)
                 indent = v;
+            else if (!strcmp(key, "cls") && (is_nil(v) || is_class(v)))
+                encoder = v;
             else
             {
                 vm->runtime_error("TypeError: json.dumps() got an unexpected keyword argument '%s'; it takes indent, sort_keys, "
-                                  "ensure_ascii, separators and default", key);
+                                  "ensure_ascii, separators, default and cls", key);
                 return -1;
             }
         }
@@ -1154,9 +1212,19 @@ namespace zen
             ctx.key_sep = as_cstring(pair->data[1]);
         }
 
+        if (is_class(encoder))
+        {
+            ctx.encoder = vm->make_instance(as_class(encoder), nullptr, 0);
+            if (vm->had_error())
+                return -1;
+        }
+        const int alive = is_nil(ctx.encoder) ? -1 : vm->ref(ctx.encoder);
+
         StrBuf sb;
         sb_init(&sb);
-        if (!json_stringify_value(&ctx, &sb, args[0], 0))
+        const bool done = json_stringify_value(&ctx, &sb, args[0], 0);
+        vm->unref(alive);
+        if (!done)
         {
             if (!vm->had_error()) /* else default() raised */
                 vm->runtime_error("%s: %s",
@@ -1227,10 +1295,17 @@ namespace zen
         {nullptr, nullptr, 0}
     };
 
-    /* json.loads raises ValueError; the name Python code catches is that same class */
+    /* JSONEncoder().default(o), what a subclass gives dumps(cls=...) in its place */
+    static int encoder_default(VM *vm, Value *args, int nargs)
+    {
+        vm->runtime_error("TypeError: Object of type %s is not JSON serializable", nargs ? zen_type_name(args[0]) : "NoneType");
+        return -1;
+    }
+
     static void json_lib_init(VM *vm)
     {
-        vm->module_define("JSONDecodeError", val_obj((Obj *)vm->exception_class(VM::EXC_VALUE)));
+        vm->module_define("JSONDecodeError", val_obj((Obj *)decode_error_class(vm)));
+        vm->module_define("JSONEncoder", val_obj((Obj *)vm->def_class("JSONEncoder").method("default", encoder_default, 1).end(false)));
     }
 
     extern const NativeLib zen_lib_json = {

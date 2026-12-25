@@ -24,12 +24,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 
-#if defined(_WIN32)
-#include <process.h>
-#else
-#include <unistd.h>
-#endif
 #if defined(__APPLE__)
 #include <crt_externs.h>
 #elif !defined(_WIN32)
@@ -351,11 +347,131 @@ namespace zen
 
     static int nat_getpid(VM *, Value *args, int)
     {
-#if defined(_WIN32)
-        args[0] = val_int(_getpid());
-#else
-        args[0] = val_int((int64_t)getpid());
+        args[0] = val_int(platform_process_id());
+        return 1;
+    }
+
+    static int nat_cpu_count(VM *, Value *args, int)
+    {
+        const unsigned n = std::thread::hardware_concurrency();
+        args[0] = n ? val_int((int64_t)n) : val_nil();
+        return 1;
+    }
+
+#if !defined(__EMSCRIPTEN__)
+    /* system(command) → what the shell left, as the system gives it */
+    static int nat_system(VM *vm, Value *args, int nargs)
+    {
+        if (nargs != 1 || !is_string(args[0]))
+        {
+            vm->runtime_error("TypeError: system() takes a command, a str");
+            return -1;
+        }
+        fflush(nullptr);
+        args[0] = val_int(system(as_cstring(args[0])));
+        return 1;
+    }
 #endif
+
+    /* ---- os.scandir ---- */
+
+    static const char *const kScanClass = "os.scandir", *const kEntryClass = "os.DirEntry"; /* hidden globals */
+
+    static ct::String entry_path(Value *args)
+    {
+        const ObjInstance *self = as_instance(args[-1]);
+        ct::String path;
+        if (is_string(self->fields[1])) /* a script can write to it */
+            path += as_cstring(self->fields[1]);
+        return path;
+    }
+    static int entry_is_dir(VM *, Value *args, int)
+    {
+        args[0] = val_bool(platform_path_kind(entry_path(args).c_str()) == PATH_DIR);
+        return 1;
+    }
+    static int entry_is_file(VM *, Value *args, int)
+    {
+        args[0] = val_bool(platform_path_kind(entry_path(args).c_str()) == PATH_FILE);
+        return 1;
+    }
+    static int entry_is_symlink(VM *, Value *args, int)
+    {
+        PathInfo info;
+        args[0] = val_bool(platform_path_info(entry_path(args).c_str(), false, &info) && info.is_link);
+        return 1;
+    }
+    static int entry_stat(VM *vm, Value *args, int)
+    {
+        args[0] = as_instance(args[-1])->fields[1];
+        return nat_stat(vm, args, 1);
+    }
+    static int entry_fspath(VM *, Value *args, int)
+    {
+        args[0] = as_instance(args[-1])->fields[1];
+        return 1;
+    }
+
+    static int scan_self(VM *, Value *args, int)
+    {
+        args[0] = args[-1];
+        return 1;
+    }
+    static int scan_next(VM *vm, Value *args, int)
+    {
+        const Value left = as_instance(args[-1])->fields[0];
+        if (!is_array(left) || arr_count(as_array(left)) == 0)
+        {
+            vm->runtime_error("StopIteration");
+            return -1;
+        }
+        args[0] = array_pop(as_array(left));
+        return 1;
+    }
+    static int scan_close(VM *, Value *args, int)
+    {
+        as_instance(args[-1])->fields[0] = val_nil();
+        args[0] = val_bool(false);
+        return 1;
+    }
+
+    /* scandir(path="."): the entries of a folder, each with name, path, is_dir(), is_file(), is_symlink() and stat() */
+    static int nat_scandir(VM *vm, Value *args, int nargs)
+    {
+        GC *gc = &vm->get_gc();
+        if (nargs == 0 || is_nil(args[0]))
+            args[0] = val_obj((Obj *)vm->make_string("."));
+        if (!path_argument(vm, "scandir", args, 1))
+            return -1;
+        const char *folder = as_cstring(args[0]);
+        errno = 0;
+        PlatformDir dir(folder);
+        if (!dir.is_open())
+            return os_error(vm, folder);
+        ObjClass *entry_class = as_class(vm->get_global(vm->find_global(kEntryClass)));
+        ObjArray *all = new_array(gc);
+        ObjInstance *scan = new_instance(gc, as_class(vm->get_global(vm->find_global(kScanClass))));
+        scan->fields[0] = val_obj((Obj *)all);
+        const size_t n = strlen(folder);
+        while (const char *name = dir.next())
+        {
+            ct::String path;
+            path.append(folder, n);
+            if (n > 0 && folder[n - 1] != '/')
+                path += '/';
+            path += name;
+            ObjInstance *entry = new_instance(gc, entry_class);
+            entry->fields[0] = val_obj((Obj *)vm->make_string(name));
+            entry->fields[1] = val_obj((Obj *)vm->make_string(path.c_str(), (int)path.size()));
+            array_push(gc, all, val_obj((Obj *)entry));
+        }
+        for (int32_t i = 0, k = arr_count(all) - 1; i < k; i++, k--) /* scan_next takes them from the end */
+        {
+            const Value v = all->data[i];
+            all->data[i] = all->data[k];
+            all->data[k] = v;
+        }
+        args[0] = val_obj((Obj *)scan);
         return 1;
     }
 
@@ -516,6 +632,30 @@ namespace zen
                                   .end(false);
             vm->def_global(kStatClass, val_obj((Obj *)klass));
         }
+        if (vm->find_global(kScanClass) < 0)
+        {
+            ObjClass *entry = vm->def_class("DirEntry")
+                                  .field("name")
+                                  .field("path")
+                                  .constructable(false)
+                                  .method("is_dir", entry_is_dir, 0)
+                                  .method("is_file", entry_is_file, 0)
+                                  .method("is_symlink", entry_is_symlink, 0)
+                                  .method("stat", entry_stat, 0)
+                                  .method("__fspath__", entry_fspath, 0)
+                                  .end(false);
+            vm->def_global(kEntryClass, val_obj((Obj *)entry));
+            ObjClass *scan = vm->def_class("ScandirIterator")
+                                 .field("__left")
+                                 .constructable(false)
+                                 .method("__iter__", scan_self, 0)
+                                 .method("__next__", scan_next, 0)
+                                 .method("__enter__", scan_self, 0)
+                                 .method("__exit__", scan_close, 3)
+                                 .method("close", scan_close, 0)
+                                 .end(false);
+            vm->def_global(kScanClass, val_obj((Obj *)scan));
+        }
         if (!vm->importing_module())
             return;
         GC *gc = &vm->get_gc();
@@ -558,13 +698,15 @@ namespace zen
                             val_obj((Obj *)vm->make_string(eq + 1)));
         vm->module_define("environ", val_obj((Obj *)env));
 #if defined(_WIN32)
-        const char *const names[][2] = {{"name", "nt"}, {"sep", "\\"}, {"linesep", "\r\n"}, {"pathsep", ";"}};
+        const char *const names[][2] = {{"name", "nt"}, {"sep", "\\"}, {"linesep", "\r\n"}, {"pathsep", ";"}, {"devnull", "nul"}};
 #else
-        const char *const names[][2] = {{"name", "posix"}, {"sep", "/"}, {"linesep", "\n"}, {"pathsep", ":"}};
+        const char *const names[][2] = {{"name", "posix"}, {"sep", "/"}, {"linesep", "\n"}, {"pathsep", ":"}, {"devnull", "/dev/null"}};
 #endif
         for (const auto &n : names)
             vm->module_define(n[0], val_obj((Obj *)vm->make_string(n[1])));
         vm->module_define("curdir", val_obj((Obj *)vm->make_string(".")));
+        vm->module_define("pardir", val_obj((Obj *)vm->make_string("..")));
+        map_set(gc, sub, val_obj((Obj *)vm->make_string("sep")), val_obj((Obj *)vm->make_string(names[1][1])));
     }
 
     static const NativeReg os_functions[] = {
@@ -583,6 +725,11 @@ namespace zen
         {"stat",    nat_stat,    1},
         {"lstat",   nat_lstat,   1},
         {"getpid",  nat_getpid,  0},
+        {"cpu_count", nat_cpu_count, 0},
+#if !defined(__EMSCRIPTEN__)
+        {"system",  nat_system,  1},
+#endif
+        {"scandir", nat_scandir, -1, ZEN_NATIVE_MAX(1)},
         {"fspath",  nat_fspath,  1},
         {"exit",    nat_exit,   -1},
         {"isdir",   nat_isdir,   1},

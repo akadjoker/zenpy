@@ -164,6 +164,16 @@ namespace zen
         return n > 0;
     }
 
+    int64_t platform_process_id() { return (int64_t)GetCurrentProcessId(); }
+    bool platform_isatty(int descriptor) { return _isatty(descriptor) != 0; }
+
+    bool platform_executable(char *buf, size_t cap)
+    {
+        wchar_t wide[1024];
+        const DWORD n = GetModuleFileNameW(nullptr, wide, 1024);
+        return n > 0 && n < 1024 && WideCharToMultiByte(CP_UTF8, 0, wide, -1, buf, (int)cap, nullptr, nullptr) > 0;
+    }
+
     PathKind platform_path_kind(const char *path)
     {
         const DWORD attributes = GetFileAttributesW(WidePath(path).text);
@@ -235,6 +245,9 @@ namespace zen
 #else /* POSIX, Android, wasm */
 
 #include <dirent.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -263,6 +276,23 @@ namespace zen
     bool platform_mkdir(const char *path, int mode) { return mkdir(path, (mode_t)mode) == 0; }
     bool platform_chdir(const char *path) { return chdir(path) == 0; }
     bool platform_getcwd(char *buf, size_t cap) { return getcwd(buf, cap) != nullptr; }
+
+    int64_t platform_process_id() { return (int64_t)getpid(); }
+    bool platform_isatty(int descriptor) { return isatty(descriptor) != 0; }
+
+    bool platform_executable(char *buf, size_t cap)
+    {
+#if defined(__APPLE__)
+        uint32_t size = (uint32_t)cap;
+        return _NSGetExecutablePath(buf, &size) == 0;
+#else
+        const ssize_t n = readlink("/proc/self/exe", buf, cap - 1);
+        if (n <= 0)
+            return false;
+        buf[n] = '\0';
+        return true;
+#endif
+    }
 
     PathKind platform_path_kind(const char *path)
     {

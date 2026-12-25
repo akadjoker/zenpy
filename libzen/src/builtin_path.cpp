@@ -364,6 +364,47 @@ namespace zen
         return give_path(vm, args, out);
     }
 
+    /* commonprefix(list): the longest start all the strings share, letter by letter */
+    static int os_path_commonprefix(VM *vm, Value *args, int nargs)
+    {
+        const ObjArray *all = nargs == 1 && is_array(args[0]) ? as_array(args[0]) : nullptr;
+        for (int32_t i = 0; all && i < arr_count(all); i++)
+            if (!is_string(all->data[i]))
+                all = nullptr;
+        if (!all)
+        {
+            vm->runtime_error("TypeError: commonprefix() takes a list of str");
+            return -1;
+        }
+        const ObjString *first = arr_count(all) > 0 ? as_string(all->data[0]) : nullptr;
+        int n = first ? first->length : 0;
+        for (int32_t i = 1; i < arr_count(all); i++)
+        {
+            const ObjString *other = as_string(all->data[i]);
+            int same = 0;
+            while (same < n && same < other->length && other->chars[same] == first->chars[same])
+                same++;
+            n = same;
+        }
+        args[0] = val_obj((Obj *)vm->make_string(first ? first->chars : "", n));
+        return 1;
+    }
+
+    /* On Windows "/" becomes "\\" and letters small, as there; elsewhere the path as it is */
+    static int os_path_normcase(VM *vm, Value *args, int nargs)
+    {
+        if (!path_argument(vm, "normcase", args, nargs))
+            return -1;
+#if defined(_WIN32)
+        ct::String out;
+        for (const char *p = as_cstring(args[0]); *p; p++)
+            out += *p == '/' ? '\\' : *p >= 'A' && *p <= 'Z' ? (char)(*p + 32) : *p;
+        return give_path(vm, args, out);
+#else
+        return 1;
+#endif
+    }
+
     /* "~" and "~/x": the user's folder; "~name" stays as it is */
     static int os_path_expanduser(VM *vm, Value *args, int nargs)
     {
@@ -394,6 +435,8 @@ namespace zen
         {"normpath", nat_norm, 1},
         {"expanduser", os_path_expanduser, 1},
         {"relpath", os_path_relpath, -1},
+        {"commonprefix", os_path_commonprefix, 1},
+        {"normcase", os_path_normcase, 1},
         {nullptr, nullptr, 0},
     };
 

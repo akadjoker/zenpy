@@ -17,6 +17,10 @@ namespace zen
     bool platform_chdir(const char *path);
     bool platform_getcwd(char *buf, size_t cap);
 
+    int64_t platform_process_id();
+    bool platform_isatty(int descriptor); /* 0, 1, 2 */
+    bool platform_executable(char *buf, size_t cap); /* the path of the running program; false: not known */
+
     enum PathKind { PATH_NONE, PATH_FILE, PATH_DIR, PATH_OTHER };
     PathKind platform_path_kind(const char *path);
 

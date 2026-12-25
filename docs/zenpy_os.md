@@ -26,6 +26,9 @@ File system and process control operations. Provides directory navigation, file 
 | `name`, `sep`, `linesep`, `pathsep`, `curdir` | | Strings, as in Python. |
 | `exit` | -1 | Terminate process with code. |
 | `stat`, `lstat` | 1 | `st_size`, `st_mtime`, `st_atime`, `st_ctime`, `st_mode`; `lstat` does not follow a link. |
+| `scandir(path=".")` | -1 | The entries of a folder: `name`, `path`, `is_dir()`, `is_file()`, `is_symlink()`, `stat()`. |
+| `system` | 1 | Run a command in the shell (not in the browser). |
+| `cpu_count` | 0 | How many processors. |
 | `getpid` | 0 | The number of this process. |
 | `fspath` | 1 | The string of a `Path` (any object with `__fspath__`). |
 | `isdir` | 1 | Check if path is directory. |

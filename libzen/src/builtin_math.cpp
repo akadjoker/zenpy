@@ -387,8 +387,10 @@ namespace zen
     static ZEN_NOINLINE int math_hypot_n(VM *vm, Value *args, int nargs)
     {
         for (int i = 0; i < nargs; i++)
-            if (!is_numeric_like(args[i]))
+            if (!is_numeric_like(args[i]) && (math_own_method(vm, "__float__", &args[i]) < 0 || !is_numeric_like(args[i])))
             {
+                if (vm->had_error())
+                    return -1;
                 vm->runtime_error("TypeError: hypot() expects numbers, got %s", zen_type_name(args[i]));
                 return -1;
             }

@@ -586,6 +586,96 @@
         return import_packages(module, path, true);
     }
 
+    /* *dest = the module `mod_name`, kept for the next import (find_module). *dest is a register: what is being made is
+    ** safe from the collector there. */
+    bool VM::import_module(Value *dest, ObjString *mod_name)
+    {
+        /* Already imported, or defined by the host */
+        int gidx = find_module(mod_name->chars);
+        if (gidx >= 0)
+        {
+            *dest = globals_[gidx];
+            return true;
+        }
+
+        /* Find lib in registry */
+        const NativeLib *lib = find_lib(mod_name->chars);
+        if (!lib)
+        {
+            /* Try loading as a .py script module */
+            ObjMap *script_mod = import_script_module(mod_name->chars);
+            if (script_mod)
+            {
+                *dest = val_obj((Obj *)script_mod);
+                remember_script_module(keep_module(mod_name->chars, *dest));
+                return true;
+            }
+            /* No script of that name: a plugin, <name>.so in the working folder or a search path
+            ** (what `using` and `from <name> import *` already load). */
+            if (is_nil(pending_exception_) && !import_error_reported_)
+                lib = try_load_plugin(mod_name->chars);
+        }
+        if (!lib)
+        {
+            if (!is_nil(pending_exception_))
+                return false;
+            const int host = import_error_reported_ ? -1 : find_global(mod_name->chars);
+            if (host >= 0 && is_map(globals_[host])) /* the host defined it after the first script */
+            {
+                *dest = globals_[host];
+                return true;
+            }
+            if (import_error_reported_)
+            {
+                import_error_reported_ = false;
+                runtime_error("ImportError: cannot import module '%s' (its own error is shown above)", mod_name->chars);
+                return false;
+            }
+            runtime_error("ModuleNotFoundError: No module named '%s'%s", mod_name->chars,
+                     find_script_lib(mod_name->chars) ? " (left out of this build)" : missing_module_hint(mod_name->chars));
+            return false;
+        }
+
+        /* Build ObjMap: name_string → Value(native) */
+        ObjMap *mod = new_map(&gc_);
+        mod->is_module = true;
+        /* Temporarily root it so GC doesn't collect it during construction */
+        *dest = val_obj((Obj *)mod);
+
+        /* Run init_fn first (may populate constants array) */
+        if (lib->init_fn)
+        {
+            gc_pause(&gc_);
+            import_module_ = as_map(*dest);
+            lib->init_fn(this);
+            import_module_ = nullptr;
+            gc_resume(&gc_);
+        }
+
+        gc_pause(&gc_);
+        for (int fi = 0; fi < lib->num_functions; fi++)
+        {
+            const char *fname = lib->functions[fi].name;
+            int flen = (int)strlen(fname);
+            ObjString *key = intern_string(&gc_, fname, flen, hash_string(fname, flen));
+            ObjNative *nat = new_native(&gc_, lib->functions[fi].fn,
+                                        lib->functions[fi].arity, key,
+                                        lib->functions[fi].flags);
+            map_set(&gc_, as_map(*dest), val_obj((Obj *)key), val_obj((Obj *)nat));
+        }
+        for (int ci = 0; ci < lib->num_constants; ci++)
+        {
+            const char *cname = lib->constants[ci].name;
+            int clen = (int)strlen(cname);
+            ObjString *key = intern_string(&gc_, cname, clen, hash_string(cname, clen));
+            map_set(&gc_, as_map(*dest), val_obj((Obj *)key), lib->constants[ci].value);
+        }
+        gc_resume(&gc_);
+
+        keep_module(mod_name->chars, *dest);
+        return true;
+    }
+
     /* The global names of a file and their values. An imported module's are called "<file>:<name>". module: as a
     ** module object, that reads and writes the names themselves. */
     ObjMap *VM::script_names(const char *file, bool module)

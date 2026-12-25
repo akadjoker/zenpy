@@ -52,17 +52,7 @@ namespace zen
 
     ObjFunc *Compiler::compile(GC *gc, VM *vm, const char *source, const char *filename)
     {
-        char *plain = nullptr;
-        if (strchr(source, '\r'))
-        {
-            size_t n;
-            plain = normalize_line_ends(source, strlen(source), &n);
-            if (!plain)
-                return nullptr;
-            source = plain;
-        }
         ObjFunc *fn = compile_unkept(gc, vm, source, filename);
-        free(plain);
         if (fn)
             vm->keep_function(fn);
         return fn;
@@ -71,7 +61,7 @@ namespace zen
     ObjFunc *Compiler::compile(GC *gc, VM *vm, const char *source, size_t length, const char *filename)
     {
         size_t copy_length = length;
-        char *copy = normalize_line_ends(source, length, &copy_length);
+        char *copy = normalize_line_ends(source, length, &copy_length); /* a copy anyway: the lexer wants a '\0' after it */
         if (!copy)
             return nullptr;
         ObjFunc *fn = compile_unkept(gc, vm, copy, filename, copy_length);
@@ -83,6 +73,16 @@ namespace zen
 
     ObjFunc *Compiler::compile_unkept(GC *gc, VM *vm, const char *source, const char *filename, size_t length)
     {
+        /* Every source comes through here: a program, an import, a module of the host, eval. */
+        const size_t size = length == (size_t)-1 ? strlen(source) : length;
+        if (memchr(source, '\r', size))
+        {
+            size_t n;
+            char *plain = normalize_line_ends(source, size, &n);
+            ObjFunc *fn = plain ? compile_unkept(gc, vm, plain, filename, length == (size_t)-1 ? length : n) : nullptr;
+            free(plain);
+            return fn;
+        }
         expr_depth_ = 0;
         gc_ = gc;
         vm_ = vm;
@@ -235,6 +235,14 @@ namespace zen
 
     ObjFunc *Compiler::compile_eval(GC *gc, VM *vm, const char *source, const char *filename, bool silent)
     {
+        if (strchr(source, '\r'))
+        {
+            size_t n;
+            char *plain = normalize_line_ends(source, strlen(source), &n);
+            ObjFunc *fn = plain ? compile_eval(gc, vm, plain, filename, silent) : nullptr;
+            free(plain);
+            return fn;
+        }
         gc_ = gc;
         vm_ = vm;
         gc_pause(gc_);

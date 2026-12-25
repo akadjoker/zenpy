@@ -243,7 +243,7 @@ jobs:
           n=$(echo "$POINT" | md5sum | cut -c1-6)
           cp bin/zen /tmp/out/zen-$n; echo "$POINT" > /tmp/out/name-$n
           cd /tmp/p/microbench
-          for b in call_f0 call_f3 call_base fib calls for_loop for_loop_local forrange_empty foreach foreach_dict typedparam call_m_typed selffield closures loops vec_math; do
+          for b in call_f0 call_f3 call_base fib calls for_loop for_loop_local forrange_empty foreach foreach_dict typedparam call_m_typed selffield closures loops vec_math objects; do
             f=$(find /tmp/p -name $b.py | head -1); test -n "$f" || continue
             i=$(valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null /tmp/out/zen-$n $f 2>&1 | sed -n 's/.*I *refs: *//p' | tr -d ,)
             echo "$n $b $i" | tee -a /tmp/out/count-$n

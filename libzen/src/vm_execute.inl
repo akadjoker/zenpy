@@ -6478,8 +6478,8 @@
             SAVE_IP();
             if (!operand_error())
                 ERROR_EXIT();
-            LOAD_STATE();
-            NEXT();
+            frame->ip++;
+            goto op_reload; /* a second way back into the hot code would cost it registers (objects +11 %) */
 
         /* A call relay_call laid out again: from memory, so that the hot calls keep their registers. */
         call_relaid:
@@ -6514,6 +6514,7 @@
                 }
                 return;
             }
+        op_reload:
             LOAD_STATE();
             DISPATCH();
         }

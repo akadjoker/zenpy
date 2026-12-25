@@ -449,7 +449,7 @@ namespace zen
             int64_t pos = idx->as.integer;
             const int step = iter_step_table(as_map(it), pos, *out);
             if (step < 0)
-                runtime_error("RuntimeError: dictionary changed size during iteration");
+                runtime_error(iter_table_error(as_map(it), pos));
             if (step <= 0)
                 return step;
             *idx = val_int(pos);
@@ -460,7 +460,7 @@ namespace zen
             int64_t pos = idx->as.integer;
             const int step = iter_step_table(as_set(it), pos, *out);
             if (step < 0)
-                runtime_error("RuntimeError: set changed size during iteration");
+                runtime_error(iter_table_error(as_set(it), pos));
             if (step <= 0)
                 return step;
             *idx = val_int(pos);
@@ -522,6 +522,33 @@ namespace zen
             while (!all.full() && (r = iterator_step(it, &item)) > 0)
                 all.items.push_back(item);
         return r >= 0;
+    }
+
+    /* Does the method call whose second word is at ip fill the hidden register of a `for`? MOVE x, base; LOADI base, 0;
+    ** JMP to a FOR_NEXT over x, with base = x + 1. */
+    ZEN_NOINLINE bool VM::feeds_loop(const Instruction *ip, int base)
+    {
+        if (base < 1 || ip[1] != ZEN_ENCODE(OP_MOVE, base - 1, base, 0) || ZEN_OP(ip[2]) != OP_LOADI || (int)ZEN_A(ip[2]) != base ||
+            ZEN_SBX(ip[2]) != 0 || ZEN_OP(ip[3]) != OP_JMP || ZEN_SBX(ip[3]) < 0)
+            return false;
+        const Instruction step = ip[4 + ZEN_SBX(ip[3])];
+        return ZEN_OP(step) == OP_FOR_NEXT && (int)ZEN_B(step) == base - 1;
+    }
+
+    ZEN_NOINLINE void VM::loop_dict_item(const ObjMap *map, uint32_t node, ValueType what, Value *out)
+    {
+        const MapNode &n = map->nodes[node];
+        if (what == LOOP_VALUES)
+        {
+            *out = n.value;
+            return;
+        }
+        gc_pause(&gc_);
+        ObjArray *const pair = new_tuple(&gc_, 2);
+        array_push(&gc_, pair, n.key);
+        array_push(&gc_, pair, n.value);
+        *out = val_obj((Obj *)pair);
+        gc_resume(&gc_);
     }
 
     /* A step while another step of the same iterator waits for one of its sources: that one's items are in the slots. */
@@ -862,7 +889,8 @@ namespace zen
         if (is_string(x))
             x.as.obj->flags |= OBJ_FLAG_SHARED;
         gc_pause(&gc_);
-        const bool ok = make_iterator(ITER_PLAIN, val_nil(), &x, 1, 0, out);
+        const int64_t at = is_map(x) ? iter_table_start(as_map(x)) : is_set(x) ? iter_table_start(as_set(x)) : 0;
+        const bool ok = make_iterator(ITER_PLAIN, val_nil(), &x, 1, at, out);
         gc_resume(&gc_);
         return ok;
     }

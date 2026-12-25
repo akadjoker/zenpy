@@ -3286,6 +3286,41 @@
                 R[a] = arr->data[idx];
                 R[b + 1] = val_int(idx + 1);
             }
+            else if (is_map(iterable))
+            {
+                /* the keys, in table order; with a mark of LOOP_VALUES or LOOP_ITEMS as the type of the position, those */
+                int64_t pos = R[b + 1].as.integer;
+                const int step = iter_step_table(as_map(iterable), pos, R[a]);
+                if (__builtin_expect(step < 0, 0))
+                {
+                    --ip;
+                    RT_ERROR(iter_table_error(as_map(iterable), pos));
+                }
+                if (step > 0)
+                {
+                    R[b + 1].as.integer = pos;
+                    ip += offset;
+                    if (__builtin_expect(R[b + 1].type != VAL_INT, 0))
+                        loop_dict_item(as_map(iterable), (uint32_t)pos - 1, R[b + 1].type, &R[a]);
+                }
+                DISPATCH();
+            }
+            else if (is_set(iterable))
+            {
+                int64_t pos = R[b + 1].as.integer;
+                const int step = iter_step_table(as_set(iterable), pos, R[a]);
+                if (__builtin_expect(step < 0, 0))
+                {
+                    --ip;
+                    RT_ERROR(iter_table_error(as_set(iterable), pos));
+                }
+                if (step > 0)
+                {
+                    R[b + 1].as.integer = pos;
+                    ip += offset;
+                }
+                DISPATCH();
+            }
             else if (is_range(iterable))
             {
                 int64_t pos = R[b + 1].as.integer;
@@ -3304,39 +3339,6 @@
                     DISPATCH(); /* done: fall through to the code after the loop */
                 }
                 R[b + 1] = val_int(pos);
-            }
-            else if (is_map(iterable))
-            {
-                /* for k in d: the keys, in table order */
-                int64_t pos = R[b + 1].as.integer;
-                const int step = iter_step_table(as_map(iterable), pos, R[a]);
-                if (__builtin_expect(step < 0, 0))
-                {
-                    --ip;
-                    RT_ERROR("RuntimeError: dictionary changed size during iteration");
-                }
-                if (step > 0)
-                {
-                    R[b + 1] = val_int(pos);
-                    ip += offset;
-                }
-                DISPATCH();
-            }
-            else if (is_set(iterable))
-            {
-                int64_t pos = R[b + 1].as.integer;
-                const int step = iter_step_table(as_set(iterable), pos, R[a]);
-                if (__builtin_expect(step < 0, 0))
-                {
-                    --ip;
-                    RT_ERROR("RuntimeError: set changed size during iteration");
-                }
-                if (step > 0)
-                {
-                    R[b + 1] = val_int(pos);
-                    ip += offset;
-                }
-                DISPATCH();
             }
             else
             {

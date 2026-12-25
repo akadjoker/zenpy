@@ -733,6 +733,10 @@ namespace zen
         int iterator_depth_ = 0;                      /* iterators inside iterators that are in a step now */
         ObjClass *iterator_class(IteratorKind kind);
         int iterator_walk(ObjInstance *it, int kind, Value *out, ItemList *all);
+        /* The type of the position register of `for ... in d.values()` and `d.items()`: the collector passes over both. */
+        static constexpr ValueType LOOP_VALUES = VAL_BOOL, LOOP_ITEMS = VAL_FLOAT;
+        static bool feeds_loop(const Instruction *ip, int base);
+        void loop_dict_item(const ObjMap *map, uint32_t node, ValueType what, Value *out);
         int iterator_walk_inside(ObjInstance *it, int kind, Value *out, ItemList *all);
         int iter_script_next(Value *src, Value *idx, Value *out);
         int zip_step(Value *slots, int n, int cfg, Value *dst);

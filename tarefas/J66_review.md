@@ -82,8 +82,8 @@ repõe-nos; o custo no caminho normal é uma marca no iterador, só com duas ou 
 
 ## Antigos, não desta mudança
 
-6. Tirar uma chave de um dict (`d.pop(k)`) ou juntar a um set durante a volta não dá `changed size during iteration`; só juntar a um
-   dict dá. Igual no `for` simples e no binário antigo.
+6. Tirar uma chave de um dict (`d.pop(k)`) ou juntar a um set durante a volta não dava `changed size during iteration`. Corrigido
+   (teste 415, ver J64_vm_log.md).
 7. `/dev/full`: `write`, `flush` e `close` não dizem `OSError: [Errno 28]`. Já era assim antes de accdbbf: `ZenIO` não devolve o
    erro do `close`, e a escrita curta só aparece depois do buffer do C. Dados perdidos em silêncio num disco cheio.
 8. Um gerador que espera por outro podia ser dado outra vez por dentro: o programa ficava preso. Agora fica

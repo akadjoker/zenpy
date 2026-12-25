@@ -59,6 +59,15 @@ Corrida final `51724819702` (`20e23ea`): tests (437), sanitizers, gc-stress, mea
 - Um gerador que espera por outro conta como a correr (`f1ba350`, teste 413): `ValueError: generator already executing`; antes o programa ficava preso.
   Corrida `51734689521`: tests, sanitizers, gc-stress, measure (+0,04 % em média, +0,74 % no `lazy_loop`), algos, msvc e web verdes.
   No mesmo commit, os iteradores preguiçosos aguentam um passo dado por dentro do seu próprio passo (J66_review.md).
+- Mudar o tamanho de um dict ou de um set durante um `for` dá RuntimeError no passo seguinte, com o texto do CPython (teste 415), também em
+  `for ... in d.keys()/.values()/.items()`: a chamada que alimenta um `for` deixa de fazer a lista e o ciclo anda no próprio dict. Sem opcode
+  novo: a chamada olha para as três palavras seguintes. A posição guarda o tamanho com que a volta começou e, nos 4 bytes livres do Value, os nós apagados que saltou.
+  Um dict já percorrido cresce antes de compactar (até 4 vezes as chaves que tem), porque compactar a meio saltava chaves.
+  Scripts dos projetos: 4064 lidos, nenhum muda o tamanho dentro do ciclo (só valores de chaves que já existem, ou sai logo a seguir).
+  Procura feita no texto: não vê uma mudança feita dentro de uma função chamada pelo ciclo.
+  12 000 funções aleatórias contra o python3: 3585 ficaram certas, nenhuma piorou, 122 já diferiam e diferem ainda (chaves trocadas sem mudar o tamanho).
+  Corrida `51740601131`, toda verde. Custo: `foreach_dict` -6,1 %, os outros de `points` iguais. Um ciclo com corpo mínimo sobre 1000 `values()` ou `keys()` fica uns 3 ns por passo
+  mais lento (6,9 para 10,7 ms num milhão de passos) e `items()` 10 %; em dicts de 3 chaves `items()` fica 8 % mais rápido.
 
 ## Fica por fazer
 

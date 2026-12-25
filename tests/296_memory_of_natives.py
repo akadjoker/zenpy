@@ -32,8 +32,13 @@ class C(Enum):
 
 try:
     C.__members__["X"] = 5
-except TypeError:
-    pass
+except TypeError as e:
+    print(e)
+try:
+    del C.__members__["A"]
+except TypeError as e:
+    print(e)
+print(list(C.__members__), C.__members__["A"], "X" in C.__members__, dict(C.__members__) == {"A": C.A, "B": C.B})
 print([c.name for c in list(C)], C(2).name, attempt(C, 5), len(C))
 
 it = iter([1, 2, 3])

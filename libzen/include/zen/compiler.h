@@ -5,7 +5,7 @@
 #include "emitter.h"
 #include "object.h"
 #include "vm.h"
-#include <ct/vector.hpp>
+#include <cstdlib>
 
 namespace zen
 {
@@ -235,7 +235,15 @@ namespace zen
         int reserve_depth = 0; /* loops, trys and withs around the code now compiled */
         int try_body_depth = 0; /* try bodies around the code now compiled */
 
-        ct::Vector<const char *> unsure_reads; /* see Compiler::FlowScan */
+        struct UnsureReads /* where they are in the source: see Compiler::FlowScan. Plain, as hosts read this file without ct */
+        {
+            const char **at = nullptr;
+            int count = 0;
+            UnsureReads() = default;
+            UnsureReads(const UnsureReads &) = delete;
+            UnsureReads &operator=(const UnsureReads &) = delete;
+            ~UnsureReads() { free(at); }
+        } unsure_reads;
 
         /* Upvalues */
         Upvalue upvalues[kMaxUpvalues];

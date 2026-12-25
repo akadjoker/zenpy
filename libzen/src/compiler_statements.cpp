@@ -1033,13 +1033,25 @@ namespace zen
         lexer_.restore_state(saved_lex);
         if (scan.lost)
             return;
+        int unsure_count = 0;
+        for (size_t k = 0; k < scan.reads.size(); k++)
+            unsure_count += scan.reads[k].unsure;
+        if (unsure_count == 0)
+            return;
+        CompilerState::UnsureReads &found = state_->unsure_reads;
+        found.at = (const char **)malloc(sizeof(const char *) * (size_t)unsure_count);
+        if (!found.at)
+        {
+            error("Out of memory.");
+            return;
+        }
         for (size_t i = 0; i < scan.names.size(); i++)
         {
             bool unsure = false;
             for (size_t k = 0; k < scan.reads.size() && scan.kinds[i] == FlowScan::kBound; k++)
                 if (scan.reads[k].name == (int)i && scan.reads[k].unsure)
                 {
-                    state_->unsure_reads.push_back(scan.reads[k].at);
+                    found.at[found.count++] = scan.reads[k].at;
                     unsure = true;
                 }
             if (unsure)
@@ -1064,8 +1076,8 @@ namespace zen
     {
         if (name.start < src_begin_ || name.start >= src_end_)
             return true; /* the text of an f-string is a copy */
-        for (size_t i = 0; i < state_->unsure_reads.size(); i++)
-            if (state_->unsure_reads[i] == name.start)
+        for (int i = 0; i < state_->unsure_reads.count; i++)
+            if (state_->unsure_reads.at[i] == name.start)
                 return true;
         return false;
     }

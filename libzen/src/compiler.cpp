@@ -11,6 +11,7 @@
 #include "compiler.h"
 #include "dataclass_source.h"
 #include "zenconf.h"
+#include <ct/vector.hpp>
 
 #include <cstdlib>
 
@@ -1675,7 +1676,7 @@ namespace zen
         if (reg != -1)
         {
             for (int i = 0; i < state_->local_count && has_nested_; i++)
-                if (Local &l = state_->locals[i]; l.reg == reg && (l.unset || (l.late && state_->unsure_reads.size())))
+                if (Local &l = state_->locals[i]; l.reg == reg && (l.unset || (l.late && state_->unsure_reads.count)))
                 {
                     if (check(TOK_EQ) || check(TOK_WALRUS))
                         l.unset = false;

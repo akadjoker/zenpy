@@ -3,6 +3,7 @@ import re
 import sys
 from time import perf_counter
 from traceback import extract_tb, format_exception_only, format_list
+from warnings import catch_warnings
 
 _cases = []  # every subclass of TestCase, for main(): a script has no way to list the names of its module
 _skipped = []  # (class, reason): a class takes no new attributes from another file
@@ -114,6 +115,27 @@ class _Raises:
             return False
         self._check(error)
         return True
+
+
+class _Warns(_Raises):
+    def __enter__(self):
+        self._catch = catch_warnings(record=True, action="always")
+        self.warnings = self._catch.__enter__()
+        return self
+
+    def __exit__(self, kind, error, tb):
+        self._catch.__exit__(kind, error, tb)
+        if kind is not None:
+            return False
+        found = [w.message for w in self.warnings if issubclass(w.category, self.expected)]
+        if not found:
+            self.case._fail(self.msg, self._names() + " not triggered")
+        self.warning = found[0]
+        for text in found:
+            if self.pattern is None or re.search(self.pattern, str(text)):
+                self.warning = text
+        self._check(self.warning)
+        return False
 
 
 class _SubTest:
@@ -448,6 +470,19 @@ class TestCase:
 
     def assertRaisesRegex(self, expected_exception, expected_regex, *args, **kwargs):
         return self._raises(expected_exception, expected_regex, args, kwargs)
+
+    def assertWarns(self, expected_warning, *args, **kwargs):
+        return self._warns(expected_warning, None, args, kwargs)
+
+    def assertWarnsRegex(self, expected_warning, expected_regex, *args, **kwargs):
+        return self._warns(expected_warning, expected_regex, args, kwargs)
+
+    def _warns(self, expected, pattern, args, kwargs):
+        if not args:
+            return _Warns(self, expected, pattern, kwargs.get("msg"))
+        with _Warns(self, expected, pattern, None):
+            args[0](*args[1:], **kwargs)
+        return None
 
     def _raises(self, expected, pattern, args, kwargs):
         if args:

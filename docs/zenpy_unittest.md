@@ -26,7 +26,7 @@ if __name__ == "__main__":
 | | |
 |---|---|
 | `TestCase` | `setUp`, `tearDown`, `setUpClass`, `tearDownClass`, `addCleanup`, `subTest`, `skipTest`, `fail`, `id`, `shortDescription` |
-| Assertions | `assertEqual`, `NotEqual`, `True`, `False`, `Is`, `IsNot`, `IsNone`, `IsNotNone`, `In`, `NotIn`, `IsInstance`, `NotIsInstance`, `Less`, `LessEqual`, `Greater`, `GreaterEqual`, `AlmostEqual`, `NotAlmostEqual`, `Regex`, `NotRegex`, `CountEqual`, `ListEqual`, `TupleEqual`, `SetEqual`, `DictEqual`, `SequenceEqual`, `MultiLineEqual`, `Raises`, `RaisesRegex` |
+| Assertions | `assertEqual`, `NotEqual`, `True`, `False`, `Is`, `IsNot`, `IsNone`, `IsNotNone`, `In`, `NotIn`, `IsInstance`, `NotIsInstance`, `Less`, `LessEqual`, `Greater`, `GreaterEqual`, `AlmostEqual`, `NotAlmostEqual`, `Regex`, `NotRegex`, `CountEqual`, `ListEqual`, `TupleEqual`, `SetEqual`, `DictEqual`, `SequenceEqual`, `MultiLineEqual`, `Raises`, `RaisesRegex`, `Warns`, `WarnsRegex` |
 | Decorators | `skip`, `skipIf`, `skipUnless`, `expectedFailure` |
 | Runner | `main`, `TestSuite`, `TestLoader`, `defaultTestLoader`, `TestResult`, `TextTestResult`, `TextTestRunner` |
 
@@ -36,4 +36,4 @@ Differences:
   imported file defines and the program does not name.
 - The message of two lists, strings or dicts that differ has no line by line comparison, and the report has no `^^^^` line.
 - An error in `setUpModule` or `tearDownModule` ends the program.
-- Not there: `assertWarns`, `assertLogs`, `addTypeEqualityFunc`, `IsolatedAsyncioTestCase`, `unittest.mock`, `discover`.
+- Not there: `assertLogs`, `addTypeEqualityFunc`, `IsolatedAsyncioTestCase`, `unittest.mock`, `discover`.

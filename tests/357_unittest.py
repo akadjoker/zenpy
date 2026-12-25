@@ -7,6 +7,7 @@ def out(*values):
 
 
 import unittest
+import warnings
 from unittest import TestCase, skip
 
 log = []
@@ -150,6 +151,19 @@ class Texts(TestCase):
                 self.assertEqual(a, b)
             except AssertionError as e:
                 out(str(e).split("\n\n- ")[0])
+        with self.assertWarns(UserWarning) as cm:
+            warnings.warn("old thing")
+        out(cm.warning, type(cm.warning).__name__)
+        with self.assertWarnsRegex(DeprecationWarning, "f[0-9]"):
+            warnings.warn("other")
+            warnings.warn("f1", DeprecationWarning)
+        self.assertWarns(UserWarning, warnings.warn, "x")
+        for kind, pattern in ((DeprecationWarning, None), (UserWarning, "^z")):
+            try:
+                with self.assertWarnsRegex(kind, pattern) if pattern else self.assertWarns(kind):
+                    warnings.warn("abc")
+            except AssertionError as e:
+                out(e)
         self.assertListEqual([1], [1]); self.assertDictEqual({1: 2}, {1: 2}); self.assertTupleEqual((), ())
         self.assertMultiLineEqual("a", "a"); self.assertSequenceEqual([1], (1,))
         out(self.id(), self, repr(self), self.shortDescription())
@@ -245,6 +259,9 @@ Lists differ: [5, 6, 7] != [5]
 First list contains 2 additional elements.
 First extra element 1:
 6
+old thing UserWarning
+DeprecationWarning not triggered
+"^z" does not match "abc"
 __main__.Texts.test_texts test_texts (__main__.Texts.test_texts) <__main__.Texts testMethod=test_texts> None
 ======================================================================
 ERROR: test_error (__main__.Alpha.test_error)
@@ -337,6 +354,9 @@ Lists differ: [5, 6, 7] != [5]
 First list contains 2 additional elements.
 First extra element 1:
 6
+old thing UserWarning
+DeprecationWarning not triggered
+"^z" does not match "abc"
 __main__.Texts.test_texts test_texts (__main__.Texts.test_texts) <__main__.Texts testMethod=test_texts> None
 Fs..ExssFFusE.
 ======================================================================
@@ -430,6 +450,9 @@ Lists differ: [5, 6, 7] != [5]
 First list contains 2 additional elements.
 First extra element 1:
 6
+old thing UserWarning
+DeprecationWarning not triggered
+"^z" does not match "abc"
 __main__.Texts.test_texts test_texts (__main__.Texts.test_texts) <__main__.Texts testMethod=test_texts> None
 test_bad (__main__.Alpha.test_bad) ... FAIL
 test_cond (__main__.Alpha.test_cond) ... skipped 'cond'
@@ -538,6 +561,9 @@ Lists differ: [5, 6, 7] != [5]
 First list contains 2 additional elements.
 First extra element 1:
 6
+old thing UserWarning
+DeprecationWarning not triggered
+"^z" does not match "abc"
 __main__.Texts.test_texts test_texts (__main__.Texts.test_texts) <__main__.Texts testMethod=test_texts> None
 ['Alpha.test_equal', 'Texts'] 0 test_equal (__main__.Alpha.test_equal) ... ok
 test_texts (__main__.Texts.test_texts) ... ok

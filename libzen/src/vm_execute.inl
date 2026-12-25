@@ -983,9 +983,15 @@
                 if (n > 0 && !check_alloc((size_t)((int64_t)cnt * n) * sizeof(Value)))
                     ERROR_EXIT();
                 gc_pause(&gc_);
-                ObjArray *r = new_array(&gc_);
-                array_same_kind(r, src);
-                for (int64_t k = 0; k < n && cnt > 0; k++)
+                const bool grows = ZEN_OP(i) == OP_MUL_AUG && is_array(vb) && !is_tuple(vb); /* xs *= n: every alias sees it */
+                ObjArray *r = grows ? src : new_array(&gc_);
+                if (!grows)
+                    array_same_kind(r, src);
+                else if (n <= 0)
+                    src->end = src->data;
+                else
+                    array_reserve(&gc_, src, (int32_t)total64); /* it is read while it grows */
+                for (int64_t k = grows; k < n && cnt > 0; k++)
                     array_push_n(&gc_, r, src->data, cnt);
                 /* Rooted before the resume so the collection below cannot
                 ** take it.
@@ -6459,8 +6465,10 @@
         op_operand_error:
             frame = &fiber->frames[fiber->frame_count - 1]; /* a method that ran may have moved it */
             SAVE_IP();
-            operand_error();
-            ERROR_EXIT();
+            if (!operand_error())
+                ERROR_EXIT();
+            LOAD_STATE();
+            NEXT();
 
         /* A call relay_call laid out again: from memory, so that the hot calls keep their registers. */
         call_relaid:

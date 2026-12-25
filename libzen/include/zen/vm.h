@@ -1003,7 +1003,8 @@ namespace zen
         bool delete_field(Value receiver, ObjString *name); /* `del obj.name`: raises as CPython */
         int instance_set_attr(Value receiver, ObjString *name, Value val);
         bool stores_back(ObjClass *klass, ObjString *name, Value val);
-        ZEN_FAILURE void operand_error(); /* why the arithmetic instruction at frame->ip cannot take its operands */
+        /* Why the arithmetic instruction at frame->ip cannot take its operands. True: it was xs += iterable, now done. */
+        ZEN_FAILURE bool operand_error();
 
         /* Intern a method name → slot index (0..255). Same name → same slot. */
         int intern_selector(const char *name, int len);

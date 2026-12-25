@@ -858,7 +858,7 @@
         }
     }
 
-    void VM::operand_error()
+    bool VM::operand_error()
     {
         const CallFrame *frame = &current_fiber_->frames[current_fiber_->frame_count - 1];
         const uint32_t w = *frame->ip;
@@ -867,6 +867,20 @@
         const Value a = frame->base[ZEN_B(w)], b = small ? val_int((int8_t)ZEN_C(w)) : frame->base[ZEN_C(w)];
         bool in_place = false;
         const char *const sign = arithmetic_sign(op, &in_place);
+        if (op == OP_ADD_AUG && is_array(a) && !is_tuple(a))
+        {
+            Value items = b;
+            if (is_fiber(b) || is_range(b) || is_set(b) || is_map(b) || (is_instance(b) && instance_iterable(b)))
+            {
+                if (!zen_spread_to_array(this, b, &items))
+                    return false;
+                list_extend(&gc_, as_array(a), items);
+                frame->base[ZEN_A(w)] = a;
+                return true;
+            }
+            runtime_error("TypeError: '%s' object is not iterable", zen_type_name(b));
+            return false;
+        }
         if (is_numeric_like(b) && (is_numeric_like(a) || (is_vec(a) && *sign == '/' && !sign[1])))
         {
             const bool real = is_float(a) || is_float(b);
@@ -890,6 +904,7 @@
         else
             runtime_error("TypeError: unsupported operand type(s) for %s%s: '%s' and '%s'", sign, in_place ? "=" : "",
                           zen_type_name(a), zen_type_name(b));
+        return false;
     }
 
     /* The instruction at frame->ip has two ints and a result that does not fit in one. In CPython it is a longer int, and

@@ -286,3 +286,43 @@ com o texto ainda no buffer do C. Pior: com `open(p, "w")` duas vezes, o texto d
 - Diferença que fica: um ficheiro **ainda aberto** também é entregue, onde o CPython guarda o texto até ao `flush()`.
 - Não cobre um nativo do hospedeiro que abra o caminho por si, nem `http.download`.
 - Teste: `tests/412_dropped_files.py`. `lib_file`: +0,08 % de instruções.
+
+## 9. Os programas que embebem a zenpy (só leitura)
+
+Um `map`, `zip`, `filter`, `enumerate` ou `reversed` já não é lista: num nativo `is_array(v)` é falso e `is_instance(v)` é verdadeiro, com
+`native_data` nulo. Cada projeto usa a sua própria cópia da zenpy, por isso nada disto muda enquanto a cópia não for atualizada.
+O zenith não entra: usa a zenc. Juntei o py3d e o zenforms, que também embebem.
+
+**Erro de memória: não encontrei nenhum.** Todos os `as_array(` dos nativos estão atrás de um `is_array` do mesmo valor. Quem lê `native_data` testa
+primeiro se é nulo, e quem lê `fields` fá-lo em objetos que o próprio programa criou.
+
+**Scripts que passam um destes objetos a um nativo do programa: não encontrei nenhum**, nem direto, nem por variável, nem como elemento de uma
+lista, atributo ou argumento com nome. Vi a árvore de 5 393 ficheiros `.py` (sem repetidos) dos projetos e dos jogos; o que há é gasto na
+linguagem (`for`, `list`, `dict`, `join`, `extend`...). `attach_cloth.py:32` e `optimize_model.py:36` (nullprotocol) dão um `map` ao `Vector` do Blender
+e correm no python3. A procura só segue uma variável dentro da mesma função, e não vê um objeto devolvido por uma função e passado noutro ficheiro.
+
+### Sem erro nenhum: os que convém mudar primeiro
+
+Todos no kinetix2d, `scripting/src/ZenScriptComponent.cpp`:
+
+| Linha | Nativo | O que acontece |
+|---|---|---|
+| 411 | `unpackPointArray`, usado por 3778 (oclusor), 4563 (linha), 5404 (polígono), 5811 e 5856 (colisores), 5908 (navegação) | os pontos ficam os antigos, sem aviso |
+| 3975 | `animate(prop, valor, ...)` | o valor passa por `to_number`, que dá 0: anima para 0 |
+| 7444 | `audio_preload` | não carrega nada e devolve 0 |
+
+Isto já acontece com qualquer valor que não seja lista nem tuplo (uma `str`, um `set`), não só com os cinco. O conserto certo é dar `TypeError`.
+
+### Recusam com um erro claro
+
+| Projeto | Ficheiro | Linhas |
+|---|---|---|
+| prisma3d | `libprisma3d/src/prisma3d/script/ZenBindings.cpp` | 2873 (`load_threaded_get_status`), 3117 (listas de `Vec2`/`Vec3`) |
+| py3d | `src/Script.cpp` | 55 (triângulos, posições) |
+| animator | `src/script/ScriptHost.cpp` | 1061, 1357, 1561, 2354, 2374, 2447, 2452, 2477, 2623, 2646, 2664, 2977, 3010, 3165, 3329, 3597, 3924 |
+| coco | `src/script/PluginArgs.cpp` | 29, 47, 244 (todas as listas dos plugins) |
+| coco | `PluginHost.cpp`, `PluginMesh.cpp`, `PluginMeshOutline.cpp` | 360 e 422; 105; 32 e 421 |
+| zenforms | `runtime/src/Script.cpp`, `Dialogs.cpp` | 81, 669, 696, 938; 50 |
+
+Um script que hoje passe `zip(...)` a um destes passa a precisar de `list(zip(...))`. Fica certo assim: o próprio CPython recusa um iterador onde
+uma extensão em C pede uma lista.

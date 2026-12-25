@@ -148,12 +148,16 @@ if(ZEN_EXPORT_LIST AND UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
 endif()
 
 # --- Size of the code that runs once ---
-# The compiler, the bytecode files and what waits for the system: -Os takes a third of them, and no loop of a script is there.
-option(ZEN_COLD_SMALL "Release: the files that no script loops in are built for size (-Os)" ON)
+# The compiler, the bytecode files and what waits for the system: -Oz (-Os in gcc) takes a third of them, and no loop of a script is there.
+option(ZEN_COLD_SMALL "Release: the files that no script loops in are built for size" ON)
 if(ZEN_COLD_SMALL AND NOT MSVC AND CMAKE_BUILD_TYPE STREQUAL "Release")
     set(cold ${CORE_SRCS})
     list(FILTER cold INCLUDE REGEX "/(compiler|compiler_expressions|compiler_statements|dataclass_source|emitter|lexer|bytecode|debug|zen_script_info|platform_file|inflate|native_args|process_posix|process_win32|builtin_(errno|http|net|os|path|subprocess|sys|time|xml|zlib))\\.cpp$")
-    set_property(SOURCE ${cold} APPEND PROPERTY COMPILE_OPTIONS -Os)
+    set(small -Os)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        set(small -Oz)
+    endif()
+    set_property(SOURCE ${cold} APPEND PROPERTY COMPILE_OPTIONS ${small})
 endif()
 
 # tests/fuzz forces a GC cycle on every allocation via ZEN_DEBUG_STRESS_GC —

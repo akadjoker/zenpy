@@ -5,8 +5,8 @@
 **
 **   1. Translator: reads a pattern exactly as CPython's Lib/re/_parser.py does (Tokenizer, _parse_sub, _parse,
 **      _escape, _class_escape, _parse_flags), with its messages and positions, and writes the same pattern in a
-**      plain form for the engine: no comments, no verbose mode, no names, literals escaped.
-**   2. The engine: ct::detail::re of ct/regex.hpp (parser, compiler, backtracking runner with a stack of its own).
+**      plain form, which Reader turns into the nodes of the engine.
+**   2. The engine: ct::detail::re of ct/regex.hpp (compiler and backtracking runner with a stack of its own).
 **   3. The Zen side: Pattern, Match, the lazy iterator, re.error, a small cache of compiled patterns.
 **
 ** Usage:
@@ -202,6 +202,7 @@ namespace zen
             RE_A = 256
         };
 
+        ZEN_SMALL_BEGIN
         struct Group
         {
             ct::String name;     /* "" when it has none */
@@ -411,6 +412,12 @@ namespace zen
             }
         };
 
+        unsigned engine_flags(int64_t f)
+        {
+            return (f & RE_I ? engine::F_IgnoreCase : 0u) | (f & RE_M ? engine::F_Multiline : 0u) |
+                   (f & RE_S ? engine::F_DotAll : 0u);
+        }
+
         /* =========================================================
         ** Translator: _parser.py's parse(), with its recursion on groups turned into a stack of levels.
         ** ========================================================= */
@@ -519,16 +526,11 @@ namespace zen
                 last_groups_ = data_->groups.size();
             }
 
+            void put_number(std::uint32_t v) { out.append((const char *)&v, sizeof v); }
             void put_char(std::uint32_t cp)
             {
-                char buf[16];
-                if (ascii_letter((unsigned char)cp) && cp < 128)
-                {
-                    out += (char)cp;
-                    return;
-                }
-                snprintf(buf, sizeof buf, cp < 0x100 ? "\\x%02x" : cp < 0x10000 ? "\\u%04x" : "\\U%08x", (unsigned)cp);
-                out += buf;
+                out += 'L';
+                put_number(cp);
             }
 
             static std::uint32_t code_point(ct::StringView token, size_t from)
@@ -691,23 +693,14 @@ namespace zen
 
             void put_backref(int32_t slot)
             {
-                /* the engine reads two digits at most: the groups past 99 have a name there */
-                out += slot > 99 ? "(?P=_" : "\\";
-                append_int(out, slot);
-                if (slot > 99)
-                    out += ')';
+                out += 'R';
+                put_number((std::uint32_t)slot);
             }
 
             void put_group_open()
             {
                 ++slots_;
-                out += '(';
-                if (slots_ > 99)
-                {
-                    out += "?P<_";
-                    append_int(out, slots_);
-                    out += '>';
-                }
+                out += "(c";
             }
 
             /* ---- one item of a sequence ---- */
@@ -800,9 +793,7 @@ namespace zen
 
             void char_class(size_t here)
             {
-                out += '[';
-                if (src_.match('^'))
-                    out += '^';
+                out += src_.match('^') ? '!' : '[';
                 for (bool any = false;; any = true)
                 {
                     const size_t start = src_.at;
@@ -854,9 +845,9 @@ namespace zen
                         src_.fail(src_.at - (t.size() + 1 + that.size()), m);
                         return;
                     }
-                    put_char(lo.cp);
                     out += '-';
-                    put_char(hi.cp);
+                    put_number(lo.cp);
+                    put_number(hi.cp);
                 }
                 out += ']';
             }
@@ -935,48 +926,35 @@ namespace zen
                 if (max > 1 && data_->groups.size() > last_groups_)
                     data_->looped = true;
 
-                if (c != '{')
-                    out += c;
-                else
+                /* the engine counts to 2**31 - 1: no text has more characters */
+                const uint64_t kMost = 0x7FFFFFFF;
+                const bool open_end = max > kMost;
+                const uint64_t copies = open_end ? min : max;
+                /* x{2,}+ never goes back into a finished copy of x, not even to reach the minimum; the engine's one
+                ** does. It only shows when the item is a group. */
+                if (min > 1 && src_.is('+') && out[last_out_] == '(')
                 {
-                    /* the engine counts to 2**31 - 1: no text has more characters */
-                    const uint64_t kMost = 0x7FFFFFFF;
-                    const bool open_end = max > kMost;
-                    const uint64_t copies = open_end ? min : max;
-                    /* x{2,}+ never goes back into a finished copy of x, not even to reach the minimum; the
-                       engine's one does. It only shows when the item is a group. */
-                    if (min > 1 && src_.is('+') && out[last_out_] == '(')
-                    {
-                        out.insert(last_out_, "(?>");
-                        out += ')';
-                    }
-                    if (copies > kUnroll)
-                    {
-                        if (behind_ >= 0)
-                        {
-                            if (copies > 65535)
-                            {
-                                src_.fail(0, "the repetition number is too large", ReError::OVERFLOW_);
-                                return;
-                            }
-                        }
-                        else
-                        {
-                            out.insert(last_out_, "(?:");
-                            out += "|(?!))";
-                        }
-                    }
-                    out += '{';
-                    append_int(out, (int64_t)(min > kMost ? kMost : min));
-                    out += ',';
-                    if (!open_end)
-                        append_int(out, (int64_t)max);
-                    out += '}';
+                    out.insert(last_out_, "(>");
+                    out += ')';
                 }
-                if (src_.match('?'))
-                    out += '?';
-                else if (src_.match('+'))
-                    out += '+';
+                if (copies > kUnroll)
+                {
+                    if (behind_ < 0)
+                    {
+                        out.insert(last_out_, "(:");
+                        out += "|(1))";
+                    }
+                    else if (copies > 65535)
+                    {
+                        src_.fail(0, "the repetition number is too large", ReError::OVERFLOW_);
+                        return;
+                    }
+                }
+                out += '{';
+                put_number((std::uint32_t)(min > kMost ? kMost : min));
+                put_number(open_end ? 0xFFFFFFFFu : (std::uint32_t)max);
+                const char mode = src_.match('?') ? engine::R_Lazy : src_.match('+') ? engine::R_Possessive : engine::R_Greedy;
+                out += mode;
             }
 
             /* ---- groups ---- */
@@ -1081,7 +1059,7 @@ namespace zen
                 begin_item(OTHER);
                 put_group_open();
                 if ((size_t)gid < marked_.size() && marked_[(size_t)gid])
-                    out += "(?:";
+                    out += "(:";
                 Group g;
                 g.name = ct::String(name.data(), name.size());
                 g.slot = slots_;
@@ -1113,12 +1091,12 @@ namespace zen
                     return;
                 case ':':
                     begin_item(OTHER);
-                    out += "(?:";
+                    out += "(:";
                     push_level(PLAIN, start);
                     return;
                 case '>':
                     begin_item(OTHER);
-                    out += "(?>";
+                    out += "(>";
                     push_level(PLAIN, start);
                     return;
                 case '#':
@@ -1165,8 +1143,8 @@ namespace zen
             void open_look(size_t start, char side, bool behind)
             {
                 begin_item(OTHER);
-                out += behind ? "(?<" : "(?";
-                out += side;
+                out += '(';
+                out += (char)('0' + (behind ? 2 : 0) + (side == '!'));
                 push_level(LOOK, start);
                 if (behind && behind_ < 0)
                 {
@@ -1259,7 +1237,7 @@ namespace zen
                 if (!check_behind(cond.group))
                     return;
                 begin_item(OTHER);
-                out += "(?:";
+                out += "(:";
                 if (!marked_.empty())
                 {
                     if ((size_t)cond.group >= marks_.size() || marks_[(size_t)cond.group] == 0)
@@ -1274,7 +1252,7 @@ namespace zen
             }
             void put_condition_else(int32_t group)
             {
-                out += "|(?!";
+                out += "|(1";
                 if (!marked_.empty())
                     put_backref(marks_[(size_t)group]);
                 out += ')';
@@ -1429,27 +1407,12 @@ namespace zen
                     return;
                 }
                 begin_item(OTHER);
-                out += "(?";
-                put_flags(add);
-                if (del & (RE_I | RE_M | RE_S))
-                {
-                    out += '-';
-                    put_flags(del);
-                }
-                out += ':';
+                out += "(f";
+                out += (char)engine_flags(add);
+                out += (char)engine_flags(del);
                 push_level(PLAIN, start);
                 verbose_ = (verbose_ || (add & RE_X)) && !(del & RE_X);
             }
-            void put_flags(int64_t f)
-            {
-                if (f & RE_I)
-                    out += 'i';
-                if (f & RE_M)
-                    out += 'm';
-                if (f & RE_S)
-                    out += 's';
-            }
-
             /* fix_flags, then what parse() checks once everything is read */
             bool finish()
             {
@@ -1468,7 +1431,316 @@ namespace zen
             }
         };
 
-        bool compile_pattern(VM *vm, ct::StringView pattern, int64_t flags, PatternData *data, ReError *err)
+        /* What the Translator writes, read into the engine's nodes. It is no pattern any more, so nothing in it can be
+        ** wrong but its depth, and it takes a tenth of the code of the engine's own parser:
+        **   L cp        a character                \ letter    an anchor or a class (\b, \d); . ^ $ stand as they are
+        **   [ or !      a class (!: negated): L cp, - lo hi, \ letter, and then ]
+        **   { min max mode   the item before it, repeated; max -1: no end
+        **   R slot      the text of a group        |   the next alternative
+        **   ( kind ... )     c: captures  : plain  > atomic  0 to 3: engine::LookKind  f on off: flags
+        ** The numbers are four bytes. */
+        class Reader
+        {
+        public:
+            const char *error = nullptr;
+
+            Reader(const char *text, unsigned flags, engine::Program &program, ct::Vector<engine::Node> &nodes)
+                : p_(text), flags_(flags), program_(program), nodes_(nodes)
+            {
+            }
+
+            /* The node of what stands up to a ')' or the end, or -1 with `error` set. */
+            int alternatives()
+            {
+                if (++depth_ > 200)
+                    return fail("pattern nesting too deep");
+                int all = sequence();
+                if (all >= 0 && *p_ == '|')
+                {
+                    int last = all;
+                    all = node(engine::N_Alt);
+                    nodes_[(size_t)all].child = last;
+                    while (*p_ == '|')
+                    {
+                        ++p_;
+                        const int next = sequence();
+                        if (next < 0)
+                            return -1;
+                        nodes_[(size_t)last].next = next;
+                        last = next;
+                    }
+                    all = one_class(all);
+                }
+                --depth_;
+                return all;
+            }
+
+        private:
+            const char *p_;
+            unsigned flags_;
+            engine::Program &program_;
+            ct::Vector<engine::Node> &nodes_;
+            int depth_ = 0;
+
+            int fail(const char *message)
+            {
+                error = message;
+                return -1;
+            }
+            int32_t number()
+            {
+                int32_t v;
+                memcpy(&v, p_, sizeof v);
+                p_ += sizeof v;
+                return v;
+            }
+            int node(std::uint8_t kind, int32_t a = 0, int32_t b = 0, std::uint8_t flag = 0)
+            {
+                engine::Node n;
+                n.kind = kind;
+                n.flag = flag;
+                n.a = a;
+                n.b = b;
+                n.child = -1;
+                n.next = -1;
+                nodes_.push_back(n);
+                return (int)nodes_.size() - 1;
+            }
+            int class_node(engine::CharClass &c)
+            {
+                program_.classes.push_back(static_cast<engine::CharClass &&>(c));
+                return node(engine::N_Class, (int32_t)program_.classes.size() - 1);
+            }
+
+            int sequence()
+            {
+                const int all = node(engine::N_Concat);
+                int last = -1;
+                while (*p_ && *p_ != ')' && *p_ != '|')
+                {
+                    int one = atom();
+                    if (one < 0)
+                        return -1;
+                    if (*p_ == '{')
+                    {
+                        ++p_;
+                        const int32_t min = number(), max = number();
+                        const int again = node(engine::N_Repeat, min, max, (std::uint8_t)*p_++);
+                        nodes_[(size_t)again].child = one;
+                        one = again;
+                    }
+                    if (last < 0)
+                        nodes_[(size_t)all].child = one;
+                    else
+                        nodes_[(size_t)last].next = one;
+                    last = one;
+                }
+                return all;
+            }
+
+            int atom()
+            {
+                const std::uint8_t fold = (flags_ & engine::F_IgnoreCase) != 0;
+                const bool lines = (flags_ & engine::F_Multiline) != 0;
+                const char c = *p_++;
+                switch (c)
+                {
+                case 'L':
+                    return node(engine::N_Char, number(), 0, fold);
+                case 'R':
+                    return node(engine::N_Backref, number(), 0, fold);
+                case '.':
+                    return node(engine::N_Any, 0, 0, (flags_ & engine::F_DotAll) != 0);
+                case '^':
+                    return node(engine::N_Assert, lines ? engine::As_BolMulti : engine::As_Bol);
+                case '[':
+                case '!':
+                    return char_class(c == '!');
+                case '$':
+                    return node(engine::N_Assert, lines ? engine::As_EolMulti : engine::As_Eol);
+                case '\\':
+                {
+                    static const char kAnchors[] = "AZbB"; /* in the order of the engine: As_Begin, As_End, As_WordB, ... */
+                    const char *anchor = (const char *)memchr(kAnchors, *p_, 4);
+                    if (anchor)
+                    {
+                        ++p_;
+                        return node(engine::N_Assert, engine::As_Begin + (int32_t)(anchor - kAnchors));
+                    }
+                    engine::CharClass one;
+                    add_letter(one);
+                    return class_node(one);
+                }
+                default:
+                    return group();
+                }
+            }
+
+            int group()
+            {
+                const unsigned before = flags_;
+                const char c = *p_++;
+                std::uint8_t kind = engine::N_Group;
+                int32_t a = -1, width_of = 0;
+                if (c == 'c')
+                {
+                    a = (int32_t)++program_.ngroups;
+                    if (a >= 1 << 15)
+                        return fail("too many groups");
+                }
+                else if (c == 'f')
+                {
+                    flags_ |= (unsigned char)p_[0];
+                    flags_ &= ~(unsigned)(unsigned char)p_[1];
+                    p_ += 2;
+                }
+                else if (c == '>')
+                {
+                    kind = engine::N_Atomic;
+                    a = 0;
+                }
+                else if (c != ':')
+                {
+                    kind = engine::N_Look;
+                    a = c - '0';
+                }
+                const int body = alternatives();
+                if (body < 0)
+                    return -1;
+                ++p_; /* the ')' */
+                flags_ = before;
+                if (kind == engine::N_Look && a >= engine::L_Behind)
+                {
+                    width_of = width(body);
+                    if (width_of < 0)
+                        return fail("look-behind requires fixed-width pattern");
+                }
+                const int n = node(kind, a, width_of);
+                nodes_[(size_t)n].child = body;
+                return n;
+            }
+
+            void add_letter(engine::CharClass &out)
+            {
+                const char c = *p_++;
+                switch (c)
+                {
+                case 'd':
+                    out.add_digit();
+                    return;
+                case 'D':
+                    out.add_not_digit();
+                    return;
+                case 'w':
+                    out.add_word();
+                    return;
+                case 'W':
+                    out.add_not_word();
+                    return;
+                case 's':
+                    out.add_space();
+                    return;
+                default:
+                    out.add_not_space();
+                    return;
+                }
+            }
+
+            int char_class(bool negated)
+            {
+                engine::CharClass out;
+                out.negated = negated;
+                for (;;)
+                {
+                    const char c = *p_++;
+                    if (c == ']')
+                        break;
+                    if (c == '\\')
+                    {
+                        add_letter(out);
+                        continue;
+                    }
+                    const std::uint32_t lo = (std::uint32_t)number();
+                    out.add(lo, c == '-' ? (std::uint32_t)number() : lo);
+                }
+                if (flags_ & engine::F_IgnoreCase)
+                    out.fold_case();
+                return class_node(out);
+            }
+
+            /* a|b|[cd]: one class does the work of the alternatives, without a choice to come back to. */
+            int one_class(int all)
+            {
+                engine::CharClass merged;
+                for (int c = nodes_[(size_t)all].child; c >= 0; c = nodes_[(size_t)c].next)
+                {
+                    const int item = nodes_[(size_t)c].child;
+                    if (item < 0 || nodes_[(size_t)item].next >= 0)
+                        return all;
+                    const engine::Node &n = nodes_[(size_t)item];
+                    if (n.kind == engine::N_Char && n.a < 128)
+                    {
+                        const std::uint32_t a = (std::uint32_t)n.a;
+                        merged.add(a, a);
+                        if (n.flag && ascii_letter((unsigned char)a))
+                            merged.add(a ^ 32, a ^ 32);
+                    }
+                    else if (n.kind == engine::N_Class && !program_.classes[(size_t)n.a].negated)
+                    {
+                        const engine::CharClass &from = program_.classes[(size_t)n.a];
+                        for (int i = 0; i < 8; i++)
+                            merged.bits[i] |= from.bits[i];
+                        for (size_t i = 0; i < from.ranges.size(); i++)
+                            merged.ranges.push_back(from.ranges[i]);
+                    }
+                    else
+                        return all;
+                }
+                return class_node(merged);
+            }
+
+            /* The characters it always takes, or -1 when that varies. */
+            int width(int at) const
+            {
+                const engine::Node &n = nodes_[(size_t)at];
+                const int64_t most = 0x7FFFFFFF;
+                int64_t total = 0;
+                switch (n.kind)
+                {
+                case engine::N_Char:
+                case engine::N_Any:
+                case engine::N_Class:
+                    return 1;
+                case engine::N_Concat:
+                case engine::N_Alt:
+                    for (int c = n.child; c >= 0; c = nodes_[(size_t)c].next)
+                    {
+                        const int w = width(c);
+                        if (w < 0 || (n.kind == engine::N_Alt && c != n.child && w != total))
+                            return -1;
+                        total = n.kind == engine::N_Alt ? w : total + w;
+                        if (total > most)
+                            total = most;
+                    }
+                    return (int)total;
+                case engine::N_Repeat:
+                    total = width(n.child);
+                    if (n.a != n.b || total < 0)
+                        return -1;
+                    total *= n.a;
+                    return (int)(total > most ? most : total);
+                case engine::N_Group:
+                case engine::N_Atomic:
+                    return width(n.child);
+                case engine::N_Backref:
+                    return -1;
+                default:
+                    return 0;
+                }
+            }
+        };
+
+        ZEN_NOINLINE bool compile_pattern(VM *vm, ct::StringView pattern, int64_t flags, PatternData *data, ReError *err)
         {
             Translator first(vm, pattern, flags, data, err);
             if (!first.run())
@@ -1485,26 +1757,19 @@ namespace zen
                 text = &second.out;
             }
 
-            unsigned ef = engine::F_Ascii;
-            if (data->flags & RE_I)
-                ef |= engine::F_IgnoreCase;
-            if (data->flags & RE_M)
-                ef |= engine::F_Multiline;
-            if (data->flags & RE_S)
-                ef |= engine::F_DotAll;
             ct::Vector<engine::Node> nodes;
-            nodes.reserve(text->size() / 2 + 4);
-            engine::Parser parser(text->data(), text->size(), ef, data->program, nodes);
-            if (!parser.parse())
+            nodes.reserve(text->size() / 5 + 4);
+            Reader reader(text->c_str(), engine_flags(data->flags), data->program, nodes);
+            const int root = reader.alternatives();
+            if (root < 0)
             {
-                /* the position is one in the translated text: it means nothing to the caller */
                 err->kind = ReError::RE;
-                err->msg = parser.error();
+                err->msg = reader.error;
                 err->has_pos = false;
                 return false;
             }
             engine::Compiler compiler(data->program, nodes);
-            compiler.compile(parser.root());
+            compiler.compile(root);
             return true;
         }
 
@@ -1525,6 +1790,7 @@ namespace zen
             return bytes / sizeof(engine::Frame);
         }
 
+        ZEN_SMALL_END
         class Matcher
         {
         public:
@@ -1592,6 +1858,7 @@ namespace zen
             ST_COUNT = ST_CACHE + kCacheSlots
         };
 
+        ZEN_SMALL_BEGIN
         ObjArray *state_of(VM *vm)
         {
             /* where it was last time: right for as long as one VM runs on the thread, checked by name */
@@ -1970,6 +2237,7 @@ namespace zen
 
         void match_dtor(VM *, void *data) { free(data); }
 
+        ZEN_SMALL_END
         MatchData *match_data(Value v)
         {
             if (!is_instance(v))
@@ -2098,6 +2366,7 @@ namespace zen
             return 1;
         }
 
+        ZEN_SMALL_BEGIN
         int match_groups(VM *vm, Value *args, int nargs)
         {
             static const Signature sig = {"groups", {"default"}, 1, 0, false};
@@ -2422,7 +2691,7 @@ namespace zen
         };
 
         /* The template of `repl`, or the error raised with `repl` as its pattern. */
-        bool make_template(VM *vm, Value repl, const PatternData *p, Template *t)
+        ZEN_NOINLINE bool make_template(VM *vm, Value repl, const PatternData *p, Template *t)
         {
             if (!is_string(repl))
             {
@@ -2477,6 +2746,7 @@ namespace zen
             size_t to;
         };
 
+        ZEN_SMALL_END
         /* state_init: pos and endpos cut to the text. False: nothing can match (pos after endpos). */
         bool range_of(const ObjString *s, int64_t pos, int64_t endpos, Range *r)
         {
@@ -2528,6 +2798,7 @@ namespace zen
             return caps[2 * slot + 1] == kNoPos ? none : piece(vm, s, caps[2 * slot], caps[2 * slot + 1]);
         }
 
+        ZEN_SMALL_BEGIN
         int do_findall(VM *vm, Value *args, Value pattern, Value text, int64_t pos, int64_t endpos)
         {
             GC *gc = &vm->get_gc();
@@ -3139,6 +3410,7 @@ namespace zen
             vm->module_define("Match", state->data[ST_MATCH]);
             vm->module_define("error", state->data[ST_ERROR]);
         }
+        ZEN_SMALL_END
 
         const NativeReg re_functions[] = {
             {"compile", nat_compile, -1, 0},

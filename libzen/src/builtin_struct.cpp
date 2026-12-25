@@ -73,7 +73,6 @@ namespace zen
     {
         bool native_big = is_big_endian();
         bool target_big = native_big; /* default = native */
-        const bool standard = *fmt && strchr("<>!=", *fmt);
         const char *p = fmt;
 
         /* Optional byte-order prefix */
@@ -82,6 +81,7 @@ namespace zen
         else if (*p == '=' || *p == '@') { ++p; } /* native */
 
         *need_swap = (target_big != native_big);
+        const bool standard = p != fmt && *fmt != '@';
 
         int count = 0;
         while (*p)

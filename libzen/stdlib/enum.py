@@ -7,12 +7,20 @@ class auto:
         pass
 
 
+class _Members(dict):
+    def __setitem__(self, key, value):
+        raise TypeError("'mappingproxy' object does not support item assignment")
+
+    def __delitem__(self, key):
+        raise TypeError("'mappingproxy' object does not support item deletion")
+
+
 class Enum:
     name = None
     value = None
 
-    def __enum__(self):
-        pass
+    def __enum__(self):         # the VM calls it with the dict of the members, for __members__
+        return _Members(self)
 
     def __str__(self):
         return type(self).__name__ + "." + self.name

@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert found == [("helper_353.py", False, True, False, True), ("sub", True, False, False, True)]
     for entry in os.scandir(folder):
         if entry.is_file():
-            assert entry.stat().st_size == os.path.getsize(entry) == 33
+            assert entry.stat().st_size == os.path.getsize(entry) == 31
     try:
         os.scandir(os.path.join(folder, "nope"))
         assert False

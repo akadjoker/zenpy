@@ -404,54 +404,6 @@ class IntFlag(IntEnum):
         return type(self)(~self.value)
 
 
-class StrEnum(Enum):
-    def __init__(self, value):
-        if isinstance(value, int):      # auto()
-            self.value = self.name.lower()
-
-    def __str__(self):
-        return self.value
-
-    def __format__(self, spec):
-        return format(self.value, spec)
-
-    def __hash__(self):
-        return hash(self.value)
-
-    def __eq__(self, other):
-        return self.value == (other.value if isinstance(other, StrEnum) else other)
-
-    def __lt__(self, other):
-        return self.value < str(other)
-
-    def __len__(self):
-        return len(self.value)
-
-    def __iter__(self):
-        return iter(self.value)
-
-    def __contains__(self, text):
-        return text in self.value
-
-    def __add__(self, other):
-        return self.value + str(other)
-
-    def __radd__(self, other):
-        return other + self.value
-
-    def upper(self):
-        return self.value.upper()
-
-    def lower(self):
-        return self.value.lower()
-
-    def startswith(self, start):
-        return self.value.startswith(start)
-
-    def split(self, sep=None):
-        return self.value.split(sep)
-
-
 def unique(cls):
     twice = [name + " -> " + member.name for name, member in cls.__members__.items() if name != member.name]
     if twice:

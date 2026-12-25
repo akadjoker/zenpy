@@ -137,7 +137,8 @@ sign, `#`, `0`, width, `,` and `_`, precision, types `b c d e E f F g G n o s x 
   (`m.SCALE = 5`, `m.helper = other`), and `m.counter` reads what the module's functions changed with `global counter`.
   A new attribute (`m.extra = 1`) can be read as `m.extra` but is not a name the module's code can use.
 - `import a.b.c` binds `a`, with `b` and `c` reachable in it, and runs the `__init__.py` of `a` and `a.b` first, as in
-  Python (it used to bind `c`); `import a.b.c as m` binds the module itself.
+  Python (it used to bind `c`); `import a.b.c as m` binds the module itself. `from a import x` finds the module `a/x.py`,
+  `from . import x` and `from ..b import y` work inside a package, and a name that is not there is an `ImportError`.
 - `os.path` has `exists`, `isfile`, `isdir`, `join`, `basename`, `dirname`, `split`, `splitext`, `abspath`, `realpath`,
   `samefile`, `normpath`, `isabs`, `expanduser`, `getsize`, and `ext`, `stem`, `norm` of the `path` module;
   `import os.path`, `import os.path as p` and `from os.path import join` work. `split` and `splitext` return a list (a tuple
@@ -162,7 +163,7 @@ sign, `#`, `0`, width, `,` and `_`, precision, types `b c d e E f F g G n o s x 
   it; there is no `__kwdefaults__` or `__module__`, and a class has no `__annotations__`.
 - `errno` has the common codes and no `errorcode`. `io` has `StringIO` (positions count bytes), not `BytesIO`.
 - `__doc__` is there for the file and for classes, not for functions. `Cls.__bases__` and `Cls.__mro__` are lists.
-- `__file__` is the path the script was started with, not made absolute.
+- `__file__` starts at the root, also in an imported module. With a host that reads files its own way it is the path the host gave.
 - `random`, `heapq`, and the rest of Python's `math` (see their pages).
 - `sys` has `argv`, `stdin`, `stdout`, `stderr`, `exit`, `platform`, `maxsize`, `version`, `version_info` (a list) and
   `byteorder` ([zenpy_sys.md](zenpy_sys.md)). A host such as the animator has it only if it
@@ -199,7 +200,7 @@ shows the file, the line, the function, the line of source and a caret under the
 - Ints have 64 bits. A result past them is an `OverflowError` where CPython goes on with a longer int: `+`, `-`, unary `-`, `*`
   (`2**40 * 2**40`), `//` (`-2**63 // -1`), `divmod`, `sum()`, `math.prod`, `int("9" * 40)` and `1 << 64`. When the same
   expression cuts it at once (`(h * 31 + c) % m`, `(a + b) & mask`), the value is CPython's.
-  `**` and `2 ** 63 - 1` become floats (an `OverflowError` past the double range). An integer literal past
+  `**` is the same: `9 ** 20` is an error, and `2 ** 63 - 1`, `10 ** 30 % 7`, `-2 ** 63` and `1 / 2 ** 100` are right. An integer literal past
   64 bits is a compile error ("Integer literal too large"); `-9223372036854775808` is fine.
 - `math.dist` and `math.hypot` can differ from CPython in the last digit: CPython rounds the norm correctly, zen sums
   scaled squares (`dist`) or uses the C library's `hypot`.
@@ -211,7 +212,7 @@ shows the file, the line, the function, the line of source and a caret under the
   when they are called: a change to `b` before `z` is read is not seen (CPython reads the lists as it goes). As the
   iterable of a `for`, of a list, set or dict comprehension or of a generator expression passed to a call
   (`sum(x * y for x, y in zip(a, b))`) they are live, as in Python.
-- `**` past 64 bits becomes a float, and a float result past the double range (`10.0 ** 400`, `10 ** 400`,
+- A float result past the double range (`10.0 ** 400`,
   `math.exp(1000)`, `math.pow`, `sinh`, `cosh`, `exp2`, `expm1`) is an `OverflowError`, as in CPython.
 - A `*` width or precision in `%` formatting (`"%*d"`) is a `ValueError` (build the format string or use `str.format`);
   `frozenset` is a `set`: it can be changed and prints as one; a set can be a key, by

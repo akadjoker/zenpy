@@ -356,6 +356,8 @@ namespace zen
             module_namespace_ = on;
             private_globals_ = on;
         }
+        /* The dotted name an import gives the file, for `from . import x`. It must live as long as the compile. */
+        void set_module_name(const char *name) { module_name_ = name; }
     private:
         friend class VM;
         /* compile() without keeping the result: for eval and import, which root
@@ -968,6 +970,7 @@ namespace zen
         static const int kMaxCompileErrors = 12;
         const char *current_file_;
 
+        const char *module_name_ = nullptr;
         bool private_globals_ = false;
         bool module_namespace_ = false;
         static const int kMaxModuleNames = 512;

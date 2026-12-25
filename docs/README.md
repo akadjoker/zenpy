@@ -43,6 +43,7 @@ Always available in the `zen` binary.
 | [**textwrap**](zenpy_textwrap.md) | `wrap`, `fill`, `dedent`, `indent`, `shorten` | |
 | [**argparse**](zenpy_argparse.md) | Python's command lines, with its help and messages | |
 | [**optparse**](zenpy_optparse.md) | The older command lines, for scripts that use them | |
+| [**unittest**](zenpy_unittest.md) | `TestCase`, the assertions and the runner of Python | |
 | [**urllib.parse**](zenpy_urllib_parse.md) | Addresses and their `%xx` texts, `urlencode`, `parse_qs` | |
 | [**pathlib, shutil, tempfile**](zenpy_pathlib.md) | `Path`; copy, move and remove folders; temporary files | |
 | [**fractions**](zenpy_fractions.md) | `Fraction` | 1 class |

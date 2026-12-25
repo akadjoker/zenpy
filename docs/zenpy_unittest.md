@@ -35,5 +35,5 @@ Differences:
 - `main()` runs every subclass of `TestCase` that the program has made, in the order of their names: also one that an
   imported file defines and the program does not name.
 - The message of two lists, strings or dicts that differ has no line by line comparison, and the report has no `^^^^` line.
-- `setUpModule` and `tearDownModule` are not called.
+- An error in `setUpModule` or `tearDownModule` ends the program.
 - Not there: `assertWarns`, `assertLogs`, `addTypeEqualityFunc`, `IsolatedAsyncioTestCase`, `unittest.mock`, `discover`.

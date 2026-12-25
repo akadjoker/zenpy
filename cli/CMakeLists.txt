@@ -10,7 +10,7 @@ foreach(cfg DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
     set_target_properties(zen PROPERTIES RUNTIME_OUTPUT_DIRECTORY_${cfg} ${ZEN_BIN_DIR})
 endforeach()
 if(NOT MSVC)
-    target_compile_options(zen PRIVATE $<$<CONFIG:Release>:-O3>)
+    target_compile_options(zen PRIVATE $<$<CONFIG:Release>:-Os>) # the command line runs once
 endif()
 target_compile_definitions(zen PRIVATE $<$<CONFIG:Release>:NDEBUG>)
 target_link_libraries(zen zen_static)

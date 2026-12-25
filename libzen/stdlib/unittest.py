@@ -727,7 +727,12 @@ class TextTestRunner:
         result.failfast = self.failfast
         start = perf_counter()
         result.startTestRun()
-        test(result)
+        module = sys.modules["__main__"]
+        for name in ("setUpModule", "", "tearDownModule"):
+            if not name:
+                test(result)
+            elif hasattr(module, name):
+                getattr(module, name)()
         result.stopTestRun()
         took = perf_counter() - start
         result.printErrors()

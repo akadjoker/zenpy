@@ -67,6 +67,12 @@ class Alpha(unittest.TestCase):
 class Beta(TestCase):
     def test_1(self): pass
 
+def setUpModule():
+    log.append("module up")
+
+def tearDownModule():
+    log.append("module down")
+
 class Gamma(TestCase):
     @classmethod
     def setUpClass(cls):
@@ -465,7 +471,7 @@ UNEXPECTED SUCCESS: test_unexpected (__main__.Alpha.test_unexpected)
 Ran 12 tests
 FAILED (failures=3, errors=2, skipped=4, expected failures=1, unexpected successes=1)
 12 2 3 False
-['up class', 'tear test_bad', 'cleanup test_bad', 'tear test_cond2', 'cleanup test_cond2', 'tear test_equal', 'cleanup test_equal', 'tear test_error', 'cleanup test_error', 'tear test_expected', 'cleanup test_expected', 'tear test_skip', 'cleanup test_skip', 'tear test_sub', 'cleanup test_sub', 'tear test_unexpected', 'cleanup test_unexpected', 'down class', 'up class', 'tear test_bad', 'cleanup test_bad', 'tear test_cond2', 'cleanup test_cond2', 'tear test_equal', 'cleanup test_equal', 'tear test_error', 'cleanup test_error', 'tear test_expected', 'cleanup test_expected', 'tear test_skip', 'cleanup test_skip', 'tear test_sub', 'cleanup test_sub', 'tear test_unexpected', 'cleanup test_unexpected', 'down class', 'up class', 'tear test_bad', 'cleanup test_bad', 'tear test_cond2', 'cleanup test_cond2', 'tear test_equal', 'cleanup test_equal', 'tear test_error', 'cleanup test_error', 'tear test_expected', 'cleanup test_expected', 'tear test_skip', 'cleanup test_skip', 'tear test_sub', 'cleanup test_sub', 'tear test_unexpected', 'cleanup test_unexpected', 'down class']
+['module up', 'up class', 'tear test_bad', 'cleanup test_bad', 'tear test_cond2', 'cleanup test_cond2', 'tear test_equal', 'cleanup test_equal', 'tear test_error', 'cleanup test_error', 'tear test_expected', 'cleanup test_expected', 'tear test_skip', 'cleanup test_skip', 'tear test_sub', 'cleanup test_sub', 'tear test_unexpected', 'cleanup test_unexpected', 'down class', 'module down', 'module up', 'up class', 'tear test_bad', 'cleanup test_bad', 'tear test_cond2', 'cleanup test_cond2', 'tear test_equal', 'cleanup test_equal', 'tear test_error', 'cleanup test_error', 'tear test_expected', 'cleanup test_expected', 'tear test_skip', 'cleanup test_skip', 'tear test_sub', 'cleanup test_sub', 'tear test_unexpected', 'cleanup test_unexpected', 'down class', 'module down', 'module up', 'up class', 'tear test_bad', 'cleanup test_bad', 'tear test_cond2', 'cleanup test_cond2', 'tear test_equal', 'cleanup test_equal', 'tear test_error', 'cleanup test_error', 'tear test_expected', 'cleanup test_expected', 'tear test_skip', 'cleanup test_skip', 'tear test_sub', 'cleanup test_sub', 'tear test_unexpected', 'cleanup test_unexpected', 'down class', 'module down']
 11 ['test_bad', 'test_cond', 'test_cond2', 'test_equal', 'test_error', 'test_expected', 'test_never', 'test_skip', 'test_sub', 'test_unexpected']
 assertEqual | 1 != 2
 assertEqual | 1 != 2 : why

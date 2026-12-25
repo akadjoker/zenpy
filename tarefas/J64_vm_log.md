@@ -53,6 +53,7 @@ Corrida final `51724819702` (`20e23ea`): tests (437), sanitizers, gc-stress, mea
 - `Color.__members__` é uma cópia que não aceita atribuições (`cee4601`): TypeError como no CPython, e `list(Color)` fica igual.
 - Uma função interna que lê uma variável ainda sem valor dá NameError (`0216cb7`): a análise que já existia para as leituras da própria função
   passou a ver também o que as funções internas leem. Só essas variáveis levam teste; as contagens de `points` ficaram iguais.
+  Corrida `51730363293` (`00e8845`): tudo verde menos a opção de tamanho 15, desligada de origem.
   Antes dava `None`, ou o que o registo tinha de antes. O binário sem símbolos não cresceu (1 191 664).
 
 ## Fica por fazer

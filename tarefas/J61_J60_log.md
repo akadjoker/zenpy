@@ -144,7 +144,7 @@ O `standard` subiu 135 KB desde o fecho anterior (1 204 048). Antes de um corte 
 módulos `.py` 31 KB (empacotados), `dataclass_source` 33, `vm_dispatch` 27, compilador 16, `io` 6, exceções 5, `os` 5, ficheiros 4, `sys` 4, `math` 3,
 `errno` 3, o resto 15. O corte: `dataclass_source` e `errno` passaram para a lista dos compilados para tamanho (`ZEN_COLD_SMALL`).
 
-Os dezasseis módulos novos somam cerca de 24 KB; passá-los para o perfil `full` não chega ao alvo e um `import argparse` deixava de dar. Só
-tirar o `re` (103 KB) chega lá, e não o fiz: é dos módulos mais usados (362 de 2 684 scripts).
+Os dezasseis módulos novos somam cerca de 23 KB; passá-los para o perfil `full` não chega ao alvo e um `import argparse` deixava de dar. Só
+tirar o `re` (103 KB) chega perto (cerca de 1 236 000), e não o fiz: é dos módulos mais usados (362 de 2 684 scripts).
 
 `os.cpu_count()` usava `std::thread` e partia a ligação com `ZEN_NO_LIBSTDCXX`; já não usa (`6785eba`).

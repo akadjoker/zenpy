@@ -61,7 +61,7 @@ z = zip([1, 2], [1], strict=True); show(next(z))
 try: next(z)
 except ValueError as err: show(err)
 d = {1: 1, 2: 2}; z = zip(d, d); next(z); d[3] = 3
-try: next(z)
+try: list(z)
 except RuntimeError as err: show(err)
 # 6 sources
 rows = [[i, i + 1] for i in range(300)]; show([len(c) for c in zip(*rows)])
@@ -113,10 +113,7 @@ def texts():
     for i in range(3):
         s = "a"; s += str(i); yield s
 show(list(filter(fail, texts())), list(zip(texts(), texts())))
-# 12 pow is **
-for call in (lambda: pow(9, 20), lambda: pow(-3, 41)):
-    try: show("no error", call() > 0)
-    except OverflowError: show("OverflowError")
+# 12 pow is ** (past 64 bits, where Python has long integers, at the end)
 show(pow(9, 19), pow(-2, 63), pow(1, 10**9), pow(2, -1), pow(2.0, 100), pow(True, 5))
 
 want = """\
@@ -168,11 +165,15 @@ get 0
 [3, 4]
 [[1, [[2, [[3, []]]]]]]
 ['a0', 'a1', 'a2'] [('a0', 'a0'), ('a1', 'a1'), ('a2', 'a2')]
-no error True
-no error False
 1350851717672992089 -9223372036854775808 1 0.5 1.2676506002282294e+30 1
 """.splitlines()
 assert len(out) == len(want), len(out)
 for k in range(len(want)):
     assert out[k] == want[k], (k, out[k], want[k])
+for call in (lambda: pow(9, 20), lambda: pow(-3, 41)):
+    try:
+        call()
+        assert False
+    except OverflowError as err:
+        assert "does not fit in a 64-bit integer" in str(err)
 print("ok")

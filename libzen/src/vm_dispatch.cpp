@@ -655,7 +655,7 @@ namespace zen
         const int n = (int)f[1].as.integer; /* 0: finished */
         if (n == 0)
             return 0;
-        if (iterator_depth_ >= kMaxFiberDepth && c_stack_low())
+        if (iterator_depth_ >= kStackAskDepth && c_stack_low())
         {
             runtime_error("RecursionError: maximum recursion depth exceeded (iterators inside iterators)");
             return -1;

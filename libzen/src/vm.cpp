@@ -719,7 +719,7 @@ namespace zen
             const int so = bound ? 1 : 0;
             Value *base = fiber->stack_top;
             int required_slots = nargs + so > cl->func->num_regs ? nargs + so : cl->func->num_regs;
-            if (fiber->frame_count >= kMaxFiberDepth && reentry_limit(fiber))
+            if (fiber->frame_count >= kStackAskDepth && reentry_limit(fiber))
                 return val_nil();
             if (base + required_slots > fiber->stack + fiber->stack_capacity)
             {
@@ -2417,7 +2417,7 @@ namespace zen
             runtime_error("ValueError: generator already executing");
             return false;
         }
-        if (fiber_depth_ >= kMaxFiberDepth && c_stack_low())
+        if (fiber_depth_ >= kStackAskDepth && c_stack_low())
         {
             runtime_error("RecursionError: maximum recursion depth exceeded (generators inside generators)");
             return false;
@@ -2962,7 +2962,7 @@ namespace zen
                         return gen ? val_obj((Obj *)gen) : val_nil();
                     }
                     ObjFiber *fiber = current_fiber_;
-                    if (fiber->frame_count >= kMaxFiberDepth && reentry_limit(fiber))
+                    if (fiber->frame_count >= kStackAskDepth && reentry_limit(fiber))
                         return val_nil();
                     Value *base = fiber->stack_top;
                     base[0] = instance; /* self */
@@ -3053,7 +3053,7 @@ namespace zen
                 return gen ? val_obj((Obj *)gen) : val_nil();
             }
             ObjFiber *fiber = current_fiber_;
-            if (fiber->frame_count >= kMaxFiberDepth && reentry_limit(fiber))
+            if (fiber->frame_count >= kStackAskDepth && reentry_limit(fiber))
                 return val_nil();
             Value *base = fiber->stack_top;
             base[0] = instance; /* self */
@@ -3131,7 +3131,7 @@ namespace zen
             ObjFiber *fiber = current_fiber_;
             Value *base = fiber->stack_top;
 
-            if (fiber->frame_count >= kMaxFiberDepth && reentry_limit(fiber))
+            if (fiber->frame_count >= kStackAskDepth && reentry_limit(fiber))
                 return val_nil();
             if (base + cl->func->num_regs > fiber->stack + fiber->stack_capacity)
             {

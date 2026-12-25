@@ -150,6 +150,7 @@ namespace zen
     constexpr int kMaxRegs = 250;                   /* registers per call frame */
     constexpr int kMaxFrames = 2000;                /* max call depth */
     constexpr int kMaxFiberDepth = 64;              /* max nested fiber resumes (C stack) */
+    constexpr int kStackAskDepth = 8;               /* from here on, what nests on the C stack asks how much is left: a thread may have 256 KB */
     constexpr int kFarConstantSlot = 255;           /* see OP_LOADNAME */
     constexpr int kMaxConstants = 65536;            /* constant pool per function */
     constexpr int kOperatorSlotCount = 22;          /* fixed object operator slots */

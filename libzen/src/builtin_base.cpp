@@ -807,13 +807,43 @@ namespace zen
         if (nargs >= 3) { args[0] = args[2]; return 1; }
         return no_attribute(vm, args[0], as_string(args[1]));
     }
+    /* hasattr([], "__len__"): what the built-in types answer for the special names scripts ask about. The value itself
+    ** (`[].__len__`) is not there; the question is, to tell a list from a number. */
+    static bool builtin_has_special(Value v, const char *name)
+    {
+        if (name[0] != '_' || name[1] != '_' || strchr(name, ' ') || is_instance(v) || is_class(v) || (is_map(v) && as_map(v)->is_module))
+            return false;
+        const bool text = is_string(v), list = is_array(v) && !is_tuple(v) && !is_dict_view(v), dict = is_map(v), set = is_set(v);
+        const bool sized = text || is_array(v) || dict || set || is_range(v), number = is_numeric_like(v);
+        const bool call = is_native(v) || is_closure(v) || is_func(v) || is_bound_method(v);
+        const struct { bool has; const char *names; } rows[] = {
+            {true, " __class__ __str__ __repr__ __eq__ __ne__ __hash__ __doc__ "},
+            {sized, " __len__ __iter__ __contains__ "},
+            {is_fiber(v), " __iter__ __next__ "},
+            {call, " __call__ "},
+            {text || (is_array(v) && !is_dict_view(v)) || dict || is_range(v), " __getitem__ "},
+            {list || dict, " __setitem__ __delitem__ "},
+            {list || dict || is_range(v), " __reversed__ "},
+            {text || (is_array(v) && !is_dict_view(v)) || number, " __add__ __mul__ __lt__ __le__ __gt__ __ge__ "},
+            {number, " __sub__ __truediv__ __floordiv__ __mod__ __pow__ __neg__ __abs__ __int__ __float__ __bool__ "},
+            {number && !is_float(v), " __index__ "}};
+        const size_t n = strlen(name);
+        for (const auto &row : rows)
+            if (row.has)
+                for (const char *p = strstr(row.names, name); p; p = strstr(p + 1, name))
+                    if (p[-1] == ' ' && p[n] == ' ')
+                        return true;
+        return false;
+    }
+
     static int nat_hasattr(VM *vm, Value *args, int nargs)
     {
         if (!attr_arguments(vm, "hasattr", args, nargs, 2)) return -1;
         args[0] = val_bool(vm->instance_has_attr(args[0], as_string(args[1])) ||
                            (is_obj(args[0]) && !is_instance(args[0]) && !is_class(args[0]) &&
                             vm->builtin_type_has_method(args[0], as_string(args[1])->chars)) ||
-                           (!is_instance(args[0]) && zen_has_extra_method(args[0], as_string(args[1])->chars)));
+                           (!is_instance(args[0]) && zen_has_extra_method(args[0], as_string(args[1])->chars)) ||
+                           builtin_has_special(args[0], as_string(args[1])->chars));
         return 1;
     }
     static int nat_setattr(VM *vm, Value *args, int nargs)

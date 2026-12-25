@@ -4247,22 +4247,23 @@ namespace zen
         state_->emitter.emit_abc(OP_COLD, test, subject, COLD_MATCH_MAP, line);
         fails.add(*this, state_->emitter.emit_jump(OP_JMPIFNOT, test, line));
         release_regs_to(top);
+        ct::Vector<int> keys; /* their registers: a local first named in here may lie between them */
         while (!check(TOK_RBRACE) && !abort_parse_)
         {
             if (match(TOK_DSTAR))
             {
                 consume(TOK_IDENTIFIER, "Expected a name after '**' in a pattern.");
                 const Token name = previous_;
-                const int keys_end = state_->next_reg;
                 const int rest = alloc_reg();
                 state_->emitter.emit_abc(OP_COLD, rest, subject, COLD_MATCH_REST, line);
-                for (int key = top; key < keys_end; key++)
+                for (int key : keys)
                     state_->emitter.emit_abc(OP_DELINDEX, rest, key, 0, line);
                 capture(name, rest);
                 match(TOK_COMMA);
                 break;
             }
             const int key = alloc_reg(); /* the keys stay for **rest */
+            keys.push_back(key);
             const int k = parse_precedence(PREC_BITXOR, key);
             if (k != key)
                 emit_move(key, k);
@@ -5129,13 +5130,10 @@ namespace zen
                 drop_iterators(0, previous_.line);
                 close_captured_locals();
 
-                /* Move all temps to R[0..count-1]
-                   Handle register permutations that may have cycles.
-                   
-                   For cycles: Save ALL registers that need reordering to temp space first,
-                   then do all moves safely from temps.
-                */
-                
+                /* Move all temps to R[0..count-1], or to new registers when one of them would be overwritten before it is read. */
+                int from = 0;
+                if (state_->max_reg < count) /* `return a, a, a`: more values than registers */
+                    state_->max_reg = count;
                 bool needs_move = false;
                 for (int i = 0; i < count; i++)
                 {
@@ -5167,25 +5165,12 @@ namespace zen
                     
                     if (has_cycle)
                     {
-                        /* Save all registers to temps first: R[240], R[241], ...
-                           Use high register indices that won't conflict with locals.
-                           Then do moves from temps. Safe for any permutation.
-                        */
-                        int temp_base = 240;  /* Use high registers to avoid conflicts with locals */
-                        
-                        /* Save phase: copy all needed values to temp registers */
+                        /* The values go side by side in registers of their own, and are returned from there. The registers
+                        ** are reserved: fixed high ones lay past the frame, which in a generator is past its stack. */
+                        from = state_->next_reg;
                         for (int i = 0; i < count; i++)
-                        {
-                            if (tmps[i] != i)
-                                emit_move(temp_base + i, tmps[i]);
-                        }
-                        
-                        /* Move phase: move from temps to destinations */
-                        for (int i = 0; i < count; i++)
-                        {
-                            if (tmps[i] != i)
-                                emit_move(i, temp_base + i);
-                        }
+                            emit_move(alloc_reg(), tmps[i]);
+                        state_->next_reg = from;
                     }
                     else
                     {
@@ -5197,7 +5182,7 @@ namespace zen
                         }
                     }
                 }
-                state_->emitter.emit_abc(OP_RETURN, 0, count, 0, previous_.line);
+                state_->emitter.emit_abc(OP_RETURN, from, count, 0, previous_.line);
             }
             else
             {

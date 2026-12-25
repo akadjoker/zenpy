@@ -2,7 +2,7 @@
 ** stack_bounds.cpp — how far down this thread's C stack goes
 **
 ** A generator resumed inside a generator nests VM::execute() on the C stack (about 3 KB a level in release, 27 KB
-** under ASAN; Windows threads have 1 MB) and no frame limit counts it: past kMaxFiberDepth nested resumes the VM asks
+** under ASAN; Windows threads have 1 MB) and no frame limit counts it: past kStackAskDepth nested resumes the VM asks
 ** c_stack_low() before each one. Kept apart from the VM so the system headers stay out of it.
 ** ========================================================= */
 

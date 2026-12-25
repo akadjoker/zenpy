@@ -2576,7 +2576,7 @@
             {
                 RT_ERROR("ValueError: generator already executing");
             }
-            if (fiber_depth_ >= kMaxFiberDepth && c_stack_low())
+            if (fiber_depth_ >= kStackAskDepth && c_stack_low())
             {
                 RT_ERROR("RecursionError: maximum recursion depth exceeded (generators inside generators)");
             }
@@ -2725,7 +2725,8 @@
                 fiber->state = FIBER_DONE;
                 if (fiber->caller)
                 {
-                    Value rv = nresults > 0 ? R[a] : val_nil_bare();
+                    /* `return a, b` leaves the values in registers: the generator's value is the tuple */
+                    Value rv = nresults == 1 ? R[a] : nresults > 1 ? pack_results(&gc_, &R[a], nresults) : val_nil_bare();
                     if (__builtin_expect(is_string(rv), 0))
                         rv.as.obj->flags |= OBJ_FLAG_SHARED;
                     fiber->transfer_value = rv; /* yield from and StopIteration.value read it */
@@ -3088,7 +3089,7 @@
                     --ip;
                     RT_ERROR("ValueError: generator already executing");
                 }
-                if (fiber_depth_ >= kMaxFiberDepth && c_stack_low())
+                if (fiber_depth_ >= kStackAskDepth && c_stack_low())
                 {
                     --ip;
                     RT_ERROR("RecursionError: maximum recursion depth exceeded (generators inside generators)");
@@ -3229,7 +3230,7 @@
                     --ip;
                     RT_ERROR("ValueError: generator already executing");
                 }
-                if (fiber_depth_ >= kMaxFiberDepth && c_stack_low())
+                if (fiber_depth_ >= kStackAskDepth && c_stack_low())
                 {
                     --ip;
                     RT_ERROR("RecursionError: maximum recursion depth exceeded (generators inside generators)");

@@ -2040,6 +2040,7 @@ namespace zen
         int highest = -1;
         const Token open_paren = previous_; /* the '(' of the call: where an error about the call is placed */
         bool native_kw = false; /* keyword map for a callee without a signature */
+        bool saw_mapping = false;
         bool saw_keyword = false;
 
         /* Fill the gaps the keywords jumped over.  Parameters past the
@@ -2141,7 +2142,7 @@ namespace zen
                         emit_move(src_reg, v);
                     state_->emitter.emit_abc(OP_CALL, fn_reg, 2, 1, previous_.line);
                     state_->next_reg = map_reg + 1;
-                    saw_keyword = true;
+                    saw_keyword = saw_mapping = true;
                     continue;
                 }
                 if (next_is_keyword_arg())
@@ -2174,11 +2175,28 @@ namespace zen
                         advance(); /* the parameter name */
                         Token key = previous_;
                         advance(); /* '=' */
+                        /* after a `**mapping` the name may be there already: a map of its own joins as another mapping does */
+                        int pair_reg = map_reg, fn_reg = -1;
+                        if (saw_mapping)
+                        {
+                            if (map_reg + 6 >= kMaxRegisters)
+                            {
+                                error("Too many arguments.");
+                                return nargs;
+                            }
+                            fn_reg = alloc_reg();
+                            emit_move(alloc_reg(), map_reg);
+                            pair_reg = alloc_reg();
+                            state_->emitter.emit_abx(OP_GETGLOBAL, fn_reg, find_or_add_global("__kwupdate__", 12), key.line);
+                            state_->emitter.emit_abc(OP_NEWMAP, pair_reg, 0, 0, key.line);
+                        }
                         int kreg = alloc_reg();
                         int name_ki = state_->emitter.add_string_constant(key.start, key.length);
                         state_->emitter.emit_abx(OP_LOADK, kreg, name_ki, key.line);
                         int v = expression(-1);
-                        state_->emitter.emit_abc(OP_SETINDEX, map_reg, kreg, v, key.line);
+                        state_->emitter.emit_abc(OP_SETINDEX, pair_reg, kreg, v, key.line);
+                        if (saw_mapping)
+                            state_->emitter.emit_abc(OP_CALL, fn_reg, 2, 1, key.line);
                         state_->next_reg = map_reg + 1;
                         saw_keyword = true;
                         continue;
@@ -4140,8 +4158,9 @@ namespace zen
         int depth = 0;
         for (const CompilerState *s = state_; s; s = s->parent)
             depth++;
-        /* each level keeps a CompilerState (~41 KB) on the C stack: on a 1 MB stack that, not 64, is the limit */
-        if (depth < 64 && (depth < 8 || !c_stack_low()))
+        /* each level keeps a CompilerState (~50 KB) on the C stack: on a small stack that, not 64, is the limit. A class in a
+        ** class is no level here and nests all the same, so the stack is always asked. */
+        if (depth < 64 && !c_stack_low())
             return false;
         error("Functions nested too deeply.");
         abort_parse_ = true;

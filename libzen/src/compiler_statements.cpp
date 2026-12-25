@@ -517,7 +517,7 @@ namespace zen
     {
         struct Set { uint64_t bits[4]; };
         struct Read { int name; const char *at; bool plain, unsure; };
-        enum : uint8_t { kBound = 1, kNotOurs = 2 };
+        enum : uint8_t { kBound = 1, kNotOurs = 2, kCaptured = 4, kDeleted = 8 };
         enum Mode { kExpression, kStatement, kTargets };
         static const int kMaxNames = 256, kMaxNest = 60;
 
@@ -600,7 +600,18 @@ namespace zen
                 kinds[(size_t)i] |= kNotOurs;
         }
 
-        void fstring(const Token &text)
+        /* A read by a nested function, which may run at any time from here on */
+        void captured(const Token &name)
+        {
+            const int i = id(name);
+            if (i < 0)
+                return;
+            kinds[(size_t)i] |= kCaptured;
+            if (!has(i))
+                reads.push_back({i, name.start, false, true});
+        }
+
+        void fstring(const Token &text, bool nested = false)
         {
             const char *const end = text.start + text.length;
             int depth = 0;
@@ -616,16 +627,39 @@ namespace zen
                         p++;
                     name.length = (int32_t)(p + 1 - name.start);
                     if (name.start[-1] != '.')
-                        read(name, false, false);
+                        nested ? captured(name) : read(name, false, false);
                 }
             }
+        }
+
+        bool starts_parameter() const
+        {
+            return before.type == TOK_LPAREN || before.type == TOK_COMMA || before.type == TOK_LAMBDA ||
+                   before.type == TOK_STAR || before.type == TOK_DSTAR;
+        }
+
+        void nested_token(const ct::Vector<Token> &own, bool in_brackets)
+        {
+            if (t.type == TOK_FSTRING)
+                fstring(t, true);
+            if (t.type != TOK_IDENTIFIER || before.type == TOK_DOT || (in_brackets && next.type == TOK_EQ))
+                return;
+            for (const Token &name : own)
+                if (c.identifiers_equal(name, t))
+                    return;
+            captured(t);
         }
 
         void lambda()
         {
             int depth = 0, bodies = 1;
+            ct::Vector<Token> own;
             for (step(); !line_ends(); step())
             {
+                if (t.type == TOK_IDENTIFIER && bodies == 1 && depth == 0 && starts_parameter())
+                    own.push_back(t);
+                else
+                    nested_token(own, depth > 0);
                 if (t.type == TOK_LAMBDA)
                     bodies++;
                 else if (is_open_bracket(t.type))
@@ -742,15 +776,29 @@ namespace zen
                 bind(assigned[i]);
         }
 
-        void skip_block() /* a nested def or class, from its name to the end of its body */
+        void skip_block() /* a nested def or class, from its name to the end of its body: only what it reads counts */
         {
-            for (int depth = 0; !line_ends() && !(depth == 0 && t.type == TOK_COLON); step())
-                depth += is_open_bracket(t.type) ? 1 : is_close_bracket(t.type) ? -1 : 0;
+            ct::Vector<Token> own; /* its parameters */
             step();
+            for (int depth = 0; !line_ends() && !(depth == 0 && t.type == TOK_COLON); step())
+            {
+                if (t.type == TOK_IDENTIFIER && depth == 1 && starts_parameter())
+                    own.push_back(t);
+                else if (t.type == TOK_IDENTIFIER && before.type == TOK_EQ)
+                    read(t, false, false); /* a default: now */
+                depth += is_open_bracket(t.type) ? 1 : is_close_bracket(t.type) ? -1 : 0;
+            }
+            step();
+            int brackets = 0;
+            const auto inside = [&] {
+                brackets += is_open_bracket(t.type) ? 1 : is_close_bracket(t.type) ? -1 : 0;
+                nested_token(own, brackets > 0);
+                step();
+            };
             if (t.type != TOK_NEWLINE)
             {
                 while (t.type != TOK_NEWLINE && t.type != TOK_EOF && t.type != TOK_ERROR)
-                    step();
+                    inside();
                 return;
             }
             while (t.type == TOK_NEWLINE)
@@ -759,7 +807,7 @@ namespace zen
             do
             {
                 depth += t.type == TOK_INDENT ? 1 : t.type == TOK_DEDENT ? -1 : 0;
-                step();
+                inside();
             } while (depth > 0 && t.type != TOK_EOF && t.type != TOK_ERROR);
         }
 
@@ -1011,7 +1059,7 @@ namespace zen
                 for (size_t i = from; i < reads.size(); i++)
                     if (reads[i].plain)
                     {
-                        kinds[(size_t)reads[i].name] |= kBound;
+                        kinds[(size_t)reads[i].name] |= kBound | kDeleted;
                         set(reads[i].name, false);
                     }
                 break;
@@ -1048,6 +1096,10 @@ namespace zen
         int unsure_count = 0;
         for (size_t k = 0; k < scan.reads.size(); k++)
             unsure_count += scan.reads[k].unsure;
+        const uint8_t gone = FlowScan::kBound | FlowScan::kCaptured | FlowScan::kDeleted; /* `del x`, and a nested function reads x */
+        for (size_t i = 0; i < scan.names.size(); i++)
+            if (scan.kinds[i] == gone)
+                unsure_count++;
         if (unsure_count == 0)
             return;
         CompilerState::UnsureReads &found = state_->unsure_reads;
@@ -1059,8 +1111,9 @@ namespace zen
         }
         for (size_t i = 0; i < scan.names.size(); i++)
         {
-            bool unsure = false;
-            for (size_t k = 0; k < scan.reads.size() && scan.kinds[i] == FlowScan::kBound; k++)
+            bool unsure = scan.kinds[i] == gone;
+            const bool ours = (scan.kinds[i] & (FlowScan::kBound | FlowScan::kNotOurs)) == FlowScan::kBound;
+            for (size_t k = 0; k < scan.reads.size() && ours; k++)
                 if (scan.reads[k].name == (int)i && scan.reads[k].unsure)
                 {
                     found.at[found.count++] = scan.reads[k].at;

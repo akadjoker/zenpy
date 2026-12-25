@@ -1944,12 +1944,12 @@
         if (!is_class(v) || !as_class(v)->parent || !as_class(v)->methods)
             return nullptr;
         bool found = false;
-        const Value members = map_get(as_class(v)->methods, val_obj((Obj *)intern_string(&gc_, "__members__", 11)), &found);
+        const Value members = map_get(as_class(v)->methods, val_obj((Obj *)intern_string(&gc_, "_member_map_", 12)), &found);
         return found && is_map(members) ? as_map(members) : nullptr;
     }
 
     /* The members in the order they were written, without the second names of a value. A script reaches the dict
-    ** (Color.__members__) and may put anything in it: only what is a member counts. */
+    ** (Color._member_map_) and may put anything in it: only what is a member counts. */
     bool VM::enum_list(Value v, Value *out)
     {
         ObjMap *members = enum_members(v);
@@ -2008,7 +2008,7 @@
 
         gc_pause(&gc_);
         ObjMap *members = new_map(&gc_);
-        map_set(&gc_, klass->methods, val_obj((Obj *)intern_string(&gc_, "__members__", 11)), val_obj((Obj *)members));
+        map_set(&gc_, klass->methods, val_obj((Obj *)intern_string(&gc_, "_member_map_", 12)), val_obj((Obj *)members));
         gc_resume(&gc_);
         int64_t next_auto = 1;
         for (int32_t fi = 0; fi < field_count; fi++)
@@ -2078,6 +2078,14 @@
                 return false;
         }
         klass->constructable = false;
+        Value copy;
+        find_method_in_chain(klass, intern_string(&gc_, "__enum__", 8), &copy); /* a dict that takes no assignment */
+        copy = call_fn_bound(copy, true, val_obj((Obj *)members), nullptr, 0);
+        if (had_error_)
+            return false;
+        gc_pause(&gc_);
+        map_set(&gc_, klass->methods, val_obj((Obj *)intern_string(&gc_, "__members__", 11)), copy);
+        gc_resume(&gc_);
         return true;
     }
 

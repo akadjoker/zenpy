@@ -479,6 +479,7 @@ namespace zen
         void nested_class(const MethodDecorators &deco);
         bool several_fields(const Token &first);
         bool method_alias(const Token &name, int class_reg);
+        bool property_call(const Token &name, int class_reg);
         void decorated_class();
         void struct_declaration();
         void enum_declaration();
@@ -608,7 +609,7 @@ namespace zen
         void fstring_literal_one(Token token, int reg);
         void adjacent_strings(int reg);
         /* The pieces of an f-string body (also the nested fields of a format spec), concatenated into `reg`. */
-        void fstring_body(const char *raw, int raw_len, int line, int reg);
+        void fstring_body(const char *raw, int raw_len, int line, int reg, bool verbatim = false);
         int literal(Token token, int dest);
         int variable(Token token, int dest, AssignLevel can_assign);
         int unary(Token token, int dest);

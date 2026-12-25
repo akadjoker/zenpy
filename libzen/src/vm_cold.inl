@@ -623,6 +623,25 @@
         return !had_error_;
     }
 
+    /* n.__str__(), xs.__len__() on a value of a builtin type is str(n), len(xs). False: no such name here. */
+    bool VM::builtin_dunder(Value *slot, const char *name, int nargs)
+    {
+        const Value v = slot[0];
+        const int len = (int)strlen(name) - 4;
+        if (len < 3 || len > 6 || memcmp(name, "__", 2) || strcmp(name + 2 + len, "__") ||
+            is_native(v) || is_class(v) || is_closure(v) || is_instance(v))
+            return false;
+        const ct::String plain(name + 2, (size_t)len);
+        if (!strstr(" str repr len hash bool int float abs round divmod format iter ", (" " + plain + " ").c_str()))
+            return false;
+        const int at = find_global(plain.c_str());
+        Value fn = at >= 0 ? get_global(at) : late_builtin(plain.c_str());
+        if (is_undefined_global(fn))
+            fn = late_builtin(plain.c_str());
+        slot[0] = call_fn(fn, slot, nargs + 1);
+        return true;
+    }
+
     /* slot[0].name(slot[1..]) for a method outside the tables of the opcode (or a form they do not take): the result
     ** goes to slot[0]. False: the error is set. */
     bool VM::other_method(Value *slot, const char *name, int nargs)
@@ -631,6 +650,8 @@
         Value out;
         const int done = is_fiber(receiver) ? generator_method(as_fiber(receiver), name, slot + 1, nargs, &out)
                                             : zen_extra_method(this, receiver, name, slot + 1, nargs, &out);
+        if (done == 0 && builtin_dunder(slot, name, nargs))
+            return !had_error_;
         if (done == 0 && !is_closure(receiver)) /* a function may hold it: relay_function_call */
             runtime_error("AttributeError: '%s' object has no attribute '%s'", zen_type_name(receiver), name);
         if (done <= 0)
@@ -2330,6 +2351,11 @@
             return store_slice(this, *a, b, nullptr);
         case COLD_PROP_GET:
         case COLD_PROP_SET:
+            if (!is_callable(b[1]))
+            {
+                runtime_error("TypeError: property() needs functions, not %s", zen_type_name(b[1]));
+                return false;
+            }
             set_script_property(&gc_, as_class(*a), as_string(b[0]), b[1], kind == COLD_PROP_SET);
             return true;
         case COLD_FREE_METHOD:

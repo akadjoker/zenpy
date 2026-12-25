@@ -54,7 +54,7 @@ def f(a, b=2, *args, **kw): ...
 f(1, 2, 3, x=4)            # kw == {"x": 4}
 f(*pair, **options)        # the same, with a list and a dict
 g = lambda x, k=2: x * k   # also lambda *a, **k
-def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after it stay positional too
+def h(x, *, flag=False): ... # flag by name only; a bare / is accepted, what stands before it can still be named
 ```
 
 - Keyword arguments to a function the compiler can see are placed at compile time, as before. To
@@ -66,8 +66,7 @@ def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after i
   when the `def` runs, as in Python; `lambda x, i=i: ...` in a loop keeps each `i`.
 - `*args` now works in `__init__`, and a class's methods inherit the operator methods
   (`__str__`, `__add__`, ...) of the class they extend.
-- Parameters after `*args` are keyword-only, with or without a default. Those after a bare `*` stay positional too, and a
-  missing one is reported with the count of arguments, not by name.
+- Parameters after `*args` or a bare `*` are keyword-only, with or without a default.
 - A `def` takes as many parameters and default values as it can have locals (200); a second `*name` is a
   `SyntaxError`. At most 32 defaults that are not literals, and 16 defaults in a `lambda`: more is a compile error.
 - The first parameter of a method is the receiver, whatever it is called: `def __init__(s): s.x = 1`,
@@ -84,7 +83,7 @@ def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after i
   A class is closed once it is defined: `A.method = f` is `RuntimeError: class 'A' is closed`. An instance whose class has
   `__call__` is called like a function.
 - `@property`, `@x.setter` and your own decorators work on methods, also above or below `@staticmethod` and
-  `@classmethod`. Not there: `@x.deleter`, `property(get, set)` as a call, a decorator on `__init__`, metaclasses.
+  `@classmethod`, and `x = property(get, set, delete)` in the class body. Not there: a decorator on `__init__`, metaclasses.
 
 ## Assignments and expressions
 
@@ -265,7 +264,7 @@ shows the file, the line, the function, the line of source and a caret under the
   passes them on.
 - `readline(size)` counts bytes.
 - A module is a dict: `math["pi"]` reads the name, where Python raises `TypeError`.
-- `x = property(f)` in a class body, a metaclass, a subclass of `int`, `float`, `str` or `set` and descriptors (`__get__`,
+- A metaclass, a subclass of `int`, `float`, `str` or `set` and descriptors (`__get__`,
   `__set__`, `__set_name__`) are compile errors or a `TypeError` that says so.
 - `class C(dict)`, `class C(list)` and `class C(tuple)` hold a plain dict, list or tuple in the attribute `_held_`, which
   `vars(obj)` shows. They work where the plain one does in scripts (`**obj`, `json.dumps`, `isinstance`, `match`, `==`, `sorted`...),

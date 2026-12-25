@@ -7,6 +7,7 @@
 
 #include "compiler.h"
 #include "name_tables.h"
+#include <cctype>
 
 namespace zen
 {
@@ -687,7 +688,13 @@ namespace zen
     void Compiler::fstring_literal_one(Token token, int reg)
     {
 
-        /* Content is between f" and " — strip f" prefix and closing " */
+        /* Content is between f" (or rf") and " */
+        const bool verbatim = isalpha((unsigned char)token.start[1]) != 0;
+        if (verbatim)
+        {
+            token.start++;
+            token.length--;
+        }
         const char *raw = token.start + 2; /* skip f" */
         int raw_len = token.length - 3;    /* skip f" and closing " */
         /* Triple-quoted f-strings: f"""...""" (three of the same quote after the f, not any three equal characters:
@@ -698,10 +705,10 @@ namespace zen
             raw = token.start + 4;
             raw_len = token.length - 7;
         }
-        fstring_body(raw, raw_len, token.line, reg);
+        fstring_body(raw, raw_len, token.line, reg, verbatim);
     }
 
-    void Compiler::fstring_body(const char *raw, int raw_len, int line, int reg)
+    void Compiler::fstring_body(const char *raw, int raw_len, int line, int reg, bool verbatim)
     {
         /* Accumulate literal chars to emit as string pieces */
         char buf[4096];
@@ -751,7 +758,8 @@ namespace zen
         {
             if (buf_len == 0)
                 return;
-            int ki = state_->emitter.add_escaped_string_constant(buf, buf_len);
+            const int ki = verbatim ? state_->emitter.add_verbatim_string_constant(buf, buf_len)
+                                    : state_->emitter.add_escaped_string_constant(buf, buf_len);
             state_->emitter.emit_abx(OP_LOADK, new_part(), ki, line);
             buf_len = 0;
         };

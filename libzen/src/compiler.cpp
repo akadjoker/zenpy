@@ -3079,7 +3079,17 @@ namespace zen
                     continue;
                 prev_type = TOK_IDENTIFIER;
                 t = scan.next_token();
-                if (t.type == TOK_NEWLINE || t.type == TOK_SEMICOLON || t.type == TOK_EOF)
+                if (t.type == TOK_LPAREN && token_is(method, "property") && sig_reserve(1, 0))
+                {
+                    FuncSig sig = {};
+                    sig.owner = stack[nest - 1].name;
+                    sig.owner_len = stack[nest - 1].len;
+                    sig.name = alias.start;
+                    sig.name_len = alias.length;
+                    sig.decorated = kSigProperty;
+                    sigs_[sig_count_++] = sig;
+                }
+                else if (t.type == TOK_NEWLINE || t.type == TOK_SEMICOLON || t.type == TOK_EOF)
                     alias_signature(stack[nest - 1].name, stack[nest - 1].len, alias, method);
                 continue;
             }

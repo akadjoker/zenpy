@@ -723,6 +723,7 @@ namespace zen
         bool match_attr(Value v, Value *a);
         ZEN_FAILURE bool del_index_other(Value container, Value key);
         bool other_method(Value *slot, const char *name, int nargs);
+        bool builtin_dunder(Value *slot, const char *name, int nargs);
         ZEN_FAILURE Value free_method_value(Value receiver, Value marker);
         bool cold_op(int kind, Value *a, Value *b);
         ZEN_FAILURE bool seal_class(ObjClass *klass, ObjMap *keywords);

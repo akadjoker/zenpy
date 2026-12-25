@@ -8,6 +8,7 @@
 */
 
 #include "compiler.h"
+#include <cctype>
 #include <ct/string.hpp>
 #include <ct/vector.hpp>
 #include <cstdlib>
@@ -823,7 +824,10 @@ namespace zen
                     error("* argument may appear only once.");
                 seen_star = true;
                 if (check(TOK_COMMA) || check(end))
-                    continue; /* bare *: what follows is keyword-only, and stays a plain parameter while it can */
+                {
+                    keyword_only = true;
+                    continue;
+                }
                 param_name("Expected parameter name after '*'.");
                 declare_param(previous_);
                 if (!lambda && match(TOK_COLON))
@@ -840,8 +844,6 @@ namespace zen
             if (!lambda)
                 param_type_hint(param_reg);
             const bool has_default = match(TOK_EQ);
-            if (seen_star && !has_default && default_start_idx >= 0)
-                keyword_only = true;
             Value value = val_nil();
             bool is_string_constant = false;
             if (has_default)
@@ -1533,6 +1535,61 @@ namespace zen
         free_reg(text);
     }
 
+    /* `area = property(get_area, set_area)` in a class body: what @property and @area.setter do. */
+    bool Compiler::property_call(const Token &name, int class_reg)
+    {
+        const LexerState ls = lexer_.save_state();
+        const Token cur = current_, prev = previous_;
+        advance(); /* '=' */
+        const bool call = check(TOK_IDENTIFIER) && token_is(current_, "property");
+        if (call)
+            advance();
+        if (!call || !match(TOK_LPAREN))
+        {
+            lexer_.restore_state(ls);
+            current_ = cur;
+            previous_ = prev;
+            return false;
+        }
+        static const char *const kParts[] = {"fget", "fset", "fdel", "doc"};
+        const int text = alloc_reg(), fn = alloc_reg();
+        for (int part = 0; !check(TOK_RPAREN) && !had_error_; part++)
+        {
+            if (next_is_keyword_arg())
+            {
+                for (part = 0; part < 4 && !token_is(current_, kParts[part]); part++)
+                    ;
+                advance();
+                advance();
+            }
+            if (part > 3)
+            {
+                error("property() takes fget, fset, fdel and doc.");
+                break;
+            }
+            if (!match(TOK_NONE))
+            {
+                const int r = expression(fn);
+                if (r != fn)
+                    emit_move(fn, r);
+                char key[300]; /* `del obj.name` looks for a method that no script can write */
+                const int len = snprintf(key, sizeof key, part == 2 ? "%.*s.deleter" : "%.*s", name.length, name.start);
+                const int ki = state_->emitter.add_string_constant(key, len);
+                state_->emitter.emit_abx(OP_LOADK, text, ki, name.line);
+                if (part < 2)
+                    state_->emitter.emit_abc(OP_COLD, class_reg, text, part ? COLD_PROP_SET : COLD_PROP_GET, name.line);
+                else if (part == 2)
+                    state_->emitter.emit_abc(OP_SETFIELD, class_reg, name_operand(ki, name.line), fn, name.line);
+            }
+            if (!match(TOK_COMMA))
+                break;
+        }
+        consume(TOK_RPAREN, "Expected ')' after arguments.");
+        free_reg(fn);
+        free_reg(text);
+        return true;
+    }
+
     /* `__rmul__ = __mul__` in a class body, with a method defined above it: the class has it under both names. */
     bool Compiler::method_alias(const Token &name, int class_reg)
     {
@@ -2107,7 +2164,7 @@ namespace zen
                 ** place to run code. */
                 advance();
                 Token field_name = previous_;
-                if (check(TOK_EQ) && method_alias(field_name, class_reg))
+                if (check(TOK_EQ) && (property_call(field_name, class_reg) || method_alias(field_name, class_reg)))
                 {
                     end_class_item();
                     continue;
@@ -2199,8 +2256,6 @@ namespace zen
                     }
                     if (!literal)
                     {
-                        if (token_is(current_, "property") && peek_token().type == TOK_LPAREN)
-                            error_at_current("property(...) as a call is not supported; write @property over the method.");
                         value_reg = alloc_reg();
                         const int r = tuple_expression(value_reg);
                         if (r != value_reg)

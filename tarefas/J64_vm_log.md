@@ -44,14 +44,21 @@ quase todo o código novo dessa altura: 1 163 008 bytes antes e 1 167 152 depois
 Corrida final `51724819702` (`20e23ea`): tests (437), sanitizers, gc-stress, measure, algos, msvc e web verdes; nas opções de tamanho só falha a 15
 (`ZEN_GC_SKIP_MAIN_FIBER`, desligada de origem), que já falhava. Binário sem símbolos: 1 191 664 bytes (+11,1 %).
 
+## Depois do dcb4866 (ramo `j66-lazy`)
+
+- `lib_struct` +28,7 %: não é uma perda. O `09a5547` para na quarta parte do programa (`total += {}["missing"]` dava `None` e depois um TypeError
+  sem ser apanhado), por isso não faz as 30 000 exceções. Contado parte a parte com o callgrind (milhões de instruções, `09a5547` e `dcb4866`):
+  struct 104,5 e 99,9; math 99,7 e 95,4; json 101,0 e 103,1; exceções 2,4 (parou) e 98,2. O que se mediu de `8f543d3` no struct foi 3 %, no
+  `parse_format`; procurar o prefixo uma vez só (`7e601a9`) tira parte disso.
+- `Color.__members__` é uma cópia que não aceita atribuições (`cee4601`): TypeError como no CPython, e `list(Color)` fica igual.
+- Uma função interna que lê uma variável ainda sem valor dá NameError (`0216cb7`): a análise que já existia para as leituras da própria função
+  passou a ver também o que as funções internas leem. Só essas variáveis levam teste; as contagens de `points` ficaram iguais.
+  Antes dava `None`, ou o que o registo tinha de antes. O binário sem símbolos não cresceu (1 191 664).
+
 ## Fica por fazer
 
-- `C.__members__["X"] = 5` já não rebenta, mas `list(C)` perde o membro X (no CPython é TypeError): `__members__` é o próprio dict da classe e
-  falta um dict só de leitura.
 - Uma função muito grande (umas 150 linhas com muitas chamadas dentro de chamadas) pode passar os 250 registos: é um erro claro ao compilar,
   `Too many registers` ou `Too many arguments`.
-- `pow(9, 20)` com dois argumentos ainda dá um float (`builtin_base.cpp`, que não é desta parte); `9 ** 20` já é erro.
-- Uma função interna que lê uma variável que a de fora ainda não tem dá `None`; `e.__context__` é sempre `None`; `",".join` de `(str, Enum)`,
+- `(b := b + 1)` numa função em que `b` ainda não tem valor soma com `None` em vez de dar erro; `e.__context__` é sempre `None`; `",".join` de `(str, Enum)`,
   `chr` e `[1] * obj` com `__index__` dão erro claro.
-- `zip`, `enumerate`, `map` e `filter` como valor leem tudo quando são chamados (J66, 1.2).
 - Tamanho por fazer, porque a meta de 15 % está cumprida: as três procuras antecipadas do compilador numa só, e o Enum em `enum.py`.

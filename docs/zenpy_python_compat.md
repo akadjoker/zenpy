@@ -253,6 +253,8 @@ shows the file, the line, the function, the line of source and a caret under the
   reference goes. What was written goes to the disk before the script's next look at it (`open`, `os.stat`, `shutil`, a
   subprocess...), so `open(p, "w").write(s)` and then reading `p` works. The same holds for a file that is still open, whose
   text CPython keeps back until `flush()`. A native module of the host that opens the path itself does not see it: use `with`.
+  A write that the disk refused is raised by the file's own `flush()` or `close()`, and says nothing when the collector closes the
+  file. After it, both raise until the file is closed: the text is gone, where CPython keeps it and tries again.
 - `repr`, `==` and dict-key comparison of lists nested more than 1000 levels deep raise `RecursionError` (as CPython's
   recursion limit), and so do `json.loads` / `json.dumps` past 1000 levels. Two lists that each hold themselves are
   equal (CPython overflows its recursion).

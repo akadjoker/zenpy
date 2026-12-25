@@ -166,6 +166,8 @@ namespace zen
                 return -1;
             }
             write(as_string(item));
+            if (vm->had_error())
+                return -1;
         }
     }
 

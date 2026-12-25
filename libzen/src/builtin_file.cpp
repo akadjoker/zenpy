@@ -28,6 +28,7 @@ namespace zen
         bool writable;
         bool binary;
         LineEnds ends;
+        int error;             /* the errno of the write that lost text, 0: none; flush() and close() raise it */
         const char *write_end; /* what a "\n" becomes when it is written; nullptr: it stays */
         /* The list of its VM's files written to since they were last flushed. */
         OpenFile *next;
@@ -54,12 +55,27 @@ namespace zen
                 next->link = link;
             link = nullptr;
         }
-        /* A move to where the file already is hands what was written to the system (C's fseek does); a pipe cannot move,
-        ** and what it answers does not matter. A file that cannot be written keeps its text until its own flush or close. */
+        int64_t seek(const ZenCallbacks &cb, int64_t offset, int whence)
+        {
+            errno = 0;
+            const int64_t pos = cb.io.seek(handle, offset, whence, cb.userdata);
+            /* The other reasons are of the move itself: a pipe, a place that no file has. */
+            if (pos < 0 && writable && errno != ESPIPE && errno != EINVAL && errno != EOVERFLOW)
+                failed();
+            return pos;
+        }
+        /* The C library drops the text that it could not write, so the first reason stays until the close. */
+        void failed()
+        {
+            if (errno && !error)
+                error = errno;
+        }
+        /* A move to where the file already is hands what was written to the system (C's fseek does). A full disk is not told
+        ** here, as this also runs for the other files of the VM: it stays in `error`. */
         void flush(const ZenCallbacks &cb)
         {
             flushed();
-            cb.io.seek(handle, 0, 1, cb.userdata);
+            seek(cb, 0, 1);
         }
     };
 
@@ -134,6 +150,7 @@ namespace zen
             fd->handle = h;
             fd->closed = false;
             fd->link = nullptr;
+            fd->error = 0;
             fd->readable = strchr(mode, 'r') || strchr(mode, '+');
             fd->writable = strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, 'x') || strchr(mode, '+');
             fd->binary = strchr(mode, 'b') != nullptr;
@@ -152,6 +169,15 @@ namespace zen
                 cb.io.close(fd->handle, cb.userdata);
             }
             free(fd);
+        }
+
+        /* A native's result: 0, or -1 with the OSError of the text that the file lost */
+        int told(VM *vm, const OpenFile *fd)
+        {
+            if (!fd->error)
+                return 0;
+            vm->runtime_error("%s: [Errno %d] %s", zen_os_error_class(fd->error), fd->error, strerror(fd->error));
+            return -1;
         }
 
         enum Need { ANY, READ, WRITE };
@@ -307,13 +333,25 @@ namespace zen
             return -1;
         }
 
-        /* The number of bytes of the text that were written */
-        long write_text(VM *vm, OpenFile *fd, const ObjString *s)
+        /* The number of bytes that were written; the error is set when the system gave a reason for less */
+        long write_raw(VM *vm, OpenFile *fd, const void *data, long size)
         {
             const ZenCallbacks &cb = vm->callbacks();
             fd->written(vm);
+            errno = 0;
+            const long done = cb.io.write(fd->handle, data, size, cb.userdata);
+            if (done < size && errno)
+            {
+                fd->failed();
+                told(vm, fd);
+            }
+            return done;
+        }
+
+        long write_text(VM *vm, OpenFile *fd, const ObjString *s)
+        {
             if (!fd->write_end || !memchr(s->chars, '\n', (size_t)s->length))
-                return cb.io.write(fd->handle, s->chars, (long)s->length, cb.userdata);
+                return write_raw(vm, fd, s->chars, (long)s->length);
             ct::String out;
             for (int32_t i = 0; i < s->length; i++)
             {
@@ -322,7 +360,7 @@ namespace zen
                 else
                     out += s->chars[i];
             }
-            const long done = cb.io.write(fd->handle, out.c_str(), (long)out.size(), cb.userdata);
+            const long done = write_raw(vm, fd, out.c_str(), (long)out.size());
             return done == (long)out.size() ? (long)s->length : done;
         }
 
@@ -335,10 +373,8 @@ namespace zen
 
         int write_bytes(VM *vm, Value *args, OpenFile *fd, const void *data, long size)
         {
-            const ZenCallbacks &cb = vm->callbacks();
-            fd->written(vm);
-            args[0] = val_int((int64_t)cb.io.write(fd->handle, data, size, cb.userdata));
-            return 1;
+            args[0] = val_int((int64_t)write_raw(vm, fd, data, size));
+            return vm->had_error() ? -1 : 1;
         }
 
         ZEN_SMALL_END
@@ -350,7 +386,7 @@ namespace zen
             if (nargs == 1 && is_string(args[0]))
             {
                 args[0] = val_int((int64_t)write_text(vm, fd, as_string(args[0])));
-                return 1;
+                return vm->had_error() ? -1 : 1;
             }
             vm->runtime_error("TypeError: File.write: argument must be str");
             return -1;
@@ -373,10 +409,12 @@ namespace zen
 
         int move_to(VM *vm, Value *args, OpenFile *fd, int64_t offset, int whence)
         {
-            const ZenCallbacks &cb = vm->callbacks();
-            const int64_t pos = cb.io.seek(fd->handle, offset, whence, cb.userdata);
+            const int before = fd->error;
+            const int64_t pos = fd->seek(vm->callbacks(), offset, whence);
             if (pos < 0)
             {
+                if (fd->error != before)
+                    return told(vm, fd);
                 vm->runtime_error("OSError: cannot move to that position of the file");
                 return -1;
             }
@@ -411,7 +449,7 @@ namespace zen
                 return -1;
             if (fd->writable)
                 fd->flush(vm->callbacks());
-            return 0;
+            return told(vm, fd);
         }
 
         int file_close(VM *vm, Value *args, int)
@@ -421,9 +459,11 @@ namespace zen
                 return 0;
             const ZenCallbacks &cb = vm->callbacks();
             fd->flushed();
-            cb.io.close(fd->handle, cb.userdata);
             fd->closed = true;
-            return 0;
+            errno = 0;
+            if (cb.io.close(fd->handle, cb.userdata) != 0 && fd->writable)
+                fd->failed();
+            return told(vm, fd);
         }
 
         int file_closed(VM *, Value *args, int)

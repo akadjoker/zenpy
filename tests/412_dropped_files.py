@@ -1,5 +1,6 @@
 # J66: a file written and dropped without close(): what reads the disk next finds the text (python3 closes it at once,
 # zen when it is collected, and what was written waits no longer than the next look at the disk)
+import gc
 import json
 import os
 import shutil
@@ -64,16 +65,53 @@ files = f = None
 for i in range(6):
     assert text(os.path.join(folder, "f%d" % i)) == "%d0 %d1 %d2 " % (i, i, i)
 
+def fails(call, *args):
+    try:
+        call(*args)
+    except OSError as e:
+        return e.errno
+    return None
+
 # a disk that is full is the trouble of that file, not of the next one
 if os.path.exists("/dev/full"):
     full = open("/dev/full", "w")
     full.write("x")
     open(p, "w").write("fine")
     assert text(p) == "fine"
+    assert fails(full.flush) == 28 and fails(full.flush) == 28
+    assert not full.closed and fails(full.close) == 28 and full.closed
+    full.close()
+
+    full = open("/dev/full", "w")
+    full.write("x")
+    assert fails(full.close) == 28 and full.closed
+
+    def in_with(error):
+        with open("/dev/full", "w") as f:
+            f.write("x")
+            if error:
+                raise ValueError("mine")
+    assert fails(in_with, False) == 28 and fails(in_with, True) == 28
+
+    full = open("/dev/full", "w")
+    full.write("x")
+    assert fails(full.seek, 0) == 28 and fails(full.close) == 28
+    full = open("/dev/full", "w")
+    assert fails(full.write, "x" * 1000000) == 28
+    full = open("/dev/full", "w")
+    assert fails(full.writelines, ["x" * 1000000, "y"]) == 28
+    full = None
     try:
-        full.close()
-    except OSError:
-        pass
+        open("/dev/full", "w").write("x")
+    finally:
+        gc.collect()
+
+    # nothing to write, and files that cannot move, are no error
+    full = open("/dev/full", "w")
+    full.flush()
+    full.close()
+    with open("/dev/full") as f:
+        assert f.read(3) == "\0\0\0"
 
 try:
     import subprocess

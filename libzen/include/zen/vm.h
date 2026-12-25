@@ -40,7 +40,8 @@ namespace zen
         /* Read up to `size` bytes into `buf`. Returns bytes actually read. */
         long (*read)(ZenFile file, void *buf, long size, void *userdata);
 
-        /* Write `size` bytes from `buf`. Returns bytes actually written. */
+        /* Write `size` bytes from `buf`. Returns bytes actually written. When write, seek or close fails, errno says why: the
+        ** script gets an OSError with it, and nothing when errno is 0. */
         long (*write)(ZenFile file, const void *buf, long size, void *userdata);
 
         /* Seek to offset. whence: 0=SET, 1=CUR, 2=END. Returns new position or -1. 64 bits, not long: that has 32

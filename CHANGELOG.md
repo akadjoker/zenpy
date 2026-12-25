@@ -10,6 +10,8 @@ All notable changes to Zen are documented in this file.
 - `open(p, "w").write(s)` with no `close()`, then anything that reads `p` (`open`, `os.path.getsize`, `shutil.copy`, a subprocess):
   the file was empty until the collector closed it. `os.system` no longer flushes every stream of the host process.
   `tests/412_dropped_files.py`.
+- A full disk is told: `flush()`, `close()` and the end of a `with` raise `OSError: [Errno 28] No space left on device`, and so do
+  `write`, `writelines`, `seek` and `tell` when the text is lost there. They said nothing. A host's `ZenIO` gives the reason in `errno`.
 - **Breaking:** `pow(9, 20)` is an `OverflowError`, as `9 ** 20`; it gave a float.
 - **Breaking:** a tuple prints as a tuple (`(1, 2)`, `(1,)`), `type(t).__name__` is `"tuple"` and `isinstance` tells it from a
   list; `t += u` on one makes a new one, and `xs += (a, b)` extends the list `xs`. The library gives tuples where Python

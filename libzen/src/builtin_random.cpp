@@ -29,6 +29,7 @@ namespace zen
         const int MT_N = 624;
         const int MT_M = 397;
 
+        ZEN_SMALL_BEGIN
         struct RandomState
         {
             uint32_t mt[MT_N];
@@ -75,6 +76,7 @@ namespace zen
             st->mt[0] = 0x80000000U;
         }
 
+        ZEN_SMALL_END
         uint32_t mt_genrand_uint32(RandomState *st)
         {
             static const uint32_t mag01[2] = {0x0U, 0x9908b0dfU};
@@ -104,6 +106,7 @@ namespace zen
             return y;
         }
 
+        ZEN_SMALL_BEGIN
         double mt_random(RandomState *st)
         {
             const uint32_t a = mt_genrand_uint32(st) >> 5;
@@ -396,6 +399,7 @@ namespace zen
             return false;
         }
 
+        ZEN_SMALL_END
         RandomState *state_of(VM *vm, Value *args)
         {
             Value self = args[-1];
@@ -407,6 +411,7 @@ namespace zen
             return (RandomState *)as_instance(self)->native_data;
         }
 
+        ZEN_SMALL_BEGIN
         int64_t floor_div(int64_t a, int64_t b)
         {
             int64_t q = a / b;
@@ -426,6 +431,7 @@ namespace zen
             return k;
         }
 
+        ZEN_SMALL_END
         int64_t randbelow(RandomState *st, int64_t n)
         {
             const int k = bit_length((uint64_t)n);
@@ -437,6 +443,7 @@ namespace zen
 
         /* ---- the Random class ---- */
 
+        ZEN_SMALL_BEGIN
         void *random_ctor(VM *vm, int argc, Value *args)
         {
             RandomState *st = new RandomState();
@@ -471,6 +478,7 @@ namespace zen
             return 0;
         }
 
+        ZEN_SMALL_END
         int rnd_random(VM *vm, Value *args, int nargs)
         {
             RandomState *st = state_of(vm, args);
@@ -741,6 +749,7 @@ namespace zen
             return 0;
         }
 
+        ZEN_SMALL_BEGIN
         int rnd_sample(VM *vm, Value *args, int nargs)
         {
             RandomState *st = state_of(vm, args);
@@ -899,6 +908,7 @@ namespace zen
             return 1;
         }
 
+        ZEN_SMALL_END
         int rnd_gauss(VM *vm, Value *args, int nargs)
         {
             RandomState *st = state_of(vm, args);
@@ -928,6 +938,7 @@ namespace zen
             return 1;
         }
 
+        ZEN_SMALL_BEGIN
         int rnd_normalvariate(VM *vm, Value *args, int nargs)
         {
             RandomState *st = state_of(vm, args);
@@ -1137,6 +1148,7 @@ namespace zen
                 vm->module_define(m.name, val_obj((Obj *)new_bound_method(gc, shared, fn)));
             }
         }
+        ZEN_SMALL_END
     } /* namespace */
 
     extern const NativeLib zen_lib_random = {

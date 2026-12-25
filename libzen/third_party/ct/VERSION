@@ -1,4 +1,4 @@
 ct::containers headers vendored from https://github.com/akadjoker/containers
 commit 011ddd6 (2026-09-07)
 Only the headers libzen uses are copied: vector, string, sort, span, xml, detail/utils.
-regex.hpp is from commit 62f7954, with one change marked "zen:" (Compiler::unroll).
+regex.hpp is from commit 62f7954, with the changes marked "zen:" (Compiler::unroll; the code around the Runner built for size).

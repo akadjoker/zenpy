@@ -425,6 +425,7 @@ namespace zen
         COLD_MAKE_SLICE,  /* R[A] = slice(R[B], R[B+1], R[B+2]), for m[:, 1:] */
         COLD_BY_ANNOTATION, /* R[A] = R[B] is the register() of a singledispatch */
         COLD_DROP_ITER,   /* a loop over R[A] is left early: a generator that only the loop holds is closed */
+        COLD_POS,         /* R[A] = +R[B] */
         COLD_COUNT
     };
 

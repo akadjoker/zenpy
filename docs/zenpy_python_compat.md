@@ -45,7 +45,8 @@ raise                                   # inside an except clause: the same exce
 - A file or directory that cannot be opened is the class Python picks (`FileNotFoundError`, `FileExistsError`,
   `IsADirectoryError`, `NotADirectoryError`, `PermissionError`, else `OSError`), with its text: `[Errno 2] No such file or
   directory: 'x'`. A closed file is a `RuntimeError`, not a `ValueError`.
-- Not there: `except*`, `__context__` (always `None`; `raise ... from` sets `__cause__`, which an uncaught error does not print).
+- A nested function that reads a variable its outer function may not have set (`if c: v = 1`) gets `None`, not a `NameError`.
+- Not there: `if`, `for` and other statements in the body of a class, `except*`, `__context__` (always `None`; `raise ... from` sets `__cause__`, which an uncaught error does not print).
 
 ## Functions and calls
 
@@ -151,7 +152,11 @@ sign, `#`, `0`, width, `,` and `_`, precision, types `b c d e E f F g G n o s x 
   `asdict`, `astuple`, `replace`, `is_dataclass`, `InitVar` and `KW_ONLY`, not `make_dataclass` or `slots=`. The methods are written when the
   file is compiled, so a base that is a dataclass has to be in the same file. The fields of a `frozen=True` class are
   properties: `Point.x` on the class is not the default, and `object.__setattr__(self, "x", v)` does not exist.
-- `contextlib` has `contextmanager`, `closing`, `suppress`, `nullcontext` and `ContextDecorator`.
+- `contextlib` has `contextmanager`, `closing`, `suppress`, `nullcontext`, `ContextDecorator`, `redirect_stdout` and
+  `redirect_stderr`. `sys.stdout = obj` sends `print` to `obj.write`; another name set on a native module (`time.time = f`) is
+  what the script reads there, and the module's own functions do not see it.
+- `globals()` and `sys.modules` are copies: they read the names and the modules, and what is written in them changes nothing.
+- `f.__defaults__` is there when every default is a literal; there is no `__annotations__`, `__kwdefaults__` or `__module__`.
 - `errno` has the common codes and no `errorcode`. `io` has `StringIO` (positions count bytes), not `BytesIO`.
 - `__doc__` is there for the file and for classes, not for functions. `Cls.__bases__` and `Cls.__mro__` are lists.
 - `__file__` is the path the script was started with, not made absolute.

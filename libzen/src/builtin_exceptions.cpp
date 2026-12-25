@@ -737,12 +737,35 @@ namespace zen
                     const ExcHandler &eh = fn->handlers[h];
                     /* A frame's ip is the failing instruction or the one after a call: the ranges are
                     ** closed at the end for that, and open at the start by the compiler's guard. */
-                    if (pc >= eh.start && pc <= eh.end)
+                    if (pc >= eh.start && pc <= eh.end && eh.target >= 0)
                         return true;
                 }
             }
         }
         return false;
+    }
+
+    /* The exception whose except clause is running, in the innermost frame that is in one; None outside. *below: how many
+    ** frames of the trace lie under the one that caught it, which Python leaves out of the traceback. */
+    Value VM::handled_exception(int *below)
+    {
+        for (const ObjFiber *fiber = current_fiber_; fiber; fiber = fiber->caller)
+            for (int i = fiber->frame_count - 1; i >= 0; i--)
+            {
+                const CallFrame *frame = &fiber->frames[i];
+                const ObjFunc *fn = frame->func;
+                const int pc = (int)(frame->ip - fn->code);
+                for (int h = 0; h < fn->handler_count; h++)
+                {
+                    const ExcHandler &eh = fn->handlers[h];
+                    if (eh.target >= 0 || pc < eh.start || pc > eh.end)
+                        continue;
+                    *below = i;
+                    return frame->base[eh.exc_reg];
+                }
+            }
+        *below = 0;
+        return val_nil();
     }
 
     /* The exception in flight is one of the two kinds: forget it and carry on. */
@@ -776,7 +799,7 @@ namespace zen
             for (int h = 0; h < fn->handler_count && !found; h++)
             {
                 const ExcHandler &eh = fn->handlers[h];
-                if (pc >= eh.start && pc <= eh.end)
+                if (pc >= eh.start && pc <= eh.end && eh.target >= 0)
                     found = &eh;
             }
             if (!found)

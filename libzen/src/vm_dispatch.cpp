@@ -1722,7 +1722,7 @@ namespace zen
             if (!found)
             {
                 if (name->length != 8 || memcmp(name->chars, "__name__", 8) != 0 || !module_name_of(mod)[0])
-                    return 0;
+                    return module_extra(mod, name->chars, out);
                 *out = val_obj((Obj *)make_string(module_name_of(mod)));
                 return 1;
             }
@@ -1897,6 +1897,18 @@ namespace zen
             *out = val_obj((Obj *)fn->name);
         else if (is("__dict__"))
             *out = val_obj((Obj *)func_attrs(&gc_, cl, true));
+        else if (is("__defaults__"))
+        {
+            for (int i = 0; i < fn->default_count; i++) /* one worked out at the def is in a variable of its own */
+                if (is_string(fn->defaults[i]) && as_string(fn->defaults[i])->chars[0] == '\x01')
+                    return false;
+            gc_pause(&gc_);
+            ObjArray *values = fn->default_count > 0 ? new_tuple(&gc_, fn->default_count) : nullptr;
+            for (int i = 0; i < fn->default_count; i++)
+                array_push(&gc_, values, fn->defaults[i]);
+            gc_resume(&gc_);
+            *out = values ? val_obj((Obj *)values) : val_nil();
+        }
         else
             return false;
         return true;
@@ -2083,6 +2095,8 @@ namespace zen
                 map_set(&gc_, mod, key, val);
             return 1;
         }
+        if (set_library_attr(receiver, name, val))
+            return 1;
         if (is_class(receiver)) /* `setattr(Cls, name, v)` */
         {
             ObjClass *klass = as_class(receiver);

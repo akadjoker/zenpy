@@ -1178,9 +1178,7 @@ namespace zen
             state_->emitter.emit_abc(OP_NEG, reg, operand, 0, token.line);
             break;
         case TOK_PLUS:
-            /* `+x`: the number itself, and a TypeError for anything else, as -(-x) gives */
-            state_->emitter.emit_abc(OP_NEG, reg, operand, 0, token.line);
-            state_->emitter.emit_abc(OP_NEG, reg, reg, 0, token.line);
+            state_->emitter.emit_abc(OP_COLD, reg, operand, COLD_POS, token.line);
             break;
         case TOK_TILDE:
             state_->emitter.emit_abc(OP_BNOT, reg, operand, 0, token.line);

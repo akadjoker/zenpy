@@ -195,6 +195,15 @@ namespace zen
 #else
 #define ZEN_FAILURE ZEN_NOINLINE
 #endif
+/* What stands between the two is built for size inside a file that is built for speed: what runs once, or waits for the
+** system, or is mostly calls into the VM. The loops that scripts lean on stay outside. */
+#if defined(__clang__)
+#define ZEN_SMALL_BEGIN _Pragma("clang attribute push(__attribute__((minsize)), apply_to = function)")
+#define ZEN_SMALL_END _Pragma("clang attribute pop")
+#else
+#define ZEN_SMALL_BEGIN
+#define ZEN_SMALL_END
+#endif
 #if defined(__GNUC__) || defined(__clang__)
 #define ZEN_ALWAYS_INLINE inline __attribute__((always_inline))
 #elif defined(_MSC_VER)

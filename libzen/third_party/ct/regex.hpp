@@ -376,6 +376,9 @@ namespace ct
                 F_Ascii = 16
             };
 
+#if defined(__clang__) /* zen: runs once a pattern, so for size; the Runner stays at the level of the file */
+#pragma clang attribute push(__attribute__((minsize)), apply_to = function)
+#endif
             class Parser
             {
             public:
@@ -1583,6 +1586,14 @@ namespace ct
 
                 static constexpr int kMaxUnroll = 2048;
 
+                /* zen: only ever shorter, and resize() brings the code that grows */
+                template <typename V>
+                static void cut(V &v, std::size_t n)
+                {
+                    while (v.size() > n)
+                        v.pop_back();
+                }
+
                 bool unroll(int child, std::int32_t min, std::int32_t max, bool lazy)
                 {
                     int before = pc();
@@ -1596,8 +1607,8 @@ namespace ct
                     int body = pc() - before;
                     if (copies * body > kMaxUnroll)
                     {
-                        prog_.code.resize(static_cast<std::size_t>(before));
-                        prog_.reps.resize(reps_before);
+                        cut(prog_.code, static_cast<std::size_t>(before));
+                        cut(prog_.reps, reps_before);
                         return false;
                     }
                     for (std::int32_t k = 1; k < min; ++k)
@@ -1606,8 +1617,8 @@ namespace ct
                     {
                         if (min == 0)
                         {
-                            prog_.code.resize(static_cast<std::size_t>(before));
-                            prog_.reps.resize(reps_before);
+                            cut(prog_.code, static_cast<std::size_t>(before));
+                            cut(prog_.reps, reps_before);
                             return false;
                         }
                         int loop = pc() - body;
@@ -1619,8 +1630,8 @@ namespace ct
                     }
                     if (min == 0)
                     {
-                        prog_.code.resize(static_cast<std::size_t>(before));
-                        prog_.reps.resize(reps_before);
+                        cut(prog_.code, static_cast<std::size_t>(before));
+                        cut(prog_.reps, reps_before);
                     }
                     Vector<int> splits;
                     for (std::int32_t k = min; k < max; ++k)
@@ -1768,6 +1779,9 @@ namespace ct
                 }
             };
 
+#if defined(__clang__)
+#pragma clang attribute pop
+#endif
             enum FrameKind : std::uint32_t
             {
                 Fr_Alt,

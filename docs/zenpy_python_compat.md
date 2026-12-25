@@ -102,7 +102,7 @@ def h(x, *, flag=False): ... # flag by name only; a bare / is accepted, what sta
 - Annotations are read and dropped: `-> None`, `-> A | B`, `a: list[int] | None = None`, `x: int | None = 5` and
   `self.x: int = 5` (an attribute annotation needs its value). A single class name is a speed hint; a union
   (`A | B`) is not. `list[int]` and `Cls[T]` as values give the type itself, `int | None` a list of the types (what
-  `isinstance` takes), and `type X = ...` binds a plain name. Unary `+x` is `-(-x)`: the number itself, a `TypeError` for anything else. A backslash before
+  `isinstance` takes), and `type X = ...` binds a plain name. Unary `+x` is the number itself, or what `__pos__` gives. A backslash before
   a newline inside a string (`"a \` + newline + `b"`) continues the line, as in Python.
 - `/ // % **`, `+`, `-` and unary minus on operands they do not take are a `TypeError`. A class can define
   the operator methods, their reflected (`__radd__`, `__rpow__`...) and in-place (`__iadd__`...) forms, `__matmul__`,

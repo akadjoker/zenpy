@@ -6084,10 +6084,13 @@
             }
             else
             {
-                const Value *rv[3] = {&vs, &vl, &vst};
-                for (int k = 0; k < 3; k++)
-                    if (rv[k]->type != VAL_INT && rv[k]->type != VAL_BOOL)
-                        RT_ERROR("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name_of(*rv[k]));
+                SAVE_IP();
+                if (!range_arguments(&R[a]))
+                    ERROR_EXIT();
+                LOAD_STATE();
+                vs = R[a];
+                vl = R[a + 1];
+                vst = R[a + 2];
                 start = to_integer(vs);
                 stop = to_integer(vl);
                 step = to_integer(vst);

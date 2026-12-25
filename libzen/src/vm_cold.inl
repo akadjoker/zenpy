@@ -10,13 +10,9 @@
     static bool slice_bounds(VM *vm, int64_t len, Value vstart, Value vstop, Value vstep, int64_t *start, int64_t *stop,
                              int64_t *step)
     {
-        const Value given[3] = {vstart, vstop, vstep};
-        for (const Value &v : given)
-            if (!is_nil(v) && v.type != VAL_INT && v.type != VAL_BOOL)
-            {
-                vm->runtime_error("TypeError: slice indices must be integers or None");
+        for (Value *v : {&vstart, &vstop, &vstep})
+            if (!is_nil(*v) && v->type != VAL_INT && v->type != VAL_BOOL && !vm->as_index(v))
                 return false;
-            }
         *step = is_nil(vstep) ? 1 : to_integer(vstep);
         if (*step == 0)
         {
@@ -405,6 +401,7 @@
             slice_class_ = def_class("slice").field("start").field("stop").field("step").method("__init__", slice_init, -1).end(false);
             add_hidden_method(this, slice_class_, "indices", slice_indices, 1);
             add_hidden_method(this, slice_class_, "__str__", slice_str, 0);
+            add_hidden_method(this, slice_class_, "__repr__", slice_str, 0);
             add_hidden_method(this, slice_class_, "__eq__", slice_eq, -1);
         }
         return slice_class_;
@@ -608,6 +605,38 @@
         s->fields[1] = b;
         s->fields[2] = c;
         return val_obj((Obj *)s);
+    }
+
+    /* A value that must be an int and is not: what its __index__() gives. False: the error is set. */
+    bool VM::as_index(Value *v)
+    {
+        Value fn;
+        const Value given = *v;
+        if (!find_instance_method(given, "__index__", &fn))
+        {
+            runtime_error("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name(given));
+            return false;
+        }
+        *v = call_method(given, fn, nullptr, 0);
+        if (had_error_)
+            return false;
+        if (is_int(*v) || is_bool(*v))
+            return true;
+        runtime_error("TypeError: __index__ returned non-int (type %s)", zen_type_name(*v));
+        return false;
+    }
+
+    /* The three of range() in a `for`, where they stay ints. */
+    bool VM::range_arguments(Value *v)
+    {
+        for (int k = 0; k < 3; k++)
+        {
+            Value n = v[k];
+            if (n.type != VAL_INT && n.type != VAL_BOOL && !as_index(&n))
+                return false;
+            v[k] = val_int(to_integer(n));
+        }
+        return true;
     }
 
     /* `container[key]` where key is no index: a slice object, as a __getitem__ that hands its argument on gives. 0: the
@@ -2605,6 +2634,17 @@
                 if (as_map(*b)->nodes[i].hash != 0xFFFFFFFFu && !store(as_map(*b)->nodes[i].key, as_map(*b)->nodes[i].value))
                     return false;
             return true;
+        }
+        case COLD_POS: /* +x */
+        {
+            Value fn;
+            if (is_numeric_like(*b) || is_vec(*b))
+                *a = is_bool(*b) ? val_int(b->as.boolean) : *b;
+            else if (find_instance_method(*b, "__pos__", &fn))
+                *a = call_method(*b, fn, nullptr, 0);
+            else
+                runtime_error("TypeError: bad operand type for unary +: '%s'", zen_type_name(*b));
+            return !had_error_;
         }
         case COLD_DROP_ITER:
             drop_iterator(a[0], (int)(a - current_fiber_->frames[current_fiber_->frame_count - 1].base));

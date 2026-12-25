@@ -679,6 +679,12 @@ namespace zen
         {
             struct Level { size_t reads, targets; bool postfix, in_targets; };
             ct::Vector<Level> levels;
+            struct Named { int name; size_t level; };
+            ct::Vector<Named> named; /* `name := value`: it is bound where the value ends */
+            const auto name_values = [&](size_t level) {
+                for (; named.size() > 0 && named[named.size() - 1].level >= level; named.pop_back())
+                    bind(named[named.size() - 1].name);
+            };
             ct::Vector<int> targets, assigned; /* of the comprehensions around; of this statement */
             size_t segment = reads.size();
             bool sure = true, annotation = false;
@@ -694,7 +700,7 @@ namespace zen
                         break;
                     const bool plain = postfix == 0 && next.type != TOK_DOT && next.type != TOK_LPAREN && next.type != TOK_LBRACKET;
                     if (next.type == TOK_WALRUS)
-                        bind(id(t));
+                        named.push_back({id(t), levels.size()});
                     else if (!top && levels[levels.size() - 1].in_targets)
                     {
                         if (const int i = id(t); i >= 0)
@@ -727,6 +733,7 @@ namespace zen
                 {
                     if (top)
                         break;
+                    name_values(levels.size());
                     const Level l = levels[levels.size() - 1];
                     levels.pop_back();
                     postfix -= l.postfix;
@@ -747,6 +754,8 @@ namespace zen
                 }
                 else if (!top)
                 {
+                    if (t.type == TOK_COMMA)
+                        name_values(levels.size());
                     if (t.type == TOK_FOR || t.type == TOK_IN)
                         levels[levels.size() - 1].in_targets = t.type == TOK_FOR;
                 }
@@ -773,6 +782,7 @@ namespace zen
                     annotation = false;
                 }
             }
+            name_values(0);
             for (size_t i = 0; i < assigned.size(); i++)
                 bind(assigned[i]);
         }

@@ -67,10 +67,21 @@ function(deflate folder file out_hex out_size)
     set(${out_size} ${size} PARENT_SCOPE)
 endfunction()
 
+# The lines that are only a comment go in empty: a tenth of the packed text, and the line numbers stay. So no line of a
+# multi-line string in a module may start with '#'.
+set(plain "${OUT}.texts")
 foreach(name IN LISTS on)
+    file(READ "${DIR}/${name}.py" text)
+    string(REGEX REPLACE "\n *#[^\n]*" "\n" text "\n${text}")
+    string(SUBSTRING "${text}" 1 -1 text)
+    file(WRITE "${plain}/${name}.py" "${text}")
+    if(PACKED AND WIN32) # WRITE ends the lines with \r\n there, and the packed text goes in as it is
+        configure_file("${plain}/${name}.py" "${plain}/${name}.lf" @ONLY NEWLINE_STYLE UNIX)
+        file(RENAME "${plain}/${name}.lf" "${plain}/${name}.py")
+    endif()
     set(bytes "")
     if(PACKED)
-        deflate("${DIR}" "${name}.py" bytes size)
+        deflate("${plain}" "${name}.py" bytes size)
         if(NOT bytes)
             message("embed_modules: this CMake did not pack ${name}.py, the plain text goes in")
         endif()
@@ -80,7 +91,7 @@ foreach(name IN LISTS on)
         string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${bytes}")
         set(sizes "${size}, sizeof text_${name}")
     else()
-        file(READ "${DIR}/${name}.py" bytes HEX)
+        file(READ "${plain}/${name}.py" bytes HEX)
         string(REGEX REPLACE "(..)" "0x\\1," bytes "${bytes}")
         string(REPLACE "0x0d,0x0a," "0x0a," bytes "${bytes}") # a Windows checkout
         string(REPLACE "0x0a," "0x0a,\n" bytes "${bytes}")    # one line of the module, one line here
@@ -93,6 +104,7 @@ foreach(name IN LISTS off)
     string(APPEND rows "        {\"${name}\", nullptr, 0},\n")
 endforeach()
 
+file(REMOVE_RECURSE "${plain}")
 file(WRITE "${OUT}" "/* Made by embed_modules.cmake from libzen/stdlib. Do not edit. */
 #include \"module.h\"
 

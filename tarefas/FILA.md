@@ -91,7 +91,11 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
 
 ## Estado
 - [x] **Build local**, 05:33, a pedido do utilizador: `tools/build.sh` em bcf6f47 (ramo `j66-lazy`), 5 minutos, na vez do cadeado; `./run_tests.sh`: **441 passam, 0 falham**,
-  52 s. Pedido ao Animator o replay dos scripts com dcb4866 (sem resposta ainda)
+  52 s. O Animator não tem build planeado: faz o replay quando tiver
+- [x] **Scripts dos projetos a correr**, 05:50, com o `zen` da linha de comandos no `replay_scripts.py` do animator (isolado, nada vai ao disco): 1072 scripts que não
+  precisam do animator. 09a5547 contra dcb4866 e contra bcf6f47: **0 pioraram**, 30 que falhavam agora correm. Dos 37 comparados com o python3, 35 dão a mesma
+  saída e os mesmos ficheiros; os outros 2 (`apk.py`, `dungeon-run/game_sounds.py`) dão ficheiros diferentes de corrida para corrida com o mesmo binário. Limite: a
+  maior parte dos 893 que já corriam só define funções (`build`), que é o animator que chama. Falta esse replay, com o animator e o coco compilados
 - [x] T1 feita e com push às 18:05 (51914d1..09a5547): 372 testes passam, instruções -2,1 % em média; acima do limite só
   `method_call` +1,26 % e `call_m_typed` +1,21 % (registos do clang), aceite; `.text` +15 KB
 - [x] **T2 (J59) aceite**, 20:52, ramo `j59-paginas`; junta em `j62-lacunas` (ce88eb2). Corrida na

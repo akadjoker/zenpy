@@ -14,6 +14,8 @@ Partida: corrida `algos` 51698998322 (25 diferem, 74 falham, 1 passa do tempo: 1
 
 ## 1. Valores errados, sem erro
 
+**`bead_sort` corrigido no ramo `j66-lazy`** (`J66_lazy.md`): os cinco são agora iteradores, e as linhas do `zip` e do `map` na secção 4 também saem.
+
 | Ficheiro | Caso mínimo | CPython | zen | De quem |
 |---|---|---|---|---|
 | `sorts/bead_sort` (lista mal ordenada) | ver abaixo | `[(5, 4), (4, 1), (4, 1)]` | `[(5, 4), (4, 1), (1, 1)]` | iteradores |

@@ -1,7 +1,7 @@
 # J66: `zip`, `enumerate`, `map`, `filter` e `reversed` preguiçosos (plano)
 
-Só plano: nenhum código mudou. Linhas de `20e23ea`; comportamento visto com o zen da nuvem de `a797ef7`. **As contagens de bytes e de
-instruções são estimativas por leitura**, e estão marcadas; confirmam-se na nuvem com o primeiro commit.
+**Feito no ramo `j66-lazy`** (`3a76f10`, `cce6125`). As secções 1 a 6 são o plano como foi aceite; o que saiu diferente e as medidas estão na
+secção 7.
 
 ## 1. Como é hoje
 
@@ -242,3 +242,42 @@ dictionary changed size during iteration
 555694443
 1223
 ```
+
+## 7. Como ficou
+
+- Como no plano: instâncias de cinco classes nativas, sem tipo novo, opcode ou mudança no `.zbc`. O teste é `tests/411_lazy_iterators.py`.
+- As classes reconhecem-se por um `cpp_type_id` negativo (`VM::is_iterator`), e as cinco só se criam quando um script as usa: o arranque não paga.
+- Além dos quatro ficheiros foram precisas linhas em `vm.cpp` (marcar as classes) e `builtin_exceptions.cpp` (`next()` no fim).
+- O `filter` segura o item na pilha enquanto a função corre: se ela avançar o mesmo iterador, o item devolvido continua a ser o certo.
+- `class A(type(iter([])))` não é recusado como o plano dizia; usar uma instância dela como iterador é que dá `TypeError` (antes lia memória ao acaso).
+- `pow(9, 20)` é `OverflowError`, como `9 ** 20`.
+- No `algos`: `bead_sort` igual. `problem_551` passa a parar em `10 ** 19` (inteiros longos, decisão) e não estava na tabela do J66. O `problem_024`
+  continua a acabar com a memória: a lista das permutações é mesmo pedida pelo programa.
+
+### Medidas
+
+Nuvem, corrida `51730269219`, contra `dcb4866`. Instruções; os programas estão em `J61_bench` e não fazem mais nada:
+
+| Programa | Primeira versão | Agora | |
+|---|---|---|---|
+| `lazy_drain` (`list(map())`, `dict(zip())`, `sum`, `join`...) | +31 % | +10 % | |
+| `lazy_loop` (os cinco num `for`) | +19 % | +12 % | |
+| `lazy_reversed` (`for x in reversed(xs)`) | +42 % | +23 % | 42 instruções por volta; o tempo não mudou de forma que se veja |
+| `lazy_small` (`a, b = map(int, ...)`) | +40 % | +26 % | cerca de 430 por chamada: as duas alocações |
+
+O segundo passo foi `iterator_drain` (uma só volta para tudo o que gasta o iterador inteiro) e um passo mais curto. O resto dos 47 programas fica
+entre -0,9 % e +0,1 %. O `zen` sem símbolos tem o mesmo tamanho que o de base (1 191 664; o código cresceu cerca de 1 KB na primeira versão, dentro da folga da página).
+## 8. O ficheiro escrito e largado sem `close()`
+
+`open(p, "w").write("data"); print(open(p).read())` dava `''`: o CPython fecha o ficheiro logo que ninguém o segura, a zen só quando o coletor passa,
+com o texto ainda no buffer do C. Pior: com `open(p, "w")` duas vezes, o texto do primeiro caía mais tarde por cima do segundo.
+
+- Cada VM tem a lista dos seus ficheiros com texto por entregar (`OpenFile`, em `builtin_file.cpp`): entra na primeira escrita, sai em `flush`,
+  `close` ou na finalização. `zen_write_out_files` entrega-os e não custa nada com a lista vazia.
+- Chamam-na: `open`, todo o `os` que recebe um caminho (por `path_argument`), `os.system`, `subprocess`, `io.*`, `image` e a leitura de módulos.
+- `os.system` deixou o `fflush(nullptr)`, que tranca à vez todos os ficheiros do processo hospedeiro: agora só `stdout` e a lista.
+- Um erro ao entregar o texto de outro ficheiro não sai na chamada inocente; fica para o `flush` ou `close` dele, que hoje também não o dizem
+  (o `close()` da zen num disco cheio não dá erro, o do CPython dá `OSError`): fica por fazer.
+- Diferença que fica: um ficheiro **ainda aberto** também é entregue, onde o CPython guarda o texto até ao `flush()`.
+- Não cobre um nativo do hospedeiro que abra o caminho por si, nem `http.download`.
+- Teste: `tests/412_dropped_files.py`. `lib_file`: +0,08 % de instruções.

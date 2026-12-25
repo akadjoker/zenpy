@@ -143,7 +143,7 @@ sign, `#`, `0`, width, `,` and `_`, precision, types `b c d e E f F g G n o s x 
   removes an empty folder. `os.walk` takes no `onerror`; `time.strptime` does not know `%U %W %G %V`; `heapq.merge` reads
   all its inputs at once.
 - `abc`: a class with an `@abstractmethod` left makes no instances, as in Python. The names of `typing` stand for
-  nothing. `asyncio`, `threading` and `unittest` are not there; the `ModuleNotFoundError` says what to write.
+  nothing. `asyncio` is not there; the `ModuleNotFoundError` says what to write.
 - `enum` has `Enum`, `IntEnum`, `StrEnum`, `Flag`, `IntFlag`, `auto`, `unique`, `class C(str, Enum)`, `class C(int, Enum)`,
   `_missing_` and `_generate_next_value_`, not `Enum("Name", "A B")`. A member of an `IntEnum` compares, counts, formats and
   indexes as its number but `isinstance(member, int)` is `False`.

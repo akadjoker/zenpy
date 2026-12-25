@@ -22,6 +22,7 @@ File system and process control operations. Provides directory navigation, file 
 | `unlink` | 1 | The same as `remove`. |
 | `rename`, `replace` | 2 | Rename or move file. |
 | `getenv(name, default=None)` | -1 | Get environment variable. |
+| `urandom(n)` | 1 | `n` random bytes (a `str`) from the system, for keys and tokens. |
 | `environ` | | Dict of the environment when `os` was imported. |
 | `name`, `sep`, `linesep`, `pathsep`, `curdir` | | Strings, as in Python. |
 | `exit` | -1 | Terminate process with code. |

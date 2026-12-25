@@ -58,7 +58,7 @@ with open(out, "w") as o:
             if rc != 0:
                 res, note = "SKIP_REF", se.strip().splitlines()[-1:] or [str(rc)]
             else:
-                zc, zo, ze = run([zen, name], cwd)
+                zc, zo, ze = run([zen, "-I", repo, name], cwd)
                 if zc == "TIMEOUT": res, note = "ZEN_TIMEOUT", [""]
                 elif zc != 0:       res, note = "ZEN_FAIL", (ze.strip().splitlines() or [str(zc)])[:1]
                 elif zo != so:      res, note = "DIFF_OUT", [""]

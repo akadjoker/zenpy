@@ -42,6 +42,8 @@ Always available in the `zen` binary.
 | [**string**](zenpy_string.md) | Python's constants, `Template`, `capwords` | |
 | [**textwrap**](zenpy_textwrap.md) | `wrap`, `fill`, `dedent`, `indent`, `shorten` | |
 | [**argparse**](zenpy_argparse.md) | Python's command lines, with its help and messages | |
+| [**optparse**](zenpy_optparse.md) | The older command lines, for scripts that use them | |
+| [**urllib.parse**](zenpy_urllib_parse.md) | Addresses and their `%xx` texts, `urlencode`, `parse_qs` | |
 | [**pathlib, shutil, tempfile**](zenpy_pathlib.md) | `Path`; copy, move and remove folders; temporary files | |
 | [**fractions**](zenpy_fractions.md) | `Fraction` | 1 class |
 | [**threading**](zenpy_threading.md) | The locks, for one thread | |

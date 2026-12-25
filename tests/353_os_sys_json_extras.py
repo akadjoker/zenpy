@@ -4,6 +4,14 @@ import os
 import sys
 import tempfile
 
+assert len(os.urandom(0)) == 0 and [len(os.urandom(n)) for n in (1, 7, 32)] == [1, 7, 32] and os.urandom(16) != os.urandom(16)
+for wrong, kind in ((-1, ValueError), ("a", TypeError)):
+    try:
+        os.urandom(wrong)
+        assert False
+    except kind:
+        pass
+
 with tempfile.TemporaryDirectory() as folder:
     os.mkdir(os.path.join(folder, "sub"))
     with open(os.path.join(folder, "helper_353.py"), "w", newline="\n") as f:

@@ -111,6 +111,7 @@ set(plain "${OUT}.texts")
 foreach(name IN LISTS on)
     file(READ "${DIR}/${name}.py" text)
     without_comments("${DIR}/${name}.py" "${text}" text)
+    string(MAKE_C_IDENTIFIER "${name}" id) # urllib.parse
     file(WRITE "${plain}/${name}.py" "${text}")
     if(PACKED AND WIN32) # WRITE ends the lines with \r\n there, and the packed text goes in as it is
         configure_file("${plain}/${name}.py" "${plain}/${name}.lf" @ONLY NEWLINE_STYLE UNIX)
@@ -126,16 +127,16 @@ foreach(name IN LISTS on)
     if(bytes)
         string(REGEX REPLACE "(................................)" "\\1\n" bytes "${bytes}") # lines of 16 bytes
         string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${bytes}")
-        set(sizes "${size}, sizeof text_${name}")
+        set(sizes "${size}, sizeof text_${id}")
     else()
         file(READ "${plain}/${name}.py" bytes HEX)
         string(REGEX REPLACE "(..)" "0x\\1," bytes "${bytes}")
         string(REPLACE "0x0d,0x0a," "0x0a," bytes "${bytes}") # a Windows checkout
         string(REPLACE "0x0a," "0x0a,\n" bytes "${bytes}")    # one line of the module, one line here
-        set(sizes "sizeof text_${name}")
+        set(sizes "sizeof text_${id}")
     endif()
-    string(APPEND arrays "static const unsigned char text_${name}[] = {\n${bytes}};\n\n")
-    string(APPEND rows "        {\"${name}\", (const char *)text_${name}, ${sizes}},\n")
+    string(APPEND arrays "static const unsigned char text_${id}[] = {\n${bytes}};\n\n")
+    string(APPEND rows "        {\"${name}\", (const char *)text_${id}, ${sizes}},\n")
 endforeach()
 foreach(name IN LISTS off)
     string(APPEND rows "        {\"${name}\", nullptr, 0},\n")

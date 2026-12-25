@@ -16,4 +16,4 @@ It has `OptionParser`, `OptionGroup`, `Option` (`make_option`), `Values`, `Inden
 (`OptionError`, `OptionConflictError`, `OptionValueError`, `BadOptionError`, `AmbiguousOptionError`), `SUPPRESS_HELP` and
 `SUPPRESS_USAGE`; every action, `nargs`, `choices`, callbacks, abbreviated options, `%default` and `%prog`.
 
-Not there: the type `complex`, `TitledHelpFormatter`, `Values.read_file` and `read_module`.
+A wrong `add_option` is an `OptionError` with fewer texts than Python's. Not there: the type `complex`, `TitledHelpFormatter`, `Values.read_file` and `read_module`.

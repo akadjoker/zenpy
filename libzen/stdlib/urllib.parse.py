@@ -110,12 +110,7 @@ def _check_brackets(netloc):
     name, _, port = rest.partition("]")
     if before or (port and not port.startswith(":")):
         raise ValueError("Invalid IPv6 URL")
-    if name.startswith("v"):
-        if not re.fullmatch(r"v[a-fA-F0-9]+\..+", name):
-            raise ValueError("IPvFuture address is invalid")
-    elif re.fullmatch(r"[0-9]+(\.[0-9]+){3}", name):
-        raise ValueError("An IPv4 address cannot be in brackets")
-    elif not re.fullmatch(r"[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*(%.+)?", name):
+    if not re.fullmatch(r"v[a-fA-F0-9]+\..+|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*(%.+)?", name):
         raise ValueError(f"{name!r} does not appear to be an IPv4 or IPv6 address")
 
 

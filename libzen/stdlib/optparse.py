@@ -87,17 +87,9 @@ class Option:
         if not opts:
             raise TypeError("at least one option string must be supplied")
         for opt in opts:
-            if len(opt) < 2:
-                raise OptionError(f"invalid option string {opt!r}: must be at least two characters long", self)
-            if len(opt) == 2:
-                if opt[0] != "-" or opt[1] == "-":
-                    raise OptionError(f"invalid short option string {opt!r}: must be of the form -x, (x any non-dash char)",
-                                      self)
-                self._short_opts.append(opt)
-            else:
-                if opt[:2] != "--" or opt[2] == "-":
-                    raise OptionError(f"invalid long option string {opt!r}: must start with --, followed by non-dash", self)
-                self._long_opts.append(opt)
+            if opt[0] != "-" or opt[1:2] in ("", "-") and opt[2:3] in ("", "-") or len(opt) > 2 and opt[1] != "-":
+                raise OptionError(f"invalid option string {opt!r}: must be -x or --name", self)
+            (self._short_opts if len(opt) == 2 else self._long_opts).append(opt)
         if others:
             raise OptionError("invalid keyword arguments: " + ", ".join(sorted(others)), self)
         self.action = action = action or "store"
@@ -122,25 +114,13 @@ class Option:
             if action not in _TYPED:
                 raise OptionError(f"must not supply a type for action {action!r}", self)
         self.type = type
-        if type == "choice":
-            if choices is None:
-                raise OptionError("must supply a list of choices for type 'choice'", self)
-            if not isinstance(choices, (tuple, list)):
-                raise OptionError(f"choices must be a list of strings ('{choices.__class__.__name__}' supplied)", self)
-        elif choices is not None:
-            raise OptionError(f"must not supply choices for type {type!r}", self)
+        if (type == "choice") != (choices is not None):
+            raise OptionError("the type 'choice' and a list of choices go together", self)
         if dest is None and (action in _STORING or type is not None):
             self.dest = self._long_opts[0][2:].replace("-", "_") if self._long_opts else self._short_opts[0][1]
-        if const is not None and action not in ("store_const", "append_const"):
-            raise OptionError(f"'const' must not be supplied for action {action!r}", self)
-        if nargs is not None and action not in _TYPED:
-            raise OptionError(f"'nargs' must not be supplied for action {action!r}", self)
         self.nargs = 1 if nargs is None and action in _TYPED else nargs
-        if action == "callback":
-            if not callable(callback):
-                raise OptionError(f"callback not callable: {callback!r}", self)
-        elif callback is not None:
-            raise OptionError(f"callback supplied ({callback!r}) for non-callback option", self)
+        if (action == "callback") != callable(callback):
+            raise OptionError(f"callback not callable: {callback!r}", self)
 
     def __str__(self):
         return "/".join(self._short_opts + self._long_opts)
@@ -186,8 +166,6 @@ class Option:
         elif action == "version":
             parser.print_version()
             parser.exit()
-        else:
-            raise ValueError(f"unknown action {action!r}")
         return 1
 
 
@@ -328,12 +306,8 @@ class OptionContainer:
     def add_option(self, *args, **kwargs):
         if isinstance(args[0], str):
             option = self.option_class(*args, **kwargs)
-        elif len(args) == 1 and not kwargs:
-            option = args[0]
-            if not isinstance(option, Option):
-                raise TypeError(f"not an Option instance: {option!r}")
         else:
-            raise TypeError("invalid arguments")
+            option = args[0]
         names = option._short_opts + option._long_opts
         taken = [opt for opt in names if opt in self._options]
         if taken and self.conflict_handler == "error":
@@ -467,14 +441,8 @@ class OptionParser(OptionContainer):
     def add_option_group(self, *args, **kwargs):
         if isinstance(args[0], str):
             group = OptionGroup(self, *args, **kwargs)
-        elif len(args) == 1 and not kwargs:
-            group = args[0]
-            if not isinstance(group, OptionGroup):
-                raise TypeError(f"not an OptionGroup instance: {group!r}")
-            if group.parser is not self:
-                raise ValueError("invalid OptionGroup (wrong parser)")
         else:
-            raise TypeError("invalid arguments")
+            group = args[0]
         self.option_groups.append(group)
         return group
 

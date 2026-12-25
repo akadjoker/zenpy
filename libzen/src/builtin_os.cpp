@@ -14,6 +14,9 @@
 **   print(os.getenv("HOME"))
 ** ========================================================= */
 
+#if defined(_WIN32)
+#define _CRT_RAND_S /* rand_s, for urandom */
+#endif
 #include "module.h"
 #include "vm.h"
 #include "memory.h"
@@ -24,7 +27,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <random>
 
 #if defined(__APPLE__)
 #include <crt_externs.h>
@@ -84,14 +86,39 @@ namespace zen
                               zen_type_name(args[0]));
             return -1;
         }
-        std::random_device source;
         ct::String bytes;
-        while ((int64_t)bytes.size() < n)
+        char part[256];
+#if !defined(_WIN32)
+        FILE *source = fopen("/dev/urandom", "rb");
+#endif
+        for (int64_t left = n; left > 0; left -= (int64_t)sizeof part)
         {
-            const uint32_t word = (uint32_t)source();
-            const int64_t left = n - (int64_t)bytes.size();
-            bytes.append((const char *)&word, (size_t)(left < 4 ? left : 4));
+#if defined(_WIN32)
+            bool read = true;
+            for (size_t i = 0; i < sizeof part; i += sizeof(unsigned))
+            {
+                unsigned word = 0;
+                read = read && rand_s(&word) == 0;
+                memcpy(part + i, &word, sizeof word);
+            }
+#else
+            const bool read = source && fread(part, sizeof part, 1, source) == 1;
+#endif
+            if (!read)
+            {
+#if !defined(_WIN32)
+                if (source)
+                    fclose(source);
+#endif
+                vm->runtime_error("NotImplementedError: the system gives no random bytes");
+                return -1;
+            }
+            bytes.append(part, (size_t)(left < (int64_t)sizeof part ? left : (int64_t)sizeof part));
         }
+#if !defined(_WIN32)
+        if (source)
+            fclose(source);
+#endif
         args[0] = val_obj((Obj *)vm->make_string(bytes.data(), (int)n));
         return 1;
     }

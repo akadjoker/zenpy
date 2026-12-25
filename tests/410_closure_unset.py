@@ -150,3 +150,46 @@ def kept(c):
 
 
 print(loop([1, 2]), branches(True), branches(False), even_odd(5), later(), kept(False), kept(True))
+
+
+def deleted_early(c):
+    out = []
+    for i in range(2):
+        try:
+            del v
+        except UnboundLocalError as e:
+            out.append(str(e))
+        if c:
+            v = i
+    w = 1
+    del w
+    try:
+        del w
+    except NameError as e:
+        out.append(str(e))
+    return out
+
+
+print(deleted_early(True), deleted_early(False))
+
+
+def deleted_in_loop(xs):
+    out = []
+    y = 6
+    for x in xs:
+        try:
+            out.append(y)
+            del y
+        except UnboundLocalError as e:
+            out.append(str(e))
+        whole = [x]
+        out.append(whole)
+        del whole
+    try:
+        out.append(y)
+    except NameError as e:
+        out.append(str(e))
+    return out
+
+
+print(deleted_in_loop([]), deleted_in_loop([1, 2]))

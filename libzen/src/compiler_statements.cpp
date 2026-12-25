@@ -528,6 +528,7 @@ namespace zen
         ct::Vector<Read> reads;
         ct::Vector<Set> loops; /* what is there at every `break` */
         Set live = {{0, 0, 0, 0}};
+        Set dropped = {{0, 0, 0, 0}}; /* by a `del` in the loop */
         int nest = 0;
         bool lost = false; /* a shape this pass does not know: nothing is tested */
 
@@ -845,12 +846,37 @@ namespace zen
             nest--;
         }
 
-        void loop(const Set &normal) /* the body and the else */
+        void loop(Set normal) /* the body and the else */
         {
+            const LexerState at = c.lexer_.save_state();
+            const Token here[] = {t, next, before};
+            const Set start = live, dropped_before = dropped;
+            const size_t reads_before = reads.size();
             loops.push_back(all());
+            dropped = {{0, 0, 0, 0}};
             block();
+            bool again = false; /* what a round deletes is not there in the next one */
+            Set first = start;
+            for (int i = 0; i < 4; i++)
+            {
+                const uint64_t lost_bits = dropped.bits[i] & ~live.bits[i];
+                again = again || (start.bits[i] & lost_bits);
+                first.bits[i] &= ~lost_bits;
+                normal.bits[i] &= ~lost_bits;
+            }
+            if (again && !lost && nest < 10)
+            {
+                c.lexer_.restore_state(at);
+                t = here[0], next = here[1], before = here[2];
+                reads.resize(reads_before);
+                loops[loops.size() - 1] = all();
+                live = first;
+                block();
+            }
             const Set broken = loops[loops.size() - 1];
             loops.pop_back();
+            for (int i = 0; i < 4; i++)
+                dropped.bits[i] |= dropped_before.bits[i];
             live = normal;
             if (t.type == TOK_ELSE)
             {
@@ -1066,6 +1092,7 @@ namespace zen
                     {
                         kinds[(size_t)reads[i].name] |= kBound | kDeleted;
                         set(reads[i].name, false);
+                        dropped.bits[reads[i].name >> 6] |= 1ull << (reads[i].name & 63);
                     }
                 break;
             }
@@ -5842,11 +5869,15 @@ namespace zen
         const int reg = is_declared_global(name) ? -1 : resolve_local(state_, name);
         if (reg >= 0)
         {
-            state_->emitter.emit_abc(OP_COLD, reg, 0, COLD_UNSET, name.line);
             has_nested_ = true; /* named_variable looks at `unset` */
             for (int i = 0; i < state_->local_count; i++)
-                if (state_->locals[i].reg == reg)
-                    state_->locals[i].unset = true;
+                if (Local &l = state_->locals[i]; l.reg == reg)
+                {
+                    if (l.unset || (l.late && is_unsure_read(name)))
+                        need_value(reg, name, COLD_NEED_LOCAL);
+                    l.unset = true;
+                }
+            state_->emitter.emit_abc(OP_COLD, reg, 0, COLD_UNSET, name.line);
             return true;
         }
         if (is_nonlocal(name))

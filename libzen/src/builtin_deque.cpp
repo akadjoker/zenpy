@@ -424,29 +424,38 @@ namespace zen
         ** the methods; self is args[-1]
         ** ========================================================= */
 
+        bool index_like(VM *vm, Value v)
+        {
+            Value fn;
+            return is_int(v) || is_bool(v) || (is_instance(v) && vm->find_instance_method(v, "__index__", &fn));
+        }
+
         int dq_init(VM *vm, Value *args, int nargs)
         {
             static const NativeSignature sig = {"deque", {"iterable", "maxlen"}, 2, 0, ARGS_C, 0};
             Value v[2];
             bool given[2];
             Deque q;
-            if (!native_bind(vm, sig, args, nargs, v, given) || !deque_open(vm, args[-1], &q))
+            if (!native_bind(vm, sig, args, nargs, v, given))
                 return -1;
             int64_t maxlen = -1;
             if (!is_nil(v[1]))
             {
-                if (!is_int(v[1]) && !is_bool(v[1]))
+                if (!index_like(vm, v[1]))
                 {
                     vm->runtime_error("TypeError: an integer is required");
                     return -1;
                 }
-                native_int(vm, v[1], &maxlen);
+                if (!native_int(vm, v[1], &maxlen))
+                    return -1;
                 if (maxlen < 0)
                 {
                     vm->runtime_error("ValueError: maxlen must be non-negative");
                     return -1;
                 }
             }
+            if (!deque_open(vm, args[-1], &q))
+                return -1;
             q.d->maxlen = maxlen;
             if (q.d->cap)
                 drop_items(vm, q);
@@ -640,12 +649,13 @@ namespace zen
             int64_t range[2] = {0, INT64_MAX};
             for (int i = 1; i < nargs; i++)
             {
-                if (!is_int(args[i]) && !is_bool(args[i]))
+                if (!index_like(vm, args[i]))
                 {
                     vm->runtime_error("TypeError: slice indices must be integers or have an __index__ method");
                     return -1;
                 }
-                native_int(vm, args[i], &range[i - 1]);
+                if (!native_int(vm, args[i], &range[i - 1]))
+                    return -1;
             }
             Deque q;
             if (!deque_open(vm, args[-1], &q))
@@ -685,15 +695,18 @@ namespace zen
         /* args[0] as an index of the deque */
         bool index_arg(VM *vm, Value *args, Deque *q, int32_t *out)
         {
-            if (!deque_open(vm, args[-1], q))
-                return false;
-            if (!is_int(args[0]) && !is_bool(args[0]))
+            int64_t i = 0;
+            if (is_int(args[0]))
+                i = args[0].as.integer;
+            else if (!index_like(vm, args[0]))
             {
                 vm->runtime_error("TypeError: sequence index must be integer, not '%s'", zen_type_name(args[0]));
                 return false;
             }
-            int64_t i = 0;
-            native_int(vm, args[0], &i);
+            else if (!native_int(vm, args[0], &i))
+                return false;
+            if (!deque_open(vm, args[-1], q))
+                return false;
             if (i < 0)
                 i += q->d->count;
             if (i < 0 || i >= q->d->count)
@@ -793,17 +806,26 @@ namespace zen
             return extend(vm, roots[2], roots[1], false) ? 1 : -1;
         }
 
+        int dq_iadd(VM *vm, Value *args, int nargs)
+        {
+            if (!native_count(vm, "deque.__iadd__", nargs, 1, 1) || !extend(vm, args[-1], args[0], false))
+                return -1;
+            args[0] = args[-1];
+            return 1;
+        }
+
         int dq_mul(VM *vm, Value *args, int nargs)
         {
             int64_t n;
             if (!native_count(vm, "deque.__mul__", nargs, 1, 1))
                 return -1;
-            if (!is_int(args[0]) && !is_bool(args[0]))
+            if (!index_like(vm, args[0]))
             {
                 vm->runtime_error("TypeError: can't multiply sequence by non-int of type '%s'", zen_type_name(args[0]));
                 return -1;
             }
-            native_int(vm, args[0], &n);
+            if (!native_int(vm, args[0], &n))
+                return -1;
             NativeRoots roots(vm, 1);
             Deque q;
             if (!roots.ok() || !copy_to_result(vm, args) || !deque_open(vm, args[0], &q))
@@ -1113,6 +1135,7 @@ namespace zen
                     .method("__setitem__", dq_setitem, 3)
                     .method("__delitem__", dq_delitem, 2)
                     .method("__add__", dq_add, 2)
+                    .method("__iadd__", dq_iadd, 2)
                     .method("__mul__", dq_mul, 2)
                     .method("__rmul__", dq_mul, 2)
                     .method("__eq__", dq_eq, 2)

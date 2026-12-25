@@ -1253,8 +1253,38 @@ namespace zen
                     spec[si++] = *p;
                 p++;
             }
+            /* The next argument in the place of a '*': its digits go in the spec. False: the error is set. */
+            const auto star = [&](bool width) {
+                p++;
+                const Value v = arg_idx < nargs ? args[arg_idx] : val_nil();
+                if (!is_int(v) && !is_bool(v))
+                {
+                    vm->runtime_error(arg_idx < nargs ? "TypeError: * wants int" : "TypeError: not enough arguments for format string");
+                    return false;
+                }
+                arg_idx++;
+                int64_t given = to_integer(v);
+                if (given < 0 && width && si < 28)
+                    spec[si++] = '-';
+                if (given > 0x7FFFFFFF || given < -0x7FFFFFFF)
+                {
+                    vm->runtime_error(width ? "OverflowError: Python int too large to convert to C long" : "ValueError: precision too big");
+                    return false;
+                }
+                given = given < 0 ? width ? -given : 0 : given;
+                char digits[16];
+                const int count = int_to_cstr(given, digits);
+                for (int i = 0; i < count && si < 28 && (given || !width); i++)
+                    spec[si++] = digits[i];
+                return true;
+            };
             /* Width */
             number = 0;
+            if (p < end && *p == '*' && !star(true))
+            {
+                free(out);
+                return -1;
+            }
             while (p < end && *p >= '0' && *p <= '9')
             {
                 if (si < 28)
@@ -1275,6 +1305,11 @@ namespace zen
                     spec[si++] = *p;
                 p++;
                 number = 0;
+                if (p < end && *p == '*' && !star(false))
+                {
+                    free(out);
+                    return -1;
+                }
                 while (p < end && *p >= '0' && *p <= '9')
                 {
                     if (si < 28)

@@ -19,7 +19,7 @@ namespace zen
 
     struct NativeSignature
     {
-        static constexpr int kMax = 5;
+        static constexpr int kMax = 6;
         const char *name;
         const char *params[kMax];
         int count;
@@ -41,7 +41,9 @@ namespace zen
         return false;
     }
 
-    bool native_int(VM *vm, Value v, int64_t *out); /* an int or a bool; false with the TypeError set */
+    /* An int, a bool or what __index__() gives; false with the error set. That one is script code: what the caller keeps
+    ** must be alive and is looked up again after it. */
+    bool native_int(VM *vm, Value v, int64_t *out);
 
     /* The bytes of a str (it holds any byte) or of a Uint8Array; false, with no error set, for anything else.
     ** They stay valid until something allocates or runs script code. */

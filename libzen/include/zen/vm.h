@@ -699,8 +699,8 @@ namespace zen
         int *script_module_slots_ = nullptr; /* the globals OP_IMPORT cached a .py module in */
         int script_module_count_ = 0;
         int script_module_capacity_ = 0;
-        bool import_module(Value *dest, ObjString *mod_name);
-        int find_module(const char *name) const; /* its global, -1: not imported yet */
+        int module_slot(const char *name) const; /* its global, which may hold no module any more; -1: never imported */
+        int find_module(const char *name) const; /* the same, -1 too when it holds none */
         int keep_module(const char *name, Value module);
         void remember_script_module(int gidx);
         ObjString **global_names_;

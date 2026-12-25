@@ -6347,11 +6347,102 @@
 
         CASE(OP_IMPORT)
         {
-            /* R[A] = module named constants[Bx] */
+            /* R[A] = module ObjMap for lib named constants[Bx]
+            ** The map is kept in a global, module_slot(). How this body is written decides which registers
+            ** the whole loop gets (+16.6 % on an empty for): measure any change. */
             uint32_t i = *ip;
-            SAVE_IP();
-            if (!import_module(&R[ZEN_A(i)], as_string(K[ZEN_BX(i)])))
-                ERROR_EXIT();
+            ObjString *mod_name = as_string(K[ZEN_BX(i)]);
+            int dest = ZEN_A(i);
+
+            /* Already imported, or defined by the host */
+            int gidx = module_slot(mod_name->chars);
+            if (gidx >= 0 && is_map(globals_[gidx]))
+            {
+                R[dest] = globals_[gidx];
+                NEXT();
+            }
+
+            /* Find lib in registry */
+            const NativeLib *lib = find_lib(mod_name->chars);
+            if (!lib)
+            {
+                /* Try loading as a .py script module */
+                SAVE_IP();
+                ObjMap *script_mod = import_script_module(mod_name->chars);
+                if (script_mod)
+                {
+                    R[dest] = val_obj((Obj *)script_mod);
+                    /* Keep it for the next import */
+                    if (gidx < 0)
+                        gidx = keep_module(mod_name->chars, R[dest]);
+                    else
+                        globals_[gidx] = R[dest];
+                    remember_script_module(gidx);
+                    NEXT();
+                }
+                /* No script of that name: a plugin, <name>.so in the working folder or a search path
+                ** (what `using` and `from <name> import *` already load). */
+                if (is_nil(pending_exception_) && !import_error_reported_)
+                    lib = try_load_plugin(mod_name->chars);
+            }
+            if (!lib)
+            {
+                if (!is_nil(pending_exception_))
+                {
+                    SAVE_IP();
+                    ERROR_EXIT();
+                }
+                if (import_error_reported_)
+                {
+                    import_error_reported_ = false;
+                    RT_ERROR("ImportError: cannot import module '%s' (its own error is shown above)", mod_name->chars);
+                }
+                RT_ERROR("ModuleNotFoundError: No module named '%s'%s", mod_name->chars,
+                         find_script_lib(mod_name->chars) ? " (left out of this build)" : missing_module_hint(mod_name->chars));
+            }
+
+            /* Build ObjMap: name_string → Value(native) */
+            ObjMap *mod = new_map(&gc_);
+            mod->is_module = true;
+            /* Temporarily root it so GC doesn't collect it during construction */
+            R[dest] = val_obj((Obj *)mod);
+
+            /* Run init_fn first (may populate constants array) */
+            if (lib->init_fn)
+            {
+                gc_pause(&gc_);
+                import_module_ = as_map(R[dest]);
+                lib->init_fn(this);
+                import_module_ = nullptr;
+                gc_resume(&gc_);
+            }
+
+            gc_pause(&gc_);
+            for (int fi = 0; fi < lib->num_functions; fi++)
+            {
+                const char *fname = lib->functions[fi].name;
+                int flen = (int)strlen(fname);
+                ObjString *key = intern_string(&gc_, fname, flen, hash_string(fname, flen));
+                ObjNative *nat = new_native(&gc_, lib->functions[fi].fn,
+                                            lib->functions[fi].arity, key,
+                                            lib->functions[fi].flags);
+                map_set(&gc_, as_map(R[dest]), val_obj((Obj *)key), val_obj((Obj *)nat));
+            }
+            for (int ci = 0; ci < lib->num_constants; ci++)
+            {
+                const char *cname = lib->constants[ci].name;
+                int clen = (int)strlen(cname);
+                ObjString *key = intern_string(&gc_, cname, clen, hash_string(cname, clen));
+                map_set(&gc_, as_map(R[dest]), val_obj((Obj *)key), lib->constants[ci].value);
+            }
+            gc_resume(&gc_);
+
+            /* Keep it for the next import */
+            if (gidx < 0)
+                gidx = keep_module(mod_name->chars, R[dest]);
+            else
+                globals_[gidx] = R[dest];
+
             NEXT();
         }
 

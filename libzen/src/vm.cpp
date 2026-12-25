@@ -3753,15 +3753,21 @@ namespace zen
 
     /* An imported module is kept in a global no source can name, "\x01@<module>": under its own name it would be the
     ** program's variable of that name (`from shape import shape`). */
-    int VM::find_module(const char *name) const
+    int VM::module_slot(const char *name) const
     {
         char slot[1100];
         snprintf(slot, sizeof(slot), "\x01@%s", name);
         const int at = find_global(slot);
-        if (at >= 0 && is_map(globals_[at]))
+        if (at >= 0)
             return at;
         const int host = find_global(name); /* one the host defined itself, before any script */
         return host >= 0 && host < first_script_global_ && is_map(globals_[host]) ? host : -1;
+    }
+
+    int VM::find_module(const char *name) const
+    {
+        const int at = module_slot(name);
+        return at >= 0 && is_map(globals_[at]) ? at : -1;
     }
 
     int VM::keep_module(const char *name, Value module)
@@ -3901,7 +3907,10 @@ namespace zen
         {
             const ScriptLib *lib = find_script_lib(mod_name);
             if (!lib || !lib->source)
-                return nullptr;
+            {
+                const int host = find_global(mod_name); /* the host defined it after the first script */
+                return host >= 0 && is_map(globals_[host]) ? as_map(globals_[host]) : nullptr;
+            }
             src_size = (long)lib->length;
             source = (char *)malloc(lib->length + 1); /* the lexer wants a '\0' after the text */
             InflateOutput out = {source, 0, lib->length, false, 0};

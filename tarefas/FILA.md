@@ -90,6 +90,10 @@ Parar de lançar trabalho, deixar a árvore limpa ou descrita, tudo com push. Re
 depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
 
 ## Estado
+- [x] **Versão provada da noite: bb1f315, ramo `j66-lazy`**, 06:14. CI completo 51736550549 verde em todas as plataformas; build local às 06:13 e **443 testes passam, 0 falham**; ASAN e
+  recolha forçada verdes (51734689521, 51734926832), já com os dois erros de memória dos iteradores corrigidos (f1ba350). 1 195 760 bytes (+11,4 % face a 09a5547).
+  Traz o que dcb4866 tem e mais: iteradores preguiçosos, ficheiros largados sem `close()`, `OSError` com o disco cheio, `Enum.__members__`, variáveis sem valor.
+  **`main` não foi mexido**: falta o replay com o animator e o coco compilados. Juntar bb1f315 (tudo) ou dcb4866 (sem os iteradores)
 - [x] **Build local**, 05:33, a pedido do utilizador: `tools/build.sh` em bcf6f47 (ramo `j66-lazy`), 5 minutos, na vez do cadeado; `./run_tests.sh`: **441 passam, 0 falham**,
   52 s. O Animator não tem build planeado: faz o replay quando tiver
 - [x] **Scripts dos projetos a correr**, 05:50, com o `zen` da linha de comandos no `replay_scripts.py` do animator (isolado, nada vai ao disco): 1072 scripts que não

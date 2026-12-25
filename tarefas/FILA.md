@@ -90,6 +90,10 @@ Parar de lançar trabalho, deixar a árvore limpa ou descrita, tudo com push. Re
 depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
 
 ## Estado
+- **Passagem para o outro PC, 25/12 17h20.** Nada em curso. `git fetch && git switch j66-lazy`. O código a testar é o da cb4d210; os commits a seguir são só notas e documentação.
+  Por ordem: 1) o replay com o coco (a sessão cocoshape faz e diz o resultado; pedir se não disser); 2) se estiver bom, guardar o `main` atual em `main-antes-2026-12-25` e avançar o
+  `main` para `j66-lazy`, sem force, e avisar o utilizador; 3) dizer à sessão do zenpy_ide que `VM::debug_set_local(int depth, int index, Value v)` existe (`vm.h`); 4) a lista
+  «Por fazer de dia», em baixo. Builds e testes na nuvem: `tools/cloud_check.sh <ref> <base> "<jobs>" <nome>`
 - **Fecho da noite, 25/12 06:58.** Ponta do ramo `j66-lazy`: ee286ae por cima de bb1f315 (mudar o tamanho de um dict ou set durante o `for` dá `RuntimeError`): nuvem 51740601131
   verde, build local e **444 testes, 0 falhas**, os 1072 scripts dos projetos dão o mesmo. CI completo: corrida 51742271957. Nada em curso, nenhum agente ativo.
   **Por fazer de dia:** replay com o animator e o coco compilados, depois `main`; `ZEN_NO_LIBSTDCXX` com o plugin `zwv`; `bytes` (`J65_bytes.md`); inteiros grandes; duas

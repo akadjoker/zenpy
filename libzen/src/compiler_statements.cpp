@@ -5842,11 +5842,15 @@ namespace zen
         const int reg = is_declared_global(name) ? -1 : resolve_local(state_, name);
         if (reg >= 0)
         {
-            state_->emitter.emit_abc(OP_COLD, reg, 0, COLD_UNSET, name.line);
             has_nested_ = true; /* named_variable looks at `unset` */
             for (int i = 0; i < state_->local_count; i++)
-                if (state_->locals[i].reg == reg)
-                    state_->locals[i].unset = true;
+                if (Local &l = state_->locals[i]; l.reg == reg)
+                {
+                    if (l.unset || (l.late && is_unsure_read(name)))
+                        need_value(reg, name, COLD_NEED_LOCAL);
+                    l.unset = true;
+                }
+            state_->emitter.emit_abc(OP_COLD, reg, 0, COLD_UNSET, name.line);
             return true;
         }
         if (is_nonlocal(name))

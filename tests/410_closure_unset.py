@@ -150,3 +150,24 @@ def kept(c):
 
 
 print(loop([1, 2]), branches(True), branches(False), even_odd(5), later(), kept(False), kept(True))
+
+
+def deleted_early(c):
+    out = []
+    for i in range(2):
+        try:
+            del v
+        except UnboundLocalError as e:
+            out.append(str(e))
+        if c:
+            v = i
+    w = 1
+    del w
+    try:
+        del w
+    except NameError as e:
+        out.append(str(e))
+    return out
+
+
+print(deleted_early(True), deleted_early(False))

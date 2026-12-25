@@ -42,6 +42,8 @@ namespace zen
             const char *header = nullptr, *body = nullptr;
             bool made = false, one_line = false, entered = false;
             bool total_ordering = false; /* functools.total_ordering */
+            bool base_post = false;      /* a base has __post_init__ */
+            bool base_unknown = false;   /* or it is of another file, and only the instance knows */
             bool named_tuple = false;    /* class P(NamedTuple): made, with a base that has the other methods */
             bool init = true, repr = true, eq = true, order = false, frozen = false, unsafe_hash = false, kw_only = false;
 
@@ -245,6 +247,8 @@ namespace zen
                             if (next == i + 1 && closed_[k].name.same(span(toks_[i])))
                             {
                                 found = true;
+                                c.base_post = c.base_post || closed_[k].base_post || closed_[k].has("__post_init__");
+                                c.base_unknown = c.base_unknown || closed_[k].base_unknown;
                                 for (const Field &f : closed_[k].fields)
                                     c.fields.push_back(f);
                                 if (decorated && closed_[k].made && closed_[k].frozen != c.frozen)
@@ -259,6 +263,7 @@ namespace zen
             }
             while (!ends(i) && type(i) != TOK_COLON)
                 i++;
+            c.base_unknown = c.base_unknown || unknown_base;
             /* the decorator lines leave; dataclass() stays to look at a base of another file when it runs */
             Span gone[2] = {ordering, decorated && !unknown_base ? decorator : Span()};
             if (!gone[1].empty() && gone[1].begin < gone[0].begin)
@@ -512,13 +517,11 @@ namespace zen
                         out_ += ')';
                     }
                 }
-                bool post = c.has("__post_init__");
-                for (size_t k = closed_.size(); k-- > 0 && !post;) /* of a base: only the ones whose fields came along */
-                    for (const Field &f : c.fields)
-                        post = post || (closed_[k].name.same(f.owner) && closed_[k].has("__post_init__"));
-                if (post)
+                const bool post = c.has("__post_init__") || c.base_post;
+                if (post || c.base_unknown)
                 {
-                    out_ += any ? "; self.__post_init__(" : "self.__post_init__(";
+                    out_ += any ? "; " : "";
+                    out_ += post ? "self.__post_init__(" : "getattr(self, \"__post_init__\", lambda *a: None)(";
                     bool first = true;
                     for (const Field &f : c.fields)
                         if (f.init_var)

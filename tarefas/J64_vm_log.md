@@ -1,0 +1,48 @@
+# J64: compilador e VM (noite de 25 de dezembro de 2026)
+
+Base de comparação: `09a5547` (binário de 1 073 008 bytes). Tudo foi compilado e testado na nuvem (`tools/cloud_check.sh`, nome `vm`).
+
+## Feito
+
+| Assunto | Commits | Testes |
+|---|---|---|
+| `+`, `-` e `-x` que passam de 64 bits são `OverflowError` | `6dbad55`, `171b4c5`, `157b10f` | 290, 291 |
+| Linhas 2 a 11 da revisão (`J65_revisao.md`): campos escondidos, membros de Enum, métodos nativos, argumentos com `*`, `.zbc --strip-debug`, `__post_init__` da base, listas alteradas no sítio | `1e4e644`, `81cf821`, `db6239d`, `49b6cab`, `4b1b749`, `57199a8`, `22e56ac` | 290 a 297 |
+| Gerador largado ou fechado corre o `finally`; `yield from` fecha primeiro o de dentro | `c499fcd` e o grupo seguinte | 292 |
+| `*` sozinho nos parâmetros, `property(f)`, `rf""`, `n.__str__()`, `match`, `nonlocal`, local lida antes de ter valor | `9ca6c32`, `a80870d` | 293, 294, 295 |
+| `sys.exc_info`, `traceback`, `gc`, `globals()`, `sys.modules`, `sys.stdout = x`, `redirect_stdout`, `__defaults__`, `__annotations__` | `f1e7fd9` | 298, 403 |
+| Variáveis de classe escritas por tuplo, `for`, `with`, anotação ou outro nome da classe; `@Base.x.setter` | `29a01bc` | 400 |
+| `import dataclasses as dc`, `_: KW_ONLY` | `3697f4c` | 401 |
+| `__index__` em fatias e `range`, `__pos__` | `78aff99` | 402 |
+| f-string: `f"\\n"` dava uma mudança de linha (o escape era lido duas vezes) | `9f5cd2e` | 293 |
+| `import a.b.c` dá o nome `a`, como no Python, e corre antes o `__init__.py` dos pacotes | `aa95d3c` | 404 |
+| Ficheiros e texto do `eval` com fins de linha CR LF | `14bbe35` | 405 |
+| `from pk import modulo`, `from . import x`, `from ..y import z`; um nome que falta é `ImportError`; `__file__` desde a raiz; `__import__("nome")` | `1ec3090` | 406 |
+| `s \|= t`, `s -= t`, `s ^= t` custam o tamanho de `t`; `k in d.keys()` não faz lista | `6323e2b` | 406, 407 |
+| `9 ** 20` é `OverflowError`; `10**30 % 7`, `2**63 - 1`, `-2**63`, `1 / 2**64` dão o valor certo | `3ac9b96` | 407 |
+| Uma função decorada dentro de outra, que se chama a si própria (`@lru_cache` numa recursiva): o nome ficava na janela da chamada do decorador e perdia-se | o commit do teste 408 | 408 |
+| Proposta para `bytes` | `J65_bytes.md` | |
+
+`import pkg.mod` dava o nome `mod`. Procurei nos projetos: nenhum script do zenpy conta com isso (os 490 casos são módulos do `python3`,
+como `urllib.request`, ou têm `as`), por isso só `pkg` fica com nome.
+
+Os 5 299 `.py` dos projetos (kinetix2d-games, prisma3d, Kinetix2D, zenith, ZenDAW, animator, coco) compilam no binário novo tal como
+compilavam no `5c8209b`: nenhum piorou.
+
+## Velocidade
+
+O `xs *= n` no sítio (`22e56ac`) tinha custado 2 a 11 % em chamadas, atributos e ciclos, só por estar dentro da função do interpretador: o
+compilador de C++ perdia registos nos caminhos quentes. Saiu de lá em `707c6d7`, e as contagens voltaram ao que eram (`objects` 4 347 para
+3 929 milhões de instruções, `selffield` 943 para 848). Lição: medir com `points` cada commit que toca em `vm_execute.inl`.
+
+Corrida `51719074120` (`3ac9b96`), instruções contra `09a5547`: média -7,8 %, tempo -3,1 %, nada acima de +0,1 % menos `lib_struct` (+28,7 %, de
+`builtin_struct.cpp`). Binário sem símbolos: 1 187 568 bytes (+10,7 %; a meta era 15 %). O ZEN_SMALL nas funções raras da VM (`17aa26f`) compensou
+quase todo o código novo dessa altura: 1 163 008 bytes antes e 1 167 152 depois, com os testes 298 a 403.
+
+## Fica por fazer
+
+- `pow(9, 20)` com dois argumentos ainda dá um float (`builtin_base.cpp`, que não é desta parte); `9 ** 20` já é erro.
+- Uma função interna que lê uma variável que a de fora ainda não tem dá `None`; `e.__context__` é sempre `None`; `",".join` de `(str, Enum)`,
+  `chr` e `[1] * obj` com `__index__` dão erro claro.
+- `zip`, `enumerate`, `map` e `filter` como valor leem tudo quando são chamados (J66, 1.2).
+- Tamanho por fazer, porque a meta de 15 % está cumprida: as três procuras antecipadas do compilador numa só, e o Enum em `enum.py`.

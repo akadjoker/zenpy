@@ -402,6 +402,12 @@ class timedelta:
             return timedelta(0, 0, self._us() % other._us())
         _no_operator("%", self, other)
 
+    def __divmod__(self, other):
+        if isinstance(other, timedelta):
+            q, r = divmod(self._us(), other._us())
+            return (q, timedelta(0, 0, r))
+        _no_operator("divmod()", self, other)
+
     def _cmp(self, other):
         if self.days != other.days:
             return -1 if self.days < other.days else 1

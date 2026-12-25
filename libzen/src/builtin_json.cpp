@@ -20,6 +20,7 @@
 #include "vm.h"
 #include "memory.h"
 #include "text_internal.h"
+#include "native_args.h"
 #include "c_number.h"
 #include <cstring>
 #include <cstdlib>
@@ -57,6 +58,7 @@ namespace zen
         int indent_width;
         bool python_style; /* dumps(): ", " and ": " between items, 1.0 stays 1.0, floats read back exactly */
         bool sort_keys = false; /* dumps(sort_keys=True): each dict's keys in order (all strings, or all numbers) */
+        bool allow_nan = true, skip_keys = false; /* dumps' own keywords */
         bool ascii = false;     /* dumps(ensure_ascii=True), the default: \\uXXXX for what is not ASCII */
         const char *indent_text = nullptr; /* dumps(indent="\t"): repeated indent_width times a level */
         const char *item_sep = ",", *key_sep = ":";
@@ -168,15 +170,14 @@ namespace zen
         if (!ctx_push(ctx, arr))
             return false;
 
-        int count = arr_count(arr);
         sb_putc(sb, '[');
 
-        if (count > 0)
+        if (arr_count(arr) > 0)
         {
             if (ctx->pretty)
                 sb_putc(sb, '\n');
 
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < arr_count(arr); i++) /* default() may have changed the list */
             {
                 if (ctx->pretty)
                     sb_indent(ctx, sb, depth + 1);
@@ -187,7 +188,7 @@ namespace zen
                     return false;
                 }
 
-                if (i + 1 < count)
+                if (i + 1 < arr_count(arr))
                 {
                     sb->append(ctx->item_sep);
                 }
@@ -206,6 +207,14 @@ namespace zen
     }
 
     ZEN_SMALL_BEGIN
+    static bool finite_or_error(StringifyCtx *ctx, double d)
+    {
+        if (zen_isfinite(d))
+            return true;
+        snprintf(ctx->error, sizeof(ctx->error), "Out of range float values are not JSON compliant: %s", d != d ? "nan" : d > 0 ? "inf" : "-inf");
+        return false;
+    }
+
     static bool key_less(Value a, Value b, bool text)
     {
         if (!text)
@@ -272,7 +281,11 @@ namespace zen
             bool first = true;
             for (size_t oi = 0; oi < order.size(); oi++)
             {
-                MapNode *n = &map->nodes[order[oi]];
+                if (order[oi] >= map->capacity || map->nodes[order[oi]].hash == 0xFFFFFFFFu)
+                    continue; /* default() changed the dict */
+                const MapNode *n = &map->nodes[order[oi]];
+                if (ctx->skip_keys && !is_string(n->key) && !is_int(n->key) && !is_float(n->key) && !is_bool(n->key) && !is_nil(n->key))
+                    continue;
 
                 if (!first)
                 {
@@ -299,6 +312,11 @@ namespace zen
                 else if (is_float(n->key))
                 {
                     char buf[64];
+                    if (!ctx->allow_nan && !finite_or_error(ctx, n->key.as.number))
+                    {
+                        ctx_pop(ctx);
+                        return false;
+                    }
                     const int kl = ctx->python_style ? format_float_py(n->key.as.number, buf, sizeof(buf))
                                                      : c_snprintf(buf, sizeof(buf), "%.17g", n->key.as.number);
                     sb_putc(sb, '"');
@@ -367,6 +385,8 @@ namespace zen
         case VAL_FLOAT:
         {
             double d = val.as.number;
+            if (!ctx->allow_nan && !finite_or_error(ctx, d))
+                return false;
             if (!zen_isfinite(d) && ctx->python_style) /* JavaScript's names, as CPython (allow_nan=True) */
             {
                 sb->append(d != d ? "NaN" : d > 0 ? "Infinity" : "-Infinity");
@@ -487,7 +507,9 @@ namespace zen
         /* the items of the arrays and objects still open, so each is built at its
         ** final size: nothing collects while json.loads runs */
         ct::Vector<Value> items;
+        const Value *hooks = nullptr; /* loads(object_hook=...): five functions, None for those not given */
     };
+    enum { HOOK_OBJECT, HOOK_FLOAT, HOOK_INT, HOOK_CONSTANT, HOOK_PAIRS, HOOK_COUNT };
 
     static void jp_skip_ws(JsonParser *p)
     {
@@ -533,6 +555,35 @@ namespace zen
             }
         }
         snprintf(p->error, sizeof(p->error), "%s: line %d column %d (char %d)", msg, line, col, chars);
+    }
+
+    static bool jp_hooked(const JsonParser *p, int hook) { return p->hooks && !is_nil(p->hooks[hook]); }
+    /* *v becomes what the hook gives for it; false: it raised */
+    static bool jp_call_hook(JsonParser *p, int hook, Value *v)
+    {
+        Value arg = *v;
+        *v = p->vm->call_fn(p->hooks[hook], &arg, 1);
+        return !p->vm->had_error();
+    }
+    static bool jp_text_hook(JsonParser *p, int hook, int start, Value *out)
+    {
+        *out = val_obj((Obj *)create_string(p->gc, p->src + start, p->pos - start));
+        return jp_call_hook(p, hook, out);
+    }
+    /* object_pairs_hook, or else object_hook, on an object of n items */
+    static bool jp_object_hook(JsonParser *p, size_t base, size_t n, Value *out)
+    {
+        if (!jp_hooked(p, HOOK_PAIRS))
+            return !jp_hooked(p, HOOK_OBJECT) || jp_call_hook(p, HOOK_OBJECT, out);
+        ObjArray *pairs = new_array(p->gc);
+        for (size_t i = base; i < base + n; i += 2)
+        {
+            ObjArray *pair = new_tuple(p->gc, 2);
+            array_push_n(p->gc, pair, p->items.data() + i, 2);
+            array_push(p->gc, pairs, val_obj((Obj *)pair));
+        }
+        *out = val_obj((Obj *)pairs);
+        return jp_call_hook(p, HOOK_PAIRS, out);
     }
 
     ZEN_SMALL_END
@@ -777,6 +828,10 @@ namespace zen
             }
         }
 
+        const int hook = has_frac || has_exp ? HOOK_FLOAT : HOOK_INT;
+        if (p->hooks && jp_hooked(p, hook))
+            return jp_text_hook(p, hook, start, out);
+
         /* The number's text, however long: 70 digits were cut at 63. */
         const int nlen = p->pos - start;
         char small[64];
@@ -903,13 +958,13 @@ namespace zen
     {
         p->pos++; /* skip '{' */
         jp_skip_ws(p);
+        const size_t base = p->items.size();
         if (jp_consume(p, '}'))
         {
             *out = val_obj((Obj *)new_map(p->gc));
-            return true;
+            return !p->hooks || jp_object_hook(p, base, 0, out);
         }
 
-        const size_t base = p->items.size();
         for (;;)
         {
             /* Key must be string */
@@ -943,9 +998,10 @@ namespace zen
                 map_reserve(p->gc, map, (int32_t)(n / 2));
                 for (size_t i = base; i < base + n; i += 2) /* a repeated key keeps its last value, as in CPython */
                     map_set(p->gc, map, p->items[i], p->items[i + 1]);
-                p->items.resize(base);
                 *out = val_obj((Obj *)map);
-                return true;
+                const bool ok = !p->hooks || jp_object_hook(p, base, n, out);
+                p->items.resize(base);
+                return ok;
             }
             if (!jp_consume(p, ','))
             {
@@ -954,6 +1010,13 @@ namespace zen
             }
             jp_skip_ws(p);
         }
+    }
+
+    static bool jp_parse_constant(JsonParser *p, const char *lit, int n, double d, Value *out)
+    {
+        const int start = p->pos;
+        return jp_parse_literal(p, lit, n, val_float(d), out) &&
+               (!jp_hooked(p, HOOK_CONSTANT) || jp_text_hook(p, HOOK_CONSTANT, start, out));
     }
 
     static bool jp_parse_value(JsonParser *p, Value *out)
@@ -989,12 +1052,12 @@ namespace zen
         case 'n':
             return jp_parse_literal(p, "null", 4, val_nil(), out);
         case 'N':
-            return jp_parse_literal(p, "NaN", 3, val_float((double)NAN), out);
+            return jp_parse_constant(p, "NaN", 3, (double)NAN, out);
         case 'I':
-            return jp_parse_literal(p, "Infinity", 8, val_float(HUGE_VAL), out);
+            return jp_parse_constant(p, "Infinity", 8, HUGE_VAL, out);
         default:
             if (c == '-' && p->pos + 1 < p->len && p->src[p->pos + 1] == 'I')
-                return jp_parse_literal(p, "-Infinity", 9, val_float(-HUGE_VAL), out);
+                return jp_parse_constant(p, "-Infinity", 9, -HUGE_VAL, out);
             if (c == '-' || (c >= '0' && c <= '9'))
                 return jp_parse_number(p, out);
             jp_error(p, "Expecting value");
@@ -1061,16 +1124,41 @@ namespace zen
 
     ZEN_SMALL_BEGIN
     /* =========================================================
-    ** json.parse(string) → value
+    ** json.parse(string, object_hook=None, parse_float=None, parse_int=None, parse_constant=None,
+    ** object_pairs_hook=None) → value; load() reads `file` first
     ** ========================================================= */
-    static int json_parse_text(VM *vm, Value *args, int nargs, const char *fname)
+    static int json_parse_text(VM *vm, Value *args, int nargs, const char *fname, bool file)
     {
-        if (nargs < 1 || !is_string(args[0]))
+        const NativeSignature sig = {fname, {file ? "fp" : "s", "object_hook", "parse_float", "parse_int", "parse_constant", "object_pairs_hook"},
+                                     6, 1, ARGS_DEF, 1};
+        Value v[NativeSignature::kMax];
+        bool given[NativeSignature::kMax];
+        NativeRoots roots(vm, HOOK_COUNT + 1);
+        if (!native_bind(vm, sig, args, nargs, v, given) || !roots.ok())
+            return -1;
+        bool hooked = false;
+        for (int i = 0; i < HOOK_COUNT; i++)
         {
-            vm->runtime_error("TypeError: the JSON object must be str, bytes or bytearray, not %s (json.%s)",
-                              nargs < 1 ? "nothing" : zen_type_name(args[0]), fname);
+            roots[i] = v[i + 1];
+            hooked = hooked || !is_nil(v[i + 1]);
+        }
+        if (file)
+        {
+            if (!is_instance(v[0]))
+            {
+                vm->runtime_error("AttributeError: '%s' object has no attribute 'read'", zen_type_name(v[0]));
+                return -1;
+            }
+            v[0] = vm->invoke(v[0], "read", nullptr, 0);
+            if (vm->had_error())
+                return -1;
+        }
+        if (!is_string(v[0]))
+        {
+            vm->runtime_error("TypeError: the JSON object must be str, bytes or bytearray, not %s (json.%s)", zen_type_name(v[0]), fname);
             return -1;
         }
+        args[0] = v[0];
 
         ObjString *input = as_string(args[0]);
 
@@ -1083,10 +1171,18 @@ namespace zen
         p.depth = 0;
         p.too_deep = false;
         p.error[0] = '\0';
+        p.hooks = hooked ? roots.slots() : nullptr;
 
         Value result;
-        if (!jp_parse_value(&p, &result))
+        if (hooked)
+            gc_pause(p.gc); /* the script runs with half the values only in p.items */
+        const bool ok = jp_parse_value(&p, &result);
+        if (hooked)
+            gc_resume(p.gc);
+        if (!ok)
         {
+            if (vm->had_error()) /* a hook raised */
+                return -1;
             return p.too_deep ? (vm->runtime_error("RecursionError: %s", p.error), -1) : decode_error(vm, p.error);
         }
 
@@ -1105,13 +1201,13 @@ namespace zen
     ZEN_SMALL_END
     static int nat_json_parse(VM *vm, Value *args, int nargs)
     {
-        return json_parse_text(vm, args, nargs, "parse");
+        return json_parse_text(vm, args, nargs, "parse", false);
     }
 
     /* json.loads(string) → value: parse() under the name Python gives it */
     static int nat_json_loads(VM *vm, Value *args, int nargs)
     {
-        return json_parse_text(vm, args, nargs, "loads");
+        return json_parse_text(vm, args, nargs, "loads", false);
     }
 
     ZEN_SMALL_BEGIN
@@ -1208,6 +1304,10 @@ namespace zen
                 ctx.sort_keys = is_truthy(v);
             else if (!strcmp(key, "ensure_ascii"))
                 ctx.ascii = is_truthy(v);
+            else if (!strcmp(key, "allow_nan"))
+                ctx.allow_nan = is_truthy(v);
+            else if (!strcmp(key, "skipkeys"))
+                ctx.skip_keys = is_truthy(v);
             else if (!strcmp(key, "separators"))
                 separators = v;
             else if (!strcmp(key, "default"))
@@ -1219,7 +1319,7 @@ namespace zen
             else
             {
                 vm->runtime_error("TypeError: json.dumps() got an unexpected keyword argument '%s'; it takes indent, sort_keys, "
-                                  "ensure_ascii, separators, default and cls", key);
+                                  "ensure_ascii, allow_nan, skipkeys, separators, default and cls", key);
                 return -1;
             }
         }
@@ -1254,12 +1354,16 @@ namespace zen
             if (vm->had_error())
                 return -1;
         }
-        const int alive = is_nil(ctx.encoder) ? -1 : vm->ref(ctx.encoder);
 
         StrBuf sb;
         sb_init(&sb);
+        /* default() runs with the lists and dicts above it half written, and may take them apart: nothing is freed meanwhile */
+        const bool calls = !is_nil(ctx.encoder) || !is_nil(ctx.fallback);
+        if (calls)
+            gc_pause(ctx.gc);
         const bool done = json_stringify_value(&ctx, &sb, args[0], 0);
-        vm->unref(alive);
+        if (calls)
+            gc_resume(ctx.gc);
         if (!done)
         {
             if (!vm->had_error()) /* else default() raised */
@@ -1297,24 +1401,10 @@ namespace zen
         return 0;
     }
 
-    /* json.load(fp): loads(fp.read()). */
+    /* json.load(fp, ...): loads(fp.read(), ...) */
     static int nat_json_load(VM *vm, Value *args, int nargs)
     {
-        if (nargs != 1)
-        {
-            vm->runtime_error("TypeError: json.load() takes a file (%d given)", nargs);
-            return -1;
-        }
-        if (!is_instance(args[0]))
-        {
-            vm->runtime_error("AttributeError: '%s' object has no attribute 'read'", zen_type_name(args[0]));
-            return -1;
-        }
-        const Value text = vm->invoke(args[0], "read", nullptr, 0);
-        if (vm->had_error())
-            return -1;
-        args[0] = text;
-        return json_parse_text(vm, args, 1, "load");
+        return json_parse_text(vm, args, nargs, "load", true);
     }
 
     /* =========================================================
@@ -1322,12 +1412,12 @@ namespace zen
     ** ========================================================= */
 
     static const NativeReg json_functions[] = {
-        {"parse", nat_json_parse, 1},
+        {"parse", nat_json_parse, -1},
         {"stringify", nat_json_stringify, -1},
-        {"loads", nat_json_loads, 1},
+        {"loads", nat_json_loads, -1},
         {"dumps", nat_json_dumps, -1},
         {"dump", nat_json_dump, -1},
-        {"load", nat_json_load, 1},
+        {"load", nat_json_load, -1},
         {nullptr, nullptr, 0}
     };
 

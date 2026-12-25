@@ -1,4 +1,4 @@
-# fnmatch: names against shell patterns. No regular expressions, so it does not need the module re.
+# fnmatch: names against shell patterns. No regular expressions: only translate() needs the module re.
 
 try:
     import sys
@@ -30,8 +30,8 @@ def _chars(s):
     return out
 
 
-# The inside of [...]: [negated, characters, ranges]. The rules for a `-` are those of CPython's translate().
-def _parse_set(c):
+# The inside of [...] cut at each `-` that makes a range, by the rules of CPython's translate().
+def _chunks(c):
     chunks = []
     i = 0
     k = 2 if c[0] == "!" else 1
@@ -51,6 +51,12 @@ def _parse_set(c):
         if chunks[k - 1][-1] > chunks[k][0]:  # an empty range
             chunks[k - 1] = chunks[k - 1][:-1] + chunks[k][1:]
             del chunks[k]
+    return chunks
+
+
+# The inside of [...]: [negated, characters, ranges]
+def _parse_set(c):
+    chunks = _chunks(c)
     negated = len(chunks[0]) > 0 and chunks[0][0] == "!"
     if negated:
         chunks[0] = chunks[0][1:]
@@ -166,6 +172,69 @@ def _compile(pat):
             known = [True, pat.split("*")]
         _parsed[pat] = known
     return known
+
+
+def _escaped(s):
+    return s.replace("\\", r"\\").replace("-", r"\-")
+
+
+# The regular expression of a pattern, with the text CPython gives it.
+def translate(pat):
+    import re
+    parts = [""]                    # the text between the stars
+    stars = False
+    c = _chars(pat)
+    i = 0
+    n = len(c)
+    while i < n:
+        ch = c[i]
+        i += 1
+        if ch == "*":
+            if i < 2 or c[i - 2] != "*" or not stars:
+                parts.append("")
+            stars = True
+            continue
+        stars = False
+        if ch == "?":
+            piece = "."
+        elif ch != "[":
+            piece = re.escape(ch)
+        else:
+            j = i
+            if j < n and c[j] == "!":
+                j += 1
+            if j < n and c[j] == "]":
+                j += 1
+            while j < n and c[j] != "]":
+                j += 1
+            if j >= n:
+                piece = r"\["
+            else:
+                piece = _translate_set(c[i:j])
+                i = j + 1
+        parts[-1] = parts[-1] + piece
+    text = parts[0]
+    if len(parts) > 1:              # a part between two stars is matched once: (?>...) does not come back to it
+        text += "".join(["(?>.*?" + part + ")" for part in parts[1:-1]]) + ".*" + parts[-1]
+    return "(?s:" + text + r")\Z"
+
+
+def _translate_set(c):
+    if "-" in c:
+        text = "-".join([_escaped("".join(chunk)) for chunk in _chunks(c)])
+    else:
+        text = "".join(c).replace("\\", r"\\")
+    for sign in "&~|":
+        text = text.replace(sign, "\\" + sign)
+    if not text:
+        return "(?!)"
+    if text == "!":
+        return "."
+    if text[0] == "!":
+        text = "^" + text[1:]
+    elif text[0] in "^[":
+        text = "\\" + text
+    return "[" + text + "]"
 
 
 def fnmatchcase(name, pat):

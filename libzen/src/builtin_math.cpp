@@ -842,6 +842,19 @@ namespace zen
         return true;
     }
 
+    /* The sum of the infinities alone, as CPython keeps it: a nan among the numbers is no error. */
+    static bool inf_minus_inf(const Value *items, int n)
+    {
+        double sum = 0.0;
+        for (int i = 0; i < n; i++)
+        {
+            const double x = to_number(items[i]);
+            if (x == x && !zen_isfinite(x))
+                sum += x;
+        }
+        return sum != sum;
+    }
+
     static int nat_math_fsum(VM *vm, Value *args, int nargs)
     {
         (void)nargs;
@@ -852,12 +865,14 @@ namespace zen
         double partials[64];
         int np = 0;
         double special = 0.0;
+        bool infinite = false;
         for (int i = 0; i < n; i++)
         {
             double x = to_number(items[i]);
             if (!zen_isfinite(x))
             {
                 special += x;
+                infinite = infinite || x == x;
                 continue;
             }
             int m = 0;
@@ -876,8 +891,18 @@ namespace zen
                     partials[m++] = lo;
                 x = hi;
             }
+            if (!zen_isfinite(x)) /* the parts of an endless sum would never end either */
+            {
+                vm->runtime_error("OverflowError: intermediate overflow in fsum");
+                return -1;
+            }
             partials[m++] = x;
             np = m;
+        }
+        if (special != special && infinite && inf_minus_inf(items, n))
+        {
+            vm->runtime_error("ValueError: -inf + inf in fsum");
+            return -1;
         }
         double result = special;
         if (special == 0.0 && np > 0)

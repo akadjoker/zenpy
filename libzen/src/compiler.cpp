@@ -453,7 +453,7 @@ namespace zen
         for (int i = 0; i < sig_count_; i++)
         {
             const FuncSig &s = sigs_[i];
-            if (s.owner && s.name > current_class_.start && s.name < class_body_done_ &&
+            if (s.owner && s.name > class_body_from_ && s.name < class_body_done_ &&
                 name_eq(s.name, s.name_len, name.start, name.length) &&
                 name_eq(s.owner, s.owner_len, current_class_.start, current_class_.length))
                 return true;
@@ -1867,9 +1867,21 @@ namespace zen
             const int top = state_->next_reg;
             int r = (dest >= 0) ? dest : alloc_reg();
             int arg = only_argument();
-            match(TOK_COMMA);
+            if (match(TOK_COMMA) && !check(TOK_RPAREN))
+            {
+                /* iter(read, ""): calls until the value comes */
+                const int last = expression(-1);
+                match(TOK_COMMA);
+                const int made = alloc_reg(), first = alloc_reg(), second = alloc_reg();
+                script_module_class(made, "_builtin_bases", "CallIterator", previous_.line);
+                emit_move(first, arg);
+                emit_move(second, last);
+                state_->emitter.emit_abc(OP_CALL, made, 2, 1, previous_.line);
+                emit_move(r, made);
+            }
+            else
+                state_->emitter.emit_abc(OP_ITER, r, arg, 0, previous_.line);
             consume(TOK_RPAREN, "Expected ')' after argument to iter().");
-            state_->emitter.emit_abc(OP_ITER, r, arg, 0, previous_.line);
             free_reg(arg);
             state_->next_reg = (dest >= 0 && top > r + 1) ? top : r + 1;
             if (state_->next_reg > state_->max_reg) state_->max_reg = state_->next_reg;
@@ -3082,6 +3094,8 @@ namespace zen
                     t = cname;
                     continue;
                 }
+                if (nest > 0 && depth == stack[nest - 1].body_depth)
+                    cname = nested_class_name(stack[nest - 1].name, stack[nest - 1].len, cname);
                 const char *parent = nullptr;
                 int32_t parent_len = 0;
                 t = scan.next_token();

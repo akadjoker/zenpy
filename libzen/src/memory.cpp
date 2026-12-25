@@ -1941,6 +1941,7 @@ namespace zen
         cls->persistent = parent ? parent->persistent : false;
         cls->constructable = true;
         cls->sealed = false;
+        cls->stands_for = parent ? parent->stands_for : (uint8_t)STANDS_FOR_NONE;
         cls->first_dynamic_field = INT32_MAX;
         /* Allocate methods map AFTER all fields are safe for GC traversal */
         cls->methods = new_map(gc);

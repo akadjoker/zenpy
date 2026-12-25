@@ -222,13 +222,12 @@
     {                                                                                                         \
         if (__builtin_expect(is_missing_field(v), 0))                                                         \
         {                                                                                                     \
-            (v) = instance_field((inst), (idx));                                                              \
-            if (is_missing_field(v))                                                                          \
-            {                                                                                                 \
-                const ObjClass *fk_ = (inst)->klass;                                                          \
-                RT_ERROR("AttributeError: '%s' object has no attribute '%s'", fk_->name->chars,               \
-                         (idx) < fk_->num_fields && fk_->field_names[idx] ? fk_->field_names[idx]->chars : "?"); \
-            }                                                                                                 \
+            SAVE_IP();                                                                                        \
+            const Value *const held_ = missing_field_value((inst), (idx));                                    \
+            if (!held_)                                                                                       \
+                ERROR_EXIT();                                                                                 \
+            (v) = *held_;                                                                                     \
+            LOAD_STATE();                                                                                     \
         }                                                                                                     \
     } while (0)
 
@@ -1184,6 +1183,13 @@
             else if (is_vec(vb) || is_vec(vc))
             {
                 VEC_BINOP(VOP_MUL, "*");
+            }
+            else if ((is_string(vb) && is_bool(vc)) || (is_bool(vb) && is_string(vc)))
+            {
+                /* "s" * (n != 1) */
+                const Value text = is_string(vb) ? vb : vc;
+                text.as.obj->flags |= OBJ_FLAG_SHARED; /* two names for one string: += must not grow it in place */
+                R[ZEN_A(i)] = (is_bool(vb) ? vb : vc).as.boolean ? text : val_obj((Obj *)new_string(&gc_, "", 0));
             }
             else
             {
@@ -3737,8 +3743,16 @@
                         goto getfield_done;
                     }
                 }
-                if (class_shared_get(klass, name, &R[ZEN_A(i)]) || instance_own_attr(receiver, name, &R[ZEN_A(i)]))
+                if (class_shared_get(klass, name, &R[ZEN_A(i)]))
                     goto getfield_done;
+                SAVE_IP();
+                if (const int own = instance_own_attr(receiver, name, &R[ZEN_A(i)]))
+                {
+                    if (own < 0)
+                        ERROR_EXIT();
+                    LOAD_STATE();
+                    goto getfield_done;
+                }
                 RT_ERROR("AttributeError: '%s' object has no attribute '%s'", klass->name->chars, name->chars);
             }
             if (is_vec(receiver))
@@ -5715,7 +5729,7 @@
             uint32_t i = *ip;
             ObjClass *klass = as_class(R[ZEN_A(i)]);
             SAVE_IP();
-            if (!seal_class(klass))
+            if (!seal_class(klass, ZEN_C(i) ? as_map(R[ZEN_B(i)]) : nullptr))
                 ERROR_EXIT();
             LOAD_STATE();
             NEXT();

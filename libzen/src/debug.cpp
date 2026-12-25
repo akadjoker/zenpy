@@ -428,7 +428,7 @@ namespace zen
                                                           "abstract method", "docstring of a class", "exception for __exit__", "match a list",
                                                           "match a dict", "rest of a dict", "match a class", "match an attribute",
                                                           "variable of a class", "update of __dict__", "item of __dict__", "cause of an exception", "slice object", "register of singledispatch",
-                                                          "loop left"};
+                                                          "loop left", "plus"};
             printf("%s R[%d], R[%d]", c < COLD_COUNT ? kinds[c] : "?", a, b);
             break;
         }

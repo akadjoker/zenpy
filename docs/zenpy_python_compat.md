@@ -151,7 +151,12 @@ sign, `#`, `0`, width, `,` and `_`, precision, types `b c d e E f F g G n o s x 
   `asdict`, `astuple`, `replace`, `is_dataclass`, `InitVar` and `KW_ONLY`, not `make_dataclass` or `slots=`. The methods are written when the
   file is compiled, so a base that is a dataclass has to be in the same file. The fields of a `frozen=True` class are
   properties: `Point.x` on the class is not the default, and `object.__setattr__(self, "x", v)` does not exist.
-- `contextlib` has `contextmanager`, `closing`, `suppress`, `nullcontext` and `ContextDecorator`.
+- `contextlib` has `contextmanager`, `closing`, `suppress`, `nullcontext`, `ContextDecorator`, `redirect_stdout` and
+  `redirect_stderr`. `sys.stdout = obj` sends `print` to `obj.write`; another name set on a native module (`time.time = f`) is
+  what the script reads there, and the module's own functions do not see it.
+- `globals()` and `sys.modules` are copies: they read the names and the modules, and what is written in them changes nothing.
+- `f.__defaults__` is there when every default is a literal, `f.__annotations__` for a function of a file that has that name in
+  it; there is no `__kwdefaults__` or `__module__`, and a class has no `__annotations__`.
 - `errno` has the common codes and no `errorcode`. `io` has `StringIO` (positions count bytes), not `BytesIO`.
 - `__doc__` is there for the file and for classes, not for functions. `Cls.__bases__` and `Cls.__mro__` are lists.
 - `__file__` is the path the script was started with, not made absolute.

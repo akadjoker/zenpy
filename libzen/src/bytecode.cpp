@@ -1626,6 +1626,7 @@ ObjFunc *load_bytecode_buffer(VM *vm, const uint8_t *data, size_t size, char *er
         set_error(err, err_len, "invalid bytecode input");
         return nullptr;
     }
+    vm->note_script_globals();
 
     BytecodeReader r(data, size);
     uint8_t magic[sizeof(ZEN_BYTECODE_MAGIC)];

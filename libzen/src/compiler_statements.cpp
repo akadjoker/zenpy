@@ -1709,6 +1709,8 @@ namespace zen
         begin_scope();
 
         /* Parameters */
+        const LexerState signature = lexer_.save_state();
+        const Token signature_open = current_;
         consume(TOK_LPAREN, "Expected '(' after function name.");
         /* Type params occupy registers R[0..generic_count-1], ahead of the
         ** value params — but count separately (ObjFunc::generic_arity), NOT
@@ -1772,6 +1774,7 @@ namespace zen
             /* Local function — local_reg was pre-declared before body compilation */
             int reg = local_reg;
             state_->emitter.emit_abx(OP_CLOSURE, reg, ki, name.line);
+            store_annotations(reg, signature, signature_open);
 
             /* Decorators, the innermost first: see declaration() for the registers */
             if (decorator_count > 0)
@@ -1788,6 +1791,7 @@ namespace zen
             const int gidx = is_nonlocal(name) ? -1 : find_or_add_global(name.start, name.length);
             int reg = alloc_reg();
             state_->emitter.emit_abx(OP_CLOSURE, reg, ki, name.line);
+            store_annotations(reg, signature, signature_open);
 
             if (decorator_count > 0)
             {
@@ -1807,6 +1811,54 @@ namespace zen
             }
             free_reg(reg);
         }
+    }
+
+    /* fn.__annotations__ = {...}: only in a file that reads the name, as each def then makes the dict. The signature is
+    ** read a second time, `at` its bracket, and the types are worked out where the def stands. */
+    void Compiler::store_annotations(int fn, const LexerState &at, const Token &open)
+    {
+        if (had_error_ || !src_begin_)
+            return;
+        if (annotations_read_ < 0)
+            annotations_read_ = strstr(src_begin_, "__annotations__") != nullptr;
+        if (!annotations_read_)
+            return;
+        const LexerState here = lexer_.save_state();
+        const Token cur = current_, prev = previous_;
+        lexer_.restore_state(at);
+        current_ = open;
+        advance();
+        const int top = state_->next_reg;
+        const int types = alloc_reg(), key = alloc_reg();
+        state_->emitter.emit_abc(OP_NEWMAP, types, 0, 0, open.line);
+        const auto note = [&](const char *name, int length) {
+            state_->emitter.emit_abx(OP_LOADK, key, state_->emitter.add_string_constant(name, length), open.line);
+            state_->emitter.emit_abc(OP_SETINDEX, types, key, expression(-1), open.line);
+            state_->next_reg = key + 1;
+        };
+        int depth = 0; /* of the brackets of a default */
+        while (!check(TOK_EOF) && !(depth == 0 && check(TOK_RPAREN)) && !had_error_)
+        {
+            if (match(TOK_LAMBDA)) /* a default: its colon is not a type's */
+                while (!check(TOK_COLON) && !check(TOK_EOF))
+                    advance();
+            const bool name = depth == 0 && (check(TOK_IDENTIFIER) || check(TOK_SELF) || check(TOK_UNDERSCORE));
+            const bool first = previous_.type != TOK_EQ && previous_.type != TOK_DOT;
+            depth += is_open_bracket(current_.type) ? 1 : is_close_bracket(current_.type) ? -1 : 0;
+            advance();
+            const Token param = previous_;
+            if (name && first && match(TOK_COLON))
+                note(param.start, param.length);
+        }
+        advance();
+        if (match(TOK_ARROW))
+            note("return", 6);
+        const int field = name_operand(state_->emitter.add_string_constant("__annotations__", 15), open.line);
+        state_->emitter.emit_abc(OP_SETFIELD, fn, field, types, open.line);
+        state_->next_reg = top;
+        lexer_.restore_state(here);
+        current_ = cur;
+        previous_ = prev;
     }
 
     /* =========================================================
@@ -2575,6 +2627,8 @@ namespace zen
                 /* Parameters */
                 const bool self_was_name = lexer_.self_is_name;
                 lexer_.self_is_name = true;
+                const LexerState signature = lexer_.save_state();
+                const Token signature_open = current_;
                 consume(TOK_LPAREN, "Expected '(' after method name.");
                 /* Type params counted separately — see fun_declaration. */
                 for (int gi = 0; gi < generic_count; gi++)
@@ -2684,6 +2738,7 @@ namespace zen
                 int ki = state_->emitter.add_constant(val_obj((Obj *)fn));
                 int method_reg = wrapped ? deco.arg : alloc_reg();
                 state_->emitter.emit_abx(OP_CLOSURE, method_reg, ki, method_name.line);
+                store_annotations(method_reg, signature, signature_open);
                 if (wrapped)
                 {
                     /* the decorators and the function are in a row: each result is where the next call has its argument */
@@ -5308,7 +5363,9 @@ namespace zen
                     state_->except_regs[state_->except_depth++] = val_reg;
                 else
                     error("except clauses nested too deeply.");
+                const int clause_start = state_->emitter.current_offset();
                 colon_block();
+                add_handler(clause_start, state_->emitter.current_offset(), -1, val_reg, close_reg);
                 if (state_->except_depth > 0)
                     state_->except_depth--;
                 if (outer_name.length)

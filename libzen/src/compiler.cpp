@@ -86,6 +86,7 @@ namespace zen
         expr_depth_ = 0;
         gc_ = gc;
         vm_ = vm;
+        vm_->note_script_globals();
 
         /* Pause GC during compilation — intermediate objects (strings,
            functions, constants) are not yet rooted and would be swept
@@ -169,6 +170,7 @@ namespace zen
         prescan_signatures(source, filename);
         has_walrus_ = source && strstr(source, ":=") != nullptr;
         src_begin_ = source;
+        annotations_read_ = -1;
         src_end_ = source ? source + strlen(source) : nullptr;
         current_fn_name_ = nullptr;
         module_var_count_ = 0;
@@ -277,6 +279,7 @@ namespace zen
         prescan_signatures(source, filename);
         has_walrus_ = source && strstr(source, ":=") != nullptr;
         src_begin_ = source;
+        annotations_read_ = -1;
         src_end_ = source ? source + strlen(source) : nullptr;
         current_fn_name_ = nullptr;
         module_var_count_ = 0;

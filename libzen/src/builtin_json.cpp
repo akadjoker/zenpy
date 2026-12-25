@@ -427,6 +427,15 @@ namespace zen
         default:
             break;
         }
+        if (VM::stands_for(val) != STANDS_FOR_NONE) /* class Scope(dict), a member of IntEnum */
+        {
+            if (!ctx_push(ctx, val.as.obj))
+                return false;
+            const Value plain = ctx->vm->plain_value(val);
+            const bool ok = !ctx->vm->had_error() && !is_instance(plain) && json_stringify_value(ctx, sb, plain, depth);
+            ctx_pop(ctx);
+            return ok;
+        }
         if (is_nil(ctx->fallback) && is_nil(ctx->encoder))
         {
             snprintf(ctx->error, sizeof(ctx->error), "Object of type %.200s is not JSON serializable", zen_type_name(val));

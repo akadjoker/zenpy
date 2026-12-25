@@ -130,6 +130,8 @@ namespace zen
                 if (value != reg)
                     emit_move(reg, value);
                 state_->next_reg = reg + 1;
+                if (token_is(previous_, "register") && check(TOK_NEWLINE))
+                    register_by_annotation(reg);
                 pending_decorator_regs_[pending_decorator_count_++] = reg;
                 consume(TOK_NEWLINE, "Expected newline after decorator.");
             }
@@ -959,6 +961,40 @@ namespace zen
         }
     }
 
+    /* `@area.register` over `def _(shape: Circle)`: the register() of functools.singledispatch gets the type from the
+    ** annotation, which no function keeps: read here from the def that follows. Any other register() is left alone. */
+    void Compiler::register_by_annotation(int decorator)
+    {
+        const LexerState ls = lexer_.save_state();
+        const Token cur = current_, prev = previous_;
+        advance();
+        while (match(TOK_AT)) /* the decorators between them */
+        {
+            while (!check(TOK_NEWLINE) && !check(TOK_EOF))
+                advance();
+            match(TOK_NEWLINE);
+        }
+        if (match(TOK_DEF) && (match(TOK_IDENTIFIER) || match(TOK_UNDERSCORE)) && match(TOK_LPAREN) &&
+            (match(TOK_IDENTIFIER) || match(TOK_UNDERSCORE)) && match(TOK_COLON) && !check(TOK_STRING))
+        {
+            const int made = alloc_reg();
+            state_->emitter.emit_abc(OP_COLD, made, decorator, COLD_BY_ANNOTATION, cur.line);
+            const int jump = state_->emitter.emit_jump(OP_JMPIFNOT, made, cur.line);
+            emit_move(made, decorator);
+            const int type = alloc_reg();
+            const int value = expression(type);
+            if (value != type)
+                emit_move(type, value);
+            state_->emitter.emit_abc(OP_CALL, made, 1, 1, cur.line);
+            emit_move(decorator, made);
+            state_->emitter.patch_jump(jump);
+            state_->next_reg = decorator + 1;
+        }
+        lexer_.restore_state(ls);
+        current_ = cur;
+        previous_ = prev;
+    }
+
     /* The class after its decorators: `C = d1(d2(C))` once the class is made. The decorators are taken off the pending
     ** list first, or the first def inside the class (or after it) would get them. */
     void Compiler::decorated_class()
@@ -989,8 +1025,10 @@ namespace zen
         pending_decorator_count_ = 0;
         if (function_nesting_too_deep())
             return;
-        consume(TOK_IDENTIFIER, "Expected function name.");
+        if (!match(TOK_UNDERSCORE))
+            consume(TOK_IDENTIFIER, "Expected function name.");
         Token name = previous_;
+        name.type = TOK_IDENTIFIER;
 
         /* `def f<T, U>(...)` receives T and U as hidden leading runtime
         ** parameters.  They may then be used or forwarded inside the body. */
@@ -1236,9 +1274,32 @@ namespace zen
     /* The bases of a class, after its '(' and up to its ')'. There is one parent at most; `object`, Generic[...],
     ** Protocol[...], metaclass=ABCMeta and an ABC next to a parent say nothing the class needs. The register that holds
     ** the parent, or -1; parent_name is the global super() finds it by. */
+    /* The class of _builtin_bases.py a class that derives from the builtin type gets, or nullptr. */
+    const char *Compiler::builtin_base_class(const Token &type)
+    {
+        return token_is(type, "dict") ? "DictBase" : token_is(type, "list") ? "ListBase"
+                                                  : token_is(type, "tuple") ? "TupleBase" : nullptr;
+    }
+
+    /* R[reg] = the class `name` of a module of zenpy's own, imported here whatever names the script has. */
+    void Compiler::script_module_class(int reg, const char *module, const char *name, int line)
+    {
+        emit_import(reg, module, (int)strlen(module), line);
+        const int ki = state_->emitter.add_string_constant(name, (int)strlen(name));
+        state_->emitter.emit_abc(OP_GETFIELD, reg, reg, name_operand(ki, line), line);
+    }
+
     int Compiler::class_parent(Token &parent_name)
     {
         int parent = -1;
+        const char *mixed = nullptr; /* the class of enum.py for `(str, Enum)` */
+        const auto from_module = [&](const char *module, const char *name, int line) {
+            if (parent < 0)
+                parent = alloc_reg();
+            script_module_class(parent, module, name, line);
+            parent_name = hidden_name('p');
+            state_->emitter.emit_abx(OP_SETGLOBAL, parent, find_or_add_global(parent_name.start, parent_name.length), line);
+        };
         bool parent_is_abc = false;
         while (!check(TOK_RPAREN) && !check(TOK_EOF) && !had_error_)
         {
@@ -1271,7 +1332,28 @@ namespace zen
                     consume(TOK_IDENTIFIER, "Expected parent class name.");
                 }
                 const bool abc = token_is(last, "ABC");
-                if (is_marker_base(last, current_) || (abc && parent >= 0))
+                const bool builtin = !dotted && (parent < 0 || parent_is_abc) && !name_is_rebound(first);
+                if (mixed)
+                {
+                    if (!token_is(last, "Enum"))
+                        error_at(last, "Only an Enum can follow str or int here: class Color(str, Enum).");
+                    from_module("enum", mixed, first.line);
+                    mixed = nullptr;
+                }
+                else if (builtin && parent < 0 && check(TOK_COMMA) && (token_is(first, "str") || token_is(first, "int")))
+                    mixed = token_is(first, "str") ? "_StrMixin" : "_IntMixin";
+                else if (builtin && builtin_base_class(first))
+                {
+                    if (check(TOK_LBRACKET))
+                        skip_brackets(); /* class Scope(dict[str, int]) */
+                    from_module("_builtin_bases", builtin_base_class(first), first.line);
+                    parent_is_abc = false;
+                }
+                else if (builtin && (token_is(first, "str") || token_is(first, "int") || token_is(first, "float") ||
+                                     token_is(first, "set") || token_is(first, "frozenset")))
+                    error_at(first, "A class can derive from dict, list and tuple, not from the other builtin types: keep the "
+                                    "value in a field.");
+                else if (is_marker_base(last, current_) || (abc && parent >= 0))
                 {
                     if (check(TOK_LBRACKET))
                         skip_brackets();
@@ -1313,6 +1395,8 @@ namespace zen
             if (!match(TOK_COMMA))
                 break;
         }
+        if (mixed)
+            error("Only an Enum can follow str or int here: class Color(str, Enum).");
         return parent;
     }
 
@@ -1613,18 +1697,20 @@ namespace zen
             if (match(TOK_DEF))
             {
                 /* Method definition */
-                /* __new__ is static and __init_subclass__ a class method, written or not */
-                const int method_kind = token_is(current_, "__new__") ? 1 : token_is(current_, "__init_subclass__") ? 2 : deco.kind;
+                /* __new__ is static and __init_subclass__ a class method, written or not; so is the one enum calls */
+                const int method_kind = token_is(current_, "__new__") || token_is(current_, "_generate_next_value_") ? 1 : token_is(current_, "__init_subclass__") || token_is(current_, "__class_getitem__") ? 2 : deco.kind;
                 /* A decorator gets a function it can call as any other: the receiver is its first parameter, and nothing
                 ** promises that it is an instance of the class. */
                 const bool wrapped = deco.count > 0;
                 const bool no_receiver = wrapped && method_kind == 1;
-                consume(TOK_IDENTIFIER, "Expected method name.");
+                if (!match(TOK_UNDERSCORE))
+                    consume(TOK_IDENTIFIER, "Expected method name.");
                 Token method_name = previous_;
+                method_name.type = TOK_IDENTIFIER;
                 if (deco.property_name.length > 0 && !identifiers_equal(deco.property_name, method_name))
                     error_at(method_name, "The setter or deleter of a property has the name of the property.");
                 if (method_kind != 0 && method_kind == deco.kind && !token_is(method_name, "__new__") &&
-                    !token_is(method_name, "__init_subclass__") && method_name.length > 4 && memcmp(method_name.start, "__", 2) == 0 &&
+                    !token_is(method_name, "__init_subclass__") && !token_is(method_name, "__class_getitem__") && method_name.length > 4 && memcmp(method_name.start, "__", 2) == 0 &&
                     memcmp(method_name.start + method_name.length - 2, "__", 2) == 0)
                     error_at(method_name, "A special method (__name__) cannot be a @staticmethod or @classmethod.");
                 if (!class_layout_open_ && lookup_class_field(token_string(method_name)) >= 0)

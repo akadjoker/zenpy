@@ -165,6 +165,12 @@ namespace zen
     }
 
     int64_t platform_process_id() { return (int64_t)GetCurrentProcessId(); }
+    int platform_cpu_count()
+    {
+        SYSTEM_INFO info;
+        GetSystemInfo(&info);
+        return (int)info.dwNumberOfProcessors;
+    }
     bool platform_isatty(int descriptor) { return _isatty(descriptor) != 0; }
 
     bool platform_executable(char *buf, size_t cap)
@@ -278,6 +284,11 @@ namespace zen
     bool platform_getcwd(char *buf, size_t cap) { return getcwd(buf, cap) != nullptr; }
 
     int64_t platform_process_id() { return (int64_t)getpid(); }
+    int platform_cpu_count()
+    {
+        const long n = sysconf(_SC_NPROCESSORS_ONLN);
+        return n > 0 ? (int)n : 0;
+    }
     bool platform_isatty(int descriptor) { return isatty(descriptor) != 0; }
 
     bool platform_executable(char *buf, size_t cap)

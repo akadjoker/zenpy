@@ -33,3 +33,4 @@ Em `tests/manual/vm_stress/`: nove programas escritos à mão (`run.sh` compara-
 | `for i in range(3) if c else ():` recusado (cocoshape) | o caminho rápido do `for` não olhava para o que vem depois do `range(...)` | 420 |
 | `def f(p, i=i)` num ciclo: todas as funções ficavam com o último valor, se o corpo do ciclo criasse outro nome a seguir (Animator); também métodos e parâmetros só por nome | a variável escondida do valor só se fechava no fim do ciclo | 421 |
 | Uma variável do programa com o nome de um módulo passava a ser o módulo (Animator) | o módulo importado guardava-se numa global com o nome dele; agora é `\x01@<nome>` (`find_module`) | 422 |
+| `a, b = t or f()` (também `t if c else f()` e `and`) dava valores errados sem erro quando o valor não vinha da chamada (Animator) | os vários resultados pediam-se à última chamada da linha, mesmo havendo um salto que passa por cima dela | 423 |

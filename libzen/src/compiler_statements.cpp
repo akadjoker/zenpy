@@ -6940,6 +6940,9 @@ namespace zen
                 }
                 if (lhs_count < 2 || gathered)
                     call_offset = -1; /* `a, = f()`: one result, a sequence of one */
+                /* `t or f()`, `t if c else f()`: a jump past the call brings a value that is not the call's */
+                if (state_->emitter.last_label() > call_offset)
+                    call_offset = -1;
                 if (call_offset < 0)
                 {
                     state_->emitter.emit_abc(OP_UNPACK, rhs_base, r0, lhs_count, previous_.line);

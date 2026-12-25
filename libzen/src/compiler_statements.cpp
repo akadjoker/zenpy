@@ -5810,6 +5810,11 @@ namespace zen
                 }
             }
         }
+        if (ok) /* `range(3) if c else ()`, `range(3)[1:]`: the call is only a part of what is iterated */
+        {
+            advance();
+            ok = check(TOK_COLON);
+        }
         lexer_.restore_state(saved_lex);
         current_ = saved_cur;
         previous_ = saved_prev;

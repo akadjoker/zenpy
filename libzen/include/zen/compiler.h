@@ -522,7 +522,7 @@ namespace zen
         void for_statement();
         /* True when the tokens ahead are `range(` naming the builtin (no
         ** local, `global`, def or class shadows it) with positional
-        ** arguments only — the shape for_statement lowers to FORPREP/FORLOOP. */
+        ** arguments only and nothing before the colon — the shape for_statement lowers to FORPREP/FORLOOP. */
         bool builtin_range_call_ahead();
         bool name_is_rebound(const Token &name);
         int builtin_zip_call_ahead(bool *counts, bool comprehension);

@@ -430,12 +430,14 @@ namespace zen
             {
                 if (!c.count(1, 1))
                     return -1;
-                if (!is_map(c.args[0]))
+                ObjMap *const named = c.vm->mapping_of(c.args[0]);
+                if (!named)
                 {
-                    c.vm->runtime_error("TypeError: format_map() needs a dict, not '%s'", zen_type_name(c.args[0]));
+                    if (!c.vm->had_error())
+                        c.vm->runtime_error("TypeError: format_map() needs a dict, not '%s'", zen_type_name(c.args[0]));
                     return -1;
                 }
-                *c.out = zen_str_format(c.vm, as_string(c.self), nullptr, 0, as_map(c.args[0]));
+                *c.out = zen_str_format(c.vm, as_string(c.self), nullptr, 0, named);
                 return c.vm->had_error() ? -1 : 1;
             }
             return c.name[0] == 'i' && c.name[1] == 's' ? str_test(c, s) : 0;

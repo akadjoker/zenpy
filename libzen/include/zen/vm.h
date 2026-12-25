@@ -361,6 +361,9 @@ namespace zen
         bool find_instance_method(Value instance, const char *name, Value *out);
         /* An instance in `if obj:`: __bool__, else __len__ != 0, else true. False with the error set when
         ** the method fails. Only for a class that has one of the two (instance_has_truth_method). */
+        static int stands_for(Value v) { return is_instance(v) ? as_instance(v)->klass->stands_for : STANDS_FOR_NONE; }
+        ZEN_FAILURE Value plain_value(Value v);          /* the dict, list... of an instance that stands for one, else v itself */
+        ZEN_FAILURE ObjMap *mapping_of(Value v);         /* v as a dict, or nullptr (check had_error()) */
         static bool instance_has_truth_method(Value v)
         {
             const ObjClass *k = as_instance(v)->klass;
@@ -688,6 +691,7 @@ namespace zen
         /* An exception in flight: raised, and a handler somewhere will take it. Nil
         ** otherwise. When no handler exists the error is printed at once, as always. */
         Value pending_exception_ = val_nil();
+        Value cold_value_ = val_nil();       /* what missing_field_value() found, read at once */
         Value iteration_end_ = val_nil(); /* what the last __next__ ended with: read at once by raise_iteration_end, not a root */
         ObjClass *exception_classes_[EXC_COUNT] = {};
         ObjClass *iterator_class_ = nullptr; /* fields: the iterable, the position (see iter_step) */
@@ -984,6 +988,11 @@ namespace zen
         /* `Cls.name = val`. False: a class variable that is only the starting value of a field, or a method. */
         bool class_set_shared(ObjClass *klass, ObjString *name, Value val);
         bool instance_has_attr(Value receiver, ObjString *name);
+        /* As instance_attr, but an AttributeError raised on the way (a getter, __getattr__) is 0 as well. */
+        ZEN_FAILURE int find_attr(Value receiver, ObjString *name, Value *out);
+        /* The value of a field read by index that nothing assigned: the class's, or what __getattr__ gives. nullptr: the
+        ** AttributeError is set. */
+        ZEN_FAILURE const Value *missing_field_value(ObjInstance *inst, int32_t field);
         /* `obj.name = val` on an instance, as OP_SETFIELD stores it: an
         ** existing field, else a native property's setter, else a new field.
         ** 1 when stored, 0 when the receiver is not an instance, -1 on a

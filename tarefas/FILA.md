@@ -113,7 +113,10 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
   tuplos (2e13514), `KeyError` (5ca6c16), variáveis de classe partilhadas (e82dfec), `readlines` com `\n` (c44ae72), `"a" + 1` `TypeError` (ec327b2)
 - [x] **Antes do `main`:** `J65_revisao.md` 1 a 6 e 12 corrigidos; o chefe correu-os às 04:30 no binário da corrida 51722010064 (a797ef7), e também 7, 8, 9 e 11. Sobra
   pequena na 4: `C.__members__["X"] = 5` já não rebenta, mas `list(C)` perde o membro sem erro (no CPython é `TypeError`)
-- [ ] **J64**, desde a 01:20: agente novo na VM (`+`/`-` acima de 64 bits, tamanho, `traceback`...), log `J64_vm_log.md`; e um revisor independente
+- [x] **J64** fechada às 04:40, corrida 51724819702 (437 testes, ASAN, recolha forçada, MSVC, web, medição): 1 191 664 bytes (+11,1 %), instruções -7,8 %
+  em média de 37 programas; pior `lib_struct` +28,7 % (por ver). **Candidato a `main`: dcb4866 em `j62-lacunas`**, que não leva mais nada; o `ci.yml` completo
+  é a corrida 51726286355. O que vem depois está no ramo `j66-lazy` (iteradores preguiçosos, `lib_struct`, `pow`, `__members__`), até às 06:30.
+- [x] J64, como começou, 01:20: agente novo na VM (`+`/`-` acima de 64 bits, tamanho, `traceback`...), log `J64_vm_log.md`; e um revisor independente
   de 09a5547..ec327b2, só leitura
 - [x] **T5a (J60) e o tamanho (J61 ponto 4)** feitos e provados na nuvem, 21:45 (corridas 51672077510 e 51670798788, `J61_J60_log.md`):
   371 testes passam, ASAN também. Binário sem símbolos, contra 1 073 008 bytes em 09a5547: normal 1 204 048 (+12,2 %) com `re`, `deque`, `copy`,

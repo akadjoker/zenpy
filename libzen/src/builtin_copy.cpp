@@ -957,7 +957,6 @@ namespace zen
             vm->module_define("error", error);
         }
 
-
         ZEN_SMALL_END
 
         const NativeReg copy_functions[] = {

@@ -22,6 +22,7 @@ namespace zen
 {
     namespace
     {
+        ZEN_SMALL_BEGIN
         struct FileData
         {
             ZenFile handle;
@@ -235,12 +236,14 @@ namespace zen
             return 1;
         }
 
+        ZEN_SMALL_END
         int file_readline(VM *vm, Value *args, int nargs)
         {
             FileData *fd = file_of(vm, args, "readline", READ);
             return fd ? file_readline_result(vm, args, nargs, fd->handle, fd->ends) : -1;
         }
 
+        ZEN_SMALL_BEGIN
         /* `for line in f`: the file is its own iterator, as in Python */
         int file_self(VM *, Value *args, int)
         {
@@ -248,6 +251,7 @@ namespace zen
             return 1;
         }
 
+        ZEN_SMALL_END
         int file_next(VM *vm, Value *args, int)
         {
             FileData *fd = file_of(vm, args, "__next__", READ);
@@ -277,6 +281,7 @@ namespace zen
             return done == (long)out.size() ? (long)s->length : done;
         }
 
+        ZEN_SMALL_BEGIN
         int file_writelines(VM *vm, Value *args, int nargs)
         {
             FileData *fd = file_of(vm, args, "writelines", WRITE);
@@ -290,6 +295,7 @@ namespace zen
             return 1;
         }
 
+        ZEN_SMALL_END
         int file_write(VM *vm, Value *args, int nargs)
         {
             FileData *fd = file_of(vm, args, "write", WRITE);
@@ -304,6 +310,7 @@ namespace zen
             return -1;
         }
 
+        ZEN_SMALL_BEGIN
         int file_writebytes(VM *vm, Value *args, int nargs)
         {
             FileData *fd = file_of(vm, args, "writebytes", WRITE);
@@ -381,6 +388,7 @@ namespace zen
             args[0] = val_bool(!fd || fd->closed);
             return 1;
         }
+        ZEN_SMALL_END
     } /* namespace */
 
     void zen_lines(VM *vm, char *raw, long n, bool text, Value *root)
@@ -408,6 +416,7 @@ namespace zen
         }
     }
 
+    ZEN_SMALL_BEGIN
     bool zen_fspath(VM *vm, Value *v)
     {
         Value fn;
@@ -522,4 +531,5 @@ namespace zen
             .property("closed",   file_closed)
             .end();
     }
+    ZEN_SMALL_END
 } /* namespace zen */

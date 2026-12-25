@@ -485,6 +485,7 @@ namespace zen
         return false;
     }
 
+    ZEN_SMALL_BEGIN
     /* The first error, with CPython's words for the place; characters are counted, not bytes. `at`: not the read position */
     static void jp_error(JsonParser *p, const char *msg, int at = -1)
     {
@@ -512,6 +513,7 @@ namespace zen
     static bool jp_parse_array_items(JsonParser *p, Value *out);
     static bool jp_parse_object_items(JsonParser *p, Value *out);
 
+    ZEN_SMALL_END
     /* Encode a Unicode codepoint to UTF-8 into buf, returns bytes written */
     static int utf8_encode(int cp, char *buf)
     {
@@ -540,6 +542,7 @@ namespace zen
         return 4;
     }
 
+    ZEN_SMALL_BEGIN
     static int jp_parse_hex4(JsonParser *p)
     {
         if (p->pos + 4 > p->len)
@@ -568,6 +571,7 @@ namespace zen
         return val;
     }
 
+    ZEN_SMALL_END
     static bool jp_parse_string(JsonParser *p, char **out, int *out_len)
     {
         if (!jp_consume(p, '"'))
@@ -997,6 +1001,7 @@ namespace zen
     static int decode_error_colno(VM *vm, Value *args, int) { return decode_error_part(vm, args, 2); }
     static int decode_error_pos(VM *vm, Value *args, int) { return decode_error_part(vm, args, 3); }
 
+    ZEN_SMALL_BEGIN
     static ObjClass *decode_error_class(VM *vm)
     {
         int at = vm->find_global(kDecodeError);
@@ -1017,6 +1022,7 @@ namespace zen
         return as_class(vm->get_global(at));
     }
 
+    ZEN_SMALL_END
     static int decode_error(VM *vm, const char *text)
     {
         ObjClass *klass = decode_error_class(vm);
@@ -1026,6 +1032,7 @@ namespace zen
         return -1;
     }
 
+    ZEN_SMALL_BEGIN
     /* =========================================================
     ** json.parse(string) → value
     ** ========================================================= */
@@ -1068,6 +1075,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_END
     static int nat_json_parse(VM *vm, Value *args, int nargs)
     {
         return json_parse_text(vm, args, nargs, "parse");
@@ -1079,6 +1087,7 @@ namespace zen
         return json_parse_text(vm, args, nargs, "loads");
     }
 
+    ZEN_SMALL_BEGIN
     /* =========================================================
     ** json.stringify(value, indent?) → string
     **   indent: true (default 2), int (spaces), or omit (compact)
@@ -1295,6 +1304,7 @@ namespace zen
         {nullptr, nullptr, 0}
     };
 
+    ZEN_SMALL_END
     /* JSONEncoder().default(o), what a subclass gives dumps(cls=...) in its place */
     static int encoder_default(VM *vm, Value *args, int nargs)
     {
@@ -1302,11 +1312,13 @@ namespace zen
         return -1;
     }
 
+    ZEN_SMALL_BEGIN
     static void json_lib_init(VM *vm)
     {
         vm->module_define("JSONDecodeError", val_obj((Obj *)decode_error_class(vm)));
         vm->module_define("JSONEncoder", val_obj((Obj *)vm->def_class("JSONEncoder").method("default", encoder_default, 1).end(false)));
     }
+    ZEN_SMALL_END
 
     extern const NativeLib zen_lib_json = {
         "json",

@@ -35,6 +35,7 @@ namespace zen
         const int32_t kMinCap = 8;
         const int32_t kMaxCap = 1 << 30;
 
+        ZEN_SMALL_BEGIN
         struct DequeData
         {
             int64_t maxlen; /* -1: none */
@@ -46,6 +47,7 @@ namespace zen
 
         void deque_dtor(VM *, void *data) { free(data); }
 
+        ZEN_SMALL_END
         /* The native class under an instance of deque or of a script subclass, or nullptr. The field's name is looked
         ** at too: a linker may give one address to equal destructors of two modules. */
         ObjClass *deque_base(Value v)
@@ -104,6 +106,7 @@ namespace zen
             return true;
         }
 
+        ZEN_SMALL_BEGIN
         void set_ring(VM *vm, const Deque &q, Value v)
         {
             q.inst->fields[0] = v;
@@ -132,6 +135,7 @@ namespace zen
             gc_resume(gc);
         }
 
+        ZEN_SMALL_END
         /* Room for `need` items in all; false with the error set. */
         bool reserve(VM *vm, Deque &q, int64_t need)
         {
@@ -200,6 +204,7 @@ namespace zen
             return true;
         }
 
+        ZEN_SMALL_BEGIN
         void drop_items(VM *vm, Deque &q)
         {
             if (q.d->count)
@@ -450,6 +455,7 @@ namespace zen
             return 0;
         }
 
+        ZEN_SMALL_END
         int dq_append_side(VM *vm, const char *name, Value *args, int nargs, bool left)
         {
             Deque q;
@@ -457,9 +463,11 @@ namespace zen
                 return -1;
             return 0;
         }
+        ZEN_SMALL_BEGIN
         int dq_append(VM *vm, Value *args, int nargs) { return dq_append_side(vm, "deque.append", args, nargs, false); }
         int dq_appendleft(VM *vm, Value *args, int nargs) { return dq_append_side(vm, "deque.appendleft", args, nargs, true); }
 
+        ZEN_SMALL_END
         int dq_pop_side(VM *vm, const char *name, Value *args, int nargs, bool left)
         {
             Deque q;
@@ -474,6 +482,7 @@ namespace zen
             maybe_shrink(vm, q);
             return 1;
         }
+        ZEN_SMALL_BEGIN
         int dq_pop(VM *vm, Value *args, int nargs) { return dq_pop_side(vm, "deque.pop", args, nargs, false); }
         int dq_popleft(VM *vm, Value *args, int nargs) { return dq_pop_side(vm, "deque.popleft", args, nargs, true); }
 
@@ -663,6 +672,7 @@ namespace zen
             return 1;
         }
 
+        ZEN_SMALL_END
         int dq_len(VM *vm, Value *args, int)
         {
             Deque q;
@@ -713,6 +723,7 @@ namespace zen
             put(vm, q, i, args[1]);
             return 0;
         }
+        ZEN_SMALL_BEGIN
         int dq_delitem(VM *vm, Value *args, int nargs)
         {
             Deque q;
@@ -973,6 +984,7 @@ namespace zen
             return it;
         }
 
+        ZEN_SMALL_END
         int dq_iter(VM *vm, Value *args, int)
         {
             Deque q;
@@ -1021,6 +1033,7 @@ namespace zen
             return 1;
         }
 
+        ZEN_SMALL_BEGIN
         /* (type, ([],) or ([], maxlen), the subclass's own fields or None, iter(self)): what copy.deepcopy uses. */
         int dq_reduce(VM *vm, Value *args, int nargs)
         {
@@ -1133,6 +1146,7 @@ namespace zen
             if (ObjArray *state = module_state(vm))
                 vm->module_define("deque", state->data[ST_DEQUE]);
         }
+        ZEN_SMALL_END
     } /* namespace */
 
     extern const NativeLib zen_lib_deque = {

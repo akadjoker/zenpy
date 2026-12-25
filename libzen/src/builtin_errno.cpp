@@ -3,220 +3,226 @@
 */
 
 #include "module.h"
+#include "vm.h"
 #include <cerrno>
 
 namespace zen
 {
-    static const NativeConst errno_constants[] = {
+    /* No pointers and no Value: both would be work at every start of the program. */
+    static const struct
+    {
+        char name[16];
+        int number;
+    } errno_numbers[] = {
 #ifdef E2BIG
-        {"E2BIG", val_int(E2BIG)},
+        {"E2BIG", E2BIG},
 #endif
 #ifdef EACCES
-        {"EACCES", val_int(EACCES)},
+        {"EACCES", EACCES},
 #endif
 #ifdef EADDRINUSE
-        {"EADDRINUSE", val_int(EADDRINUSE)},
+        {"EADDRINUSE", EADDRINUSE},
 #endif
 #ifdef EADDRNOTAVAIL
-        {"EADDRNOTAVAIL", val_int(EADDRNOTAVAIL)},
+        {"EADDRNOTAVAIL", EADDRNOTAVAIL},
 #endif
 #ifdef EAFNOSUPPORT
-        {"EAFNOSUPPORT", val_int(EAFNOSUPPORT)},
+        {"EAFNOSUPPORT", EAFNOSUPPORT},
 #endif
 #ifdef EAGAIN
-        {"EAGAIN", val_int(EAGAIN)},
+        {"EAGAIN", EAGAIN},
 #endif
 #ifdef EALREADY
-        {"EALREADY", val_int(EALREADY)},
+        {"EALREADY", EALREADY},
 #endif
 #ifdef EBADF
-        {"EBADF", val_int(EBADF)},
+        {"EBADF", EBADF},
 #endif
 #ifdef EBUSY
-        {"EBUSY", val_int(EBUSY)},
+        {"EBUSY", EBUSY},
 #endif
 #ifdef ECANCELED
-        {"ECANCELED", val_int(ECANCELED)},
+        {"ECANCELED", ECANCELED},
 #endif
 #ifdef ECHILD
-        {"ECHILD", val_int(ECHILD)},
+        {"ECHILD", ECHILD},
 #endif
 #ifdef ECONNABORTED
-        {"ECONNABORTED", val_int(ECONNABORTED)},
+        {"ECONNABORTED", ECONNABORTED},
 #endif
 #ifdef ECONNREFUSED
-        {"ECONNREFUSED", val_int(ECONNREFUSED)},
+        {"ECONNREFUSED", ECONNREFUSED},
 #endif
 #ifdef ECONNRESET
-        {"ECONNRESET", val_int(ECONNRESET)},
+        {"ECONNRESET", ECONNRESET},
 #endif
 #ifdef EDEADLK
-        {"EDEADLK", val_int(EDEADLK)},
+        {"EDEADLK", EDEADLK},
 #endif
 #ifdef EDESTADDRREQ
-        {"EDESTADDRREQ", val_int(EDESTADDRREQ)},
+        {"EDESTADDRREQ", EDESTADDRREQ},
 #endif
 #ifdef EDOM
-        {"EDOM", val_int(EDOM)},
+        {"EDOM", EDOM},
 #endif
 #ifdef EEXIST
-        {"EEXIST", val_int(EEXIST)},
+        {"EEXIST", EEXIST},
 #endif
 #ifdef EFAULT
-        {"EFAULT", val_int(EFAULT)},
+        {"EFAULT", EFAULT},
 #endif
 #ifdef EFBIG
-        {"EFBIG", val_int(EFBIG)},
+        {"EFBIG", EFBIG},
 #endif
 #ifdef EHOSTUNREACH
-        {"EHOSTUNREACH", val_int(EHOSTUNREACH)},
+        {"EHOSTUNREACH", EHOSTUNREACH},
 #endif
 #ifdef EILSEQ
-        {"EILSEQ", val_int(EILSEQ)},
+        {"EILSEQ", EILSEQ},
 #endif
 #ifdef EINPROGRESS
-        {"EINPROGRESS", val_int(EINPROGRESS)},
+        {"EINPROGRESS", EINPROGRESS},
 #endif
 #ifdef EINTR
-        {"EINTR", val_int(EINTR)},
+        {"EINTR", EINTR},
 #endif
 #ifdef EINVAL
-        {"EINVAL", val_int(EINVAL)},
+        {"EINVAL", EINVAL},
 #endif
 #ifdef EIO
-        {"EIO", val_int(EIO)},
+        {"EIO", EIO},
 #endif
 #ifdef EISCONN
-        {"EISCONN", val_int(EISCONN)},
+        {"EISCONN", EISCONN},
 #endif
 #ifdef EISDIR
-        {"EISDIR", val_int(EISDIR)},
+        {"EISDIR", EISDIR},
 #endif
 #ifdef ELOOP
-        {"ELOOP", val_int(ELOOP)},
+        {"ELOOP", ELOOP},
 #endif
 #ifdef EMFILE
-        {"EMFILE", val_int(EMFILE)},
+        {"EMFILE", EMFILE},
 #endif
 #ifdef EMLINK
-        {"EMLINK", val_int(EMLINK)},
+        {"EMLINK", EMLINK},
 #endif
 #ifdef EMSGSIZE
-        {"EMSGSIZE", val_int(EMSGSIZE)},
+        {"EMSGSIZE", EMSGSIZE},
 #endif
 #ifdef ENAMETOOLONG
-        {"ENAMETOOLONG", val_int(ENAMETOOLONG)},
+        {"ENAMETOOLONG", ENAMETOOLONG},
 #endif
 #ifdef ENETDOWN
-        {"ENETDOWN", val_int(ENETDOWN)},
+        {"ENETDOWN", ENETDOWN},
 #endif
 #ifdef ENETRESET
-        {"ENETRESET", val_int(ENETRESET)},
+        {"ENETRESET", ENETRESET},
 #endif
 #ifdef ENETUNREACH
-        {"ENETUNREACH", val_int(ENETUNREACH)},
+        {"ENETUNREACH", ENETUNREACH},
 #endif
 #ifdef ENFILE
-        {"ENFILE", val_int(ENFILE)},
+        {"ENFILE", ENFILE},
 #endif
 #ifdef ENOBUFS
-        {"ENOBUFS", val_int(ENOBUFS)},
+        {"ENOBUFS", ENOBUFS},
 #endif
 #ifdef ENODEV
-        {"ENODEV", val_int(ENODEV)},
+        {"ENODEV", ENODEV},
 #endif
 #ifdef ENOENT
-        {"ENOENT", val_int(ENOENT)},
+        {"ENOENT", ENOENT},
 #endif
 #ifdef ENOEXEC
-        {"ENOEXEC", val_int(ENOEXEC)},
+        {"ENOEXEC", ENOEXEC},
 #endif
 #ifdef ENOLCK
-        {"ENOLCK", val_int(ENOLCK)},
+        {"ENOLCK", ENOLCK},
 #endif
 #ifdef ENOMEM
-        {"ENOMEM", val_int(ENOMEM)},
+        {"ENOMEM", ENOMEM},
 #endif
 #ifdef ENOPROTOOPT
-        {"ENOPROTOOPT", val_int(ENOPROTOOPT)},
+        {"ENOPROTOOPT", ENOPROTOOPT},
 #endif
 #ifdef ENOSPC
-        {"ENOSPC", val_int(ENOSPC)},
+        {"ENOSPC", ENOSPC},
 #endif
 #ifdef ENOSYS
-        {"ENOSYS", val_int(ENOSYS)},
+        {"ENOSYS", ENOSYS},
 #endif
 #ifdef ENOTCONN
-        {"ENOTCONN", val_int(ENOTCONN)},
+        {"ENOTCONN", ENOTCONN},
 #endif
 #ifdef ENOTDIR
-        {"ENOTDIR", val_int(ENOTDIR)},
+        {"ENOTDIR", ENOTDIR},
 #endif
 #ifdef ENOTEMPTY
-        {"ENOTEMPTY", val_int(ENOTEMPTY)},
+        {"ENOTEMPTY", ENOTEMPTY},
 #endif
 #ifdef ENOTSOCK
-        {"ENOTSOCK", val_int(ENOTSOCK)},
+        {"ENOTSOCK", ENOTSOCK},
 #endif
 #ifdef ENOTSUP
-        {"ENOTSUP", val_int(ENOTSUP)},
+        {"ENOTSUP", ENOTSUP},
 #endif
 #ifdef ENOTTY
-        {"ENOTTY", val_int(ENOTTY)},
+        {"ENOTTY", ENOTTY},
 #endif
 #ifdef ENXIO
-        {"ENXIO", val_int(ENXIO)},
+        {"ENXIO", ENXIO},
 #endif
 #ifdef EOPNOTSUPP
-        {"EOPNOTSUPP", val_int(EOPNOTSUPP)},
+        {"EOPNOTSUPP", EOPNOTSUPP},
 #endif
 #ifdef EOVERFLOW
-        {"EOVERFLOW", val_int(EOVERFLOW)},
+        {"EOVERFLOW", EOVERFLOW},
 #endif
 #ifdef EPERM
-        {"EPERM", val_int(EPERM)},
+        {"EPERM", EPERM},
 #endif
 #ifdef EPIPE
-        {"EPIPE", val_int(EPIPE)},
+        {"EPIPE", EPIPE},
 #endif
 #ifdef EPROTO
-        {"EPROTO", val_int(EPROTO)},
+        {"EPROTO", EPROTO},
 #endif
 #ifdef EPROTONOSUPPORT
-        {"EPROTONOSUPPORT", val_int(EPROTONOSUPPORT)},
+        {"EPROTONOSUPPORT", EPROTONOSUPPORT},
 #endif
 #ifdef EPROTOTYPE
-        {"EPROTOTYPE", val_int(EPROTOTYPE)},
+        {"EPROTOTYPE", EPROTOTYPE},
 #endif
 #ifdef ERANGE
-        {"ERANGE", val_int(ERANGE)},
+        {"ERANGE", ERANGE},
 #endif
 #ifdef EROFS
-        {"EROFS", val_int(EROFS)},
+        {"EROFS", EROFS},
 #endif
 #ifdef ESPIPE
-        {"ESPIPE", val_int(ESPIPE)},
+        {"ESPIPE", ESPIPE},
 #endif
 #ifdef ESRCH
-        {"ESRCH", val_int(ESRCH)},
+        {"ESRCH", ESRCH},
 #endif
 #ifdef ETIMEDOUT
-        {"ETIMEDOUT", val_int(ETIMEDOUT)},
+        {"ETIMEDOUT", ETIMEDOUT},
 #endif
 #ifdef EWOULDBLOCK
-        {"EWOULDBLOCK", val_int(EWOULDBLOCK)},
+        {"EWOULDBLOCK", EWOULDBLOCK},
 #endif
 #ifdef EXDEV
-        {"EXDEV", val_int(EXDEV)},
+        {"EXDEV", EXDEV},
 #endif
     };
 
-    extern const NativeLib zen_lib_errno = {
-        "errno",
-        nullptr, 0,
-        errno_constants,
-        (int)(sizeof(errno_constants) / sizeof(errno_constants[0])),
-        nullptr
-    };
+    static void errno_init(VM *vm)
+    {
+        for (const auto &e : errno_numbers)
+            vm->module_define(e.name, val_int(e.number));
+    }
+
+    extern const NativeLib zen_lib_errno = {"errno", nullptr, 0, nullptr, 0, errno_init};
 
 } /* namespace zen */

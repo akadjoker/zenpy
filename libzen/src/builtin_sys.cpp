@@ -176,7 +176,17 @@ namespace zen
 
         /* ---- sys.path: a list in an object, so that what a script puts in it is a folder the VM looks in ---- */
 
-        ObjArray *path_items(Value *args) { return as_array(as_instance(args[-1])->fields[0]); }
+        /* setattr reaches the field: with something else there, the list is empty from then on. */
+        ObjArray *path_items(VM *vm, Value *args)
+        {
+            ObjInstance *self = as_instance(args[-1]);
+            if (!is_array(self->fields[0]))
+            {
+                self->fields[0] = val_obj((Obj *)new_array(&vm->get_gc()));
+                gc_write_barrier(&vm->get_gc(), (Obj *)self, self->fields[0].as.obj);
+            }
+            return as_array(self->fields[0]);
+        }
 
         bool path_has(const ObjArray *items, Value v)
         {
@@ -186,14 +196,17 @@ namespace zen
             return false;
         }
 
-        bool path_add(VM *vm, ObjArray *items, int64_t at, Value folder)
+        /* at INT64_MAX: the end */
+        bool path_add(VM *vm, Value *args, int64_t at, Value folder)
         {
-            if (!zen_path_arg(vm, &folder))
+            if (!zen_path_arg(vm, &folder)) /* may run the script's __fspath__: the list is looked up after it */
             {
                 vm->runtime_error("TypeError: sys.path holds str, not %s", zen_type_name(folder));
                 return false;
             }
-            if (!vm->sandbox() && as_string(folder)->length > 0 && !path_has(items, folder))
+            ObjArray *items = path_items(vm, args);
+            /* A host that shut the imports in chose the folders itself. */
+            if (!vm->sandbox() && !vm->import_sandbox() && as_string(folder)->length > 0 && !path_has(items, folder))
                 vm->add_search_path(as_cstring(folder));
             const int32_t n = arr_count(items);
             at = at < 0 ? at + n : at;
@@ -212,29 +225,28 @@ namespace zen
                 vm->runtime_error("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name(args[0]));
                 return -1;
             }
-            return path_add(vm, path_items(args), args[0].as.integer, args[1]) ? 0 : -1;
+            return path_add(vm, args, args[0].as.integer, args[1]) ? 0 : -1;
         }
         int path_append(VM *vm, Value *args, int)
         {
-            return path_add(vm, path_items(args), arr_count(path_items(args)), args[0]) ? 0 : -1;
+            return path_add(vm, args, INT64_MAX, args[0]) ? 0 : -1;
         }
         int path_extend(VM *vm, Value *args, int)
         {
-            ObjArray *items = path_items(args);
             if (!is_array(args[0]))
             {
                 vm->runtime_error("TypeError: sys.path.extend() takes a list");
                 return -1;
             }
             for (int32_t i = 0; i < arr_count(as_array(args[0])); i++)
-                if (!path_add(vm, items, arr_count(items), as_array(args[0])->data[i]))
+                if (!path_add(vm, args, INT64_MAX, as_array(args[0])->data[i]))
                     return -1;
             return 0;
         }
         /* The folder stays one the VM looks in: only the list loses it. */
         int path_remove(VM *vm, Value *args, int)
         {
-            ObjArray *items = path_items(args);
+            ObjArray *items = path_items(vm, args);
             for (int32_t i = 0; i < arr_count(items); i++)
                 if (values_equal(items->data[i], args[0]))
                 {
@@ -246,23 +258,23 @@ namespace zen
             vm->runtime_error("ValueError: list.remove(x): x not in list");
             return -1;
         }
-        int path_contains(VM *, Value *args, int)
+        int path_contains(VM *vm, Value *args, int)
         {
-            args[0] = val_bool(path_has(path_items(args), args[0]));
+            args[0] = val_bool(path_has(path_items(vm, args), args[0]));
             return 1;
         }
-        int path_len(VM *, Value *args, int)
+        int path_len(VM *vm, Value *args, int)
         {
-            args[0] = val_int(arr_count(path_items(args)));
+            args[0] = val_int(arr_count(path_items(vm, args)));
             return 1;
         }
         int path_iter(VM *vm, Value *args, int)
         {
-            return vm->iter_of(as_instance(args[-1])->fields[0], &args[0]) ? 1 : -1;
+            return vm->iter_of(val_obj((Obj *)path_items(vm, args)), &args[0]) ? 1 : -1;
         }
         int path_getitem(VM *vm, Value *args, int)
         {
-            const ObjArray *items = path_items(args);
+            const ObjArray *items = path_items(vm, args);
             const int64_t n = arr_count(items);
             const int64_t i = !is_int(args[0]) ? n : args[0].as.integer < 0 ? args[0].as.integer + n : args[0].as.integer;
             if (i < 0 || i >= n)
@@ -276,7 +288,7 @@ namespace zen
         int path_repr(VM *vm, Value *args, int)
         {
             ct::String out;
-            zen_append_value(vm, out, as_instance(args[-1])->fields[0], true);
+            zen_append_value(vm, out, val_obj((Obj *)path_items(vm, args)), true);
             args[0] = val_obj((Obj *)vm->make_string(out.c_str(), (int)out.size()));
             return 1;
         }

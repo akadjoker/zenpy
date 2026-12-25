@@ -19,8 +19,10 @@
 #include "memory.h"
 #include "text_internal.h"
 #include "platform_file.h"
+#include <ct/span.hpp>
 #include <ct/string.hpp>
 #include <ct/vector.hpp>
+#include <cerrno>
 #include <cstring>
 #include <cstdlib>
 
@@ -289,26 +291,114 @@ namespace zen
         return 1;
     }
 
-    static int os_path_abspath(VM *vm, Value *args, int nargs)
+    /* The path from the root on, not tidied yet: args[0] is the argument */
+    static bool from_root(VM *vm, const char *who, Value *args, int nargs, ct::String &full)
     {
-        if (!path_argument(vm, "abspath", args, nargs))
-            return -1;
+        if (!path_argument(vm, who, args, nargs))
+            return false;
         Value absolute[2] = {args[0], val_nil()};
         os_path_isabs(vm, absolute, 1);
-        ct::String full;
         if (!absolute[0].as.boolean)
         {
             char cwd[4096];
             if (!platform_getcwd(cwd, sizeof cwd))
             {
-                vm->runtime_error("OSError: abspath: the current folder is not known");
-                return -1;
+                vm->runtime_error("OSError: %s: the current folder is not known", who);
+                return false;
             }
             full += cwd;
             full += '/';
         }
         full.append(as_cstring(args[0]), (size_t)as_string(args[0])->length);
-        return give_path(vm, args, normalized(full.c_str(), full.size()));
+        return true;
+    }
+
+    static int os_path_abspath(VM *vm, Value *args, int nargs)
+    {
+        ct::String full;
+        return from_root(vm, "abspath", args, nargs, full) ? give_path(vm, args, normalized(full.c_str(), full.size())) : -1;
+    }
+
+    /* realpath(path): the links followed, as far as the path exists */
+    static int os_path_realpath(VM *vm, Value *args, int nargs)
+    {
+        ct::String full;
+        if (!from_root(vm, "realpath", args, nargs, full))
+            return -1;
+        char found[4096];
+#if defined(_WIN32)
+        full = normalized(full.c_str(), full.size());
+        for (size_t end = full.size(); end > 0; end--) /* the longest part that is there, and the rest as it was */
+        {
+            if (end < full.size() && !is_sep(full[end]))
+                continue;
+            const ct::String head(full.data(), end);
+            if (!platform_final_path(head.c_str(), found, sizeof found))
+                continue;
+            ct::String out(found);
+            out.append(full.data() + end, full.size() - end);
+            return give_path(vm, args, normalized(out.c_str(), out.size()));
+        }
+        return give_path(vm, args, full);
+#else
+        ct::String done; /* no link in it: ".." takes its last name */
+        int links = 0;
+        for (size_t at = 0; at < full.size();)
+        {
+            size_t end = at;
+            while (end < full.size() && !is_sep(full[end]))
+                end++;
+            const ct::StringView name(full.data() + at, end - at);
+            at = end + 1;
+            if (name.empty() || name == ct::StringView("."))
+                continue;
+            const size_t before = done.size();
+            if (name == ct::StringView(".."))
+            {
+                while (!done.empty() && done[done.size() - 1] != '/')
+                    done.pop_back();
+                if (!done.empty())
+                    done.pop_back();
+                continue;
+            }
+            done += '/';
+            done.append(name.data(), name.size());
+            if (links >= 40 || !platform_read_link(done.c_str(), found, sizeof found)) /* 40: Linux's own limit, a circle */
+                continue;
+            links++;
+            ct::String rest(found);
+            if (at < full.size())
+            {
+                rest += '/';
+                rest.append(full.data() + at, full.size() - at);
+            }
+            full = rest;
+            at = 0;
+            done.resize(is_sep(found[0]) ? 0 : before);
+        }
+        if (done.empty())
+            done += '/';
+        return give_path(vm, args, done);
+#endif
+    }
+
+    /* samefile(a, b): also through links and through two names of one file */
+    static int os_path_samefile(VM *vm, Value *args, int nargs)
+    {
+        if (!path_argument(vm, "samefile", args, nargs) || !path_argument(vm, "samefile", args + 1, nargs - 1))
+            return -1;
+        errno = 0;
+        const char *a = as_cstring(args[0]), *b = as_cstring(args[1]);
+        const int same = platform_same_file(a, b);
+        if (same < 0)
+        {
+            const int code = errno;
+            vm->runtime_error("%s: [Errno %d] %s: '%s'", zen_os_error_class(code), code, strerror(code),
+                              platform_path_kind(a) == PATH_NONE ? a : b);
+            return -1;
+        }
+        args[0] = val_bool(same != 0);
+        return 1;
     }
 
     /* relpath(path, start="."): how to go from start to path */
@@ -431,7 +521,8 @@ namespace zen
         {"split", os_path_split, 1},
         {"isabs", os_path_isabs, 1},
         {"abspath", os_path_abspath, 1},
-        {"realpath", os_path_abspath, 1}, /* links are not followed */
+        {"realpath", os_path_realpath, 1},
+        {"samefile", os_path_samefile, 2},
         {"normpath", nat_norm, 1},
         {"expanduser", os_path_expanduser, 1},
         {"relpath", os_path_relpath, -1},

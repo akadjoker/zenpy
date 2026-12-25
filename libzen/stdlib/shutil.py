@@ -19,8 +19,15 @@ def copyfileobj(source, target, length=65536):
         target.write(block)
 
 
+def _same(a, b):
+    try:
+        return os.path.samefile(a, b)
+    except OSError:                 # one of them is not there
+        return False
+
+
 def copyfile(source, target, follow_symlinks=True):
-    if os.path.realpath(source) == os.path.realpath(target):
+    if _same(source, target):       # opening the target would empty the source
         raise SameFileError(repr(source) + " and " + repr(target) + " are the same file")
     with open(source, "rb") as reader:
         with open(target, "wb") as writer:
@@ -94,7 +101,7 @@ def rmtree(path, ignore_errors=False, onerror=None, onexc=None, dir_fd=None):
 def move(source, target, copy_function=copy2):
     source = os.fspath(source).rstrip("/")
     place = target
-    if os.path.isdir(place) and os.path.realpath(source) != os.path.realpath(place):
+    if os.path.isdir(place) and not _same(source, place):
         place = os.path.join(place, os.path.basename(source))
         if os.path.exists(place):
             raise Error("Destination path '" + str(place) + "' already exists")

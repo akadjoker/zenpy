@@ -234,7 +234,17 @@ namespace zen
             int64_t flags = 0;        /* as Pattern.flags gives them */
             int64_t asked = 0;        /* the flags argument it was compiled with: part of the cache key */
             bool looped = false;      /* a group sits inside a repeat, so groups may close in any order */
+            uint64_t serial = ++last_serial; /* tells it from a later one at the same address */
+            static thread_local uint64_t last_serial;
         };
+        thread_local uint64_t PatternData::last_serial = 0;
+
+        /* setattr reaches the fields of these objects: whoever uses one looks at it first */
+        int changed_outside(VM *vm)
+        {
+            vm->runtime_error("RuntimeError: this object of the re module was changed from outside");
+            return -1;
+        }
 
         void append_repr(VM *vm, ct::String &out, const char *p, size_t n)
         {
@@ -2024,7 +2034,12 @@ namespace zen
             ObjInstance *inst = as_instance(v);
             return inst->klass->native_dtor == pattern_dtor ? (PatternData *)inst->native_data : nullptr;
         }
-        ObjString *pattern_text(Value pattern) { return as_string(as_instance(pattern)->fields[PF_PATTERN]); }
+        /* nullptr: a script put something else there */
+        const ObjString *pattern_text(Value pattern)
+        {
+            const Value v = as_instance(pattern)->fields[PF_PATTERN];
+            return is_string(v) ? as_string(v) : nullptr;
+        }
 
         /* Nil with the error set. The result is not rooted. */
         Value new_pattern(VM *vm, Value text, int64_t flags)
@@ -2096,7 +2111,7 @@ namespace zen
                 if (!d || d->asked != flags)
                     continue;
                 const ObjString *t = pattern_text(hit);
-                if (t == s || (t->length == s->length && memcmp(t->chars, s->chars, (size_t)s->length) == 0))
+                if (t == s || (t && t->length == s->length && memcmp(t->chars, s->chars, (size_t)s->length) == 0))
                     return hit;
             }
             const Value made = new_pattern(vm, v, flags);
@@ -2140,14 +2155,23 @@ namespace zen
             ObjInstance *inst = as_instance(v);
             return inst->klass->native_dtor == match_dtor ? (MatchData *)inst->native_data : nullptr;
         }
+        PatternData *match_pattern(Value m) { return pattern_data(as_instance(m)->fields[MF_RE]); }
+        /* The pattern has the groups of the match and the text reaches endpos, so every span is inside it. */
         MatchData *match_self(VM *vm, Value *args)
         {
             MatchData *m = match_data(args[-1]);
             if (!m)
+            {
                 vm->runtime_error("TypeError: not a Match object");
-            return m;
+                return nullptr;
+            }
+            const PatternData *p = match_pattern(args[-1]);
+            const Value text = as_instance(args[-1])->fields[MF_STRING];
+            if (p && (int32_t)p->groups.size() == m->groups && is_string(text) && as_string(text)->length >= m->endpos)
+                return m;
+            changed_outside(vm);
+            return nullptr;
         }
-        PatternData *match_pattern(Value m) { return pattern_data(as_instance(m)->fields[MF_RE]); }
         ObjString *match_text(Value m) { return as_string(as_instance(m)->fields[MF_STRING]); }
 
         /* The group that closed last: the last ')' in the pattern among the groups that matched, or, when groups
@@ -2863,10 +2887,22 @@ namespace zen
             int64_t pos;
             int64_t endpos;
             bool done;
+            /* What the walk points into: alive only while the fields hold it. */
+            const PatternData *pattern;
+            uint64_t serial;
+            const char *chars;
 
             IterData(PatternData *p, const ObjString *s, const Range &r, bool nothing)
-                : walk(p, s, r), pos((int64_t)r.from), endpos((int64_t)r.to), done(nothing)
+                : walk(p, s, r), pos((int64_t)r.from), endpos((int64_t)r.to), done(nothing), pattern(p), serial(p->serial),
+                  chars(s->chars)
             {
+            }
+            bool intact(const ObjInstance *self) const
+            {
+                const PatternData *p = pattern_data(self->fields[IF_RE]);
+                const Value text = self->fields[IF_STRING];
+                return p == pattern && p->serial == serial && is_string(text) && as_string(text)->chars == chars &&
+                       as_string(text)->length >= endpos;
             }
         };
 
@@ -2908,6 +2944,8 @@ namespace zen
                 vm->runtime_error("TypeError: not an iterator of re.finditer");
                 return -1;
             }
+            if (!it->done && !it->intact(self))
+                return changed_outside(vm);
             const int found = it->done ? 0 : it->walk.next(vm);
             if (found <= 0)
             {
@@ -3024,6 +3062,8 @@ namespace zen
                           {RE_A, "re.ASCII"}};
             ct::String text, out("re.compile(");
             const ObjString *s = pattern_text(args[-1]);
+            if (!s)
+                return changed_outside(vm);
             append_repr(vm, text, s->chars, (size_t)s->length);
             size_t cut = 0;
             for (int i = 0; i < 200 && cut < text.size(); i++) /* "%.200R" */

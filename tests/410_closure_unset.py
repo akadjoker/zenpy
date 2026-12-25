@@ -1,4 +1,7 @@
 # A nested function that reads a variable the function around it has not given a value: NameError when it runs
+import io
+
+
 def run(f):
     try: print(f.__name__, "->", f())
     except NameError as e: print(f.__name__, type(e).__name__, e)
@@ -45,7 +48,7 @@ def c9():
     return g()
 def c10():
     def g(): return x + 1
-    with open("/dev/null") as f: pass
+    with io.StringIO() as f: pass
     try: r = g()
     except TypeError as e: return "TypeError"
     x = 1

@@ -12,16 +12,17 @@ Full JSON parser and serializer with no external dependencies.
 
 | Function | Arity | Description |
 |----------|-------|-------------|
-| `parse` | 1 | Parse JSON string to Zen value. |
+| `parse` | -1 | Parse JSON string to Zen value. |
 | `stringify` | -1 | Serialize Zen value to JSON string: `stringify(value[, indent])`. |
-| `loads` | 1 | Python's name for `parse`: `json.loads(text)`. |
+| `loads` | -1 | Python's name for `parse`: `json.loads(text)`. |
 | `dumps` | -1 | Python's `json.dumps(value, indent=None, sort_keys=False, ensure_ascii=True, separators=None, default=None)`: `", "` and `": "` between items, `indent=N` for N spaces per level, `sort_keys=True` for each dict's keys in order. |
 | `dump` | -1 | `json.dump(value, file, ...)`, with the keywords of `dumps`: `dumps`, then `file.write(text)`. |
-| `load` | 1 | `json.load(file)`: `loads(file.read())`. |
+| `load` | -1 | `json.load(file)`: `loads(file.read())`. |
 
 `loads`, `dumps`, `load` and `dump` behave as Python's for what Zen has. `sort_keys=True` sorts keys that are all
 strings or all numbers; mixed keys in one dict are a `TypeError`, as in Python. Text outside ASCII is written as `\uXXXX`
-unless `ensure_ascii=False`. Not implemented: `cls`, `allow_nan`, `skipkeys`. A keyword it does not take is a `TypeError`
+unless `ensure_ascii=False`. `dumps` also takes `cls`, `allow_nan` and `skipkeys`;
+`loads` takes `object_hook`, `object_pairs_hook`, `parse_float`, `parse_int` and `parse_constant`. A keyword it does not take is a `TypeError`
 that names it, not silently ignored.
 
 A name the module does not have is an `AttributeError` that lists what it has:

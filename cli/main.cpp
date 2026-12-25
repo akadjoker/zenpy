@@ -257,6 +257,11 @@ static int run_source(const char *source, size_t length, const char *filename,
         printf("--- execution ---\n");
     }
 
+    if (g_dump_path && strcmp(g_dump_path, filename) == 0)
+    {
+        fprintf(stderr, "zen: --dump would write over the script '%s'\n", filename);
+        return 1;
+    }
     if (g_dump_path)
     {
         char err[256] = {0};

@@ -63,6 +63,7 @@ namespace zen
                 if (!native_int(vm, args[1], &v))
                     return -1;
                 start = (uint32_t)(uint64_t)v;
+                native_bytes(args[0], &data, &size); /* an __index__ may have changed the buffer */
             }
             args[0] = val_int((int64_t)fn(start, data, size));
             return 1;
@@ -167,6 +168,7 @@ namespace zen
             }
             if ((given[1] && !native_int(vm, v[1], &wbits)) || (given[2] && !native_int(vm, v[2], &bufsize)))
                 return -1;
+            native_bytes(v[0], &in, &n); /* an __index__ may have changed the buffer */
             if (bufsize < 0)
             {
                 vm->runtime_error("ValueError: bufsize must be non-negative");

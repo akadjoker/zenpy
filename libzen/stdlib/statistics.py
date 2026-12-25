@@ -132,6 +132,40 @@ def fmean(data, weights=None):
     return total / below
 
 
+def harmonic_mean(data, weights=None):
+    data = list(data)
+    n = len(data)
+    if n < 1:
+        raise StatisticsError("harmonic_mean requires at least one data point")
+    if weights is None:
+        if n == 1:
+            if not isinstance(data[0], (int, float)):
+                raise TypeError("unsupported type")
+            if data[0] < 0:
+                raise StatisticsError("harmonic mean does not support negative values")
+            return data[0]
+        weights = [1] * n
+    else:
+        weights = list(weights)
+        if len(weights) != n:
+            raise StatisticsError("Number of weights does not match data size")
+    if any([x < 0 for x in weights]) or any([x < 0 for x in data]):
+        raise StatisticsError("harmonic mean does not support negative values")
+    if any([w and x == 0 for w, x in zip(weights, data)]):
+        return 0
+    terms = [w / x if w else 0.0 for w, x in zip(weights, data)]
+    total = math.fsum(terms)
+    if total <= 0:
+        raise StatisticsError("Weighted sum must be positive")
+    value = math.fsum(weights) / total
+    if math.isinf(value) or math.isinf(total):
+        return value
+    left = [float(w) for w in weights]      # what the rounded quotient leaves over, exact
+    for t in terms:
+        left.extend([-part for part in _product(value, t)])
+    return value + math.fsum(left) / total
+
+
 def _squares(data):
     # [all ints, terms, n]: sum(terms) is n * sum(x*x) - sum(x)**2, exact for floats
     n = len(data)

@@ -111,8 +111,21 @@ namespace zen
             *out = v.as.boolean ? 1 : 0;
         else
         {
-            vm->runtime_error("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name(v));
-            return false;
+            Value fn;
+            if (!is_instance(v) || !vm->find_instance_method(v, "__index__", &fn))
+            {
+                vm->runtime_error("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name(v));
+                return false;
+            }
+            const Value at = vm->call_method(v, fn, nullptr, 0);
+            if (vm->had_error())
+                return false;
+            if (!is_int(at))
+            {
+                vm->runtime_error("TypeError: __index__ returned non-int (type %s)", zen_type_name(at));
+                return false;
+            }
+            *out = at.as.integer;
         }
         return true;
     }

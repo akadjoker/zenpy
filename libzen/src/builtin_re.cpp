@@ -3189,7 +3189,7 @@ namespace zen
                 return -1;
             const Value pattern = pattern_of(vm, v[0], v[3]);
             int64_t maxsplit = 0;
-            if (is_nil(pattern) || (given[2] && !native_int(vm, v[2], &maxsplit)) || !subject_arg(vm, v[1]))
+            if (is_nil(pattern) || !vm->root(pattern) || (given[2] && !native_int(vm, v[2], &maxsplit)) || !subject_arg(vm, v[1]))
                 return -1;
             return do_split(vm, args, pattern, v[1], maxsplit);
         }
@@ -3203,7 +3203,7 @@ namespace zen
             /* new_pattern pauses the collector itself and do_sub roots what it gets */
             const Value pattern = pattern_of(vm, v[0], v[4]);
             int64_t count = 0;
-            if (is_nil(pattern) || (given[3] && !native_int(vm, v[3], &count)) || !subject_arg(vm, v[2]))
+            if (is_nil(pattern) || !vm->root(pattern) || (given[3] && !native_int(vm, v[3], &count)) || !subject_arg(vm, v[2]))
                 return -1;
             return do_sub(vm, args, pattern, v[1], v[2], count, with_count);
         }

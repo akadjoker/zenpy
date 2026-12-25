@@ -25,4 +25,4 @@ fnmatch.fnmatch("level_01.png", "level_??.png")          # True
 fnmatch.filter(["a.wav", "b.ogg", "c.wav"], "*.wav")     # ['a.wav', 'c.wav']
 ```
 
-Not here: `translate` (a pattern as a regular expression).
+`translate(pattern)` gives the same regular expression as in Python.

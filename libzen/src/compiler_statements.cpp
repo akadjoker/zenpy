@@ -85,7 +85,8 @@ namespace zen
         else if (check(TOK_CLASS))
         {
             advance();
-            class_declaration();
+            pending_decorator_count_ = 0;
+            decorated_class();
         }
         else if (check(TOK_RECORD))
         {
@@ -495,6 +496,580 @@ namespace zen
             declare_function_local(names[i]);
     }
 
+    /* Which reads of a local of the function may come before any assignment (`if a: x = 1` and then `x`): a pass over the
+    ** tokens of the body that carries the set of the names that surely have a value, as the statements run. An `if`
+    ** leaves what every branch gives, a loop what was there before it, a branch that returns does not count. Only the
+    ** names with such a read are declared late, and only those reads are tested: the others cost nothing at run time.
+    ** What the pass gets wrong costs a test, or leaves a read as it was: it never makes a script fail. */
+    struct Compiler::FlowScan
+    {
+        struct Set { uint64_t bits[4]; };
+        struct Read { int name; const char *at; bool plain, unsure; };
+        enum : uint8_t { kBound = 1, kNotOurs = 2 };
+        enum Mode { kExpression, kStatement, kTargets };
+        static const int kMaxNames = 256, kMaxNest = 60;
+
+        Compiler &c;
+        Token t, next, before;
+        ct::Vector<Token> names;
+        ct::Vector<uint8_t> kinds;
+        ct::Vector<Read> reads;
+        ct::Vector<Set> loops; /* what is there at every `break` */
+        Set live = {{0, 0, 0, 0}};
+        int nest = 0;
+        bool lost = false; /* a shape this pass does not know: nothing is tested */
+
+        explicit FlowScan(Compiler &compiler) : c(compiler)
+        {
+            t = before = c.current_;
+            next = c.lexer_.next_token();
+        }
+
+        static Set all() { return {{~0ull, ~0ull, ~0ull, ~0ull}}; }
+        static Set both(Set a, const Set &b)
+        {
+            for (int i = 0; i < 4; i++)
+                a.bits[i] &= b.bits[i];
+            return a;
+        }
+        bool has(int name) const { return live.bits[name >> 6] >> (name & 63) & 1; }
+        void set(int name, bool on)
+        {
+            const uint64_t bit = 1ull << (name & 63);
+            live.bits[name >> 6] = on ? live.bits[name >> 6] | bit : live.bits[name >> 6] & ~bit;
+        }
+
+        void step()
+        {
+            before = t;
+            t = next;
+            next = c.lexer_.next_token();
+        }
+        bool line_ends() const { return t.type == TOK_NEWLINE || t.type == TOK_SEMICOLON || t.type == TOK_EOF || t.type == TOK_ERROR; }
+        bool is_as() const { return t.length == 2 && !memcmp(t.start, "as", 2) && before.type != TOK_DOT; }
+
+        /* -1: not a name of this function */
+        int id(const Token &name)
+        {
+            size_t i = 0;
+            while (i < names.size() && !c.identifiers_equal(names[i], name))
+                i++;
+            if (i == names.size())
+            {
+                if (i == kMaxNames)
+                    return -1;
+                names.push_back(name);
+                kinds.push_back(resolve_local(name) || c.is_declared_global(name) ? kNotOurs : 0);
+            }
+            return kinds[i] & kNotOurs ? -1 : (int)i;
+        }
+        bool resolve_local(const Token &name) const { return c.resolve_local(c.state_, name) != -1; }
+        void bind(int name)
+        {
+            if (name >= 0)
+            {
+                kinds[(size_t)name] |= kBound;
+                set(name, true);
+            }
+        }
+        void read(const Token &name, bool plain, bool sure)
+        {
+            const int i = id(name);
+            if (i < 0 || (has(i) && !plain))
+                return;
+            reads.push_back({i, name.start, plain, !has(i)});
+            if (sure)
+                set(i, true); /* past this read it has one */
+        }
+        void not_ours(const Token &name)
+        {
+            const int i = id(name);
+            if (i >= 0)
+                kinds[(size_t)i] |= kNotOurs;
+        }
+
+        void fstring(const Token &text)
+        {
+            const char *const end = text.start + text.length;
+            int depth = 0;
+            for (const char *p = text.start; p < end; p++)
+            {
+                if (*p == '{' || *p == '}')
+                    depth += *p == '{' ? 1 : -1;
+                else if (depth > 0 && (isalpha((unsigned char)*p) || *p == '_'))
+                {
+                    Token name = text;
+                    name.start = p;
+                    while (p + 1 < end && (isalnum((unsigned char)p[1]) || p[1] == '_'))
+                        p++;
+                    name.length = (int32_t)(p + 1 - name.start);
+                    if (name.start[-1] != '.')
+                        read(name, false, false);
+                }
+            }
+        }
+
+        void lambda()
+        {
+            int depth = 0, bodies = 1;
+            for (step(); !line_ends(); step())
+            {
+                if (t.type == TOK_LAMBDA)
+                    bodies++;
+                else if (is_open_bracket(t.type))
+                    depth++;
+                else if (is_close_bracket(t.type) && --depth < 0)
+                    return;
+                else if (depth == 0 && t.type == TOK_COLON && --bodies < 0)
+                    return;
+                else if (depth == 0 && bodies == 0 && (t.type == TOK_COMMA || t.type == TOK_FOR))
+                    return;
+            }
+        }
+
+        /* Up to the end of the line, a ':' outside brackets when `colon`, an `as`, or the `in` of kTargets. */
+        void expression(Mode mode, bool colon)
+        {
+            struct Level { size_t reads, targets; bool postfix, in_targets; };
+            ct::Vector<Level> levels;
+            ct::Vector<int> targets, assigned; /* of the comprehensions around; of this statement */
+            size_t segment = reads.size();
+            bool sure = true, annotation = false;
+            int postfix = 0;
+            for (; !line_ends(); step())
+            {
+                const bool top = levels.size() == 0;
+                if (t.type == TOK_IDENTIFIER)
+                {
+                    if (before.type == TOK_DOT || annotation || (!top && next.type == TOK_EQ))
+                        continue;
+                    if (is_as() && next.type != TOK_EQ && next.type != TOK_DOT)
+                        break;
+                    const bool plain = postfix == 0 && next.type != TOK_DOT && next.type != TOK_LPAREN && next.type != TOK_LBRACKET;
+                    if (next.type == TOK_WALRUS)
+                        bind(id(t));
+                    else if (!top && levels[levels.size() - 1].in_targets)
+                    {
+                        if (const int i = id(t); i >= 0)
+                            targets.push_back(i);
+                    }
+                    else if (mode == kTargets && plain)
+                        assigned.push_back(id(t));
+                    else
+                        read(t, plain, sure && top && !plain);
+                    continue;
+                }
+                if (t.type == TOK_LAMBDA)
+                {
+                    lambda();
+                    if (line_ends())
+                        break;
+                }
+                if (t.type == TOK_FSTRING && !annotation)
+                    fstring(t);
+                else if (t.type == TOK_AND || t.type == TOK_OR || t.type == TOK_IF)
+                    sure = false;
+                else if (is_open_bracket(t.type))
+                {
+                    const bool call = t.type != TOK_LBRACE && (before.type == TOK_IDENTIFIER || before.type == TOK_SELF ||
+                                                              is_close_bracket(before.type));
+                    levels.push_back({reads.size(), targets.size(), call, false});
+                    postfix += call;
+                }
+                else if (is_close_bracket(t.type))
+                {
+                    if (top)
+                        break;
+                    const Level l = levels[levels.size() - 1];
+                    levels.pop_back();
+                    postfix -= l.postfix;
+                    if (targets.size() > l.targets)
+                    {
+                        size_t kept = l.reads; /* the names of the comprehension are not the function's */
+                        for (size_t i = l.reads; i < reads.size(); i++)
+                        {
+                            bool own = false;
+                            for (size_t k = l.targets; k < targets.size(); k++)
+                                own = own || targets[k] == reads[i].name;
+                            if (!own)
+                                reads[kept++] = reads[i];
+                        }
+                        reads.resize(kept);
+                        targets.resize(l.targets);
+                    }
+                }
+                else if (!top)
+                {
+                    if (t.type == TOK_FOR || t.type == TOK_IN)
+                        levels[levels.size() - 1].in_targets = t.type == TOK_FOR;
+                }
+                else if (t.type == TOK_IN && mode == kTargets)
+                    break;
+                else if (t.type == TOK_COLON)
+                {
+                    if (colon)
+                        break;
+                    annotation = true;
+                }
+                else if (mode == kStatement && (t.type == TOK_EQ || (t.type >= TOK_PLUS_EQ && t.type <= TOK_RSHIFT_EQ)))
+                {
+                    size_t kept = segment;
+                    for (size_t i = segment; i < reads.size(); i++)
+                    {
+                        if (reads[i].plain)
+                            assigned.push_back(reads[i].name);
+                        if (!reads[i].plain || t.type != TOK_EQ)
+                            reads[kept++] = reads[i];
+                    }
+                    reads.resize(kept);
+                    segment = kept;
+                    annotation = false;
+                }
+            }
+            for (size_t i = 0; i < assigned.size(); i++)
+                bind(assigned[i]);
+        }
+
+        void skip_block() /* a nested def or class, from its name to the end of its body */
+        {
+            for (int depth = 0; !line_ends() && !(depth == 0 && t.type == TOK_COLON); step())
+                depth += is_open_bracket(t.type) ? 1 : is_close_bracket(t.type) ? -1 : 0;
+            step();
+            if (t.type != TOK_NEWLINE)
+            {
+                while (t.type != TOK_NEWLINE && t.type != TOK_EOF && t.type != TOK_ERROR)
+                    step();
+                return;
+            }
+            while (t.type == TOK_NEWLINE)
+                step();
+            int depth = 0;
+            do
+            {
+                depth += t.type == TOK_INDENT ? 1 : t.type == TOK_DEDENT ? -1 : 0;
+                step();
+            } while (depth > 0 && t.type != TOK_EOF && t.type != TOK_ERROR);
+        }
+
+        void block() /* from the ':' */
+        {
+            if (t.type != TOK_COLON || nest >= kMaxNest)
+            {
+                lost = true;
+                return;
+            }
+            nest++;
+            step();
+            if (t.type != TOK_NEWLINE)
+            {
+                while (!lost && t.type != TOK_NEWLINE && t.type != TOK_EOF && t.type != TOK_ERROR)
+                    statement();
+                if (t.type == TOK_NEWLINE)
+                    step();
+            }
+            else
+            {
+                while (t.type == TOK_NEWLINE)
+                    step();
+                lost = lost || t.type != TOK_INDENT;
+                step();
+                while (!lost && t.type != TOK_DEDENT && t.type != TOK_EOF && t.type != TOK_ERROR)
+                    statement();
+                step();
+            }
+            nest--;
+        }
+
+        void loop(const Set &normal) /* the body and the else */
+        {
+            loops.push_back(all());
+            block();
+            const Set broken = loops[loops.size() - 1];
+            loops.pop_back();
+            live = normal;
+            if (t.type == TOK_ELSE)
+            {
+                step();
+                block();
+            }
+            live = both(live, broken);
+        }
+
+        void with_statement()
+        {
+            while (!lost && t.type != TOK_COLON && !line_ends())
+            {
+                const char *const at = t.start;
+                expression(kExpression, true);
+                while (t.type == TOK_RPAREN || t.type == TOK_COMMA) /* with (a as x, b as y): */
+                    step();
+                if (t.type == TOK_IDENTIFIER && is_as())
+                {
+                    step();
+                    if (t.type == TOK_IDENTIFIER && next.type != TOK_DOT && next.type != TOK_LBRACKET)
+                    {
+                        bind(id(t));
+                        step();
+                    }
+                    while (t.type == TOK_RPAREN || t.type == TOK_COMMA)
+                        step();
+                }
+                if (t.start == at)
+                    step();
+            }
+            block();
+        }
+
+        void try_statement()
+        {
+            const Set start = live;
+            step();
+            block();
+            Set body = live, result = all();
+            while (t.type == TOK_EXCEPT && !lost)
+            {
+                step();
+                live = start;
+                expression(kExpression, true);
+                int name = -1;
+                if (t.type == TOK_IDENTIFIER)
+                {
+                    step();
+                    name = id(t); /* a variable of the clause alone */
+                    step();
+                }
+                const bool had = name >= 0 && has(name);
+                if (name >= 0)
+                    set(name, true);
+                block();
+                if (name >= 0 && !had)
+                    set(name, false);
+                result = both(result, live);
+            }
+            if (t.type == TOK_ELSE)
+            {
+                step();
+                live = body;
+                block();
+                body = live;
+            }
+            result = both(result, body);
+            if (t.type == TOK_FINALLY)
+            {
+                step();
+                live = start;
+                block();
+                for (int i = 0; i < 4; i++)
+                    result.bits[i] |= live.bits[i];
+            }
+            live = result;
+        }
+
+        void match_statement()
+        {
+            step();
+            expression(kExpression, true);
+            step();
+            while (t.type == TOK_NEWLINE)
+                step();
+            lost = lost || t.type != TOK_INDENT;
+            step();
+            const Set start = live;
+            Set result = all();
+            bool rest = false; /* a case that takes everything */
+            while (!lost && t.type != TOK_DEDENT && t.type != TOK_EOF && t.type != TOK_ERROR)
+            {
+                if (t.type == TOK_NEWLINE)
+                {
+                    step();
+                    continue;
+                }
+                live = start;
+                rest = rest || token_is(t, "default");
+                step();
+                rest = rest || (next.type == TOK_COLON && (t.type == TOK_UNDERSCORE || t.type == TOK_IDENTIFIER));
+                for (int depth = 0; !line_ends() && !(depth == 0 && (t.type == TOK_COLON || t.type == TOK_IF)); step())
+                {
+                    depth += is_open_bracket(t.type) ? 1 : is_close_bracket(t.type) ? -1 : 0;
+                    if (t.type == TOK_IDENTIFIER && !is_as() && before.type != TOK_DOT && next.type != TOK_DOT &&
+                        next.type != TOK_LPAREN && next.type != TOK_EQ)
+                        bind(id(t));
+                }
+                if (t.type == TOK_IF)
+                    expression(kExpression, true);
+                block();
+                result = both(result, live);
+            }
+            step();
+            live = rest ? result : both(result, start);
+        }
+
+        void statement()
+        {
+            switch (t.type)
+            {
+            case TOK_IF:
+            {
+                Set result = all();
+                Set start;
+                do
+                {
+                    step();
+                    expression(kExpression, true);
+                    start = live;
+                    block();
+                    result = both(result, live);
+                    live = start;
+                } while (t.type == TOK_ELIF && !lost);
+                if (t.type == TOK_ELSE)
+                {
+                    step();
+                    block();
+                }
+                live = both(result, live);
+                return;
+            }
+            case TOK_WHILE:
+            {
+                step();
+                const bool forever = next.type == TOK_COLON &&
+                                     (t.type == TOK_TRUE || (t.type == TOK_INT && t.length == 1 && *t.start == '1'));
+                expression(kExpression, true);
+                return loop(forever ? all() : live);
+            }
+            case TOK_FOR:
+            {
+                step();
+                const Set start = live;
+                expression(kTargets, false);
+                const Set targets = live;
+                live = start;
+                step();
+                expression(kExpression, true);
+                const Set normal = live;
+                for (int i = 0; i < 4; i++)
+                    live.bits[i] |= targets.bits[i];
+                return loop(normal);
+            }
+            case TOK_TRY:
+                return try_statement();
+            case TOK_WITH:
+                step();
+                return with_statement();
+            case TOK_MATCH:
+                return match_statement();
+            case TOK_DEF:
+            {
+                step();
+                const int name = id(t);
+                skip_block();
+                return bind(name);
+            }
+            case TOK_CLASS:
+                step();
+                not_ours(t); /* a global, as what an import binds */
+                return skip_block();
+            case TOK_IMPORT:
+            case TOK_FROM:
+            case TOK_GLOBAL:
+            case TOK_NONLOCAL:
+                for (step(); !line_ends(); step())
+                    if (t.type == TOK_IDENTIFIER)
+                        not_ours(t);
+                break;
+            case TOK_BREAK:
+                if (loops.size())
+                    loops[loops.size() - 1] = both(loops[loops.size() - 1], live);
+                live = all();
+                break;
+            case TOK_CONTINUE:
+                live = all();
+                break;
+            case TOK_RETURN:
+            case TOK_RAISE:
+                step();
+                expression(kExpression, false);
+                live = all();
+                break;
+            case TOK_DEL:
+            {
+                step();
+                const size_t from = reads.size();
+                expression(kExpression, false);
+                for (size_t i = from; i < reads.size(); i++)
+                    if (reads[i].plain)
+                    {
+                        kinds[(size_t)reads[i].name] |= kBound;
+                        set(reads[i].name, false);
+                    }
+                break;
+            }
+            case TOK_ASYNC:
+            case TOK_NEWLINE:
+            case TOK_SEMICOLON:
+                return step();
+            case TOK_INDENT:
+            case TOK_DEDENT:
+                lost = true;
+                return;
+            default:
+                expression(kStatement, false);
+                break;
+            }
+            while (!line_ends()) /* an `as`, a stray bracket */
+                step();
+            if (t.type == TOK_SEMICOLON)
+                step();
+        }
+    };
+
+    void Compiler::find_unsure_reads()
+    {
+        if (state_->parent == nullptr || !check(TOK_COLON))
+            return;
+        const LexerState saved_lex = lexer_.save_state();
+        FlowScan scan(*this);
+        scan.block();
+        lexer_.restore_state(saved_lex);
+        if (scan.lost)
+            return;
+        for (size_t i = 0; i < scan.names.size(); i++)
+        {
+            bool unsure = false;
+            for (size_t k = 0; k < scan.reads.size() && scan.kinds[i] == FlowScan::kBound; k++)
+                if (scan.reads[k].name == (int)i && scan.reads[k].unsure)
+                {
+                    state_->unsure_reads.push_back(scan.reads[k].at);
+                    unsure = true;
+                }
+            if (unsure)
+                declare_late(scan.names[i], false);
+        }
+    }
+
+    /* A local from the start of the function, without a value. unset: its reads are tested up to the first assignment,
+    ** else only the ones of unsure_reads. */
+    void Compiler::declare_late(const Token &name, bool unset)
+    {
+        if (!declare_function_local(name))
+            return;
+        has_nested_ = true; /* named_variable looks at `unset` */
+        Local &local = state_->locals[state_->local_count - 1];
+        local.late = true;
+        local.unset = unset;
+        state_->emitter.emit_abc(OP_COLD, local.reg, 0, COLD_UNSET, name.line);
+    }
+
+    bool Compiler::is_unsure_read(const Token &name) const
+    {
+        if (name.start < src_begin_ || name.start >= src_end_)
+            return true; /* the text of an f-string is a copy */
+        for (size_t i = 0; i < state_->unsure_reads.size(); i++)
+            if (state_->unsure_reads[i] == name.start)
+                return true;
+        return false;
+    }
+
     /* A nested function may read a name this function only assigns further down (two local functions that call each
     ** other, a callback made before what it uses). Such a name is a local from the start, without a value: reading it too
     ** early raises when it runs. Every other name keeps being declared where it is first assigned. */
@@ -645,11 +1220,8 @@ namespace zen
 
         for (const Token &name : late)
         {
-            if (has(imported, name) || !declare_function_local(name))
-                continue;
-            Local &local = state_->locals[state_->local_count - 1];
-            local.late = local.unset = true;
-            state_->emitter.emit_abc(OP_COLD, local.reg, 0, COLD_UNSET, name.line);
+            if (!has(imported, name))
+                declare_late(name, true);
         }
     }
 
@@ -1019,13 +1591,25 @@ namespace zen
             regs[i] = pending_decorator_regs_[i];
         pending_decorator_count_ = 0;
         class_declaration();
-        if (had_error_ || count == 0)
+        if (had_error_)
             return;
         const int gidx = find_or_add_global(name.start, name.length);
+        if (count == 0)
+        {
+            if (is_nonlocal(name))
+            {
+                const int made = alloc_reg();
+                state_->emitter.emit_abx(OP_GETGLOBAL, made, gidx, name.line);
+                store_nonlocal(name, made);
+                free_reg(made);
+            }
+            return;
+        }
         state_->emitter.emit_abx(OP_GETGLOBAL, regs[count - 1] + 1, gidx, name.line);
         for (int i = count - 1; i >= 0; i--)
             state_->emitter.emit_abc(OP_CALL, regs[i], 1, 1, name.line);
         state_->emitter.emit_abx(OP_SETGLOBAL, regs[0], gidx, name.line);
+        store_nonlocal(name, regs[0]);
     }
 
     void Compiler::fun_declaration(bool force_async)
@@ -1129,9 +1713,10 @@ namespace zen
         if (match(TOK_ARROW))
             skip_return_type();
 
+        emit_parameters(params, previous_.line); /* before any other instruction */
+        find_unsure_reads();
         declare_walrus_locals();
         declare_late_locals();
-        emit_parameters(params, previous_.line);
 
         /* Body: colon + indented block */
         state_->reads_doc = true;
@@ -1188,7 +1773,7 @@ namespace zen
         else
         {
             /* Global function */
-            int gidx = find_or_add_global(name.start, name.length);
+            const int gidx = is_nonlocal(name) ? -1 : find_or_add_global(name.start, name.length);
             int reg = alloc_reg();
             state_->emitter.emit_abx(OP_CLOSURE, reg, ki, name.line);
 
@@ -1200,9 +1785,14 @@ namespace zen
                 emit_move(reg, decorator_regs[0]);
             }
 
-            if (state_->parent != nullptr)
-                note_global_written_in_function(gidx);
-            state_->emitter.emit_abx(OP_SETGLOBAL, reg, gidx, name.line);
+            if (gidx < 0)
+                store_nonlocal(name, reg);
+            else
+            {
+                if (state_->parent != nullptr)
+                    note_global_written_in_function(gidx);
+                state_->emitter.emit_abx(OP_SETGLOBAL, reg, gidx, name.line);
+            }
             free_reg(reg);
         }
     }
@@ -2018,9 +2608,10 @@ namespace zen
                 if (match(TOK_ARROW))
                     skip_return_type();
 
+                emit_parameters(params, previous_.line);
+                find_unsure_reads();
                 declare_walrus_locals();
                 declare_late_locals();
-                emit_parameters(params, previous_.line);
                 if (method_kind == 2 && !wrapped)
                 {
                     /* @classmethod called on an instance (obj.m(), self.m()): R0 becomes its class. Cls.m() and
@@ -2685,11 +3276,14 @@ namespace zen
             emit_import(reg, mod_path, mlen, line);
 
             /* "import pkg.utils" binds "utils"; "import pkg.utils as u" binds "u" */
+            Token bound_name = previous_;
+            bound_name.start = alias_start;
+            bound_name.length = alias_len;
+            forget_free_refs(bound_name);
+            if (store_nonlocal(bound_name, reg))
             {
-                Token bound_name = previous_;
-                bound_name.start = alias_start;
-                bound_name.length = alias_len;
-                forget_free_refs(bound_name);
+                free_reg(reg);
+                continue;
             }
             int gidx = find_or_add_global(alias_start, alias_len);
             state_->emitter.emit_abx(OP_SETGLOBAL, reg, gidx, line);
@@ -2805,8 +3399,8 @@ namespace zen
             forget_free_refs(bound);
             if (script_module)
                 note_imported_class(bound);
-            int gidx = find_or_add_global(bound.start, bound.length);
-            state_->emitter.emit_abx(OP_SETGLOBAL, dest, gidx, field_name.line);
+            if (!store_nonlocal(bound, dest))
+                state_->emitter.emit_abx(OP_SETGLOBAL, dest, find_or_add_global(bound.start, bound.length), field_name.line);
             free_reg(dest);
 
         } while (match(TOK_COMMA));
@@ -2920,7 +3514,10 @@ namespace zen
             do {
                 consume(TOK_IDENTIFIER, "Expected variable name.");
                 if (state_->global_count < CompilerState::kMaxGlobals)
-                    state_->globals[state_->global_count++] = previous_;
+                {
+                    state_->globals[state_->global_count] = previous_;
+                    state_->globals[state_->global_count++].type = is_global ? TOK_GLOBAL : TOK_NONLOCAL;
+                }
                 else
                     error("Too many global declarations in one function.");
                 if (is_global && state_->parent != nullptr && !declared_global_by_def(previous_))
@@ -3250,14 +3847,15 @@ namespace zen
             compiler.error("Pattern too large for one case.");
     }
 
-    /* The names the pattern of a case binds take their registers here, below the temporaries of the pattern. */
+    /* The names the pattern of a case binds take their registers here, below the temporaries of the pattern; after them
+    ** the registers their values wait in. */
     void Compiler::declare_captures()
     {
         const LexerState saved_lex = lexer_.save_state();
         const Token saved_cur = current_, saved_prev = previous_;
-        static const int kMaxNames = 64;
-        Token names[kMaxNames];
-        int count = 0, depth = 0;
+        MatchCaptures &all = *captures_;
+        int depth = 0;
+        all.count = 0;
         for (TokenType before = TOK_COMMA; !check(TOK_NEWLINE) && !check(TOK_EOF) && !check(TOK_ERROR);)
         {
             if (depth == 0 && (check(TOK_COLON) || check(TOK_IF)))
@@ -3270,15 +3868,49 @@ namespace zen
             advance();
             const bool as = t.length == 2 && memcmp(t.start, "as", 2) == 0 && check(TOK_IDENTIFIER);
             if (t.type == TOK_IDENTIFIER && !as && before != TOK_DOT && !check(TOK_DOT) && !check(TOK_LPAREN) &&
-                !check(TOK_EQ) && count < kMaxNames)
-                names[count++] = t;
+                !check(TOK_EQ))
+            {
+                int at = 0;
+                while (at < all.count && !identifiers_equal(all.names[at], t))
+                    at++;
+                if (at == MatchCaptures::kMax)
+                    error("Too many names in one pattern.");
+                else if (at == all.count)
+                    all.names[all.count++] = t;
+            }
             before = t.type;
         }
         lexer_.restore_state(saved_lex);
         current_ = saved_cur;
         previous_ = saved_prev;
-        for (int i = 0; i < count; i++)
-            declare_function_local(names[i]);
+        for (int i = 0; i < all.count; i++)
+            declare_function_local(all.names[i]);
+        bool whole = all.count == 1 && check(TOK_IDENTIFIER) && current_.start == all.names[0].start; /* case x: */
+        if (whole)
+        {
+            const TokenType next = peek_token().type;
+            whole = next == TOK_COLON || next == TOK_IF;
+        }
+        for (int i = 0; i < all.count; i++)
+            all.waits[i] = whole ? all.subject : alloc_reg();
+    }
+
+    void Compiler::capture(const Token &name, int from)
+    {
+        for (int i = 0; i < captures_->count; i++)
+            if (identifiers_equal(captures_->names[i], name))
+            {
+                if (captures_->waits[i] != from)
+                    emit_move(captures_->waits[i], from);
+                return;
+            }
+        error("This name cannot be bound here.");
+    }
+
+    void Compiler::store_captures()
+    {
+        for (int i = 0; i < captures_->count; i++)
+            store_to_lhs(captures_->names[i], captures_->waits[i]);
     }
 
     /* The items from here to the closing bracket (or, with none, to the ':' or `if` of the case). */
@@ -3346,7 +3978,9 @@ namespace zen
                         state_->emitter.emit_abc(OP_LOADNIL, end, 0, 0, line);
                     state_->emitter.emit_abc(OP_LOADNIL, step, 0, 0, line);
                     state_->emitter.emit_abc(OP_GETSLICE, rest, subject, bounds, line);
-                    store_to_lhs(name, rest);
+                    state_->emitter.emit_abc(OP_NEWARRAY, bounds, 0, 0, line); /* a list, also out of a tuple */
+                    state_->emitter.emit_abc(OP_COLD, bounds, rest, COLD_EXTEND, line);
+                    capture(name, bounds);
                 }
             }
             else
@@ -3384,7 +4018,7 @@ namespace zen
                 state_->emitter.emit_abc(OP_COLD, rest, subject, COLD_MATCH_REST, line);
                 for (int key = top; key < keys_end; key++)
                     state_->emitter.emit_abc(OP_DELINDEX, rest, key, 0, line);
-                store_to_lhs(name, rest);
+                capture(name, rest);
                 match(TOK_COMMA);
                 break;
             }
@@ -3482,8 +4116,7 @@ namespace zen
         if (match_as())
         {
             consume(TOK_IDENTIFIER, "Expected a name after 'as'.");
-            declare_function_local(previous_);
-            store_to_lhs(previous_, subject);
+            capture(previous_, subject);
         }
     }
 
@@ -3523,8 +4156,7 @@ namespace zen
             const bool is_class = check(TOK_LPAREN);
             if (!dotted && !is_class && !check(TOK_LBRACKET))
             {
-                declare_function_local(name);
-                store_to_lhs(name, subject);
+                capture(name, subject);
                 return;
             }
             lexer_.restore_state(saved_lex);
@@ -3545,7 +4177,14 @@ namespace zen
 
     void Compiler::match_statement()
     {
+        const int subject_top = state_->next_reg;
         int subject = expression(-1);
+        if (subject < subject_top) /* a local, which a case may bind again */
+        {
+            const int own = alloc_reg();
+            emit_move(own, subject);
+            subject = own;
+        }
         consume(TOK_COLON, "Expected ':' after match expression.");
         consume(TOK_NEWLINE, "Expected newline after ':'.");
         consume(TOK_INDENT, "Expected indented block after 'match'.");
@@ -3585,12 +4224,18 @@ namespace zen
             /* Every failed test of the pattern or of its guard jumps to the
             ** next case. */
             MatchFails fails;
+            MatchCaptures captures;
+            captures.subject = subject;
+            captures_ = &captures;
+            const int case_top = state_->next_reg;
             declare_captures();
             const SequenceShape shape = sequence_shape(false);
             if (shape.comma || shape.star >= 0) /* case a, *rest: */
                 sequence_pattern(subject, shape, fails);
             else
                 match_pattern(subject, fails);
+            store_captures();
+            release_regs_to(case_top);
             if (match(TOK_IF))
             {
                 int guard = expression(-1);
@@ -4633,12 +5278,19 @@ namespace zen
                     caught_all = true;
 
                 begin_scope();
+                Token outer_name;
+                outer_name.length = 0;
                 if (match_as())
                 {
                     consume(TOK_IDENTIFIER, "Expected a name after 'as'.");
-                    const int bound = add_local(previous_);
-                    start_local(state_->local_count - 1);
-                    emit_move(bound, val_reg);
+                    if (store_nonlocal(previous_, val_reg))
+                        outer_name = previous_;
+                    else
+                    {
+                        const int bound = add_local(previous_);
+                        start_local(state_->local_count - 1);
+                        emit_move(bound, val_reg);
+                    }
                 }
                 if (state_->except_depth < 16)
                     state_->except_regs[state_->except_depth++] = val_reg;
@@ -4647,6 +5299,8 @@ namespace zen
                 colon_block();
                 if (state_->except_depth > 0)
                     state_->except_depth--;
+                if (outer_name.length)
+                    del_nonlocal(outer_name);
                 end_scope();
                 if (end_jump_count < 32)
                     end_jumps[end_jump_count++] = state_->emitter.emit_jump(OP_JMP, 0, clause_line);
@@ -4990,6 +5644,11 @@ namespace zen
                     state_->locals[i].unset = true;
             return true;
         }
+        if (is_nonlocal(name))
+        {
+            del_nonlocal(name);
+            return true;
+        }
         if (state_->parent != nullptr && !is_declared_global(name))
         {
             error("'del' of a name takes a variable of the function itself, or one it declares global.");
@@ -5000,6 +5659,23 @@ namespace zen
         state_->emitter.emit_abx(OP_SETGLOBAL, none, find_or_add_global(name.start, name.length), name.line);
         free_reg(none);
         return true;
+    }
+
+    /* The reads that are compiled after this one look whether the variable has a value, also in the function it is of. */
+    void Compiler::del_nonlocal(const Token &name)
+    {
+        const int none = alloc_reg();
+        state_->emitter.emit_abc(OP_COLD, none, 0, COLD_UNSET, name.line);
+        store_nonlocal(name, none);
+        free_reg(none);
+        has_nested_ = true;
+        for (CompilerState *s = state_->parent; s; s = s->parent)
+            for (int i = s->local_count - 1; i >= 0; i--)
+                if (identifiers_equal(s->locals[i].name, name))
+                {
+                    s->locals[i].late = s->locals[i].unset = true;
+                    return;
+                }
     }
 
     void Compiler::del_target()
@@ -5708,7 +6384,7 @@ namespace zen
                 complex = true; /* the tables of plain names hold 8 */
             if (t.type == TOK_IN && depth == 0)
                 break;
-            if (t.type == TOK_DOT || t.type == TOK_LBRACKET || t.type == TOK_STAR || t.type == TOK_LPAREN)
+            if (t.type == TOK_DOT || t.type == TOK_LBRACKET || t.type == TOK_STAR || t.type == TOK_LPAREN || is_nonlocal(t))
                 complex = true;
             if (is_open_bracket(t.type))
                 depth++;

@@ -3754,12 +3754,12 @@ namespace zen
             }
             class_names_hidden_ = true;
             if (!unpack)
-                c.var_reg = add_local(names[0]);
+                c.var_reg = add_local(names[0], -1, true);
             else
             {
                 c.var_reg = alloc_reg(); /* the tuple; the names follow it */
                 for (int vi = 0; vi < nnames; vi++)
-                    add_local(names[vi]);
+                    add_local(names[vi], -1, true);
                 if (general)
                     comprehension_targets(tgt_lex, tgt_cur, tgt_prev, -1);
             }

@@ -251,8 +251,9 @@ shows the file, the line, the function, the line of source and a caret under the
 - A key's `__eq__` that adds to or removes from the dict or set it is being looked up in raises `RuntimeError:
   dictionary changed size during a key comparison` (CPython restarts the lookup).
 - `throw()` on a generator stopped in a `yield from` raises at that line, not inside the generator it reads from.
-- `n += 1` in a function where `n` was never given a value is an `UnboundLocalError`, as in Python; a plain read of `n`
-  before that line in the same function sees the global.
+- A local read before it has a value (`n += 1` with no `n`, `if a: x = 1` and then `x`) is an `UnboundLocalError`, as in
+  Python. The compiler finds these reads in the text of the function: one that only follows a `with` whose object
+  swallowed an exception, or a loop taken again after a `del`, is not found and may give `None`.
 - A generator runs on its own 256-register stack: recursion inside a generator stops near 60 levels with
   `RecursionError` (Python: 1000). Generators resumed inside generators stop when the thread's C stack is nearly used
   up, also with `RecursionError`.

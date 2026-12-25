@@ -5,6 +5,7 @@
 #include "emitter.h"
 #include "object.h"
 #include "vm.h"
+#include <ct/vector.hpp>
 
 namespace zen
 {
@@ -234,6 +235,8 @@ namespace zen
         int reserve_depth = 0; /* loops, trys and withs around the code now compiled */
         int try_body_depth = 0; /* try bodies around the code now compiled */
 
+        ct::Vector<const char *> unsure_reads; /* see Compiler::FlowScan */
+
         /* Upvalues */
         Upvalue upvalues[kMaxUpvalues];
         int upvalue_count;
@@ -391,6 +394,10 @@ namespace zen
         bool has_walrus_ = false;
         bool has_nested_ = false; /* a def, class or lambda somewhere below the top level */
         void declare_late_locals();
+        struct FlowScan;
+        void find_unsure_reads();
+        void declare_late(const Token &name, bool unset);
+        bool is_unsure_read(const Token &name) const;
         void has_value(int reg);
         bool upvalue_is_late(const CompilerState *state, int upval) const;
         void need_value(int reg, const Token &name, int kind);
@@ -531,6 +538,7 @@ namespace zen
         void assert_statement();
         void del_statement();
         void del_target();
+        void del_nonlocal(const Token &name);
         bool write_through_dict(int obj, int reg);
         bool del_name();
         const char *del_stop_at_ = nullptr; /* `del a.b` / `del a[k]`: the parse of `a` stops at this `.` or `[` */
@@ -801,7 +809,7 @@ namespace zen
 
         /* --- Variable declaration/assignment --- */
         int declare_local(const Token &name);
-        int add_local(const Token &name, int reg = -1);
+        int add_local(const Token &name, int reg = -1, bool of_comprehension = false);
         /* add_local() for a name that belongs to the whole function (Python has no block scope). */
         int add_function_local(const Token &name);
         /* A debugger sees the local from here on, once its value is in. */
@@ -836,7 +844,20 @@ namespace zen
             int star = -1; /* the item with a '*' */
             bool comma = false;
         };
+        /* The names of the pattern being compiled. A value waits in a register of its own, or in the subject's, until the
+        ** whole pattern has matched: a case that fails binds nothing, and no name is written over what is compared. */
+        struct MatchCaptures
+        {
+            static const int kMax = 64;
+            Token names[kMax];
+            int waits[kMax]; /* the register store_captures() takes the value from */
+            int count = 0;
+            int subject;
+        };
+        MatchCaptures *captures_ = nullptr;
         void declare_captures();
+        void capture(const Token &name, int from);
+        void store_captures();
         SequenceShape sequence_shape(bool bracket);
         void sequence_pattern(int subject, const SequenceShape &shape, MatchFails &fails);
         void mapping_pattern(int subject, MatchFails &fails);
@@ -907,7 +928,9 @@ namespace zen
         /* --- Helpers --- */
         bool identifiers_equal(const Token &a, const Token &b) const;
         ObjString *token_string(const Token &t);
-        bool is_declared_global(const Token &name) const;
+        bool is_declared_global(const Token &name) const; /* or nonlocal: no local of this function */
+        bool is_nonlocal(const Token &name) const;
+        bool store_nonlocal(const Token &name, int reg);
 
         /* --- State --- */
         GC *gc_;

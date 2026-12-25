@@ -2,6 +2,7 @@
 #define ZEN_ITER_STEPS_H
 
 #include "vm.h"
+#include <ct/vector.hpp>
 
 namespace zen
 {
@@ -77,6 +78,14 @@ namespace zen
         ++pos;
         return true;
     }
+
+    /* Where VM::iterator_drain puts the items: at the end of `items`, until it has `limit`. */
+    struct ItemList
+    {
+        ct::Vector<Value> &items;
+        size_t limit;
+        bool full() const { return items.size() >= limit; }
+    };
 
     /* A walk over any iterable from a native. Natives run with the collector paused, and a script's collect() waits
     ** for them (VM::collect_from_script), so what is held here needs no root. */

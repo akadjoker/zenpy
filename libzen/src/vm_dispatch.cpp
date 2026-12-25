@@ -358,6 +358,12 @@ namespace zen
     {
         if (is_iterator(*src))
             return iterator_step(as_instance(*src), out);
+        return iter_script_next(src, idx, out);
+    }
+
+    /* the same, over an instance of a class with __iter__, __next__ or __getitem__ */
+    ZEN_NOINLINE int VM::iter_script_next(Value *src, Value *idx, Value *out)
+    {
         Value fn;
         auto call = [&](Value m, Value *args, int n, VM::ExcKind stop, bool *ended) -> Value {
             return call_iteration(*src, m, true, args, n, stop, ended);
@@ -489,6 +495,38 @@ namespace zen
     int VM::iterator_step(ObjInstance *it, Value *out)
     {
         const int kind = -1 - it->klass->cpp_type_id;
+        Value *const f = it->fields;
+        if (kind == ITER_REVERSED && is_array(f[0]))
+        {
+            const int64_t at = f[1].as.integer;
+            if (at >= 0 && at < arr_count(as_array(f[0])))
+            {
+                *out = as_array(f[0])->data[at];
+                f[1] = val_int(at - 1);
+                return 1;
+            }
+            f[0] = val_nil();
+            return 0;
+        }
+        return iterator_walk(it, kind, out, nullptr);
+    }
+
+    bool VM::iterator_drain(ObjInstance *it, ItemList &all)
+    {
+        const int kind = -1 - it->klass->cpp_type_id;
+        Value item;
+        int r = 1;
+        if (kind != ITER_PLAIN && kind != ITER_REVERSED)
+            r = all.full() ? 1 : iterator_walk(it, kind, &item, &all);
+        else
+            while (!all.full() && (r = iterator_step(it, &item)) > 0)
+                all.items.push_back(item);
+        return r >= 0;
+    }
+
+    /* One item in *out; or, with `all`, every one that is left, each through *out. */
+    ZEN_NOINLINE int VM::iterator_walk(ObjInstance *it, int kind, Value *out, ItemList *all)
+    {
         const Value *const f = it->fields; /* not after a call: an attribute given to the iterator moves them */
         if (kind == ITER_PLAIN)
         {
@@ -507,11 +545,6 @@ namespace zen
             const int64_t at = f[1].as.integer;
             const Value s = f[0];
             it->fields[1] = val_int(at - 1);
-            if (is_array(s) && at >= 0 && at < arr_count(as_array(s)))
-            {
-                *out = as_array(s)->data[at];
-                return 1;
-            }
             Value fn;
             if (is_instance(s) && at >= 0 && find_instance_method(s, "__getitem__", &fn))
             {
@@ -541,34 +574,77 @@ namespace zen
         int r;
         for (;;)
         {
-            r = zip_step(slots, n, cfg, pairs ? out : item);
-            if (r <= 0 || pairs)
+            if (n == 1 && !pairs && is_array(slots[0]))
+            {
+                /* map and filter over one list */
+                const ObjArray *const list = as_array(slots[0]);
+                const int64_t at = slots[1].as.integer;
+                r = at < arr_count(list);
+                if (r)
+                {
+                    slots[1] = val_int(at + 1);
+                    item[0] = list->data[at];
+                }
+            }
+            else
+                r = zip_step(slots, n, cfg, pairs ? out : item);
+            if (r <= 0)
                 break;
-            Value v = item[0];
+            if (pairs)
+            {
+                if (!all)
+                    break;
+                all->items.push_back(*out);
+                if (all->full())
+                    break;
+                continue;
+            }
+            const Value taken = item[0];
+            Value v = taken;
             if (kind == ITER_MAP || !is_nil(fn))
             {
                 bool ended;
+                /* filter: the item is alive on the stack, for the function may step this iterator and change the slot */
+                ObjFiber *const fiber = current_fiber_;
+                Value *const top = fiber->stack_top;
+                const bool hold = kind == ITER_FILTER && fiber->frame_count > 0 && top < fiber->stack_end;
+                if (hold)
+                {
+                    *top = taken;
+                    fiber->stack_top = top + 1;
+                }
                 v = call_iteration(val_nil(), fn, false, kind == ITER_MAP ? item : &v, n, EXC_STOP_ITERATION, &ended);
+                if (hold)
+                    fiber->stack_top = top;
                 if (had_error_ || ended)
                 {
                     --iterator_depth_;
                     return ended ? 0 : -1; /* the next step goes on with the next item */
                 }
             }
-            if (kind == ITER_MAP)
+            bool keep = true;
+            if (kind == ITER_FILTER)
             {
-                *out = v;
-                break;
-            }
-            const bool keep = is_instance(v) && instance_has_truth_method(v) ? instance_truth(v) : is_truthy_full(v);
-            if (had_error_)
-            {
-                r = -1;
-                break;
+                keep = is_instance(v) && instance_has_truth_method(v) ? instance_truth(v) : is_truthy_full(v);
+                if (had_error_)
+                {
+                    r = -1;
+                    break;
+                }
+                v = taken;
             }
             if (keep)
             {
-                *out = item[0];
+                *out = v;
+                if (!all)
+                    break;
+                all->items.push_back(v);
+                if (all->full())
+                    break;
+            }
+            if (it->fields[1].as.integer == 0)
+            {
+                r = 0; /* the function took what was left */
                 break;
             }
         }

@@ -1896,10 +1896,8 @@ namespace zen
         }
         if (VM::is_iterator(v))
         {
-            int r = 1;
-            while (out.size() < limit && (r = vm->iterator_step(as_instance(v), &item)) > 0)
-                out.push_back(item);
-            return r >= 0;
+            ItemList all{out, limit};
+            return vm->iterator_drain(as_instance(v), all);
         }
         if (is_instance(v))
         {

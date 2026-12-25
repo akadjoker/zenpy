@@ -106,6 +106,14 @@ inner = map(lambda x: x if x > 2 else next(inner), [1, 2, 3, 4]); show(list(inne
 def last(x):
     return [x, list(m2)]
 m2 = map(last, [1, 2, 3]); show(list(m2))
+def greedy(x):
+    list(own)
+    return True
+own = filter(greedy, [["a" + str(k)] for k in range(3)]); show(list(own))
+own = filter(greedy, iter([["b" + str(k)] for k in range(3)])); show(next(own), next(own, None))
+def pick(x):
+    return x[0] + str(next(own, None))
+own = map(pick, [["c"], ["d"], ["e"]]); show(list(own))
 def fail(x):
     x += "b"
     return x
@@ -164,6 +172,9 @@ get 0
 [(1, 2), (3, 4), (5, 6)]
 [3, 4]
 [[1, [[2, [[3, []]]]]]]
+[['a0']]
+['b0'] None
+['cdeNone']
 ['a0', 'a1', 'a2'] [('a0', 'a0'), ('a1', 'a1'), ('a2', 'a2')]
 1350851717672992089 -9223372036854775808 1 0.5 1.2676506002282294e+30 1
 """.splitlines()

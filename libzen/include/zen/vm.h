@@ -30,6 +30,7 @@ namespace zen
     typedef void *ZenFile;
 
     struct OpenFile; /* builtin_file.cpp */
+    struct ItemList; /* iter_steps.h */
     struct ZenIO
     {
         /* Open a file. mode: "r", "rb", "w", "wb", "a", "ab".
@@ -365,6 +366,8 @@ namespace zen
         static bool is_iterator(Value v) { return is_instance(v) && as_instance(v)->klass->cpp_type_id < 0; }
         /* One step, as iter_step: 1, 0 or -1. `it` must be where the collector sees it. */
         int iterator_step(ObjInstance *it, Value *out);
+        /* Every item that is left. From a native. False with the error set. */
+        bool iterator_drain(ObjInstance *it, ItemList &all);
         /* A new one over the n sources: iter() of each now. `at`: the position (reversed) or the first number (enumerate).
         ** From a native, with the collector paused. False with the error set. */
         bool make_iterator(IteratorKind kind, Value fn, const Value *sources, int n, int64_t at, Value *out);
@@ -728,6 +731,8 @@ namespace zen
         ObjClass *iterator_classes_[ITER_KINDS] = {}; /* by kind; the first is made at the start, the others when needed */
         int iterator_depth_ = 0;                      /* iterators inside iterators that are in a step now */
         ObjClass *iterator_class(IteratorKind kind);
+        int iterator_walk(ObjInstance *it, int kind, Value *out, ItemList *all);
+        int iter_script_next(Value *src, Value *idx, Value *out);
         int zip_step(Value *slots, int n, int cfg, Value *dst);
         ZEN_FAILURE int zip_strict_end(Value *slots, int n, int ended);
         Value call_iteration(Value self, Value fn, bool method, Value *args, int nargs, ExcKind stop, bool *ended);

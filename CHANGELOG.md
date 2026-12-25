@@ -27,7 +27,12 @@ All notable changes to Zen are documented in this file.
 - The exception classes of Python that the VM never raises (`UnicodeError`, `ConnectionError`, `Warning`...), `exit()` and
   `quit()`. `tests/273_late_exceptions.py`.
 - `type(x) is int` and `type(a) is type(b)`; a builtin type prints as `<class 'int'>`. `tests/267_type_compare.py`.
-- New modules `argparse`, `pathlib`, `shutil`, `tempfile`, `fractions` and `threading` (locks only: there is one thread).
+- New modules `argparse`, `pathlib`, `shutil`, `tempfile`, `fractions` and `threading` (locks only: there is one thread);
+  the used part of `warnings`, `types`, `platform`, `timeit`, `pprint`, `html`, `shlex`, `getopt`, `queue` and `binascii`; `enum.StrEnum`.
+- `sys.path` (a folder put there is one `import` looks in), `sys.executable`, `sys.stdout.isatty()`, `get`/`setrecursionlimit`;
+  `os.system`, `os.scandir`, `os.cpu_count`. `isinstance(x, Mapping)` and the other classes of `collections.abc`, which can be base classes.
+- `json.JSONDecodeError` is a class of its own, under `ValueError`, with `msg`, `lineno`, `colno` and `pos`; `json.dumps(cls=...)`.
+- **Fixed:** two quotes in a row inside a raw string were one: `r"""x"" y"""`. `open(path, "x")` failed on Linux.
 - `os.stat`, `os.lstat`, `os.getpid`, `os.fspath`, `os.path.getmtime`, `islink`, `lexists` and `relpath`; `open`, `os` and `os.path` take an
   object with `__fspath__`. `math.floor`, `ceil` and `trunc` call the method of an object, the others its `__float__`.
 - `"text" % {...}` without a placeholder is the text, as in Python; `vars(obj)` has an attribute set to `None` by `setattr`;

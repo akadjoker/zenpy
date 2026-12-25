@@ -204,7 +204,7 @@ class MutableSet:
         return self
 
 
-class _Form:
+class ellipsis:     # Optional, Any, Union...: the VM lets an instance of a class of this name stand in list[...]
     def __getitem__(self, item):
         return self
 
@@ -215,7 +215,7 @@ class _Form:
         return self
 
 
-_form = _Form()
+_form = ellipsis()
 
 List = list
 Dict = dict
@@ -245,6 +245,16 @@ Text = str
 AnyStr = str
 Generic = object
 Protocol = object
+NotRequired = _form
+Required = _form
+Concatenate = _form
+Unpack = _form
+LiteralString = str
+
+
+class TypedDict:
+    def __new__(cls, *args, **keys):        # class Options(TypedDict): Options(a=1) is a dict
+        return dict(*args, **keys)
 
 
 class NamedTuple:

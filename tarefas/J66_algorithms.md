@@ -1,16 +1,16 @@
 # J66: os 99 ficheiros do TheAlgorithms que falham ou diferem
 
-Partida: corrida `algos` 51698998322 (25 diferem, 74 falham, 1 passa do tempo: 100 ficheiros). Estado com o zen de `3ac9b96`,
+Partida: corrida `algos` 51698998322 (25 diferem, 74 falham, 1 passa do tempo: 100 ficheiros). Estado com o zen de `a797ef7`,
 `tests/manual/thealgorithms/run.py --stubs`, e os aleatórios outra vez com a mesma semente nos dois lados.
 
 | Estado agora | Ficheiros |
 |---|---|
-| Iguais (corrigidos nesta tarefa ou pela VM) | 30 |
+| Iguais (corrigidos nesta tarefa ou pela VM) | 31 |
 | Diferem só por números aleatórios, horas ou tempo gasto | 22 |
 | Diferem só na ordem em que um `set` se escreve (decisão) | 5 |
 | **Dão outro número sem erro** | **3** |
 | Param com um erro: fora por decisão | 31 |
-| Param com um erro: lacuna | 9 |
+| Param com um erro: lacuna | 8 |
 
 ## 1. Valores errados, sem erro
 
@@ -44,7 +44,6 @@ Partida: corrida `algos` 51698998322 (25 diferem, 74 falham, 1 passa do tempo: 1
 |---|---|---|---|
 | 2 | `cmath` e `complex` | `import cmath` | `apparent_power`, `quadratic_equations_complex_numbers` |
 | 2 | `decimal` | `from decimal import Decimal` | `chudnovsky_algorithm`, `problem_080`; precisa de aritmética longa |
-| 1 | Função decorada dentro de outra, que se chama a si própria | `def d(f, typed=False):` que devolve um `w` interior; `def g(): @d def rec(n): ... rec(n - 1)` | `test_knapsack` (`@lru_cache` sem parênteses): `'bool' object is not callable`. O registo do nome `rec` fica na janela da chamada do decorador. A correção estava em curso na VM às 03:50 |
 | 1 | `locals()` | `def f(x): return locals()` | `vector3_for_2d_rendering`, igual sem isso |
 | 1 | Memória: `problem_024/sol1` | ver 1.1 | |
 | 1 | `multiprocessing` | | `odd_even_transposition_parallel` |
@@ -90,5 +89,6 @@ Com a mesma semente o `random` da zen dá os números do CPython; os ficheiros f
 - `timeit` aceita texto, com `setup` e `globals` (8 ficheiros), por cima do `eval` da VM; tem `Timer`.
 - `run.py` passa a pasta do repositório ao zen (`-I`), como já passava ao CPython em `PYTHONPATH`: 13 falhas eram da ferramenta.
 - `difference_update`, `isdisjoint` e `intersection` percorrem o `set` menor: o `problem_072` passava de 10 segundos.
-- Pela VM: `__import__("nome")` (7 ficheiros), `__file__` absoluto (5), `from pacote import submodulo`, `**` com erro acima de 64 bits,
+- Pela VM: `__import__("nome")` (7 ficheiros), `__file__` absoluto (5), `from pacote import submodulo` e a função decorada dentro de outra que se
+  chama a si própria (`test_knapsack`), `**` com erro acima de 64 bits,
   `globals()`, `sys.modules`, e os módulos importados com fins de linha CR LF (`mobius_function`).

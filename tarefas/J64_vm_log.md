@@ -55,11 +55,15 @@ Corrida final `51724819702` (`20e23ea`): tests (437), sanitizers, gc-stress, mea
   passou a ver também o que as funções internas leem. Só essas variáveis levam teste; as contagens de `points` ficaram iguais.
   Corrida `51730363293` (`00e8845`): tudo verde menos a opção de tamanho 15, desligada de origem.
   Antes dava `None`, ou o que o registo tinha de antes. O binário sem símbolos não cresceu (1 191 664).
+- `(b := b + 1)` com `b` sem valor dá UnboundLocalError (`cce771f`, teste 414): o nome só fica ligado onde o valor acaba.
+- Um gerador que espera por outro conta como a correr (`f1ba350`, teste 413): `ValueError: generator already executing`; antes o programa ficava preso.
+  Corrida `51734689521`: tests, sanitizers, gc-stress, measure (+0,04 % em média, +0,74 % no `lazy_loop`), algos, msvc e web verdes.
+  No mesmo commit, os iteradores preguiçosos aguentam um passo dado por dentro do seu próprio passo (J66_review.md).
 
 ## Fica por fazer
 
 - Uma função muito grande (umas 150 linhas com muitas chamadas dentro de chamadas) pode passar os 250 registos: é um erro claro ao compilar,
   `Too many registers` ou `Too many arguments`.
-- `(b := b + 1)` numa função em que `b` ainda não tem valor soma com `None` em vez de dar erro; `e.__context__` é sempre `None`; `",".join` de `(str, Enum)`,
+- `e.__context__` é sempre `None`; `",".join` de `(str, Enum)`,
   `chr` e `[1] * obj` com `__index__` dão erro claro.
 - Tamanho por fazer, porque a meta de 15 % está cumprida: as três procuras antecipadas do compilador numa só, e o Enum em `enum.py`.

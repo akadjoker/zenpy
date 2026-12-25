@@ -255,7 +255,7 @@
         if (gc_.pause_depth == 0 && (gc_stress_due() || gc_.bytes_allocated > gc_.next_gc))                          \
         {                                                                      \
             SAVE_IP();                                                         \
-            gc_collect(this);                                                  \
+            gc_safepoint();                                                    \
             ip = frame->ip;                                                    \
             if (__builtin_expect(had_error_, 0))                               \
                 ERROR_EXIT();                                                  \
@@ -268,7 +268,7 @@
         if (__builtin_expect(gc_.bytes_allocated > gc_.next_gc, 0))            \
         {                                                                      \
             SAVE_IP();                                                         \
-            gc_poll();                                                         \
+            gc_safepoint();                                                    \
             ip = frame->ip;                                                    \
             if (__builtin_expect(had_error_, 0))                               \
                 ERROR_EXIT();                                                  \

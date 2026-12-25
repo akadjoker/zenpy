@@ -133,6 +133,7 @@ namespace zen
         int scope_depth;    /* scope depth at loop entry */
         int breaks[64];     /* patch offsets for break jumps */
         int break_count;
+        int drop_reg; /* the iterable, made by a call: leaving the loop early closes a generator (COLD_DROP_ITER). -1: not one */
         /* A numeric for's step instruction sits after the body, so its
         ** `continue` is a forward jump patched once the body is done. */
         bool continue_forward;
@@ -523,6 +524,7 @@ namespace zen
         void emit_return_value(int val_reg, int line);
         void emit_init_return(int val_reg, int line);
         void break_statement();
+        void drop_iterators(int from_loop, int line);
         void continue_statement();
         void pass_statement();
         void assert_statement();

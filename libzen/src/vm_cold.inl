@@ -2396,6 +2396,9 @@
                     return false;
             return true;
         }
+        case COLD_DROP_ITER:
+            drop_iterator(a[0], (int)(a - current_fiber_->frames[current_fiber_->frame_count - 1].base));
+            return !had_error_;
         case COLD_CAUSE:
             if (is_class(*a) && class_is_or_inherits(as_class(*a), exception_classes_[EXC_BASE]))
                 *a = make_instance(as_class(*a), nullptr, 0);

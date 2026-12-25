@@ -239,8 +239,9 @@ shows the file, the line, the function, the line of source and a caret under the
   that a function imports or defines is a global.
 - A keyword argument to a method of a receiver the compiler cannot type (`self.f.line(x, z=7)`, `mod.Cls().m(k=1)`) is
   matched by name when the call runs; it is never placed by looking at another class that has a method of that name.
-- A generator that is abandoned (a `break` out of the `for` over it, or the last reference gone) never runs
-  its `finally` or the `__exit__` of a `with` it is inside: there are no finalizers that run script code.
+- A generator left by a `break` or a `return` out of the `for` that called it runs its `finally` (and the `__exit__` of a
+  `with` it is inside) at once, as in Python. When another name held it, or an exception ended the loop, it runs at the
+  next collection that finds it unreachable (`gc.collect()` is one), or at the end of the program.
 - A file opened for writing and not closed is flushed when the collector frees it or when the VM ends, not when
   the last reference goes: use `with` or `close()` before reading it back.
 - `repr`, `==` and dict-key comparison of lists nested more than 1000 levels deep raise `RecursionError` (as CPython's

@@ -393,6 +393,7 @@ namespace zen
         /* Valor passado via yield/resume */
         Value transfer_value;
         int32_t yield_dest; /* register to receive value on resume */
+        const uint32_t *made_at; /* a generator: the instruction after the call that made it (COLD_DROP_ITER) */
 
         /* Mensagem de erro (se state == FIBER_ERROR) */
         ObjString *error;

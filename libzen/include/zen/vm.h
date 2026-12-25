@@ -408,6 +408,11 @@ namespace zen
         ** yielded value, false when it has finished or failed (had_error()
         ** tells which). Natives use it to consume a generator. */
         bool generator_next(ObjFiber *gen, Value *out, Value sent = val_nil());
+        /* The generators still suspended inside a try or a with are closed: their `finally` runs. The end of a program;
+        ** while it runs the collector closes those that nothing holds. */
+        void close_generators();
+        bool keep_dropped_generators(); /* for gc_collect */
+        bool at_safepoint() const { return at_safepoint_; }
         /* The call of a function with `yield` in it: a suspended fiber whose first
         ** frame holds `self` (null: a plain function) and the arguments, with
         ** defaults filled and *args packed as for any other call. Every path that
@@ -1023,6 +1028,11 @@ namespace zen
         int exit_status_ = 0;
 
         ZEN_COLD_CALL void gc_poll();
+        ZEN_COLD_CALL void gc_safepoint(); /* gc_poll() between two instructions of a script: the dropped generators are closed */
+        void close_quietly(ObjFiber *gen);
+        void drop_iterator(Value iterable, int reg);
+        bool closing_generators_ = false;
+        bool at_safepoint_ = false;
 
         NameIndex global_index_, selector_index_;
     };

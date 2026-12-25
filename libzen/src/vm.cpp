@@ -101,6 +101,8 @@ namespace zen
         ct::Vector<int> free_list;
         int live = 0;
         ct::Vector<ObjFunc *> kept_funcs; /* VM::keep_function */
+        ct::Vector<ObjFiber *> guarded; /* generators with a try or a with; weak, each collection takes out the dead ones */
+        ct::Vector<ObjFiber *> dropped; /* those nothing held any more while suspended inside it: closed at the next safepoint */
 
         static bool is_free(const Value &v)
         {
@@ -259,6 +261,7 @@ namespace zen
         fiber->caller = nullptr;
         fiber->transfer_value = val_nil();
         fiber->yield_dest = -1;
+        fiber->made_at = nullptr;
         fiber->error = nullptr;
 
 
@@ -707,6 +710,8 @@ namespace zen
             {
                 /* a generator function gives its suspended fiber, as OP_CALL does */
                 ObjFiber *gen = make_generator(cl, bound ? &bound_self : nullptr, args, nargs);
+                if (gen)
+                    gen->made_at = nullptr;
                 return gen ? val_obj((Obj *)gen) : val_nil();
             }
             if (fiber->frame_count == 0)
@@ -1935,6 +1940,8 @@ namespace zen
         gc_mark_value(gc, pending_exception_);
         if (sort_hold_)
             gc_mark_obj(gc, (Obj *)sort_hold_);
+        for (size_t i = 0; i < host_refs_->dropped.size(); i++)
+            gc_mark_obj(gc, (Obj *)host_refs_->dropped[i]);
         for (int i = 0; i < EXC_COUNT; i++)
             if (exception_classes_[i])
                 gc_mark_obj(gc, (Obj *)exception_classes_[i]);
@@ -2223,6 +2230,8 @@ namespace zen
         ** address space. */
         ObjFiber *gen = new_fiber(cl, stack, stack < kMaxFrames ? stack : kMaxFrames);
         gen->obj.flags |= OBJ_FLAG_RELEASE_DONE;
+        if (func->handler_count > 0)
+            host_refs_->guarded.push_back(gen); /* its `finally` has to run when nothing holds it any more */
         Value *base = gen->frames[0].base;
         if (self)
             base[0] = *self;
@@ -2254,7 +2263,124 @@ namespace zen
             kw_extras_ = nullptr;
         }
         gen->state = FIBER_SUSPENDED;
+        if (current_fiber_ && current_fiber_->frame_count > 0)
+            gen->made_at = current_fiber_->frames[current_fiber_->frame_count - 1].ip + 1;
         return gen;
+    }
+
+    /* Suspended at a yield with a `finally`, a `with` or an `except` around it: closing it runs script. */
+    static bool waits_in_try(const ObjFiber *gen)
+    {
+        if (gen->state != FIBER_SUSPENDED || gen->yield_dest < 0 || gen->frame_count <= 0)
+            return false;
+        const CallFrame &frame = gen->frames[gen->frame_count - 1];
+        const int pc = (int)(frame.ip - frame.func->code) - 1; /* the yield */
+        for (int h = 0; h < frame.func->handler_count; h++)
+            if (pc >= frame.func->handlers[h].start && pc <= frame.func->handlers[h].end)
+                return true;
+        return false;
+    }
+
+    /* After the marking: a generator that nothing reaches and that waits inside a try lives on until it was closed. */
+    bool VM::keep_dropped_generators()
+    {
+        ct::Vector<ObjFiber *> &all = host_refs_->guarded;
+        size_t kept = 0;
+        bool found = false;
+        for (size_t i = 0; i < all.size(); i++)
+        {
+            ObjFiber *gen = all[i];
+            if (gen->state == FIBER_DONE || gen->state == FIBER_ERROR)
+                continue;
+            if (gen->obj.color != gc_.white_val)
+                all[kept++] = gen;
+            else if (waits_in_try(gen))
+            {
+                gc_mark_obj(&gc_, (Obj *)gen);
+                host_refs_->dropped.push_back(gen);
+                found = true;
+            }
+        }
+        while (all.size() > kept)
+            all.pop_back();
+        return found;
+    }
+
+    /* gen.close() where no script asked for it: an error in there is told and forgotten, as CPython does. */
+    void VM::close_quietly(ObjFiber *gen)
+    {
+        const int alive = ref(val_obj((Obj *)gen));
+        Value *const base = current_fiber_->stack_top;
+        const int frames = current_fiber_->frame_count;
+        const FiberState state = current_fiber_->state;
+        ++exception_probe_;
+        const bool closed = generator_close(gen);
+        --exception_probe_;
+        if (!closed && !fatal_error_)
+        {
+            const Value exc = pending_exception_;
+            const int held = ref(exc);
+            discard_error();
+            emit_error_text("Exception ignored in a generator:\n", 34);
+            write_uncaught(exc);
+            unref(held);
+            current_fiber_->frame_count = frames;
+            current_fiber_->stack_top = base;
+        }
+        current_fiber_->state = state;
+        unref(alive);
+    }
+
+    void VM::gc_safepoint()
+    {
+        at_safepoint_ = true;
+        gc_poll();
+        at_safepoint_ = false;
+        if (host_refs_->dropped.size() == 0 || closing_generators_ || had_error_ || !is_nil(pending_exception_))
+            return;
+        closing_generators_ = true;
+        ObjMap *const extras = kw_extras_; /* a call that has just begun reads them in its first instruction */
+        const int held = ref(extras ? val_obj((Obj *)extras) : val_nil());
+        kw_extras_ = nullptr;
+        while (host_refs_->dropped.size() > 0 && !fatal_error_)
+        {
+            ObjFiber *gen = host_refs_->dropped[host_refs_->dropped.size() - 1];
+            host_refs_->dropped.pop_back();
+            close_quietly(gen);
+        }
+        kw_extras_ = extras;
+        unref(held);
+        closing_generators_ = false;
+    }
+
+    void VM::close_generators()
+    {
+        if (fatal_error_ || host_refs_->guarded.size() == 0)
+            return;
+        discard_error();
+        if (!current_fiber_)
+            current_fiber_ = main_fiber_;
+        closing_generators_ = true;
+        for (size_t i = 0; i < host_refs_->guarded.size(); i++)
+            if (waits_in_try(host_refs_->guarded[i]))
+                host_refs_->dropped.push_back(host_refs_->guarded[i]); /* a root; `guarded` changes while a finally runs */
+        for (size_t i = 0; i < host_refs_->dropped.size() && !fatal_error_; i++)
+            close_quietly(host_refs_->dropped[i]);
+        host_refs_->dropped.clear();
+        closing_generators_ = false;
+    }
+
+    /* The end of a loop over a generator that its own call made: nothing else can hold it. Any other waits for the
+    ** collector, which knows whether something does. */
+    void VM::drop_iterator(Value iterable, int reg)
+    {
+        if (!is_fiber(iterable) || !waits_in_try(as_fiber(iterable)))
+            return;
+        ObjFiber *gen = as_fiber(iterable);
+        const ObjFunc *fn = current_fiber_->frames[current_fiber_->frame_count - 1].func;
+        if (gen->made_at >= fn->code && gen->made_at < fn->code + fn->code_count &&
+            *gen->made_at == ZEN_ENCODE_SBX(OP_LOADI, reg + 1, 0)) /* the loop's own start follows the call */
+            close_quietly(gen);
     }
 
     bool VM::generator_next(ObjFiber *gen, Value *out, Value sent)

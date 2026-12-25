@@ -3592,6 +3592,7 @@ namespace zen
         enter_loop_regs();
         LoopInfo &loop = state_->loops[loop_idx];
         loop.break_count = 0;
+        loop.drop_reg = -1;
         loop.continue_count = 0;
         loop.continue_forward = false;
         loop.scoped = false;
@@ -3912,6 +3913,7 @@ namespace zen
             enter_loop_regs();
             LoopInfo &loop = state_->loops[loop_idx];
             loop.break_count = 0;
+            loop.drop_reg = -1;
             loop.continue_count = 0;
             loop.continue_forward = true;
             loop.scoped = true;
@@ -3963,6 +3965,7 @@ namespace zen
         bool zip_counts = false;
         const int zip_n = builtin_zip_call_ahead(&zip_counts, false);
         int iter_reg;
+        bool made_by_call = false;
         if (zip_n > 0)
         {
             iter_reg = zip_call_arguments(zip_n, zip_counts);
@@ -3973,6 +3976,7 @@ namespace zen
             iter_reg = alloc_reg();
             int iter_result = tuple_expression(iter_reg);
             if (iter_result != iter_reg) emit_move(iter_reg, iter_result);
+            made_by_call = previous_.type == TOK_RPAREN;
             /* Whatever the iterable expression allocated above iter_reg (an
             ** array literal's element temps, for one) is dead now; the index
             ** MUST land in iter_reg + 1 or FOR_NEXT reads a stale register. */
@@ -4030,6 +4034,7 @@ namespace zen
         enter_loop_regs();
         LoopInfo &loop = state_->loops[loop_idx];
         loop.break_count = 0;
+        loop.drop_reg = made_by_call ? iter_reg : -1;
         loop.continue_count = 0;
         loop.continue_forward = false;
         loop.scoped = true;
@@ -4144,6 +4149,7 @@ namespace zen
                 free_reg(reg);
             }
             ctx.saw_return = true;
+            drop_iterators(ctx.loop_depth, previous_.line);
             finally_jump(2, previous_.line);
             return;
         }
@@ -4157,6 +4163,7 @@ namespace zen
         else if (bare)
         {
             /* return None */
+            drop_iterators(0, previous_.line);
             close_captured_locals();
             state_->emitter.emit_abc(OP_RETURNNIL, 0, 1, 0, previous_.line);
         }
@@ -4179,6 +4186,7 @@ namespace zen
                 while (count < kMaxReturn && match(TOK_COMMA)) /* more go in a list, see tuple_needs_list */
                     tmps[count++] = expression(-1);
 
+                drop_iterators(0, previous_.line);
                 close_captured_locals();
 
                 /* Move all temps to R[0..count-1]
@@ -4256,7 +4264,9 @@ namespace zen
                 /* Write the value into R[0] from its producer instead of a
                 ** MOVE — but never ahead of an OP_CLOSE: a captured R[0]
                 ** must be closed over with its own value, not the result. */
-                bool any_captured = false;
+                const int value_end = state_->emitter.current_offset();
+                drop_iterators(0, previous_.line);
+                bool any_captured = state_->emitter.current_offset() != value_end;
                 for (int i = 0; i < state_->local_count; i++)
                     if (state_->locals[i].captured) any_captured = true;
                 bool placed = !any_captured &&
@@ -4306,7 +4316,17 @@ namespace zen
             error("Too many break statements in loop.");
             return;
         }
+        if (loop.drop_reg >= 0)
+            state_->emitter.emit_abc(OP_COLD, loop.drop_reg, 0, COLD_DROP_ITER, line);
         loop.breaks[loop.break_count++] = state_->emitter.emit_jump(OP_JMP, 0, line);
+    }
+
+    /* A `return` leaves these loops, the inner one first. */
+    void Compiler::drop_iterators(int from_loop, int line)
+    {
+        for (int i = state_->loop_depth - 1; i >= from_loop; i--)
+            if (state_->loops[i].drop_reg >= 0)
+                state_->emitter.emit_abc(OP_COLD, state_->loops[i].drop_reg, 0, COLD_DROP_ITER, line);
     }
 
     void Compiler::emit_continue(int line)
@@ -4347,6 +4367,7 @@ namespace zen
             emit_init_return(val_reg, line);
             return;
         }
+        drop_iterators(0, line);
         close_captured_locals();
         emit_move(0, val_reg);
         state_->emitter.emit_abc(OP_RETURN, 0, 1, 0, line);

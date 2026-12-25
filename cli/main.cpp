@@ -294,7 +294,9 @@ static int run_source(const char *source, size_t length, const char *filename,
     if (g_dis_only) return 0;
 
     vm.run(fn);
-    return run_status(vm);
+    const int status = run_status(vm);
+    vm.close_generators();
+    return status;
 }
 
 static int run_bytecode(const uint8_t *data, size_t size, const char *filename,
@@ -325,7 +327,9 @@ static int run_bytecode(const uint8_t *data, size_t size, const char *filename,
         return 0;
 
     vm.run(fn);
-    return run_status(vm);
+    const int status = run_status(vm);
+    vm.close_generators();
+    return status;
 }
 
 /* =========================================================

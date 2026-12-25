@@ -2808,6 +2808,9 @@ namespace zen
 
         /* Trace references */
         gc_trace_refs(gc);
+        const bool dropped = vm->keep_dropped_generators();
+        if (dropped)
+            gc_trace_refs(gc);
 #ifdef ZEN_DEBUG_STRESS_GC
         gc_check_vtables(gc);
 #endif
@@ -2857,6 +2860,8 @@ namespace zen
                 before - gc->bytes_allocated, before, gc->bytes_allocated, next);
 #endif
 
+        if (dropped && !vm->at_safepoint()) /* the next one closes them */
+            next = 0;
         /* Re-enable GC trigger */
         gc->vm = saved_vm;
     }

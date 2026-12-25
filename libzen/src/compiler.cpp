@@ -2313,7 +2313,7 @@ namespace zen
                             add(defined, defined_count, line[last]);
                         last = -1;
                     }
-                    else if (line[i].type == TOK_IDENTIFIER)
+                    else if (line[i].type == TOK_IDENTIFIER && line[i - 1].type != TOK_DOT) /* import a.b binds a */
                         last = i;
                 }
                 return;

@@ -519,6 +519,73 @@
         return !had_error_;
     }
 
+    /* Is the attribute read at ip one of `from m import a, b`? The names follow the import of m, with nothing between them
+    ** but what stores them. Read back from the code: only an error asks. */
+    bool VM::reads_from_import() const
+    {
+        const CallFrame &frame = current_fiber_->frames[current_fiber_->frame_count - 1];
+        if (!frame.func || ZEN_OP(*frame.ip) != OP_GETFIELD)
+            return false;
+        const int module = ZEN_B(*frame.ip);
+        for (const uint32_t *ip = frame.ip - 1; ip >= frame.func->code; ip--)
+            switch (ZEN_OP(*ip))
+            {
+            case OP_IMPORT:
+                return (int)ZEN_A(*ip) == module;
+            case OP_GETFIELD:
+                if ((int)ZEN_B(*ip) != module)
+                    return false;
+                break;
+            case OP_COLD:
+                if (ZEN_C(*ip) != COLD_IMPORT_FROM)
+                    return false;
+                break;
+            case OP_SETGLOBAL: case OP_SETUPVAL: case OP_MOVE: case OP_LOADK: case OP_LOADNAME:
+                break;
+            default:
+                return false;
+            }
+        return false;
+    }
+
+    /* `from pk import x` before pk itself is read: x may be a module in the folder pk, that no one has imported yet.
+    ** Nothing found is not an error here: the import that follows says what is missing. */
+    bool VM::import_from(Value *module, ObjString *path)
+    {
+        if (!import_packages(module, path, false))
+            return false;
+        char package[256];
+        const char *const dot = strrchr(path->chars, '.');
+        const int length = dot ? (int)(dot - path->chars) : 0;
+        if (length <= 0 || length >= (int)sizeof(package))
+            return true;
+        memcpy(package, path->chars, (size_t)length);
+        package[length] = '\0';
+        const int outer = find_global(package);
+        bool there = false;
+        if (outer >= 0 && is_map(globals_[outer]))
+            map_get(as_map(globals_[outer]), val_obj((Obj *)make_string(dot + 1)), &there);
+        if (there || find_lib(package))
+            return true;
+        int slot = find_global(path->chars);
+        if (slot < 0 || !is_map(globals_[slot]))
+        {
+            ObjMap *own = import_script_module(path->chars);
+            if (!own)
+            {
+                if (!import_error_reported_)
+                    return !had_error_ && is_nil(pending_exception_);
+                import_error_reported_ = false;
+                runtime_error("ImportError: cannot import module '%s' (its own error is shown above)", path->chars);
+                return false;
+            }
+            slot = def_global(path->chars, val_obj((Obj *)own));
+            remember_script_module(slot);
+        }
+        *module = globals_[slot];
+        return import_packages(module, path, true);
+    }
+
     /* The global names of a file and their values. An imported module's are called "<file>:<name>". module: as a
     ** module object, that reads and writes the names themselves. */
     ObjMap *VM::script_names(const char *file, bool module)
@@ -2741,6 +2808,8 @@
         case COLD_IMPORT_OUTER:
         case COLD_IMPORT_LINK:
             return import_packages(a, as_string(*b), kind == COLD_IMPORT_LINK);
+        case COLD_IMPORT_FROM:
+            return import_from(a, as_string(*b));
         case COLD_DROP_ITER:
             drop_iterator(a[0], (int)(a - current_fiber_->frames[current_fiber_->frame_count - 1].base));
             return !had_error_;

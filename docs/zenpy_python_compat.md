@@ -137,7 +137,8 @@ sign, `#`, `0`, width, `,` and `_`, precision, types `b c d e E f F g G n o s x 
   (`m.SCALE = 5`, `m.helper = other`), and `m.counter` reads what the module's functions changed with `global counter`.
   A new attribute (`m.extra = 1`) can be read as `m.extra` but is not a name the module's code can use.
 - `import a.b.c` binds `a`, with `b` and `c` reachable in it, and runs the `__init__.py` of `a` and `a.b` first, as in
-  Python (it used to bind `c`); `import a.b.c as m` binds the module itself.
+  Python (it used to bind `c`); `import a.b.c as m` binds the module itself. `from a import x` finds the module `a/x.py`,
+  `from . import x` and `from ..b import y` work inside a package, and a name that is not there is an `ImportError`.
 - `os.path` has `exists`, `isfile`, `isdir`, `join`, `basename`, `dirname`, `split`, `splitext`, `abspath`, `realpath`,
   `samefile`, `normpath`, `isabs`, `expanduser`, `getsize`, and `ext`, `stem`, `norm` of the `path` module;
   `import os.path`, `import os.path as p` and `from os.path import join` work. `split` and `splitext` return a list (a tuple

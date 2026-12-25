@@ -428,6 +428,7 @@ namespace zen
         COLD_POS,         /* R[A] = +R[B] */
         COLD_IMPORT_OUTER, /* import a.b.c, before the module itself: the packages around R[B] (the dotted name) run */
         COLD_IMPORT_LINK, /* R[A] is the module a.b.c: each package gets the next name as an attribute, R[A] = a */
+        COLD_IMPORT_FROM, /* `from pk import x`: R[B] is "pk.x"; when pk has no x, the module pk.x runs and becomes one (R[A] is lost) */
         COLD_COUNT
     };
 

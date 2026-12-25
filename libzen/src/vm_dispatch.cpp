@@ -851,6 +851,22 @@ namespace zen
                 set_add(gc, a, b->nodes[i].key);
     }
 
+    /* s |= t and s -= t cost what t has, not what s has: `seen |= {x}` in a loop was quadratic. False: not this pair. */
+    static ZEN_NOINLINE bool set_update_in_place(GC *gc, ObjSet *a, const ObjSet *b, int kind)
+    {
+        if (a == b || (kind != 0 && (kind != 2 || b->count > a->count)))
+            return false;
+        for (int32_t i = 0; i < b->capacity; i++)
+            if (b->nodes[i].hash != 0xFFFFFFFFu)
+            {
+                if (kind == 0)
+                    set_add(gc, a, b->nodes[i].key);
+                else
+                    set_remove(a, b->nodes[i].key);
+            }
+        return true;
+    }
+
     /* The operands | & ^ take: an int or a bool, as << and >> do. */
     static inline bool is_bit_operand(Value v)
     {
@@ -920,6 +936,12 @@ namespace zen
         if (is_set(b) && is_set(c))
         {
             gc_pause(gc);
+            if (in_place && set_update_in_place(gc, as_set(b), as_set(c), kind))
+            {
+                *out = b;
+                gc_resume(gc);
+                return true;
+            }
             ObjSet *result = set_binop(gc, as_set(b), as_set(c), kind);
             if (in_place)
             {

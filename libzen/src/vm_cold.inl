@@ -2512,8 +2512,6 @@
         external_call_stop_depth_ = -1;
         gen->caller = caller;
         gen->state = FIBER_RUNNING;
-        if (caller)
-            caller->state = FIBER_SUSPENDED;
         current_fiber_ = gen;
         gen->frames[gen->frame_count - 1].ip--; /* the yield, not what follows it: its line, its try */
         raise_value(exc, false);

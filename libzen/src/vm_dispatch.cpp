@@ -413,7 +413,7 @@ namespace zen
                 return -1;
             if (ended)
                 return 0;
-            *idx = val_int(at + 1);
+            *idx = val_int(idx->as.integer + 1); /* not at + 1: __getitem__ may have stepped this iteration itself */
             *out = r;
             return 1;
         }
@@ -478,7 +478,7 @@ namespace zen
         {
             if (as_fiber(it)->state == FIBER_RUNNING)
             {
-                runtime_error("cannot iterate running fiber");
+                runtime_error("ValueError: generator already executing");
                 return -1;
             }
             if (generator_next(as_fiber(it), out))
@@ -524,6 +524,23 @@ namespace zen
         return r >= 0;
     }
 
+    /* A step while another step of the same iterator waits for one of its sources: that one's items are in the slots. */
+    ZEN_NOINLINE int VM::iterator_walk_inside(ObjInstance *it, int kind, Value *out, ItemList *all)
+    {
+        const int n = (int)it->fields[1].as.integer;
+        Value *const item = as_array(it->fields[0])->data + 2 * n;
+        ObjArray *const kept = new_tuple(&gc_, n);
+        array_push_n(&gc_, kept, item, n);
+        const int alive = ref(val_obj((Obj *)kept));
+        it->obj.flags &= (uint8_t)~OBJ_FLAG_STEPPING;
+        const int r = iterator_walk(it, kind, out, all);
+        it->obj.flags |= OBJ_FLAG_STEPPING;
+        for (int k = 0; k < n; k++)
+            item[k] = kept->data[k];
+        unref(alive);
+        return r;
+    }
+
     /* One item in *out; or, with `all`, every one that is left, each through *out. */
     ZEN_NOINLINE int VM::iterator_walk(ObjInstance *it, int kind, Value *out, ItemList *all)
     {
@@ -531,31 +548,48 @@ namespace zen
         if (kind == ITER_PLAIN)
         {
             Value s = f[0], pos = f[1];
-            if (is_nil(s))
+            if (is_nil(pos)) /* finished */
                 return 0;
+            int64_t at = pos.as.integer;
             int r;
+            ++iterator_depth_;
             while ((r = iter_step(&s, &pos, out)) == 2)
-                ;
-            it->fields[0] = r == 0 ? val_nil() : s;
-            it->fields[1] = pos;
+            {
+                it->fields[0] = s;
+                it->fields[1] = pos;
+                at = pos.as.integer;
+            }
+            --iterator_depth_;
+            /* a step inside this one may have moved the position, or found the end */
+            if (r == 0)
+            {
+                it->fields[1] = val_nil();
+                if (iterator_depth_ == 0)
+                    it->fields[0] = val_nil();
+            }
+            else if (r > 0 && !is_nil(it->fields[1]))
+                it->fields[1] = val_int(pos.as.integer + it->fields[1].as.integer - at);
             return r;
         }
         if (kind == ITER_REVERSED)
         {
             const int64_t at = f[1].as.integer;
             const Value s = f[0];
-            it->fields[1] = val_int(at - 1);
             Value fn;
             if (is_instance(s) && at >= 0 && find_instance_method(s, "__getitem__", &fn))
             {
                 bool ended;
                 Value arg = val_int(at);
                 *out = call_iteration(s, fn, true, &arg, 1, EXC_INDEX, &ended);
-                if (!ended)
-                    return had_error_ ? -1 : 1;
+                if (!ended && !had_error_)
+                {
+                    it->fields[1] = val_int(it->fields[1].as.integer - 1); /* not at - 1: a step inside it counts */
+                    return 1;
+                }
             }
             it->fields[0] = val_nil();
-            return 0;
+            it->fields[1] = val_int(-1);
+            return had_error_ ? -1 : 0;
         }
 
         const int n = (int)f[1].as.integer; /* 0: finished */
@@ -565,6 +599,13 @@ namespace zen
         {
             runtime_error("RecursionError: maximum recursion depth exceeded (iterators inside iterators)");
             return -1;
+        }
+        const bool shares = n > 1 && kind != ITER_ENUMERATE; /* a step inside this one could take its items away */
+        if (shares)
+        {
+            if (it->obj.flags & OBJ_FLAG_STEPPING)
+                return iterator_walk_inside(it, kind, out, all);
+            it->obj.flags |= OBJ_FLAG_STEPPING;
         }
         ++iterator_depth_;
         Value *const slots = as_array(f[0])->data, *const item = slots + 2 * n;
@@ -619,6 +660,8 @@ namespace zen
                 if (had_error_ || ended)
                 {
                     --iterator_depth_;
+                    if (shares)
+                        it->obj.flags &= (uint8_t)~OBJ_FLAG_STEPPING;
                     return ended ? 0 : -1; /* the next step goes on with the next item */
                 }
             }
@@ -649,10 +692,12 @@ namespace zen
             }
         }
         --iterator_depth_;
+        if (shares)
+            it->obj.flags &= (uint8_t)~OBJ_FLAG_STEPPING;
         if (r == 0)
         {
             it->fields[1] = val_int(0);
-            for (int k = 0; k < 3 * n; k++)
+            for (int k = 0; k < 3 * n && iterator_depth_ == 0; k++) /* else a step around this one may be using them */
                 slots[k] = val_nil(); /* what they hold can go */
         }
         return r;

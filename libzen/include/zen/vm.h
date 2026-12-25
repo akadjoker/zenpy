@@ -733,6 +733,7 @@ namespace zen
         int iterator_depth_ = 0;                      /* iterators inside iterators that are in a step now */
         ObjClass *iterator_class(IteratorKind kind);
         int iterator_walk(ObjInstance *it, int kind, Value *out, ItemList *all);
+        int iterator_walk_inside(ObjInstance *it, int kind, Value *out, ItemList *all);
         int iter_script_next(Value *src, Value *idx, Value *out);
         int zip_step(Value *slots, int n, int cfg, Value *dst);
         ZEN_FAILURE int zip_strict_end(Value *slots, int n, int ended);

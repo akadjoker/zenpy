@@ -10,6 +10,7 @@
 #define OBJ_FLAG_TUPLE 16 /* list: written as a tuple in the script (or what a library gives as one): how it prints, its type */
 #define OBJ_FLAG_ATTRS 32 /* closure: it has attributes of its own (f.calls = 0), see ObjClosure::attrs */
 #define OBJ_FLAG_VIEW 64 /* list: what d.keys() or d.items() gave, which takes the operators of a set */
+#define OBJ_FLAG_STEPPING 128 /* iterator over several sources: one of its steps is on the C stack */
 #define OBJ_FLAG_PAGED 4 /* lives in an ObjPage, whose bitmaps speak for it (not: big, persistent) */
 
 namespace zen

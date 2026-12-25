@@ -124,8 +124,10 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
   (`J62_scripts_dos_projetos.md`). Correr os jogos fica por fazer (precisa dos hosts compilados)
 - [x] **T6**, 1.ª volta: 10 programas naturais novos, 2 de 10 à primeira, 7 de 10 com a VM em curso (`J64_caca_2.md` tem o que falta, por
   frequência: `b"..."`, `threading.Thread`, `globals()`, duas classes de base, `traceback`)
-- [ ] **Tamanho, 2.ª volta** desde as 00:40: o normal desceu de +24,8 % para +5,7 % (1 134 320 bytes) segundo o agente, por confirmar. Agente a5f215159fc985a5f no `re` e na biblioteca;
-  VM, compilador e `dataclass_source.cpp` depois do fecho do agente a3551ec699ae74c8d, pedido para cerca da 01:25
+- [x] **Tamanho, 2.ª volta**, 02:35 (corrida 51705689807): normal 1 142 512 (**+6,5 %** face a 09a5547, alvo +15 %), pequeno 756 800
+  (**-29,5 %**), completo 1 265 456 (+17,9 %), com todos os módulos. `re` de 104 para 58 KB; um só ciclo do interpretador em vez de dois. `lib_hash` +3,5 %
+  de instruções (+1,8 % de tempo), aceite. J65 linhas 1, 3 (biblioteca) e 10 corrigidas (abc4694), menores da biblioteca (a27e082); MSVC, web e ASAN verdes
+- [ ] **TheAlgorithms**, desde as 02:40, agente a5f215159fc985a5f: os 25 diferentes e os 74 que falham, por causa
 - Decidido: `"a" + 1` passa a `TypeError`, como no CPython (só três usos à vista em 3247 scripts, todos testes do zenpy)
 - Decisões do utilizador: ligar `ZEN_NO_LIBSTDCXX` nos releases (arranque com -73 % de instruções; falta experimentar com o plugin `zwv`);
   o `re` custa 103 KB no perfil normal (sem ele seria +2,6 %), fica dentro enquanto não disser o contrário.

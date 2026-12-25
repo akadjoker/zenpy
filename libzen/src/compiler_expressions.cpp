@@ -992,41 +992,10 @@ namespace zen
                     state_->emitter.patch_jump(done);
                 continue;
             }
-            /* Regular char — handle escape sequences for the buffer */
-            if (*p == '\\' && p + 1 < end)
-            {
-                p++;
-                switch (*p)
-                {
-                case 'n':
-                    buf[buf_len++] = '\n';
-                    break;
-                case 't':
-                    buf[buf_len++] = '\t';
-                    break;
-                case 'r':
-                    buf[buf_len++] = '\r';
-                    break;
-                case '\\':
-                    buf[buf_len++] = '\\';
-                    break;
-                case '"':
-                    buf[buf_len++] = '"';
-                    break;
-                case '\'':
-                    buf[buf_len++] = '\'';
-                    break;
-                default:
-                    buf[buf_len++] = '\\';
-                    buf[buf_len++] = *p;
-                    break;
-                }
-                p++;
-            }
-            else
-            {
+            /* An escape stays as written, both characters: the constant is where it is read, once. */
+            if (!verbatim && *p == '\\' && p + 1 < end && p[1] != '{')
                 buf[buf_len++] = *p++;
-            }
+            buf[buf_len++] = *p++;
         }
         flush_literal();
 

@@ -99,3 +99,6 @@ try:
     n.__nothing__()
 except AttributeError as e:
     print(e)
+w = 1
+print(len(f"\\n"), len(f"\\n{w}\\t"), f"\x41\u00e9{w}\t|", len(f"a\\\\{w}"), f'\'{w}\"', f"a\
+b{w}")

@@ -397,7 +397,7 @@ namespace zen
 
         /* --- Declarations --- */
         void declaration();
-        void declare_decorated_local();
+        void call_decorators(const int *regs, int count, int value, int line);
         void fun_declaration(bool force_async = false);
         void param_type_hint(int param_reg);
         void end_statement();
@@ -491,7 +491,6 @@ namespace zen
             Token property_name = {TOK_IDENTIFIER, 0, nullptr, 0};
             int regs[8]; /* the decorators of the program, in a row */
             int count = 0;
-            int arg = -1; /* where the innermost takes the function */
         };
         bool method_decorators(MethodDecorators &d);
         void nested_class(const MethodDecorators &deco);

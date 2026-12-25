@@ -56,6 +56,8 @@
                 for (int si = 0; si < arr_len; si++)
                     args[fixed + si] = arr->data[si];
                 arg_count = fixed + arr_len;
+                if (!cover_spread(fiber, frame, args + arg_count, kwmap))
+                    RT_ERROR("stack overflow (data)");
             }
 
             /* Mark string args as shared — matches OP_CALL behaviour */

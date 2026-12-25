@@ -1969,6 +1969,8 @@
                 for (int si = 0; si < arr_len; si++)
                     R[a + 1 + fixed + si] = arr->data[si];
                 nargs = fixed + arr_len;
+                if (!cover_spread(fiber, frame, &R[a + 1] + nargs, kwmap))
+                    RT_ERROR("stack overflow (data)");
             }
             Value callee = R[a];
             if (__builtin_expect(kwmap != nullptr && !is_native(callee) &&
@@ -5088,6 +5090,8 @@
                 for (int si = 0; si < arr_len; si++)
                     R[base + 1 + fixed + si] = arr->data[si];
                 arg_count = fixed + arr_len;
+                if (!cover_spread(fiber, frame, &R[base + 1] + arg_count, skw))
+                    RT_ERROR("stack overflow (data)");
             }
 
             /* Resolve parent class from globals table */

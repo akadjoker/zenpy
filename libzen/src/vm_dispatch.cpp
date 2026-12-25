@@ -661,6 +661,26 @@ namespace zen
             *p = val_nil_bare();
     }
 
+    /* The values of a spread may lie above the registers of the frame, where the collector does not look and where a
+    ** native that calls a script would put its frame: the top goes over them, over the places its keywords may be moved
+    ** to and over their map, whose own register the values may have taken. It comes down by itself, when a script call of
+    ** this frame returns or at its next spread; until then the collector marks a few values more. */
+    static ZEN_NOINLINE bool cover_spread(ObjFiber *fiber, const CallFrame *frame, Value *end, ObjMap *keywords)
+    {
+        if (keywords)
+        {
+            Value *const map = end + 32;
+            if (map >= fiber->stack_end)
+                return false;
+            while (end < map)
+                *end++ = val_nil();
+            *end++ = val_obj((Obj *)keywords);
+        }
+        Value *const own = frame->base + frame->func->num_regs;
+        fiber->stack_top = end > own ? end : own;
+        return true;
+    }
+
     static inline const char *val_type_str(Value v)
     {
         switch (v.type)

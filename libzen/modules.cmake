@@ -48,6 +48,7 @@ zen_module(hashlib     native standard)
 zen_module(zlib        native standard) # only the checksums
 zen_module(re          native standard)
 
+zen_module(_builtin_bases script standard) # what `class Scope(dict)` derives from: the compiler imports it
 zen_module(abc         script standard)
 zen_module(argparse    script standard re sys os textwrap)
 zen_module(binascii    script standard base64 zlib)

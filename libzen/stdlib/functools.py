@@ -228,8 +228,15 @@ def singledispatch(func):
         return func
 
     def register(cls, implementation=None):
+        if isinstance(cls, (list, tuple)):      # int | float
+            if implementation is None:
+                return lambda f: register(cls, f)
+            for one in cls:
+                register(one, implementation)
+            return implementation
         if not isinstance(cls, type):
-            raise TypeError(f"register() needs the type here: @{func.__name__}.register(int) (annotations are not kept)")
+            raise TypeError(f"Invalid first argument to `register()`: {cls!r}. Use either `@register(some_class)` or "
+                            "plain `@register` on an annotated function.")
         if implementation is None:
             return lambda f: register(cls, f)
         # type(1) is the name "int", and so is the key of the function int
@@ -242,6 +249,7 @@ def singledispatch(func):
         return dispatch(type(args[0]))(*args, **kw)
 
     update_wrapper(wrapper, func)
+    register.__by_annotation__ = True   # the compiler gives it the type of `@area.register` over `def _(shape: Circle)`
     wrapper.register = register
     wrapper.dispatch = lambda cls: dispatch(cls if hasattr(cls, "__mro__") else cls.__name__)
     return wrapper

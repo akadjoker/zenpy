@@ -151,6 +151,8 @@ namespace zen
         "MUL_AUG", "DIV_AUG", "IDIV_AUG", "MOD_AUG", "POW_AUG", "SHL_AUG", "SHR_AUG", "ADDI_AUG", "SUBI_AUG",
         "COLD",
         "NEWTUPLE",
+        "SETFIELD_BACK",
+        "SETINDEX_BACK",
     };
 
     /* Indexed by OpCode: opcode_name() reads it as s_opnames[(int)op], so an
@@ -425,7 +427,7 @@ namespace zen
                                                           "local with a value", "free variable with a value",
                                                           "abstract method", "docstring of a class", "exception for __exit__", "match a list",
                                                           "match a dict", "rest of a dict", "match a class", "match an attribute",
-                                                          "variable of a class", "update of __dict__", "item of __dict__", "cause of an exception"};
+                                                          "variable of a class", "update of __dict__", "item of __dict__", "cause of an exception", "slice object", "register of singledispatch"};
             printf("%s R[%d], R[%d]", c < COLD_COUNT ? kinds[c] : "?", a, b);
             break;
         }
@@ -715,6 +717,7 @@ namespace zen
             break;
         }
         case OP_SETFIELD:
+        case OP_SETFIELD_BACK:
         {
             const char *fn = const_str(func, b);
             if (fn)
@@ -755,6 +758,7 @@ namespace zen
             printf("R[%d] = R[%d][R[%d]]", a, b, c);
             break;
         case OP_SETINDEX:
+        case OP_SETINDEX_BACK:
             printf("R[%d][R[%d]] = R[%d]", a, b, c);
             break;
         case OP_DELINDEX:

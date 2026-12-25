@@ -922,7 +922,7 @@ namespace zen
                 }
                 advance(); /* prime current_ */
 
-                int expr_reg = expression(-1);
+                int expr_reg = tuple_expression(-1); /* f"{a, b}" is a tuple */
                 const TokenType left_over = current_.type;
 
                 /* Restore lexer */
@@ -1080,7 +1080,30 @@ namespace zen
             state_->next_reg = (dest >= 0 && top > reg + 1) ? top : reg + 1;
             return reg;
         }
+        if (in_class_ && check(TOK_DOT))
+        {
+            const int reg = builtin_base_method(token, dest);
+            if (reg >= 0)
+                return reg;
+        }
         return named_variable(token, dest, can_assign);
+    }
+
+    /* `dict.__init__(self, ...)` in a method: the class that stands for dict as a parent. -1: it is not that. */
+    int Compiler::builtin_base_method(const Token &type, int dest)
+    {
+        const char *const base = builtin_base_class(type);
+        if (!base || !class_has_parent_)
+            return -1;
+        const LexerState ls = lexer_.save_state();
+        const bool receiver = lexer_.next_token().type == TOK_IDENTIFIER && lexer_.next_token().type == TOK_LPAREN;
+        const Token first = receiver ? lexer_.next_token() : type;
+        lexer_.restore_state(ls);
+        if (!receiver || (first.type != TOK_SELF && !token_is(first, "self") && !token_is(first, "cls")) || name_is_rebound(type))
+            return -1;
+        const int reg = dest >= 0 ? dest : alloc_reg();
+        script_module_class(reg, "_builtin_bases", base, type.line);
+        return reg;
     }
 
     /* =========================================================
@@ -2555,7 +2578,7 @@ namespace zen
         case ReceiverOrigin::FIELD:
         {
             const int name = name_operand(o.c, line);
-            e.emit_abc(OP_SETFIELD, o.parent, name, obj, line);
+            e.emit_abc(OP_SETFIELD_BACK, o.parent, name, obj, line);
             break;
         }
         case ReceiverOrigin::FIELD_IDX:
@@ -2565,7 +2588,7 @@ namespace zen
         {
             const int name = name_operand(o.name_ki, line);
             e.emit_abc(OP_SETFIELD_IDXC, o.parent, o.c, obj, line);
-            e.emit((uint32_t)ZEN_ENCODE(OP_SETFIELD, o.parent, name, obj), line);
+            e.emit((uint32_t)ZEN_ENCODE(OP_SETFIELD_BACK, o.parent, name, obj), line);
             break;
         }
         case ReceiverOrigin::GLOBAL:
@@ -2575,7 +2598,7 @@ namespace zen
             e.emit_abc(OP_SETUPVAL, obj, o.bx, 0, line);
             break;
         case ReceiverOrigin::INDEX:
-            e.emit_abc(OP_SETINDEX, o.parent, o.c, obj, line);
+            e.emit_abc(OP_SETINDEX_BACK, o.parent, o.c, obj, line);
             break;
         case ReceiverOrigin::NONE:
             break;
@@ -2651,8 +2674,10 @@ namespace zen
         ReceiverOrigin origin;
         if (can_assign)
             capture_receiver_origin(obj, origin);
-        consume(TOK_IDENTIFIER, "Expected field name after '.'.");
+        if (!match(TOK_UNDERSCORE))
+            consume(TOK_IDENTIFIER, "Expected field name after '.'.");
         Token field = previous_;
+        field.type = TOK_IDENTIFIER;
 
         /* `self.x: int = 5`: the annotation of an attribute is read and dropped, then the `=` is taken as usual */
         if (can_assign == kStatementAssign && check(TOK_COLON) && !inject_here())
@@ -3307,7 +3332,9 @@ namespace zen
         {
             if (check(TOK_RBRACKET))
                 break;
-            int elem = expression(-1);
+            int elem = check(TOK_COLON) ? -1 : expression(-1);
+            if (check(TOK_COLON))
+                elem = slice_object(elem);
             state_->emitter.emit_abc(OP_APPEND, tup, elem, 0, previous_.line);
             free_reg(elem);
             count++;
@@ -3324,14 +3351,15 @@ namespace zen
 
     int Compiler::subscript_expr(int obj, int dest, AssignLevel can_assign)
     {
-        /* Slice: a[start:stop:step]. */
-        if (check(TOK_COLON))
-            return slice_expr(obj, dest, -1, can_assign);
+        int index = check(TOK_COLON) ? -1 : expression(-1);
 
-        int index = expression(-1);
-
+        /* Slice: a[start:stop:step]; m[1:, 0] is an index that has a slice in it. */
         if (check(TOK_COLON))
-            return slice_expr(obj, dest, index, can_assign);
+        {
+            if (!slice_in_tuple_ahead())
+                return slice_expr(obj, dest, index, can_assign);
+            index = slice_object(index);
+        }
 
         index = subscript_tuple_tail(index);
 
@@ -3432,6 +3460,58 @@ namespace zen
 
     int Compiler::slice_operands(int start_reg)
     {
+        const int base = slice_parts(start_reg);
+        consume(TOK_RBRACKET, "Expected ']' after slice.");
+        return base;
+    }
+
+    /* current_ is the ':' of a slice: does a comma come before the ']' that ends the index? */
+    bool Compiler::slice_in_tuple_ahead()
+    {
+        const LexerState ls = lexer_.save_state();
+        int depth = 0;
+        bool comma = false;
+        for (;;)
+        {
+            const TokenType t = lexer_.next_token().type;
+            if (t == TOK_EOF || t == TOK_ERROR || (depth == 0 && t == TOK_RBRACKET))
+                break;
+            if (t == TOK_LAMBDA)
+            {
+                /* the commas of its parameters */
+                TokenType p;
+                do
+                    p = lexer_.next_token().type;
+                while (p != TOK_COLON && p != TOK_EOF && p != TOK_ERROR);
+                continue;
+            }
+            if (t == TOK_LPAREN || t == TOK_LBRACKET || t == TOK_LBRACE)
+                depth++;
+            else if (t == TOK_RPAREN || t == TOK_RBRACKET || t == TOK_RBRACE)
+                depth--;
+            else if (t == TOK_COMMA && depth == 0)
+            {
+                comma = true;
+                break;
+            }
+        }
+        lexer_.restore_state(ls);
+        return comma;
+    }
+
+    /* start:stop:step as an object of the class slice, for an index of several parts */
+    int Compiler::slice_object(int start_reg)
+    {
+        const bool reuse = start_reg >= 0 && !is_local_reg(start_reg);
+        const int base = slice_parts(start_reg);
+        const int reg = reuse ? start_reg : base;
+        state_->emitter.emit_abc(OP_COLD, reg, base, COLD_MAKE_SLICE, previous_.line);
+        state_->next_reg = reg + 1;
+        return reg;
+    }
+
+    int Compiler::slice_parts(int start_reg)
+    {
         int line = previous_.line;
         int base = alloc_reg(); /* start */
 
@@ -3451,7 +3531,7 @@ namespace zen
         int stop_reg = alloc_reg(); /* must be base+1 */
 
         /* stop */
-        if (check(TOK_RBRACKET) || check(TOK_COLON))
+        if (check(TOK_RBRACKET) || check(TOK_COLON) || check(TOK_COMMA))
         {
             state_->emitter.emit_abc(OP_LOADNIL, stop_reg, 0, 0, line);
         }
@@ -3467,7 +3547,7 @@ namespace zen
         int step_reg = alloc_reg(); /* must be base+2 */
         if (match(TOK_COLON))
         {
-            if (check(TOK_RBRACKET))
+            if (check(TOK_RBRACKET) || check(TOK_COMMA))
                 state_->emitter.emit_abc(OP_LOADNIL, step_reg, 0, 0, line);
             else
             {
@@ -3481,8 +3561,6 @@ namespace zen
         {
             state_->emitter.emit_abc(OP_LOADNIL, step_reg, 0, 0, line);
         }
-
-        consume(TOK_RBRACKET, "Expected ']' after slice.");
         return base;
     }
 
@@ -4256,12 +4334,18 @@ namespace zen
                 free_reg(base);
                 return dest;
             }
-            error("Cannot use 'super' in a class with no parent.");
-            return dest >= 0 ? dest : alloc_reg();
         }
 
         /* self is the receiver — copy to temp base reg */
         int base = alloc_reg();
+        Token parent = current_class_parent_;
+        if (!class_has_parent_) /* what object has: super().__repr__(). Read as a name, to have its global. */
+        {
+            parent = method_name;
+            parent.start = "object";
+            parent.length = 6;
+            named_variable(parent, base, kNoAssign);
+        }
         if (method == state_)
             emit_move(base, 0); /* reg 0 = self */
         else
@@ -4277,8 +4361,7 @@ namespace zen
             const int cls = alloc_reg();
             const int name_reg = alloc_reg();
             state_->emitter.emit_abx(OP_GETGLOBAL, cls,
-                                     find_or_add_global(current_class_parent_.start, current_class_parent_.length),
-                                     method_name.line);
+                                     find_or_add_global(parent.start, parent.length), method_name.line);
             state_->emitter.emit_abx(OP_LOADK, name_reg,
                                      state_->emitter.add_string_constant(method_name.start, method_name.length),
                                      method_name.line);
@@ -4296,8 +4379,7 @@ namespace zen
         consume(TOK_RPAREN, "Expected ')' after arguments.");
 
         /* The parent is read from its global when the call runs. */
-        int parent_gidx = find_or_add_global(
-            current_class_parent_.start, current_class_parent_.length);
+        int parent_gidx = find_or_add_global(parent.start, parent.length);
 
         int sel = vm_->intern_selector(method_name.start, method_name.length);
         int name_ki = state_->emitter.add_string_constant(

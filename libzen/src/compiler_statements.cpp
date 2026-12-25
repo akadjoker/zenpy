@@ -8,6 +8,7 @@
 */
 
 #include "compiler.h"
+#include <ct/string.hpp>
 #include <ct/vector.hpp>
 #include <cstdlib>
 
@@ -130,6 +131,8 @@ namespace zen
                 if (value != reg)
                     emit_move(reg, value);
                 state_->next_reg = reg + 1;
+                if (token_is(previous_, "register") && check(TOK_NEWLINE))
+                    register_by_annotation(reg);
                 pending_decorator_regs_[pending_decorator_count_++] = reg;
                 consume(TOK_NEWLINE, "Expected newline after decorator.");
             }
@@ -206,16 +209,16 @@ namespace zen
     {
         if (!match(TOK_COLON))
             return;
-        if (check(TOK_STRING) || check(TOK_FSTRING))
+        if (!check(TOK_IDENTIFIER)) /* 'list[int]', None, (int, float) */
         {
-            advance(); /* e.g. 'list[int]' */
+            skip_return_type();
             return;
         }
-        consume(TOK_IDENTIFIER, "Expected type name.");
+        advance();
         Token type_tok = previous_;
         bool simple = !check(TOK_DOT) && !check(TOK_LBRACKET);
         while (match(TOK_DOT)) consume(TOK_IDENTIFIER, "Expected type name.");
-        if (simple && skip_nullable_suffix())
+        if (skip_nullable_suffix() || (!check(TOK_LBRACKET) && !check(TOK_COMMA) && !check(TOK_EQ) && !check(TOK_RPAREN)))
             simple = false; /* a real union (A | B): no single class to promise */
         if (match(TOK_LBRACKET))
         {
@@ -235,8 +238,10 @@ namespace zen
                 else advance();
             }
             skip_nullable_suffix(); /* list[int] | None */
+            skip_annotation_rest();
             return;
         }
+        skip_annotation_rest();
         if (simple && param_reg >= 0)
             set_local_type_hint(param_reg, type_tok);
     }
@@ -766,6 +771,14 @@ namespace zen
     }
 
     /* A parameter is a local of the function being built: the same name twice is a SyntaxError in Python. */
+    /* `_` is a name here (`lambda _: 0`, `*_`), not the pattern of a match. */
+    void Compiler::param_name(const char *expected)
+    {
+        if (!match(TOK_UNDERSCORE))
+            consume(TOK_IDENTIFIER, expected);
+        previous_.type = TOK_IDENTIFIER;
+    }
+
     int Compiler::declare_param(const Token &name)
     {
         for (int i = 0; i < state_->local_count; i++)
@@ -796,7 +809,7 @@ namespace zen
                 continue; /* positional-only marker: the parameters stay as they are */
             if (match(TOK_DSTAR))
             {
-                consume(TOK_IDENTIFIER, "Expected parameter name after '**'.");
+                param_name("Expected parameter name after '**'.");
                 p.kw_reg = declare_param(previous_);
                 p.has_kwargs = true;
                 if (!lambda && match(TOK_COLON))
@@ -811,7 +824,7 @@ namespace zen
                 seen_star = true;
                 if (check(TOK_COMMA) || check(end))
                     continue; /* bare *: what follows is keyword-only, and stays a plain parameter while it can */
-                consume(TOK_IDENTIFIER, "Expected parameter name after '*'.");
+                param_name("Expected parameter name after '*'.");
                 declare_param(previous_);
                 if (!lambda && match(TOK_COLON))
                     skip_return_type();
@@ -821,7 +834,7 @@ namespace zen
                 continue;
             }
             if (!match(TOK_SELF)) /* the wrapper of a decorator is written def run(self, *args) */
-                consume(TOK_IDENTIFIER, "Expected parameter name.");
+                param_name("Expected parameter name.");
             const Token name = previous_;
             int param_reg = declare_param(name);
             if (!lambda)
@@ -959,6 +972,40 @@ namespace zen
         }
     }
 
+    /* `@area.register` over `def _(shape: Circle)`: the register() of functools.singledispatch gets the type from the
+    ** annotation, which no function keeps: read here from the def that follows. Any other register() is left alone. */
+    void Compiler::register_by_annotation(int decorator)
+    {
+        const LexerState ls = lexer_.save_state();
+        const Token cur = current_, prev = previous_;
+        advance();
+        while (match(TOK_AT)) /* the decorators between them */
+        {
+            while (!check(TOK_NEWLINE) && !check(TOK_EOF))
+                advance();
+            match(TOK_NEWLINE);
+        }
+        if (match(TOK_DEF) && (match(TOK_IDENTIFIER) || match(TOK_UNDERSCORE)) && match(TOK_LPAREN) &&
+            (match(TOK_IDENTIFIER) || match(TOK_UNDERSCORE)) && match(TOK_COLON) && !check(TOK_STRING))
+        {
+            const int made = alloc_reg();
+            state_->emitter.emit_abc(OP_COLD, made, decorator, COLD_BY_ANNOTATION, cur.line);
+            const int jump = state_->emitter.emit_jump(OP_JMPIFNOT, made, cur.line);
+            emit_move(made, decorator);
+            const int type = alloc_reg();
+            const int value = expression(type);
+            if (value != type)
+                emit_move(type, value);
+            state_->emitter.emit_abc(OP_CALL, made, 1, 1, cur.line);
+            emit_move(decorator, made);
+            state_->emitter.patch_jump(jump);
+            state_->next_reg = decorator + 1;
+        }
+        lexer_.restore_state(ls);
+        current_ = cur;
+        previous_ = prev;
+    }
+
     /* The class after its decorators: `C = d1(d2(C))` once the class is made. The decorators are taken off the pending
     ** list first, or the first def inside the class (or after it) would get them. */
     void Compiler::decorated_class()
@@ -989,8 +1036,10 @@ namespace zen
         pending_decorator_count_ = 0;
         if (function_nesting_too_deep())
             return;
-        consume(TOK_IDENTIFIER, "Expected function name.");
+        if (!match(TOK_UNDERSCORE))
+            consume(TOK_IDENTIFIER, "Expected function name.");
         Token name = previous_;
+        name.type = TOK_IDENTIFIER;
 
         /* `def f<T, U>(...)` receives T and U as hidden leading runtime
         ** parameters.  They may then be used or forwarded inside the body. */
@@ -1236,25 +1285,84 @@ namespace zen
     /* The bases of a class, after its '(' and up to its ')'. There is one parent at most; `object`, Generic[...],
     ** Protocol[...], metaclass=ABCMeta and an ABC next to a parent say nothing the class needs. The register that holds
     ** the parent, or -1; parent_name is the global super() finds it by. */
-    int Compiler::class_parent(Token &parent_name)
+    /* After the name of `def __ne__`: is the body only `return not ...`? */
+    bool Compiler::ne_is_not_eq()
+    {
+        const LexerState ls = lexer_.save_state();
+        Token t = current_;
+        int depth = 0;
+        do
+        {
+            depth += t.type == TOK_LPAREN || t.type == TOK_LBRACKET ? 1 : t.type == TOK_RPAREN || t.type == TOK_RBRACKET ? -1 : 0;
+            t = lexer_.next_token();
+        } while (t.type != TOK_EOF && t.type != TOK_ERROR && !(depth == 0 && t.type == TOK_COLON));
+        do
+            t = lexer_.next_token();
+        while (t.type == TOK_NEWLINE || t.type == TOK_INDENT || t.type == TOK_STRING);
+        const bool same = t.type == TOK_RETURN && lexer_.next_token().type == TOK_NOT;
+        lexer_.restore_state(ls);
+        return same;
+    }
+
+    /* The class of _builtin_bases.py a class that derives from the builtin type gets, or nullptr. */
+    const char *Compiler::builtin_base_class(const Token &type)
+    {
+        return token_is(type, "dict") ? "DictBase" : token_is(type, "list") ? "ListBase"
+                                                  : token_is(type, "tuple") ? "TupleBase" : nullptr;
+    }
+
+    /* R[reg] = the class `name` of a module of zenpy's own, imported here whatever names the script has. */
+    void Compiler::script_module_class(int reg, const char *module, const char *name, int line)
+    {
+        emit_import(reg, module, (int)strlen(module), line);
+        const int ki = state_->emitter.add_string_constant(name, (int)strlen(name));
+        state_->emitter.emit_abc(OP_GETFIELD, reg, reg, name_operand(ki, line), line);
+    }
+
+    int Compiler::class_parent(Token &parent_name, int &keywords)
     {
         int parent = -1;
+        const char *mixed = nullptr; /* the class of enum.py for `(str, Enum)` */
+        const auto from_module = [&](const char *module, const char *name, int line) {
+            if (parent < 0)
+                parent = alloc_reg();
+            script_module_class(parent, module, name, line);
+            parent_name = hidden_name('p');
+            state_->emitter.emit_abx(OP_SETGLOBAL, parent, find_or_add_global(parent_name.start, parent_name.length), line);
+        };
         bool parent_is_abc = false;
         while (!check(TOK_RPAREN) && !check(TOK_EOF) && !had_error_)
         {
             if (next_is_keyword_arg())
             {
-                const bool metaclass = token_is(current_, "metaclass");
+                const Token key = current_;
+                const bool metaclass = token_is(key, "metaclass");
                 advance();
                 advance();
+                if (!metaclass) /* class Square(Shape, tag="sq"): for __init_subclass__ */
+                {
+                    if (keywords < 0)
+                    {
+                        keywords = alloc_reg();
+                        state_->emitter.emit_abc(OP_NEWMAP, keywords, 0, 0, key.line);
+                    }
+                    const int name = alloc_reg();
+                    state_->emitter.emit_abx(OP_LOADK, name, state_->emitter.add_string_constant(key.start, key.length), key.line);
+                    const int value = expression(-1);
+                    state_->emitter.emit_abc(OP_SETINDEX, keywords, name, value, key.line);
+                    release_regs_to(keywords + 1);
+                    if (!match(TOK_COMMA))
+                        break;
+                    continue;
+                }
                 Token last = current_;
                 while (check(TOK_IDENTIFIER) || check(TOK_DOT))
                 {
                     last = current_;
                     advance();
                 }
-                if (!metaclass || !token_is(last, "ABCMeta"))
-                    error_at(last, "A class takes no keyword here but metaclass=ABCMeta: zenpy has no metaclasses.");
+                if (!token_is(last, "ABCMeta"))
+                    error_at(last, "Only metaclass=ABCMeta: zenpy has no metaclasses (see __init_subclass__).");
             }
             else
             {
@@ -1270,8 +1378,30 @@ namespace zen
                     last = current_;
                     consume(TOK_IDENTIFIER, "Expected parent class name.");
                 }
+                dotted = dotted || check(TOK_LPAREN); /* class P(namedtuple("P", "x y")) */
                 const bool abc = token_is(last, "ABC");
-                if (is_marker_base(last, current_) || (abc && parent >= 0))
+                const bool builtin = !dotted && (parent < 0 || parent_is_abc) && !name_is_rebound(first);
+                if (mixed)
+                {
+                    if (!token_is(last, "Enum"))
+                        error_at(last, "Only an Enum can follow str or int here: class Color(str, Enum).");
+                    from_module("enum", mixed, first.line);
+                    mixed = nullptr;
+                }
+                else if (builtin && parent < 0 && check(TOK_COMMA) && (token_is(first, "str") || token_is(first, "int")))
+                    mixed = token_is(first, "str") ? "_StrMixin" : "_IntMixin";
+                else if (builtin && builtin_base_class(first))
+                {
+                    if (check(TOK_LBRACKET))
+                        skip_brackets(); /* class Scope(dict[str, int]) */
+                    from_module("_builtin_bases", builtin_base_class(first), first.line);
+                    parent_is_abc = false;
+                }
+                else if (builtin && (token_is(first, "str") || token_is(first, "int") || token_is(first, "float") ||
+                                     token_is(first, "set") || token_is(first, "frozenset")))
+                    error_at(first, "A class can derive from dict, list and tuple, not from the other builtin types: keep the "
+                                    "value in a field.");
+                else if (is_marker_base(last, current_) || (abc && parent >= 0))
                 {
                     if (check(TOK_LBRACKET))
                         skip_brackets();
@@ -1302,6 +1432,12 @@ namespace zen
                     else
                     {
                         parent_name = first;
+                        if (in_class_ && class_body_field(first) >= 0) /* a class written before it in the same body */
+                        {
+                            const Token whole = nested_class_name(current_class_.start, current_class_.length, first);
+                            if (find_sig_class(whole.start, whole.length))
+                                parent_name = whole;
+                        }
                         const int value = named_variable(first, parent, kNoAssign);
                         if (value != parent)
                             emit_move(parent, value);
@@ -1313,6 +1449,8 @@ namespace zen
             if (!match(TOK_COMMA))
                 break;
         }
+        if (mixed)
+            error("Only an Enum can follow str or int here: class Color(str, Enum).");
         return parent;
     }
 
@@ -1376,7 +1514,7 @@ namespace zen
         }
         if (d.count > 0)
             d.arg = alloc_reg(); /* right after the last one, before the def can put a local there */
-        if (!check(TOK_DEF) && !check(TOK_ASYNC))
+        if (!check(TOK_DEF) && !check(TOK_ASYNC) && !check(TOK_CLASS))
         {
             error_at_current("Expected 'def' after the decorator.");
             return false;
@@ -1494,13 +1632,58 @@ namespace zen
             end_statement();
     }
 
-    void Compiler::class_declaration()
+    /* The name a class written in the body of another has among the globals: `List.Node`, which no script can write or
+    ** hide. scan_signatures() records its methods under the same one. */
+    Token Compiler::nested_class_name(const char *owner, int owner_len, const Token &name)
+    {
+        ct::String text;
+        text.append(owner, (size_t)owner_len);
+        text += ".";
+        text.append(name.start, (size_t)name.length);
+        Token whole = name;
+        whole.start = intern_string(gc_, text.c_str(), (int)text.size(), hash_string(text.c_str(), (int)text.size()))->chars;
+        whole.length = (int)text.size();
+        return whole;
+    }
+
+    /* `class Node:` in a class body: a class like any other, then the value of the field `Node`. */
+    void Compiler::nested_class(const MethodDecorators &deco)
+    {
+        advance();
+        const Token name = current_;
+        const Token whole = nested_class_name(current_class_.start, current_class_.length, name);
+        const int value = deco.count > 0 ? deco.arg : alloc_reg();
+        class_declaration(&whole);
+        if (had_error_)
+            return;
+        const int gidx = find_or_add_global(whole.start, whole.length);
+        state_->emitter.emit_abx(OP_GETGLOBAL, value, gidx, name.line);
+        for (int i = deco.count - 1; i >= 0; i--)
+            state_->emitter.emit_abc(OP_CALL, deco.regs[i], 1, 1, name.line);
+        if (deco.count > 0)
+            state_->emitter.emit_abx(OP_SETGLOBAL, deco.regs[0], gidx, name.line);
+        if (class_has_method(name))
+            error_field_hides_method(name);
+        const int field = add_class_field(token_string(name));
+        if (field < 0 || class_field_default_count_ >= kMaxClassFields)
+        {
+            error("Too many fields in class body.");
+            return;
+        }
+        ClassFieldDefault &def = class_field_defaults_[class_field_default_count_++];
+        def.field_index = field;
+        def.const_index = -1;
+        def.reg = deco.count > 0 ? deco.regs[0] : value;
+        state_->next_reg = def.reg + 1;
+    }
+
+    void Compiler::class_declaration(const Token *nested)
     {
         if (function_nesting_too_deep())
             return;
-        const ClassTables around(*this);
         consume(TOK_IDENTIFIER, "Expected class name.");
-        Token name = previous_;
+        const Token own_name = previous_;
+        Token name = nested ? *nested : own_name;
 
         char name_buf[256];
         int len = name.length < 255 ? name.length : 255;
@@ -1512,16 +1695,17 @@ namespace zen
         int class_reg = alloc_reg();
 
         /* Check for parent class: class Child(Parent): */
-        int parent_reg = -1;
+        int parent_reg = -1, keywords_reg = -1;
         Token parent_name_tok;
         parent_name_tok.type = TOK_EOF;
         if (check(TOK_LBRACKET))
             skip_brackets(); /* class Stack[T] */
         if (match(TOK_LPAREN))
         {
-            parent_reg = class_parent(parent_name_tok);
+            parent_reg = class_parent(parent_name_tok, keywords_reg);
             consume(TOK_RPAREN, "Expected ')' after parent class.");
         }
+        const ClassTables around(*this); /* the parent can be a name of the class body around this one */
 
         /* Initialise field index table: inherit from parent or start fresh */
         const bool prev_layout_open = class_layout_open_;
@@ -1542,7 +1726,7 @@ namespace zen
         const int prev_field_default_count = class_field_default_count_;
         class_field_default_count_ = 0;
 
-        ObjString *class_name = token_string(name);
+        ObjString *class_name = token_string(own_name);
         int name_ki = state_->emitter.add_constant(val_obj((Obj *)class_name));
         int c_operand = (parent_reg >= 0) ? parent_reg : 255;
         const int name_operand_b = name_operand(name_ki, name.line);
@@ -1562,10 +1746,12 @@ namespace zen
         CompilerState *const prev_body_state = class_body_state_;
         const int prev_body_reg = class_body_reg_;
         const char *const prev_body_done = class_body_done_;
+        const char *const prev_body_from = class_body_from_;
         const bool prev_names_hidden = class_names_hidden_;
         class_body_state_ = state_;
         class_body_reg_ = class_reg;
-        class_body_done_ = name.start;
+        class_body_done_ = own_name.start;
+        class_body_from_ = own_name.start;
         class_names_hidden_ = false;
         in_class_ = true;
         current_class_ = name;
@@ -1613,18 +1799,20 @@ namespace zen
             if (match(TOK_DEF))
             {
                 /* Method definition */
-                /* __new__ is static and __init_subclass__ a class method, written or not */
-                const int method_kind = token_is(current_, "__new__") ? 1 : token_is(current_, "__init_subclass__") ? 2 : deco.kind;
+                /* __new__ is static and __init_subclass__ a class method, written or not; so is the one enum calls */
+                const int method_kind = token_is(current_, "__new__") || token_is(current_, "_generate_next_value_") ? 1 : token_is(current_, "__init_subclass__") || token_is(current_, "__class_getitem__") ? 2 : deco.kind;
                 /* A decorator gets a function it can call as any other: the receiver is its first parameter, and nothing
                 ** promises that it is an instance of the class. */
                 const bool wrapped = deco.count > 0;
                 const bool no_receiver = wrapped && method_kind == 1;
-                consume(TOK_IDENTIFIER, "Expected method name.");
+                if (!match(TOK_UNDERSCORE))
+                    consume(TOK_IDENTIFIER, "Expected method name.");
                 Token method_name = previous_;
+                method_name.type = TOK_IDENTIFIER;
                 if (deco.property_name.length > 0 && !identifiers_equal(deco.property_name, method_name))
                     error_at(method_name, "The setter or deleter of a property has the name of the property.");
                 if (method_kind != 0 && method_kind == deco.kind && !token_is(method_name, "__new__") &&
-                    !token_is(method_name, "__init_subclass__") && method_name.length > 4 && memcmp(method_name.start, "__", 2) == 0 &&
+                    !token_is(method_name, "__init_subclass__") && !token_is(method_name, "__class_getitem__") && method_name.length > 4 && memcmp(method_name.start, "__", 2) == 0 &&
                     memcmp(method_name.start + method_name.length - 2, "__", 2) == 0)
                     error_at(method_name, "A special method (__name__) cannot be a @staticmethod or @classmethod.");
                 if (!class_layout_open_ && lookup_class_field(token_string(method_name)) >= 0)
@@ -1650,6 +1838,8 @@ namespace zen
                         const size_t n = strlen(ig.name);
                         if ((size_t)method_name.length == n && memcmp(method_name.start, ig.name, n) == 0)
                         {
+                            if (&ig == kIgnored && ne_is_not_eq())
+                                break; /* `return not self == other`: what != does */
                             char msg[256];
                             snprintf(msg, sizeof msg, "%s is not supported: %s.", ig.name, ig.why);
                             error_at(method_name, msg);
@@ -1754,13 +1944,7 @@ namespace zen
                     advance();
                     state_->locals[0].name = previous_;
                     if (match(TOK_COLON))
-                    {
-                        if (!match(TOK_STRING))
-                        {
-                            consume(TOK_IDENTIFIER, "Expected type name.");
-                            while (match(TOK_DOT)) consume(TOK_IDENTIFIER, "Expected type name.");
-                        }
-                    }
+                        skip_return_type();
                     if (check(TOK_EQ))
                         error("The first parameter of a method is the receiver and takes no default.");
                     match(TOK_COMMA);
@@ -1947,18 +2131,15 @@ namespace zen
                 Token field_class_tok;
                 if (match(TOK_COLON))
                 {
-                    if (check(TOK_STRING) || check(TOK_FSTRING) || check(TOK_NONE))
-                    {
-                        advance();
-                        skip_nullable_suffix();
-                    }
+                    if (!check(TOK_IDENTIFIER))
+                        skip_return_type();
                     else
                     {
-                        consume(TOK_IDENTIFIER, "Expected type name after ':'.");
+                        advance();
                         field_class_tok = previous_;
                         has_field_class = !check(TOK_DOT) && !check(TOK_LBRACKET);
                         while (match(TOK_DOT)) consume(TOK_IDENTIFIER, "Expected type name.");
-                        if (has_field_class && skip_nullable_suffix())
+                        if (skip_nullable_suffix())
                             has_field_class = false;
                         if (match(TOK_LBRACKET))
                         {
@@ -1971,6 +2152,8 @@ namespace zen
                             }
                             skip_nullable_suffix();
                         }
+                        has_field_class = has_field_class && (check(TOK_EQ) || check(TOK_NEWLINE) || check(TOK_SEMICOLON));
+                        skip_annotation_rest();
                     }
                 }
 
@@ -2068,8 +2251,10 @@ namespace zen
             }
             else if (check(TOK_CLASS))
             {
-                error_at_current("A class inside a class body is not supported; define it at module level.");
-                advance();
+                if (deco.kind || deco.property || deco.abstract)
+                    error_at_current("Expected 'def' after the decorator.");
+                nested_class(deco);
+                class_body_done_ = previous_.start;
             }
             else
             {
@@ -2168,7 +2353,7 @@ namespace zen
         for (int di = class_field_default_count_ - 1; di >= prev_field_default_count; di--)
             if (class_field_defaults_[di].reg >= 0)
                 free_reg(class_field_defaults_[di].reg);
-        release_regs_to(class_reg + 1); /* what several fields were unpacked from */
+        release_regs_to((keywords_reg >= 0 ? keywords_reg : class_reg) + 1); /* what several fields were unpacked from */
         class_field_default_count_ = prev_field_default_count;
 
         /* Flatten the parent's vtable into this class's now-complete vtable
@@ -2182,9 +2367,9 @@ namespace zen
         /* Game-facing classes are closed after their declaration. This
         ** prevents runtime method replacement from invalidating the static
         ** assumptions used by OP_INVOKE_VT. */
-        state_->emitter.emit_abc(OP_CLASSSEAL, class_reg, 0, 0, name.line);
+        state_->emitter.emit_abc(OP_CLASSSEAL, class_reg, keywords_reg >= 0 ? keywords_reg : 0, keywords_reg >= 0, name.line);
 
-        free_reg(class_reg);
+        release_regs_to(class_reg);
 
         /* Save the completed class field table for potential subclasses */
         save_class_fields(name);
@@ -2193,6 +2378,7 @@ namespace zen
         class_body_state_ = prev_body_state;
         class_body_reg_ = prev_body_reg;
         class_body_done_ = prev_body_done;
+        class_body_from_ = prev_body_from;
         class_names_hidden_ = prev_names_hidden;
         class_layout_open_ = prev_layout_open;
         class_vm_root_ = prev_vm_root;
@@ -2717,19 +2903,15 @@ namespace zen
                     bool has_array_element_type = false;
                     Token type_tok;
                     Token array_element_tok;
-                    if (check(TOK_STRING) || check(TOK_FSTRING))
-                    {
-                        advance(); /* quoted type hint like 'list[int]' */
-                    }
-                    else if (match(TOK_NONE))
-                        skip_nullable_suffix();
-                    else if (check(TOK_IDENTIFIER))
+                    if (!check(TOK_IDENTIFIER)) /* 'list[int]', None */
+                        skip_return_type();
+                    else
                     {
                         type_tok = current_;
                         advance();
                         has_simple_type = !check(TOK_DOT) && !check(TOK_LBRACKET);
                         while (match(TOK_DOT)) consume(TOK_IDENTIFIER, "Expected type name.");
-                        if (has_simple_type && skip_nullable_suffix())
+                        if (skip_nullable_suffix())
                             has_simple_type = false;
                         if (match(TOK_LBRACKET))
                         {
@@ -2754,6 +2936,8 @@ namespace zen
                             if (skip_nullable_suffix())
                                 has_array_element_type = false;
                         }
+                        has_simple_type = has_simple_type && (check(TOK_EQ) || check(TOK_NEWLINE) || check(TOK_SEMICOLON));
+                        skip_annotation_rest();
                     }
                     if (match(TOK_EQ))
                     {
@@ -4825,7 +5009,9 @@ namespace zen
 
         consume(TOK_LBRACKET, "Expected '[' after 'del' target.");
         int key = check(TOK_COLON) ? -1 : expression(-1);
-        if (check(TOK_COLON))
+        if (check(TOK_COLON) && slice_in_tuple_ahead())
+            key = slice_object(key);
+        else if (check(TOK_COLON))
         {
             const int base = slice_operands(key);
             state_->emitter.emit_abc(OP_COLD, container, base, COLD_DEL_SLICE, previous_.line);
@@ -5786,6 +5972,12 @@ namespace zen
         /* Single-line block: `if cond: stmt` or `if cond: stmt; stmt2` */
         if (!check(TOK_NEWLINE) && !check(TOK_EOF))
         {
+            if (body && check(TOK_STRING))
+            {
+                const TokenType next = peek_token().type;
+                if (next == TOK_SEMICOLON || next == TOK_NEWLINE)
+                    state_->doc = string_token_constant(current_) + 1;
+            }
             begin_scope();
             declaration();
             while (match(TOK_SEMICOLON) && !check(TOK_NEWLINE) && !check(TOK_EOF))

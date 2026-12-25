@@ -222,13 +222,12 @@
     {                                                                                                         \
         if (__builtin_expect(is_missing_field(v), 0))                                                         \
         {                                                                                                     \
-            (v) = instance_field((inst), (idx));                                                              \
-            if (is_missing_field(v))                                                                          \
-            {                                                                                                 \
-                const ObjClass *fk_ = (inst)->klass;                                                          \
-                RT_ERROR("AttributeError: '%s' object has no attribute '%s'", fk_->name->chars,               \
-                         (idx) < fk_->num_fields && fk_->field_names[idx] ? fk_->field_names[idx]->chars : "?"); \
-            }                                                                                                 \
+            SAVE_IP();                                                                                        \
+            const Value *const held_ = missing_field_value((inst), (idx));                                    \
+            if (!held_)                                                                                       \
+                ERROR_EXIT();                                                                                 \
+            (v) = *held_;                                                                                     \
+            LOAD_STATE();                                                                                     \
         }                                                                                                     \
     } while (0)
 
@@ -549,6 +548,7 @@
             &&lbl_OP_MUL, &&lbl_OP_DIV, &&lbl_OP_IDIV, &&lbl_OP_MOD, &&lbl_OP_POW, &&lbl_OP_SHL, &&lbl_OP_SHR, &&lbl_OP_ADDI, &&lbl_OP_SUBI, /* OP_MUL_AUG .. OP_SUBI_AUG */
             &&lbl_OP_COLD,
             &&lbl_OP_NEWTUPLE,
+            &&lbl_OP_SETFIELD, &&lbl_OP_SETINDEX, /* OP_SETFIELD_BACK, OP_SETINDEX_BACK */
         };
 
         /* Same rule as s_opnames in debug.cpp, and worse when it breaks: a
@@ -1184,6 +1184,13 @@
             else if (is_vec(vb) || is_vec(vc))
             {
                 VEC_BINOP(VOP_MUL, "*");
+            }
+            else if ((is_string(vb) && is_bool(vc)) || (is_bool(vb) && is_string(vc)))
+            {
+                /* "s" * (n != 1) */
+                const Value text = is_string(vb) ? vb : vc;
+                text.as.obj->flags |= OBJ_FLAG_SHARED; /* two names for one string: += must not grow it in place */
+                R[ZEN_A(i)] = (is_bool(vb) ? vb : vc).as.boolean ? text : val_obj((Obj *)new_string(&gc_, "", 0));
             }
             else
             {
@@ -3737,8 +3744,16 @@
                         goto getfield_done;
                     }
                 }
-                if (class_shared_get(klass, name, &R[ZEN_A(i)]) || instance_own_attr(receiver, name, &R[ZEN_A(i)]))
+                if (class_shared_get(klass, name, &R[ZEN_A(i)]))
                     goto getfield_done;
+                SAVE_IP();
+                if (const int own = instance_own_attr(receiver, name, &R[ZEN_A(i)]))
+                {
+                    if (own < 0)
+                        ERROR_EXIT();
+                    LOAD_STATE();
+                    goto getfield_done;
+                }
                 RT_ERROR("AttributeError: '%s' object has no attribute '%s'", klass->name->chars, name->chars);
             }
             if (is_vec(receiver))
@@ -3837,6 +3852,9 @@
         getfield_done:
             NEXT();
         }
+#ifndef ZEN_COMPUTED_GOTO
+        case OP_SETFIELD_BACK:
+#endif
         CASE(OP_SETFIELD)
         {
             /* R[A].field_by_name(constants[B]) = R[C] — pointer compare fallback */
@@ -3849,7 +3867,7 @@
             if (is_class(receiver))
             {
                 ObjClass *klass = as_class(receiver);
-                if (class_set_shared(klass, name, val))
+                if (class_set_shared(klass, name, val) || (ZEN_OP(i) == OP_SETFIELD_BACK && !is_vec(val)))
                     NEXT();
                 /* Written from a file that is not the class's own: the class variable is only the value each
                 ** new instance starts with, so the existing ones would keep the old value. */
@@ -3964,6 +3982,8 @@
                 }
                 /* A field this instance has not grown to yet, a native
                 ** property, or a brand new field. */
+                if (ZEN_OP(i) == OP_SETFIELD_BACK && !stores_back(klass, name, val))
+                    goto setfield_done;
                 SAVE_IP();
                 if (instance_set_attr(receiver, name, val) < 0)
                     ERROR_EXIT();
@@ -4347,6 +4367,9 @@
             }
             NEXT();
         }
+#ifndef ZEN_COMPUTED_GOTO
+        case OP_SETINDEX_BACK:
+#endif
         CASE(OP_SETINDEX)
         {
             uint32_t i = *ip;
@@ -4413,11 +4436,12 @@
             }
             else if (is_instance(container))
             {
-                /* Bug 184: `inst[k] = v` calls __setitem__ (it was never called). Without one, the write-back the
-                ** compiler puts after `inst[k].field = v` (right after that SETFIELD of the same register) stores the
-                ** very reference back: nothing to do for an object. */
+                /* `inst[k].field = v`: the object inst[k] gave is not stored back, only what is a copy */
                 Value fn;
-                if (find_instance_method(container, "__setitem__", &fn))
+                const bool found = find_instance_method(container, "__setitem__", &fn);
+                if (ZEN_OP(i) == OP_SETINDEX_BACK && is_obj(val) && !(found && is_native(fn)))
+                    NEXT();
+                if (found)
                 {
                     SAVE_IP();
                     Value fargs[2] = {key, val};
@@ -4427,13 +4451,7 @@
                         ERROR_EXIT();
                 }
                 else
-                {
-                    const uint32_t prev = ip[-1];
-                    const bool writeback = (ZEN_OP(prev) == OP_SETFIELD || ZEN_OP(prev) == OP_SETFIELD_IDX) &&
-                                           ZEN_A(prev) == ZEN_C(i);
-                    if (!writeback || !is_obj(val))
-                        RT_ERROR("TypeError: '%s' object does not support item assignment", zen_type_name_of(container));
-                }
+                    RT_ERROR("TypeError: '%s' object does not support item assignment", zen_type_name_of(container));
             }
             else
             {
@@ -5715,7 +5733,7 @@
             uint32_t i = *ip;
             ObjClass *klass = as_class(R[ZEN_A(i)]);
             SAVE_IP();
-            if (!seal_class(klass))
+            if (!seal_class(klass, ZEN_C(i) ? as_map(R[ZEN_B(i)]) : nullptr))
                 ERROR_EXIT();
             LOAD_STATE();
             NEXT();

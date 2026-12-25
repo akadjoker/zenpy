@@ -41,11 +41,34 @@ jobs:
           z="$PWD/bin/zen"; test -x "$z"
           bash tests/manual/modapps/run.sh "$z" || true
           bash tests/manual/natural2/run.sh "$z" || true
+          bash tests/manual/natural3/run.sh "$z" -v || true
           echo "== natural scripts, unchanged"
           cd tests/manual/natural2
           for f in *.first.py; do
             if timeout 20 python3 -B "$f" > /tmp/e 2>&1; timeout 20 "$z" "$f" > /tmp/g 2>&1; cmp -s /tmp/e /tmp/g; then echo "SAME $f"; else echo "DIFF $f"; diff /tmp/e /tmp/g | head -30; fi
           done
+
+  # The programs of github.com/TheAlgorithms/Python against CPython (tests/manual/thealgorithms/README.md).
+  algos:
+    if: contains(inputs.only, 'algos')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+      - run: cmake --build build --target zen
+      - run: |
+          git init -q /tmp/algos && cd /tmp/algos && git fetch -q --depth 1 https://github.com/TheAlgorithms/Python 9059f70 || git pull -q --depth 1 https://github.com/TheAlgorithms/Python master
+          git checkout -q FETCH_HEAD 2>/dev/null || true; git log --oneline -1
+      - run: python3 tests/manual/thealgorithms/run.py --stubs /tmp/algos "$PWD/bin/zen" /tmp/algos.tsv
+      - run: |
+          cut -f1 /tmp/algos.tsv | sort | uniq -c
+          grep -v '^SAME\|^SKIP_REF' /tmp/algos.tsv
+      - uses: actions/upload-artifact@v4
+        with: { name: algos, path: /tmp/algos.tsv, retention-days: 5 }
 
   sanitizers:
     if: inputs.only == 'all' || contains(inputs.only, 'sanitizers')

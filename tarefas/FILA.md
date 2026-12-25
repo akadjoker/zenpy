@@ -90,6 +90,8 @@ Parar de lançar trabalho, deixar a árvore limpa ou descrita, tudo com push. Re
 depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
 
 ## Estado
+- [x] **Build local**, 05:33, a pedido do utilizador: `tools/build.sh` em bcf6f47 (ramo `j66-lazy`), 5 minutos, na vez do cadeado; `./run_tests.sh`: **441 passam, 0 falham**,
+  52 s. Pedido ao Animator o replay dos scripts com dcb4866 (sem resposta ainda)
 - [x] T1 feita e com push às 18:05 (51914d1..09a5547): 372 testes passam, instruções -2,1 % em média; acima do limite só
   `method_call` +1,26 % e `call_m_typed` +1,21 % (registos do clang), aceite; `.text` +15 KB
 - [x] **T2 (J59) aceite**, 20:52, ramo `j59-paginas`; junta em `j62-lacunas` (ce88eb2). Corrida na

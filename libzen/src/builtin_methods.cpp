@@ -533,6 +533,13 @@ namespace zen
         /* Drops from s the items whose presence in `other` is `present`. */
         void drop_items(ObjSet *s, ObjSet *other, bool present)
         {
+            if (present && s != other && other->count < s->count) /* a sieve takes a few items from a big set, many times */
+            {
+                for (int32_t i = 0; i < other->capacity; i++)
+                    if (other->nodes[i].hash != 0xFFFFFFFFu)
+                        set_remove(s, other->nodes[i].key);
+                return;
+            }
             for (int32_t i = 0; i < s->capacity; i++)
             {
                 if (s->nodes[i].hash == 0xFFFFFFFFu)
@@ -554,7 +561,10 @@ namespace zen
                 ObjSet *other = as_operand(c, c.args[0]);
                 if (!other)
                     return -1;
-                ObjSet *walk = superset ? other : s, *look = superset ? s : other;
+                if (subset ? s->count > other->count : superset && s->count < other->count)
+                    return c.give(val_bool(false));
+                const bool swap = superset || (!subset && other->count < s->count);
+                ObjSet *walk = swap ? other : s, *look = swap ? s : other;
                 bool ok = true;
                 for (int32_t i = 0; i < walk->capacity && ok; i++)
                     if (walk->nodes[i].hash != 0xFFFFFFFFu)
@@ -597,6 +607,14 @@ namespace zen
                 return 0;
             if ((kind == SYMMETRIC || kind == COPY) && !c.count(kind == SYMMETRIC, kind == SYMMETRIC))
                 return -1;
+            if (kind == INTERSECTION && !in_place && c.nargs == 1 && is_set(c.args[0]) && as_set(c.args[0])->count < s->count)
+            {
+                ObjSet *few = as_set(c.args[0]), *both = new_set(c.gc);
+                for (int32_t i = 0; i < few->capacity; i++)
+                    if (few->nodes[i].hash != 0xFFFFFFFFu && set_contains(s, few->nodes[i].key))
+                        set_add(c.gc, both, few->nodes[i].key);
+                return c.vm->key_error_ ? -1 : c.give(val_obj((Obj *)both));
+            }
             if (!in_place)
             {
                 ObjSet *copy = new_set(c.gc);

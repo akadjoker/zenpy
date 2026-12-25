@@ -24,7 +24,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <thread>
 
 #if defined(__APPLE__)
 #include <crt_externs.h>
@@ -353,7 +352,7 @@ namespace zen
 
     static int nat_cpu_count(VM *, Value *args, int)
     {
-        const unsigned n = std::thread::hardware_concurrency();
+        const int n = platform_cpu_count();
         args[0] = n ? val_int((int64_t)n) : val_nil();
         return 1;
     }

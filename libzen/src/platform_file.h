@@ -18,6 +18,7 @@ namespace zen
     bool platform_getcwd(char *buf, size_t cap);
 
     int64_t platform_process_id();
+    int platform_cpu_count(); /* 0: the system does not say */
     bool platform_isatty(int descriptor); /* 0, 1, 2 */
     bool platform_executable(char *buf, size_t cap); /* the path of the running program; false: not known */
 

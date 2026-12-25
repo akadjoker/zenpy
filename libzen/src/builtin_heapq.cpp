@@ -130,6 +130,7 @@ namespace zen
             return 1;
         }
 
+        ZEN_SMALL_BEGIN
         int nat_heapreplace(VM *vm, Value *args, int nargs)
         {
             (void)nargs;
@@ -150,6 +151,7 @@ namespace zen
             return 1;
         }
 
+        ZEN_SMALL_END
         int nat_heappushpop(VM *vm, Value *args, int nargs)
         {
             (void)nargs;
@@ -189,6 +191,7 @@ namespace zen
             return 0;
         }
 
+        ZEN_SMALL_BEGIN
         /* nsmallest(n, iterable, key=None) is sorted(iterable, key=key)[:n], as CPython defines it; nlargest the same with
         ** reverse=True. A keyword key arrives in its place (native_keywords.cpp). */
         int first_sorted(VM *vm, Value *args, int nargs, const char *fn, bool largest)
@@ -213,9 +216,11 @@ namespace zen
             return 1;
         }
 
+        ZEN_SMALL_END
         int nat_nlargest(VM *vm, Value *args, int nargs) { return first_sorted(vm, args, nargs, "nlargest", true); }
         int nat_nsmallest(VM *vm, Value *args, int nargs) { return first_sorted(vm, args, nargs, "nsmallest", false); }
 
+        ZEN_SMALL_BEGIN
         /* merge(*iterables, key=None, reverse=False). All the items are read at once: on sorted inputs a stable sort of
         ** them one after another gives what the merge gives. */
         int nat_merge(VM *vm, Value *args, int nargs)
@@ -244,6 +249,7 @@ namespace zen
                 return -1;
             return vm->iter_of(val_obj((Obj *)all), &args[0]) ? 1 : -1;
         }
+        ZEN_SMALL_END
 
         const NativeReg heapq_functions[] = {
             {"merge", nat_merge, -1},

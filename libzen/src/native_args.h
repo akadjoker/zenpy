@@ -19,7 +19,7 @@ namespace zen
 
     struct NativeSignature
     {
-        static constexpr int kMax = 4;
+        static constexpr int kMax = 5;
         const char *name;
         const char *params[kMax];
         int count;

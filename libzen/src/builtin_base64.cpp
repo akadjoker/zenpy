@@ -20,6 +20,7 @@ namespace zen
         const char kAlphabet32[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
         const char kAlphabet16[] = "0123456789ABCDEF";
 
+        ZEN_SMALL_BEGIN
         struct Bytes
         {
             const uint8_t *p;
@@ -102,6 +103,7 @@ namespace zen
         ** base 64
         ** ========================================================= */
 
+        ZEN_SMALL_END
         int encode64(VM *vm, Value *args, Value data, char c62, char c63)
         {
             Bytes in;
@@ -137,6 +139,7 @@ namespace zen
             return 1;
         }
 
+        ZEN_SMALL_BEGIN
         /* map: 0..63, or 64 for a byte that is not a digit */
         void digits64(uint8_t map[256])
         {
@@ -151,6 +154,7 @@ namespace zen
             return -1;
         }
 
+        ZEN_SMALL_END
         int decode64(VM *vm, Value *args, Bytes in, const uint8_t map[256], bool pad_is_digit, bool strict)
         {
             Scratch out(vm, in.n / 4 * 3 + 3);
@@ -224,6 +228,7 @@ namespace zen
             return give(vm, args, out.p, n);
         }
 
+        ZEN_SMALL_BEGIN
         int nat_b64encode(VM *vm, Value *args, int nargs)
         {
             static const NativeSignature sig = {"b64encode", {"s", "altchars"}, 2, 1, ARGS_DEF, 0};
@@ -420,6 +425,7 @@ namespace zen
                 return fail(vm, "Odd-length string");
             return give(vm, args, out.p, in.n / 2);
         }
+        ZEN_SMALL_END
 
         const NativeReg base64_functions[] = {
             {"b64encode", nat_b64encode, -1, 0},

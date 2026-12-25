@@ -148,3 +148,89 @@ Os dezasseis módulos novos somam cerca de 23 KB; passá-los para o perfil `full
 tirar o `re` (103 KB) chega perto (cerca de 1 236 000), e não o fiz: é dos módulos mais usados (362 de 2 684 scripts).
 
 `os.cpu_count()` usava `std::thread` e partia a ligação com `ZEN_NO_LIBSTDCXX`; já não usa (`6785eba`).
+
+## Tamanho às 02:00 de 25/12
+
+| Binário | `20cb830` | Agora (corrida `51705689807`) | Face a `09a5547` |
+|---|---|---|---|
+| **`standard`** | 1 355 632 (+26,3 %) | **1 142 512** | **+6,5 %** |
+| `small` | 883 776 | 756 800 | -29,5 % |
+| `full` | 1 474 480 | 1 265 456 | +17,9 % |
+
+Dos 213 KB a menos, 105 são da VM (um só ciclo do intérprete, `6dbad55`). O resto é daqui; o que se corrigiu da revisão J65 custou 8 KB.
+
+Por ficheiro, código mais constantes, antes de ligar:
+
+| Ficheiro | Antes | Depois | |
+|---|---|---|---|
+| `vm_dispatch.cpp` | 321 691 | 216 986 | -104 705 |
+| `builtin_re.cpp` | 103 748 | 58 400 | -45 348 |
+| `dataclass_source.cpp` | 33 497 | 18 703 | -14 794 |
+| `builtin_subprocess.cpp` | 29 658 | 24 917 | -4 741 |
+| `builtin_methods.cpp` | 18 872 | 14 256 | -4 616 |
+| `builtin_random.cpp` | 21 379 | 17 185 | -4 194 |
+| `builtin_exceptions.cpp` | 20 357 | 16 374 | -3 983 |
+| `builtin_hashlib.cpp` | 16 831 | 12 861 | -3 970 |
+| `builtin_math.cpp` | 24 912 | 21 106 | -3 806 |
+| `builtin_base64.cpp` | 10 297 | 6 699 | -3 598 |
+| `script_modules.cpp` | 72 696 | 69 184 | -3 512 |
+| `builtin_deque.cpp` | 20 950 | 18 022 | -2 928 |
+| `builtin_xml.cpp` | 16 003 | 13 680 | -2 323 |
+| `builtin_os.cpp` | 14 313 | 12 032 | -2 281 |
+| `process_posix.cpp` | 11 273 | 9 324 | -1 949 |
+| `builtin_base.cpp` | 66 975 | 65 028 | -1 947 |
+| `builtin_errno.cpp` | 3 038 | 1 466 | -1 572 |
+| `builtin_time.cpp` | 15 149 | 13 589 | -1 560 |
+| `builtin_struct.cpp` | 7 757 | 6 581 | -1 176 |
+| `builtin_net.cpp` | 4 157 | 3 512 | -645 |
+| `builtin_file.cpp` | 11 707 | 11 062 | -645 |
+| `debug.cpp` | 17 996 | 17 422 | -574 |
+| `builtin_sys.cpp` | 7 468 | 7 042 | -426 |
+| `builtin_io.cpp` | 10 730 | 10 304 | -426 |
+| `compiler.cpp` | 42 630 | 43 387 | +757 |
+| `compiler_expressions.cpp` | 45 703 | 46 628 | +925 |
+| `builtin_path.cpp` | 8 920 | 9 933 | +1 013 |
+| `builtin_json.cpp` | 25 935 | 27 518 | +1 583 |
+| `native_args.cpp` | 2 502 | 4 413 | +1 911 |
+| `compiler_statements.cpp` | 77 652 | 82 562 | +4 910 |
+
+Os três do compilador e o `vm_dispatch` mudaram pelo trabalho da VM.
+
+### O `re`: de 104 para 58 KB (pedido: 50)
+
+O alvo não foi atingido. Porque custava tanto: o ficheiro inteiro a `-O3`, quando só o `Runner` corre por carácter; dois leitores completos do
+mesmo padrão (o tradutor e o `Parser` do motor); um verificador de argumentos só seu. Não havia tabelas Unicode nem cópias dos modelos por
+tipo. O que ficou é código espalhado: a função maior é o tradutor, com 5,7 KB; o `Runner::exec` tem 4.
+
+- 224 000 padrões ao acaso contra o CPython 3.12, e mais 16 000 depois das correções da J65: velho e novo iguais em todas as linhas. Contra
+  o CPython sobram as recusas já declaradas e uma diferença antiga: `lastindex` quando grupos repetidos fecham no mesmo sítio
+  (`(?=(?>[^ab]{2,}\n*\S){1,2}(?P<n>[^ab])+)(\D??)`).
+
+### Como
+
+- `ZEN_SMALL_BEGIN` / `ZEN_SMALL_END` (`common.h`, só clang): o que um script chama uma vez fica pequeno e os ciclos do mesmo ficheiro ficam a
+  `-O3`. Uma função guarda o atributo da **primeira declaração**: uma declaração antecipada dentro da zona faz lenta a função lá fora (aconteceu no `json`).
+- Os ficheiros que esperam pelo sistema vão a `-Oz`. O compilador fica em `-Os`: a `-Oz` os `import` pediam 18 % mais instruções.
+- Os comentários dos módulos `.py` entram como linhas vazias (os números das linhas ficam). **Num módulo de `stdlib`, uma linha de um texto de
+  várias linhas não pode começar por `#`.**
+
+### Velocidade
+
+Instruções antes e depois dos cortes, na mesma VM (`51702724143`): `lib_re` 0,0 %, `lib_json` +0,2 %, `lib_random` -2,7 %, `lib_deque` -2,2 %,
+`lib_compile` -0,9 %, `lib_hash` +3,5 % (tempo +1,8 %). Essa comparação leva também um acerto da VM no salto do ciclo, que ajuda todos.
+O `re` novo contra o de antes do leitor (`51701026391`): +2,3 % de instruções, +0,1 % de tempo.
+
+### Por fazer
+
+- `-z pack-relative-relocs`: perto de 38 KB por estimativa, mas pede glibc 2.36.
+- As mesmas zonas pequenas em `vm.cpp` e `vm_dispatch.cpp` (ordenar, criar a VM, importar): são da VM.
+
+## Revisão J65, linhas da biblioteca
+
+- 1, 3 e 10 corrigidos em `abc4694`, com o teste 355 (também em ASAN) e um teste do host para o `sys.path`.
+- O mesmo padrão noutros sítios: o `os.walk` tinha-o; `shutil.move` de uma pasta para dentro de si própria por uma ligação copiava e depois
+  apagava a origem; `zen --dump a.py a.py` escrevia por cima do script. O `realpath` passou a seguir ligações e há `os.path.samefile`.
+- Da VM, comunicados: o iterador de lista (`__position`) e os argumentos de `f(*xs)` numa função nativa, que ninguém segura
+  (é essa a causa do `format(*l)`; o `print(*l)` tem o mesmo).
+- Das menores ficaram feitas todas as outras de B (teste 356). `math.fsum` com muitos números grandes escrevia fora da sua tabela.
+- O `CPython` não aceita `__index__` no `maxlen` do `deque`; aqui também não.

@@ -26,13 +26,16 @@ Ficheiros novos:
 O módulo tem um **tradutor**: um porte do `Lib/re/_parser.py` do CPython 3.12, sem recursão em C++. Lê o padrão com as
 regras do CPython (daí virem as mensagens e as posições dos erros) e escreve um padrão simples para o motor.
 
+Desde 25/12 o que o tradutor escreve já não passa pelo `Parser` do motor: é uma notação em bytes, sem escapes nem flags, e um leitor
+pequeno do módulo (`Reader`) faz dela os nós que o `Compiler` do motor recebe. Eram duas leituras completas do mesmo padrão.
+
 | Falta no motor | No módulo |
 |---|---|
 | Mensagens e posições dos erros do CPython | o tradutor recusa antes de chegar ao motor |
 | Condicionais `(?(1)a\|b)` | grupo marcador vazio depois do grupo: `(?:\Na\|(?!\N)b)` |
 | Comentário antes de um quantificador, várias flags globais no início | desaparecem na tradução |
 | Limite de pilha: a `Vector<Frame>` cresce até o `malloc` falhar, e aí o processo aborta | especialização de `ct::Vector<Frame>` com teto (1 GB; 256 MB em 32 bits; menos com limite de memória): `MemoryError` |
-| `finditer` preguiçoso, `lastindex`, `pos`/`endpos` | o módulo usa `detail::re::{Parser,Compiler,Runner}` diretamente |
+| `finditer` preguiçoso, `lastindex`, `pos`/`endpos` | o módulo usa `detail::re::{Compiler,Runner}` diretamente |
 
 O `#include` do motor está entre `#define re zen_re_engine` e `#undef`, para a especialização não chocar com outro
 `ct::Regex` do anfitrião.
@@ -88,7 +91,7 @@ Binário de teste: a `libzen.a` do commit 09a5547 com os dois ficheiros. Os núm
   `(a*)*b` e `(a+)+\1b` crescem em exponencial como lá, em cerca de metade do tempo; `(a|b)*` sobre 2 MB: 137 ms contra 282.
 - Pilha no teto: `MemoryError` em 1,2 a 1,8 s, e o mesmo `Pattern` continua bom a seguir. Pico do processo 1,2 GB.
 - **Tamanho** do objeto a `-O2`: 89 KB de `.text` puro, 108 KB na coluna `text` do `size` (com constantes e tabelas de
-  exceções); 112 KB a `-O3`.
+  exceções); 112 KB a `-O3`. Em 25/12 ficou em 58 KB (ver `J61_J60_log.md`, "Tamanho às 02:00").
 
 ## Integração
 

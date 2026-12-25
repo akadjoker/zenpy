@@ -699,6 +699,8 @@ namespace zen
         int *script_module_slots_ = nullptr; /* the globals OP_IMPORT cached a .py module in */
         int script_module_count_ = 0;
         int script_module_capacity_ = 0;
+        int find_module(const char *name) const; /* its global, -1: not imported yet */
+        int keep_module(const char *name, Value module);
         void remember_script_module(int gidx);
         ObjString **global_names_;
         /* Where a name is in a table of names that only grows: open addressing, slot = index + 1. A name in the table

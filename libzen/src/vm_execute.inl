@@ -6347,15 +6347,14 @@
 
         CASE(OP_IMPORT)
         {
-            /* R[A] = module ObjMap for lib named constants[Bx]
-            ** The map is cached as a global with the module name. */
+            /* R[A] = module ObjMap for lib named constants[Bx], kept for the next import: see find_module(). */
             uint32_t i = *ip;
             ObjString *mod_name = as_string(K[ZEN_BX(i)]);
             int dest = ZEN_A(i);
 
-            /* Check if already imported (global with same name exists as map) */
-            int gidx = find_global(mod_name->chars);
-            if (gidx >= 0 && is_map(globals_[gidx]))
+            /* Already imported, or defined by the host */
+            int gidx = find_module(mod_name->chars);
+            if (gidx >= 0)
             {
                 R[dest] = globals_[gidx];
                 NEXT();
@@ -6371,12 +6370,7 @@
                 if (script_mod)
                 {
                     R[dest] = val_obj((Obj *)script_mod);
-                    /* Cache as global */
-                    if (gidx < 0)
-                        gidx = def_global(mod_name->chars, R[dest]);
-                    else
-                        globals_[gidx] = R[dest];
-                    remember_script_module(gidx);
+                    remember_script_module(keep_module(mod_name->chars, R[dest]));
                     NEXT();
                 }
                 /* No script of that name: a plugin, <name>.so in the working folder or a search path
@@ -6390,6 +6384,12 @@
                 {
                     SAVE_IP();
                     ERROR_EXIT();
+                }
+                const int host = import_error_reported_ ? -1 : find_global(mod_name->chars);
+                if (host >= 0 && is_map(globals_[host])) /* the host defined it after the first script */
+                {
+                    R[dest] = globals_[host];
+                    NEXT();
                 }
                 if (import_error_reported_)
                 {
@@ -6436,11 +6436,7 @@
             }
             gc_resume(&gc_);
 
-            /* Cache as global with module name */
-            if (gidx < 0)
-                gidx = def_global(mod_name->chars, R[dest]);
-            else
-                globals_[gidx] = R[dest];
+            keep_module(mod_name->chars, R[dest]);
 
             NEXT();
         }

@@ -4232,17 +4232,7 @@ namespace zen
 
         int ki = state_->emitter.add_constant(val_obj((Obj *)fn));
         state_->emitter.emit_abx(OP_CLOSURE, reg, ki, previous_.line);
-        /* A default that is not a literal waits in a hidden local of this function, read by the lambda as an
-        ** upvalue. Inside the arguments of a call (or the target of `x.a = ` / `x[i] = `) that local sits above
-        ** live temporaries: the call's frame or the next temporaries wrote over it while the upvalue was still
-        ** open, and the lambda read garbage. The value is taken once, here, so close it now: above the lowest
-        ** hidden register there are only this expression's temporaries and this lambda's other defaults. */
-        int lowest_hidden = -1;
-        for (int i = 0; i < params.dyn_count; i++)
-            if (params.dyn[i].outer_reg >= 0 && (lowest_hidden < 0 || params.dyn[i].outer_reg < lowest_hidden))
-                lowest_hidden = params.dyn[i].outer_reg;
-        if (lowest_hidden >= 0)
-            state_->emitter.emit_abc(OP_CLOSE, lowest_hidden, 0, 0, previous_.line);
+        close_defaults(params);
         return reg;
     }
 

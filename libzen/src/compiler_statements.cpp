@@ -1610,6 +1610,21 @@ namespace zen
         emit_default_prologue(p.dyn, p.dyn_count, line);
     }
 
+    /* A default that is not a literal waits in a hidden local of this function, read by the def or the lambda as an
+    ** upvalue. The value is taken once, so it is closed as soon as the function is made: in a loop each function keeps
+    ** its own (`def f(i=i)`), and in the arguments of a call (or the target of `x.a = ` / `x[i] = `), where that local
+    ** sits above live temporaries, nothing writes over it. Above the lowest hidden register there are only this
+    ** expression's temporaries and this function's other defaults. */
+    void Compiler::close_defaults(const ParamList &p)
+    {
+        int lowest = -1;
+        for (int i = 0; i < p.dyn_count; i++)
+            if (p.dyn[i].outer_reg >= 0 && (lowest < 0 || p.dyn[i].outer_reg < lowest))
+                lowest = p.dyn[i].outer_reg;
+        if (lowest >= 0)
+            state_->emitter.emit_abc(OP_CLOSE, lowest, 0, 0, previous_.line);
+    }
+
     void Compiler::store_parameters(ObjFunc *fn, const ParamList &p, const Token *receiver)
     {
         /* Negative arity = variadic: -(required_params + 1)
@@ -1898,6 +1913,7 @@ namespace zen
             /* Local function — local_reg was pre-declared before body compilation */
             int reg = local_reg;
             state_->emitter.emit_abx(OP_CLOSURE, reg, ki, name.line);
+            close_defaults(params);
             store_annotations(reg, signature, signature_open);
 
             call_decorators(decorator_regs, decorator_count, reg, name.line);
@@ -1908,6 +1924,7 @@ namespace zen
             const int gidx = is_nonlocal(name) ? -1 : find_or_add_global(name.start, name.length);
             int reg = alloc_reg();
             state_->emitter.emit_abx(OP_CLOSURE, reg, ki, name.line);
+            close_defaults(params);
             store_annotations(reg, signature, signature_open);
 
             call_decorators(decorator_regs, decorator_count, reg, name.line);
@@ -2864,6 +2881,7 @@ namespace zen
                 int ki = state_->emitter.add_constant(val_obj((Obj *)fn));
                 const int method_reg = alloc_reg();
                 state_->emitter.emit_abx(OP_CLOSURE, method_reg, ki, method_name.line);
+                close_defaults(params);
                 store_annotations(method_reg, signature, signature_open);
                 if (wrapped)
                 {

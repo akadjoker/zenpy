@@ -25,3 +25,11 @@ Em `tests/manual/vm_stress/`: nove programas escritos à mão (`run.sh` compara-
 - `x == y` e `x < y` de uma classe dão sempre `bool`, mesmo que `__eq__` devolva outra coisa. `() == []` é verdade.
 - `L.sort()` com um `__lt__` que muda a lista dá `RuntimeError` em mais casos do que no CPython.
 - `def max(...)` ou `import *` no próprio programa (não num módulo) continua a trocar o `max` também para os módulos: os nomes do programa são as globais partilhadas.
+
+## Relatado por outras sessões depois (25/12)
+| Falha | Causa | Teste |
+|---|---|---|
+| `NameError` de um nome que o módulo tem, quando outro módulo só o menciona (Animator) | a lista de nomes de um módulo aceitava uma global sem valor | 419 |
+| `for i in range(3) if c else ():` recusado (cocoshape) | o caminho rápido do `for` não olhava para o que vem depois do `range(...)` | 420 |
+| `def f(p, i=i)` num ciclo: todas as funções ficavam com o último valor, se o corpo do ciclo criasse outro nome a seguir (Animator); também métodos e parâmetros só por nome | a variável escondida do valor só se fechava no fim do ciclo | 421 |
+| Uma variável do programa com o nome de um módulo passava a ser o módulo (Animator) | o módulo importado guardava-se numa global com o nome dele; agora é `\x01@<nome>` (`find_module`) | 422 |

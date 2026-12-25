@@ -3696,9 +3696,6 @@ namespace zen
                 ** whatever another module made of the shared one meanwhile. */
                 if (is_undefined_global(globals_[gi]))
                     continue;
-                /* `from math import floor` keeps the module math in a shared slot: the name math was not bound here */
-                if (is_map(globals_[gi]) && as_map(globals_[gi])->is_module)
-                    continue;
                 char own[512];
                 snprintf(own, sizeof(own), "%.240s:%.255s", file, gname);
                 const int at = find_global(own);
@@ -3752,6 +3749,26 @@ namespace zen
         for (int i = import_depth - 1; importing && file && i >= 0 && !*importing; i--)
             *importing = import_frames[i].vm == this && strcmp(import_frames[i].file, file->chars) == 0;
         return file;
+    }
+
+    /* An imported module is kept in a global no source can name, "\x01@<module>": under its own name it would be the
+    ** program's variable of that name (`from shape import shape`). */
+    int VM::find_module(const char *name) const
+    {
+        char slot[1100];
+        snprintf(slot, sizeof(slot), "\x01@%s", name);
+        const int at = find_global(slot);
+        if (at >= 0 && is_map(globals_[at]))
+            return at;
+        const int host = find_global(name); /* one the host defined itself, before any script */
+        return host >= 0 && host < first_script_global_ && is_map(globals_[host]) ? host : -1;
+    }
+
+    int VM::keep_module(const char *name, Value module)
+    {
+        char slot[1100];
+        snprintf(slot, sizeof(slot), "\x01@%s", name);
+        return def_global(slot, module);
     }
 
     void VM::remember_script_module(int gidx)

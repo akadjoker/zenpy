@@ -474,13 +474,13 @@
                 if (name[i] != '.')
                     continue;
                 name[i] = '\0';
-                int slot = find_global(name);
-                if ((slot < 0 || !is_map(globals_[slot])) && !find_lib(name))
+                int slot = find_module(name);
+                if (slot < 0 && !find_lib(name))
                 {
                     ObjMap *package = import_script_module(name);
                     if (package)
                     {
-                        slot = def_global(name, val_obj((Obj *)package));
+                        slot = keep_module(name, val_obj((Obj *)package));
                         remember_script_module(slot);
                     }
                     else if (import_error_reported_)
@@ -502,12 +502,12 @@
             if (name[i] != '.')
                 continue;
             name[i] = '\0';
-            int slot = find_global(name);
-            if (slot < 0 || !is_map(globals_[slot]))
+            int slot = find_module(name);
+            if (slot < 0)
             {
                 ObjMap *folder = new_map(&gc_);
                 folder->is_module = true;
-                slot = def_global(name, val_obj((Obj *)folder));
+                slot = keep_module(name, val_obj((Obj *)folder));
                 remember_script_module(slot);
             }
             if (slot < 0)
@@ -561,14 +561,14 @@
             return true;
         memcpy(package, path->chars, (size_t)length);
         package[length] = '\0';
-        const int outer = find_global(package);
+        const int outer = find_module(package);
         bool there = false;
-        if (outer >= 0 && is_map(globals_[outer]))
+        if (outer >= 0)
             map_get(as_map(globals_[outer]), val_obj((Obj *)make_string(dot + 1)), &there);
         if (there || find_lib(package))
             return true;
-        int slot = find_global(path->chars);
-        if (slot < 0 || !is_map(globals_[slot]))
+        int slot = find_module(path->chars);
+        if (slot < 0)
         {
             ObjMap *own = import_script_module(path->chars);
             if (!own)
@@ -579,7 +579,7 @@
                 runtime_error("ImportError: cannot import module '%s' (its own error is shown above)", path->chars);
                 return false;
             }
-            slot = def_global(path->chars, val_obj((Obj *)own));
+            slot = keep_module(path->chars, val_obj((Obj *)own));
             remember_script_module(slot);
         }
         *module = globals_[slot];
@@ -643,9 +643,11 @@
             ObjMap *all = new_map(&gc_);
             *out = val_obj((Obj *)all);
             for (int gi = 0; gi < num_globals_; gi++)
-                if (is_map(globals_[gi]) && as_map(globals_[gi])->is_module && !strpbrk(global_names_[gi]->chars, ":\x01") &&
-                    (find_lib(global_names_[gi]->chars) || as_map(globals_[gi])->slots))
-                    map_set(&gc_, all, val_obj((Obj *)global_names_[gi]), globals_[gi]);
+            {
+                const char *kept = global_names_[gi]->chars;
+                if (!strncmp(kept, "\x01@", 2) && is_map(globals_[gi]) && (find_lib(kept + 2) || as_map(globals_[gi])->slots))
+                    map_set(&gc_, all, val_obj((Obj *)make_string(kept + 2)), globals_[gi]);
+            }
             map_set(&gc_, all, val_obj((Obj *)make_string("__main__")), val_obj((Obj *)script_names("", true)));
             gc_resume(&gc_);
         }

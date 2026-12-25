@@ -475,6 +475,7 @@ namespace zen
         void parameter_list(ParamList &p, bool lambda = false);
         void emit_parameters(ParamList &p, int line);
         /* receiver: the method becomes a function that takes it as its first parameter, of that name. */
+        void close_defaults(const ParamList &p);
         void store_parameters(ObjFunc *fn, const ParamList &p, const Token *receiver = nullptr);
         Token hidden_name(char kind);
         void class_declaration(const Token *nested = nullptr);

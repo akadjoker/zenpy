@@ -723,13 +723,13 @@ namespace zen
         if (is_string(cls) || (is_native(cls) && as_native(cls)->name))
         {
             const char *n = is_string(cls) ? as_string(cls)->chars : as_native(cls)->name->chars;
-            if (!strcmp(n, "int")) return is_int(obj) || is_bool(obj);
+            if (!strcmp(n, "int")) return is_int(obj) || is_bool(obj) || VM::stands_for(obj) == STANDS_FOR_INT;
             if (!strcmp(n, "float")) return is_float(obj);
-            if (!strcmp(n, "str")) return is_string(obj);
+            if (!strcmp(n, "str")) return is_string(obj) || VM::stands_for(obj) == STANDS_FOR_STR;
             if (!strcmp(n, "bool")) return is_bool(obj);
-            if (!strcmp(n, "list")) return is_array(obj) && !is_tuple(obj);
-            if (!strcmp(n, "tuple")) return is_tuple(obj);
-            if (!strcmp(n, "dict")) return is_map(obj) ? !as_map(obj)->is_module : instance_has(vm, obj, "__as_dict__");
+            if (!strcmp(n, "list")) return is_array(obj) ? !is_tuple(obj) : VM::stands_for(obj) == STANDS_FOR_LIST;
+            if (!strcmp(n, "tuple")) return is_tuple(obj) || VM::stands_for(obj) == STANDS_FOR_TUPLE;
+            if (!strcmp(n, "dict")) return is_map(obj) ? !as_map(obj)->is_module : VM::stands_for(obj) == STANDS_FOR_DICT;
             if (!strcmp(n, "set") || !strcmp(n, "frozenset")) return is_set(obj);
             if (!strcmp(n, "range")) return is_range(obj);
             if (!strcmp(n, "object")) return 1;
@@ -795,7 +795,7 @@ namespace zen
     {
         if (!attr_arguments(vm, "getattr", args, nargs, 2)) return -1;
         Value v;
-        int found = vm->instance_attr(args[0], as_string(args[1]), &v);
+        int found = nargs >= 3 ? vm->find_attr(args[0], as_string(args[1]), &v) : vm->instance_attr(args[0], as_string(args[1]), &v);
         if (found == 0 && !is_instance(args[0]) && !is_class(args[0]))
             found = vm->builtin_method_value(args[0], as_string(args[1]), &v); /* getattr("a b", "split") */
         if (found < 0) return -1;
@@ -956,13 +956,14 @@ namespace zen
     static int nat_kwupdate(VM *vm, Value *args, int nargs)
     {
         (void)nargs;
-        if (!is_map(args[1]))
+        ObjMap *dst = as_map(args[0]);
+        ObjMap *src = vm->mapping_of(args[1]);
+        if (!src)
         {
-            vm->runtime_error("TypeError: argument after ** must be a mapping, not %s", zen_type_name(args[1]));
+            if (!vm->had_error())
+                vm->runtime_error("TypeError: argument after ** must be a mapping, not %s", zen_type_name(args[1]));
             return -1;
         }
-        ObjMap *dst = as_map(args[0]);
-        ObjMap *src = as_map(args[1]);
         GC *gc = &vm->get_gc();
         for (int32_t i = 0; i < src->capacity; i++)
         {
@@ -3051,9 +3052,12 @@ namespace zen
     Value zen_percent_format(VM *vm, Value fmt, Value rhs)
     {
         ct::Vector<Value> a;
-        if (is_map(rhs) && is_string(fmt) && strstr(as_string(fmt)->chars, "%("))
+        if ((is_map(rhs) || VM::stands_for(rhs) == STANDS_FOR_DICT) && is_string(fmt) && strstr(as_string(fmt)->chars, "%("))
         {
             /* "%(name)s" % mapping: each %(name) becomes a plain % and the value joins the arguments */
+            ObjMap *const named = vm->mapping_of(rhs);
+            if (!named)
+                return val_nil();
             ct::String rewritten;
             a.push_back(fmt);
             const char *f = as_string(fmt)->chars;
@@ -3081,7 +3085,7 @@ namespace zen
                 }
                 ObjString *key = vm->make_string(f + 1, (int)(close - f - 1));
                 bool found = false;
-                Value v = map_get(as_map(rhs), val_obj((Obj *)key), &found);
+                Value v = map_get(named, val_obj((Obj *)key), &found);
                 if (!found)
                 {
                     vm->runtime_error("KeyError: '%s'", key->chars);

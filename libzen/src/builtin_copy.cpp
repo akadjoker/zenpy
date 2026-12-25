@@ -43,9 +43,13 @@ namespace zen
 
         /* An instance that is its fields and nothing else: no C++ object behind it, none the class would free. The exceptions
         ** have a constructor in C++ that leaves none. */
-        bool plain_instance(const ObjInstance *inst)
+        bool plain_instance(VM *vm, const ObjInstance *inst)
         {
-            if (inst->native_data || inst->klass->persistent || !inst->klass->constructable)
+            if (inst->native_data || inst->klass->persistent)
+                return false;
+            Value made_by;
+            if (!inst->klass->constructable && /* or a class of the script with a __new__ */
+                !(vm->find_instance_method(val_obj((Obj *)inst), "__new__", &made_by) && is_closure(made_by)))
                 return false;
             for (const ObjClass *k = inst->klass; k; k = k->parent)
                 if (k->native_dtor)
@@ -403,7 +407,7 @@ namespace zen
                     f[F_A] = r;
                     return PUSHED;
                 }
-                if (!plain_instance(as_instance(v)))
+                if (!plain_instance(vm_, as_instance(v)))
                 {
                     cannot_copy(vm_, v);
                     return FAILED;

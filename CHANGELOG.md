@@ -27,6 +27,12 @@ All notable changes to Zen are documented in this file.
 - The exception classes of Python that the VM never raises (`UnicodeError`, `ConnectionError`, `Warning`...), `exit()` and
   `quit()`. `tests/273_late_exceptions.py`.
 - `type(x) is int` and `type(a) is type(b)`; a builtin type prints as `<class 'int'>`. `tests/267_type_compare.py`.
+- `class C(dict)`, `(list)` and `(tuple)`, with `__missing__`: `tests/282_class_of_builtin.py`. A class in the body of another,
+  `tests/287_class_in_class_body.py`. `__getattr__`, `tests/285_getattr.py`. `Stack[int]()` and `__class_getitem__`,
+  `tests/284_class_subscript.py`. `class P(namedtuple(...))`, `class Square(Shape, tag="sq")`, `UserDict`, `ascii()` and
+  `iter(call, sentinel)`, `tests/286_class_statement_extras.py`.
+- `m[1:, ::2]`, `del m[:, 0]` and slice objects as keys, `tests/280_slice_in_index.py`; `@f.register` with the type of the
+  annotation, `tests/281_register_by_annotation.py`; `enum.Flag`, `IntFlag`, `class C(str, Enum)` and `_missing_`, `tests/283_flags.py`.
 - New modules `argparse`, `pathlib`, `shutil`, `tempfile`, `fractions` and `threading` (locks only: there is one thread);
   the used part of `warnings`, `types`, `platform`, `timeit`, `pprint`, `html`, `shlex`, `getopt`, `queue` and `binascii`; `enum.StrEnum`.
 - `sys.path` (a folder put there is one `import` looks in), `sys.executable`, `sys.stdout.isatty()`, `get`/`setrecursionlimit`;

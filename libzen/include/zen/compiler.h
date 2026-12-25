@@ -455,9 +455,14 @@ namespace zen
         /* receiver: the method becomes a function that takes it as its first parameter, of that name. */
         void store_parameters(ObjFunc *fn, const ParamList &p, const Token *receiver = nullptr);
         Token hidden_name(char kind);
-        void class_declaration();
+        void class_declaration(const Token *nested = nullptr);
         void end_class_item();
-        int class_parent(Token &parent_name);
+        int class_parent(Token &parent_name, int &keywords);
+        void script_module_class(int reg, const char *module, const char *name, int line);
+        int builtin_base_method(const Token &type, int dest);
+        void register_by_annotation(int decorator);
+        bool ne_is_not_eq();
+        Token nested_class_name(const char *owner, int owner_len, const Token &name);
         void skip_brackets();
         struct MethodDecorators
         {
@@ -470,6 +475,7 @@ namespace zen
             int arg = -1; /* where the innermost takes the function */
         };
         bool method_decorators(MethodDecorators &d);
+        void nested_class(const MethodDecorators &deco);
         bool several_fields(const Token &first);
         bool method_alias(const Token &name, int class_reg);
         void decorated_class();
@@ -649,6 +655,10 @@ namespace zen
         int null_coalesce(int left, int dest);
         int subscript_expr(int obj, int dest, AssignLevel can_assign);
         int subscript_tuple_tail(int index);
+        int slice_parts(int start_reg);
+        int slice_object(int start_reg);
+        bool slice_in_tuple_ahead();
+        static const char *builtin_base_class(const Token &type);
         int result_reg(int dest, int left);
         int result_reg_after(int dest, int left, int right);
         int slice_operands(int start_reg);
@@ -960,6 +970,7 @@ namespace zen
         CompilerState *class_body_state_ = nullptr;
         int class_body_reg_ = -1;
         const char *class_body_done_ = nullptr;
+        const char *class_body_from_ = nullptr; /* where the class whose body is read has its name in the source */
         bool class_names_hidden_ = false;
         int class_body_field(const Token &name);
         bool class_body_method(const Token &name) const;

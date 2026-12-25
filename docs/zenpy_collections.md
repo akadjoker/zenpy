@@ -47,5 +47,5 @@ A zen class cannot extend `dict`. So, for these objects:
 - `type(p).__name__` is `"NamedTuple"`, not the name given; the printed form has the right name.
 - No `count` and `index` methods, so fields may have those names. `module=` is ignored.
 
-Not implemented: `UserDict`, `UserList`, `UserString`, `Counter.fromkeys`,
-`ChainMap.parents` and `popitem`, `__missing__` in subclasses.
+Not implemented: `UserList`, `UserString`, `Counter.fromkeys`,
+`ChainMap.parents` and `popitem`. `isinstance(d, dict)` of a `UserDict` is `True` (Python: `False`).

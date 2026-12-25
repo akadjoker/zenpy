@@ -1223,6 +1223,7 @@
                     R[ZEN_A(i)] = val_int(result);
                     NEXT();
                 }
+                goto op_wide;
             }
             if (__builtin_expect(!is_numeric_type(vb) || !is_numeric_type(vc), 0))
             {

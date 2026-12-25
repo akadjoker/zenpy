@@ -1293,6 +1293,36 @@
     ** most programs cut it at once: `(a * b + c) % m`, `(h + x) & mask`. The instructions that follow are read here with 128 bits until the value fits again; frame->ip is
     ** then the one after. Nothing is stored before that, so an OverflowError leaves the registers as they were: the value
     ** does not come back to 64 bits, or something else needs it first. */
+    /* The nearest double, rounded once. */
+    static double wide_double(Wide a)
+    {
+        const bool negative = wide_negative(a);
+        if (negative)
+            a = wide_neg(a);
+        int shift = 0;
+        for (; a.hi != 0; shift++)
+            a = {a.hi >> 1, (a.lo >> 1) | (a.hi << 63) | (a.lo & 1)}; /* what falls off stays seen in the last bit */
+        const double value = ldexp((double)a.lo, shift);
+        return negative ? -value : value;
+    }
+
+    /* x ** y % m, y >= 0. m is not 0 or INT64_MIN. */
+    static int64_t wide_pow_mod(int64_t x, int64_t y, int64_t m)
+    {
+        const int64_t size = m < 0 ? -m : m;
+        int64_t base = x % size, result = 1 % size;
+        if (base < 0)
+            base += size;
+        Wide unused;
+        for (; y > 0; y >>= 1)
+        {
+            if (y & 1)
+                wide_divmod(wide_mul64((uint64_t)result, (uint64_t)base), size, &unused, &result);
+            wide_divmod(wide_mul64((uint64_t)base, (uint64_t)base), size, &unused, &base);
+        }
+        return m < 0 && result != 0 ? result - size : result;
+    }
+
     bool VM::wide_result()
     {
         CallFrame *frame = &current_fiber_->frames[current_fiber_->frame_count - 1];
@@ -1303,7 +1333,7 @@
         const auto two_words = [](uint32_t w) {
             const int op = ZEN_OP(w);
             return op == OP_MULI || op == OP_MULK || op == OP_ADDK || op == OP_SUBK || op == OP_RSUBK || op == OP_MODI ||
-                   op == OP_MODK || op == OP_IDIVI || op == OP_IDIVK;
+                   op == OP_MODK || op == OP_IDIVI || op == OP_IDIVK || op == OP_DIVK;
         };
         const int first = ZEN_OP(*ip);
         int64_t x = to_integer(R[ZEN_B(*ip)]), y;
@@ -1318,7 +1348,15 @@
         bool in_place = false;
         const char *const sign = arithmetic_sign(first, &in_place);
         Wide wide;
-        if (*sign == '*')
+        bool power = first == OP_POW || first == OP_POW_AUG; /* the value is still x ** y itself */
+        bool huge = false; /* and it does not fit in 127 bits: only `% m`, or a float beside it, can use it */
+        if (power)
+        {
+            wide = wide_of(1);
+            for (int64_t i = 0; i < y && !huge; i++) /* 127 turns at most: x is not 0, 1 or -1 */
+                huge = !wide_mul(wide, x, &wide);
+        }
+        else if (*sign == '*')
         {
             wide = wide_mul64(magnitude(x), magnitude(y));
             if ((x < 0) != (y < 0))
@@ -1331,7 +1369,11 @@
 
         struct { int reg; int64_t value; } held[4]; /* registers the instructions between fill */
         int held_count = 0;
+        int real_reg = -1; /* and one that a float constant fills, as in 2 ** 70 / 2.0 */
+        double real = 0.0;
         const auto read = [&](int reg, int64_t *out) {
+            if (reg == real_reg)
+                return false;
             for (int i = held_count - 1; i >= 0; i--)
                 if (held[i].reg == reg)
                 {
@@ -1363,7 +1405,7 @@
                 const Value v = op == OP_GETGLOBAL ? globals_[ZEN_BX(w)]
                                 : op == OP_GETUPVAL ? *frame->upvalues[b]->location
                                                     : as_instance(R[b])->fields[c];
-                if (!is_int(v) || a == at || held_count == 4 || is_variable(a))
+                if (!is_int(v) || a == at || a == real_reg || held_count == 4 || is_variable(a))
                     break;
                 held[held_count++] = {a, v.as.integer};
                 ip++;
@@ -1372,6 +1414,15 @@
             if (op == OP_LOADI || op == OP_LOADK || op == OP_MOVE ||
                 ((op == OP_SHL || op == OP_POW || op == OP_SUBI || op == OP_ADDI) && b != at && c != at))
             {
+                if (op == OP_LOADK && is_float(K[ZEN_BX(w)]) && a != at && real_reg < 0 && !is_variable(a))
+                {
+                    real_reg = a;
+                    real = K[ZEN_BX(w)].as.number;
+                    ip++;
+                    continue;
+                }
+                if (a == real_reg)
+                    break;
                 if (op == OP_LOADI)
                     k = ZEN_SBX(w);
                 else if (op == OP_LOADK && is_int(K[ZEN_BX(w)]))
@@ -1412,8 +1463,48 @@
             bool ok = false;
             Wide rest = wide;
             int64_t small;
+            const bool with_k = op == OP_ADDK || op == OP_SUBK || op == OP_RSUBK || op == OP_MULK || op == OP_DIVK;
+            const bool divides = op == OP_DIV || op == OP_DIV_AUG || op == OP_DIVK;
+            if (power && huge && left && (op == OP_MODI || op == OP_MODK || op == OP_MOD || op == OP_MOD_AUG))
+            {
+                if (op == OP_MODI)
+                    k = (int8_t)c;
+                else if (op == OP_MODK ? !is_int(K[c]) : !read(c, &k))
+                    break;
+                else if (op == OP_MODK)
+                    k = K[c].as.integer;
+                if (k == 0 || k == INT64_MIN || (a != at && is_variable(at)))
+                    break;
+                R[a] = val_int(wide_pow_mod(x, y, k));
+                frame->ip = const_cast<uint32_t *>(ip + (two_words(w) ? 2 : 1));
+                return true;
+            }
+            if (divides || with_k || op == OP_ADD || op == OP_ADD_AUG || op == OP_SUB || op == OP_SUB_AUG || op == OP_MUL || op == OP_MUL_AUG)
+            {
+                /* 1 / 2 ** 64, random() * 2 ** 64: the result is a float */
+                const int other = left ? c : b;
+                const bool whole = with_k ? is_int(K[c]) : read(other, &k); /* read() knows what the registers will hold */
+                const Value beside = with_k ? K[c] : other == real_reg ? val_float(real) : R[other];
+                if ((whole ? divides : is_float(beside)) && (with_k ? left : (left || c == at) && b != c))
+                {
+                    const double v = power ? pow((double)x, (double)y) : wide_double(wide);
+                    const double o = !whole ? beside.as.number : with_k ? (double)beside.as.integer : (double)k;
+                    if (std::isinf(v) || (a != at && is_variable(at)) || (divides && left && o == 0.0))
+                        break;
+                    const bool swapped = !left || op == OP_RSUBK;
+                    const double p = swapped ? o : v, q = swapped ? v : o;
+                    R[a] = val_float(divides ? p / q : op == OP_ADDK || op == OP_ADD || op == OP_ADD_AUG ? p + q
+                                     : op == OP_MULK || op == OP_MUL || op == OP_MUL_AUG ? p * q : p - q);
+                    frame->ip = const_cast<uint32_t *>(ip + (two_words(w) ? 2 : 1));
+                    return true;
+                }
+            }
+            if (huge)
+                break;
+            power = false;
             switch (op)
             {
+            case OP_NEG: case OP_NEG_OBJ: ok = left; rest = wide_neg(wide); break;
             case OP_ADDI: case OP_ADDI_AUG: ok = left; rest = wide_add(wide, wide_of((int8_t)c)); break;
             case OP_SUBI: case OP_SUBI_AUG: ok = left; rest = wide_add(wide, wide_of(-(int64_t)(int8_t)c)); break;
             case OP_MULI: ok = left && wide_mul(wide, (int8_t)c, &rest); break;
@@ -1491,7 +1582,7 @@
         if (first == OP_NEG || first == OP_NEG_OBJ)
             runtime_error("OverflowError: -(%lld) does not fit in a 64-bit integer", (long long)y);
         else
-            runtime_error("OverflowError: %lld %s %lld does not fit in a 64-bit integer", (long long)x, sign, (long long)y);
+            runtime_error("OverflowError: %lld %.2s %lld does not fit in a 64-bit integer", (long long)x, sign, (long long)y);
         return false;
     }
 

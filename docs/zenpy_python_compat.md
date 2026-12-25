@@ -200,7 +200,7 @@ shows the file, the line, the function, the line of source and a caret under the
 - Ints have 64 bits. A result past them is an `OverflowError` where CPython goes on with a longer int: `+`, `-`, unary `-`, `*`
   (`2**40 * 2**40`), `//` (`-2**63 // -1`), `divmod`, `sum()`, `math.prod`, `int("9" * 40)` and `1 << 64`. When the same
   expression cuts it at once (`(h * 31 + c) % m`, `(a + b) & mask`), the value is CPython's.
-  `**` and `2 ** 63 - 1` become floats (an `OverflowError` past the double range). An integer literal past
+  `**` is the same: `9 ** 20` is an error, and `2 ** 63 - 1`, `10 ** 30 % 7`, `-2 ** 63` and `1 / 2 ** 100` are right. An integer literal past
   64 bits is a compile error ("Integer literal too large"); `-9223372036854775808` is fine.
 - `math.dist` and `math.hypot` can differ from CPython in the last digit: CPython rounds the norm correctly, zen sums
   scaled squares (`dist`) or uses the C library's `hypot`.
@@ -212,7 +212,7 @@ shows the file, the line, the function, the line of source and a caret under the
   when they are called: a change to `b` before `z` is read is not seen (CPython reads the lists as it goes). As the
   iterable of a `for`, of a list, set or dict comprehension or of a generator expression passed to a call
   (`sum(x * y for x, y in zip(a, b))`) they are live, as in Python.
-- `**` past 64 bits becomes a float, and a float result past the double range (`10.0 ** 400`, `10 ** 400`,
+- A float result past the double range (`10.0 ** 400`,
   `math.exp(1000)`, `math.pow`, `sinh`, `cosh`, `exp2`, `expm1`) is an `OverflowError`, as in CPython.
 - A `*` width or precision in `%` formatting (`"%*d"`) is a `ValueError` (build the format string or use `str.format`);
   `frozenset` is a `set`: it can be changed and prints as one; a set can be a key, by

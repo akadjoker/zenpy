@@ -3395,13 +3395,40 @@ namespace zen
 
     void Compiler::from_import_statement()
     {
-        consume(TOK_IDENTIFIER, "Expected module name after 'from'.");
-
         /* Build dotted module path: consume "foo.bar.baz" up to "import" keyword */
         char mod_path[256];
-        int mlen = previous_.length < 250 ? previous_.length : 250;
-        memcpy(mod_path, previous_.start, mlen);
-        int line = previous_.line;
+        int mlen = 0, levels = 0;
+        const int line = current_.line;
+        while (check(TOK_DOT) || check(TOK_ELLIPSIS))
+        {
+            levels += check(TOK_DOT) ? 1 : 3;
+            advance();
+        }
+        if (levels > 0)
+        {
+            /* `from .x import y`: the package of this file, `levels` - 1 folders up. None: the import that fails says so. */
+            const char *const own = module_name_ ? module_name_ : "";
+            const char *const base = current_file_ ? strrchr(current_file_, '/') : nullptr;
+            mlen = (int)strlen(own) < 200 ? (int)strlen(own) : 0;
+            memcpy(mod_path, own, (size_t)mlen);
+            for (int up = base && strcmp(base, "/__init__.py") == 0 ? 1 : 0; up < levels; up++)
+            {
+                while (mlen > 0 && mod_path[mlen - 1] != '.')
+                    mlen--;
+                mlen -= mlen > 0;
+            }
+            if (mlen == 0)
+                mod_path[mlen++] = '.';
+        }
+        if (levels == 0 || !check(TOK_IMPORT))
+        {
+            consume(TOK_IDENTIFIER, "Expected module name after 'from'.");
+            if (mlen > 0 && mod_path[mlen - 1] != '.')
+                mod_path[mlen++] = '.';
+            const int add = previous_.length < 250 - mlen ? previous_.length : 250 - mlen;
+            memcpy(mod_path + mlen, previous_.start, add);
+            mlen += add;
+        }
         while (match(TOK_DOT))
         {
             if (check(TOK_IMPORT))
@@ -3462,10 +3489,11 @@ namespace zen
             return;
         }
 
-        /* Load the module into a temp register */
+        /* Load the module into a temp register, after the first name was looked for as a module of a package */
         int mod_reg = alloc_reg();
-        emit_import(mod_reg, mod_path, mlen, line);
         const bool script_module = !vm_->find_lib(mod_path);
+        const bool may_be_folder = script_module && !vm_->find_script_lib(mod_path) && strcmp(mod_path, "os.path") != 0 && mod_path[0] != '.';
+        bool loaded = false;
 
         /* Loop over comma-separated names, which may stand between brackets, over several lines */
         const bool bracketed = match(TOK_LPAREN);
@@ -3482,6 +3510,16 @@ namespace zen
 
             /* dest = mod[field_name]:  R[dest] = R[mod_reg].K[fki] */
             int dest = alloc_reg();
+            char full[512];
+            const int full_len = snprintf(full, sizeof(full), "%s.%.*s", mod_path, field_name.length, field_name.start);
+            if (may_be_folder && full_len < 255)
+            {
+                state_->emitter.emit_abx(OP_LOADK, dest, state_->emitter.add_string_constant(full, full_len), line);
+                state_->emitter.emit_abc(OP_COLD, loaded ? dest : mod_reg, dest, COLD_IMPORT_FROM, line);
+            }
+            if (!loaded)
+                emit_import(mod_reg, mod_path, mlen, line);
+            loaded = true;
             const int field_operand = name_operand(fki, field_name.line);
             state_->emitter.emit_abc(OP_GETFIELD, dest, mod_reg, field_operand, field_name.line);
 

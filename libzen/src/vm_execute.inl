@@ -886,6 +886,11 @@
             }
             else if (is_set(vb) && is_set(vc))
             {
+                if (ZEN_OP(i) == OP_SUB_AUG && set_update_in_place(&gc_, as_set(vb), as_set(vc), 2))
+                {
+                    R[ZEN_A(i)] = vb;
+                    NEXT();
+                }
                 gc_pause(&gc_);
                 ObjSet *diff = set_binop(&gc_, as_set(vb), as_set(vc), 2);
                 if (ZEN_OP(i) == OP_SUB_AUG)
@@ -1218,6 +1223,7 @@
                     R[ZEN_A(i)] = val_int(result);
                     NEXT();
                 }
+                goto op_wide;
             }
             if (__builtin_expect(!is_numeric_type(vb) || !is_numeric_type(vc), 0))
             {
@@ -6351,6 +6357,7 @@
             if (!lib)
             {
                 /* Try loading as a .py script module */
+                SAVE_IP();
                 ObjMap *script_mod = import_script_module(mod_name->chars);
                 if (script_mod)
                 {

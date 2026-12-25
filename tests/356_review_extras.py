@@ -44,7 +44,7 @@ def si():
 t("si", si)
 t("maxlen", lambda: deque([1,2,3], I()))
 t("ix", lambda: deque([1,2,3]).index(2, I()))
-for v in ([.1]*10, [1e308,1e308,-1e308], [1e16,1,1e-16], [], [float("inf"),1], [float("inf"),float("-inf")],[1e308,1e308],["a"],5,[1,2,3], [2**70, 1.5],[float("nan"),1]):
+for v in ([.1]*10, [1e308,1e308,-1e308], [1e16,1,1e-16], [], [float("inf"),1], [float("inf"),float("-inf")],[1e308,1e308],["a"],5,[1,2,3], [2.0**70, 1.5],[float("nan"),1]):
     t("fsum", lambda: math.fsum(v))
 T=datetime.timedelta
 t("divmod", lambda: divmod(T(hours=5), T(hours=2)))

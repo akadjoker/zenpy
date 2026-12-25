@@ -8,6 +8,9 @@
 namespace zen
 {
 
+    struct GC;
+    struct ObjString;
+
     static constexpr uint8_t ZEN_BYTECODE_MAGIC[5] = {'Z', 'E', 'N', 'B', 'C'};
     static constexpr uint16_t ZEN_BYTECODE_VERSION_MAJOR = 2;
     /* minor 2: class field defaults (a class body's "name = literal").

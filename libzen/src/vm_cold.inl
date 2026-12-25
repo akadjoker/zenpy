@@ -107,6 +107,7 @@
         return false;
     }
 
+    ZEN_SMALL_BEGIN
     /* slice(stop) and slice(start, stop[, step]) */
     static int slice_init(VM *vm, Value *args, int nargs)
     {
@@ -260,6 +261,8 @@
                 return -1;
         }
         text += end;
+        if (is_nil(file) && vm->prints_elsewhere())
+            return vm->print_piece(text.c_str(), (int)text.size()) ? 0 : -1;
         if (is_nil(file))
         {
             zen_write(text.c_str(), text.size());
@@ -268,6 +271,57 @@
         Value out[2] = {val_obj((Obj *)vm->make_string(text.c_str(), (int)text.size())), file};
         vm->call_fn(vm->get_global(vm->find_global("__print_to__")), out, 2);
         return vm->had_error() ? -1 : 0;
+    }
+
+    /* sys.exc_info(): (type, value, traceback) of the except clause that is running. The third is what e.__traceback__
+    ** gives, the frames from the raise on, without those below the function that caught it. */
+    static int late_exc_info(VM *vm, Value *args, int)
+    {
+        GC *gc = &vm->get_gc();
+        int below;
+        const Value exc = vm->handled_exception(&below);
+        gc_pause(gc);
+        ObjArray *info = new_tuple(gc, 3);
+        Value trace = val_nil();
+        if (is_instance(exc))
+        {
+            vm->instance_attr(exc, vm->make_string("__traceback__"), &trace);
+            if (is_array(trace) && arr_count(as_array(trace)) > 3 * below)
+            {
+                ObjArray *near = new_array(gc);
+                for (int i = 0; i < arr_count(as_array(trace)) - 3 * below; i++)
+                    array_push(gc, near, as_array(trace)->data[i]);
+                trace = val_obj((Obj *)near);
+            }
+        }
+        array_push(gc, info, is_instance(exc) ? val_obj((Obj *)as_instance(exc)->klass) : val_nil());
+        array_push(gc, info, exc);
+        array_push(gc, info, trace);
+        gc_resume(gc);
+        args[0] = val_obj((Obj *)info);
+        return 1;
+    }
+
+    /* gc.collect(): what could not be reached and waits in a `finally` runs it before the next statement. */
+    static int late_collect(VM *vm, Value *args, int)
+    {
+        vm->collect_from_script();
+        args[0] = val_int(0);
+        return 1;
+    }
+
+    /* globals(): the names of the script (or of the module whose function asks) and what they hold now. A copy. */
+    static int late_globals(VM *vm, Value *args, int nargs)
+    {
+        if (nargs != 0)
+        {
+            vm->runtime_error("TypeError: globals() takes no arguments (%d given)", nargs);
+            return -1;
+        }
+        const ObjFiber *fiber = vm->current_fiber();
+        const ObjString *source = fiber && fiber->frame_count ? fiber->frames[fiber->frame_count - 1].func->source : nullptr;
+        args[0] = val_obj((Obj *)vm->script_names(source ? source->chars : "", false));
+        return 1;
     }
 
     static int late_property(VM *vm, Value *args, int nargs)
@@ -385,7 +439,8 @@
             return singleton(&not_implemented_, "NotImplementedType", not_implemented_str);
         static const struct { const char *name; NativeFn fn; } kNatives[kLateNatives] = {
             {"iter", late_iter}, {"next", late_next}, {"print", late_print}, {"property", late_property},
-            {"exit", late_exit}, {"quit", late_exit}, {"ascii", late_ascii}};
+            {"exit", late_exit}, {"quit", late_exit}, {"ascii", late_ascii}, {"globals", late_globals},
+            {"sys.exc_info", late_exc_info}, {"__collect__", late_collect}};
         for (int i = 0; i < kLateNatives; i++)
         {
             if (strcmp(name, kNatives[i].name) != 0)
@@ -404,6 +459,122 @@
         return val_undefined_global();
     }
 
+    /* The global names of a file and their values. An imported module's are called "<file>:<name>". module: as a
+    ** module object, that reads and writes the names themselves. */
+    ObjMap *VM::script_names(const char *file, bool module)
+    {
+        const size_t len = strlen(file) < 240 ? strlen(file) : 240;
+        bool imported = false;
+        for (int gi = first_script_global_; gi < num_globals_ && !imported && len; gi++)
+            imported = !strncmp(global_names_[gi]->chars, file, len) && global_names_[gi]->chars[len] == ':';
+        gc_pause(&gc_);
+        ObjMap *names = new_map(&gc_);
+        names->is_module = module;
+        if (module)
+        {
+            names->slots = new_map(&gc_);
+            gc_write_barrier(&gc_, (Obj *)names, (Obj *)names->slots);
+            map_set(&gc_, names->slots, val_int(-1), val_obj((Obj *)make_string("__main__")));
+        }
+        for (int gi = 0; gi < num_globals_; gi++)
+        {
+            const char *name = global_names_[gi]->chars;
+            const Value v = globals_[gi];
+            const bool own_name = !imported && !strcmp(name, "__name__"); /* it is the main script's */
+            if (is_undefined_global(v) || name[0] == '\x01' ||
+                (gi < first_script_global_ && !own_name && !is_closure(v) && !is_instance(v)))
+                continue;
+            if (imported)
+            {
+                if (strncmp(name, file, len) || name[len] != ':')
+                    continue;
+                name += len + 1;
+            }
+            else if (strpbrk(name, ":."))
+                continue;
+            const Value key = val_obj((Obj *)make_string(name));
+            map_set(&gc_, names, key, v);
+            if (module)
+                map_set(&gc_, names->slots, key, val_int(gi));
+        }
+        gc_resume(&gc_);
+        return names;
+    }
+
+    /* What a module of the library has beside its table, made when a script asks: sys.exc_info, sys.modules. */
+    bool VM::module_extra(ObjMap *module, const char *name, Value *out)
+    {
+        bool sys;
+        map_get(module, val_obj((Obj *)make_string("setrecursionlimit")), &sys);
+        if (!sys || module->slots)
+            return false;
+        if (!strcmp(name, "exc_info"))
+            *out = late_builtin("sys.exc_info");
+        else if (!strcmp(name, "modules")) /* a new dict each time: what is put in it changes nothing */
+        {
+            gc_pause(&gc_);
+            ObjMap *all = new_map(&gc_);
+            *out = val_obj((Obj *)all);
+            for (int gi = 0; gi < num_globals_; gi++)
+                if (is_map(globals_[gi]) && as_map(globals_[gi])->is_module && !strpbrk(global_names_[gi]->chars, ":\x01") &&
+                    (find_lib(global_names_[gi]->chars) || as_map(globals_[gi])->slots))
+                    map_set(&gc_, all, val_obj((Obj *)global_names_[gi]), globals_[gi]);
+            map_set(&gc_, all, val_obj((Obj *)make_string("__main__")), val_obj((Obj *)script_names("", true)));
+            gc_resume(&gc_);
+        }
+        else
+            return false;
+        return true;
+    }
+
+    /* `sys.stdout = out`, or another name of a module of the library: the module's own functions do not look at it, but
+    ** print() writes to the new sys.stdout, until it is the first one again. False: not such a module. */
+    bool VM::set_library_attr(Value receiver, ObjString *name, Value val)
+    {
+        if (!is_map(receiver) || !as_map(receiver)->is_module || as_map(receiver)->slots)
+            return false;
+        ObjMap *module = as_map(receiver);
+        if (is_string(val))
+            val.as.obj->flags |= OBJ_FLAG_SHARED;
+        gc_pause(&gc_);
+        map_set(&gc_, module, val_obj((Obj *)intern_string(&gc_, name->chars, name->length)), val);
+        gc_resume(&gc_);
+        bool sys;
+        map_get(module, val_obj((Obj *)make_string("setrecursionlimit")), &sys);
+        if (sys && !strcmp(name->chars, "stdout"))
+            print_to_ = is_instance(val) && !strcmp(as_instance(val)->klass->name->chars, "StdoutStream") ? val_nil() : val;
+        return true;
+    }
+
+    /* print() while sys.stdout is an object of the script. */
+    bool VM::print_piece(const char *text, int len)
+    {
+        Value write;
+        const Value out = print_to_;
+        gc_pause(&gc_);
+        const int found = instance_attr(out, make_string("write"), &write);
+        Value piece = val_obj((Obj *)make_string(text, len));
+        gc_resume(&gc_);
+        if (found == 0)
+            runtime_error("AttributeError: '%s' object has no attribute 'write'", zen_type_name(out));
+        if (found > 0)
+            call_fn(write, &piece, 1);
+        return !had_error_;
+    }
+
+    /* OP_PRINT then: kind as its C, newline as its B. */
+    bool VM::print_elsewhere(Value v, int kind, bool newline)
+    {
+        if (kind != 1)
+        {
+            ct::String text;
+            zen_append_value(this, text, v, false);
+            if (had_error_ || !print_piece(text.c_str(), (int)text.size()))
+                return false;
+        }
+        return kind == 2 || print_piece(newline ? "\n" : " ", 1);
+    }
+
     bool VM::is_late_builtin(Value v) const
     {
         for (const Value &held : late_natives_)
@@ -420,12 +591,15 @@
             gc_mark_obj(&gc_, (Obj *)object_class_);
         gc_mark_value(&gc_, ellipsis_);
         gc_mark_value(&gc_, not_implemented_);
+        gc_mark_value(&gc_, print_to_);
         for (const Value &v : late_natives_)
             gc_mark_value(&gc_, v);
         for (ObjClass *k : late_exceptions_)
             if (k)
                 gc_mark_obj(&gc_, (Obj *)k);
     }
+
+    ZEN_SMALL_END
 
     static Value make_slice(VM *vm, Value a, Value b, Value c)
     {
@@ -648,6 +822,13 @@
     {
         const Value receiver = slot[0];
         Value out;
+        if (is_map(receiver) && as_map(receiver)->is_module)
+        {
+            if (!module_missing_attr(as_map(receiver), make_string(name), &out))
+                return false;
+            slot[0] = call_fn(out, slot + 1, nargs);
+            return !had_error_;
+        }
         const int done = is_fiber(receiver) ? generator_method(as_fiber(receiver), name, slot + 1, nargs, &out)
                                             : zen_extra_method(this, receiver, name, slot + 1, nargs, &out);
         if (done == 0 && builtin_dunder(slot, name, nargs))
@@ -1306,6 +1487,8 @@
                 return bind_keyword_args(as_closure(made_by)->func, slot, &count, kw, current_fiber_->stack_end) &&
                                construct_other(as_class(callee), slot, count - 1) ? 2 : 0;
             }
+            if (!as_class(callee)->constructable && kw && kw->count == 0) /* f(*args, **{}) */
+                return construct_other(as_class(callee), slot, nargs) ? 2 : 0;
             runtime_error("TypeError: %s() takes no arguments", as_class(callee)->name->chars);
         }
         else if (is_bound_method(callee))
@@ -1396,6 +1579,7 @@
 
     /* ---- properties and decorated methods of script classes ---- */
 
+    ZEN_SMALL_BEGIN
     static void set_script_property(GC *gc, ObjClass *k, ObjString *name, Value fn, bool setter)
     {
         int32_t idx = 0;
@@ -1674,6 +1858,8 @@
         return true;
     }
 
+    ZEN_SMALL_END
+
     Value VM::plain_value(Value v)
     {
         const int kind = stands_for(v);
@@ -1731,6 +1917,7 @@
         return !had_error_;
     }
 
+    ZEN_SMALL_BEGIN
     /* object.__new__(cls) */
     static bool new_bare(VM *vm, Value cls, Value *out)
     {
@@ -1886,6 +2073,8 @@
         }
         return 0;
     }
+
+    ZEN_SMALL_END
 
     /* Cls(...) of a class that makes no instances: Color(2) is the member with that value; the rest is an error. */
     bool VM::construct_other(ObjClass *klass, Value *slot, int nargs)

@@ -15,6 +15,8 @@ Em `tests/manual/vm_stress/`: nove programas escritos à mão (`run.sh` compara-
 | Queda com pilhas pequenas (256 KB; geradores com 512 KB; classes dentro de classes com 1 MB) | só se media a pilha a partir de 64 níveis, ou de 8 funções | manual |
 | `f(**{"a": 1}, a=2)` aceitava o nome repetido | o nome entrava no mapa sem verificar | 416 |
 | `hasattr([], "__len__")` dava `False` | os nomes especiais dos tipos de base não eram conhecidos | 417 |
+| `from x import *` dentro de um módulo trocava nomes de outros módulos, do programa ou internos (`max`, `pow`); relatado pelo Animator | os nomes iam para uma global partilhada; agora são do módulo (`"<ficheiro>:<nome>"`) e o código dele, já compilado, passa a lê-los aí (`repoint_globals`), sem custo por leitura | 419 |
+| `eval("x")` num módulo não via as variáveis desse módulo | o `eval` só procurava nas globais partilhadas | 419 |
 
 ## Fica como está (erro claro, ou só muda o tipo do erro)
 - Limite de registos em funções muito densas ("Too many registers"): cerca de 3 % dos programas ao acaso.
@@ -22,3 +24,4 @@ Em `tests/manual/vm_stress/`: nove programas escritos à mão (`run.sh` compara-
 - `a, (b, *c) = x`; `if` ou `for` no corpo de uma classe; `__setattr__`; `__ne__`; mudar um método de uma classe já feita; `int.real`.
 - `x == y` e `x < y` de uma classe dão sempre `bool`, mesmo que `__eq__` devolva outra coisa. `() == []` é verdade.
 - `L.sort()` com um `__lt__` que muda a lista dá `RuntimeError` em mais casos do que no CPython.
+- `def max(...)` ou `import *` no próprio programa (não num módulo) continua a trocar o `max` também para os módulos: os nomes do programa são as globais partilhadas.

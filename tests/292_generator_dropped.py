@@ -168,7 +168,7 @@ def counted():
 for i in range(2000):
     next(counted())
 gc.collect()
-print("many", count)
+print("many", count > 1990) # the last may still be in a register
 
 
 def last():

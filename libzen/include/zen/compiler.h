@@ -961,6 +961,8 @@ namespace zen
         bool silent_;          /* suppress error output (for try-compile) */
         int error_count_;      /* number of reported compile errors */
         Token module_doc_ = {}; /* the string the file begins with, what `__doc__` reads; no text: None */
+        int annotations_read_ = -1; /* does the file say __annotations__? -1: not looked yet */
+        void store_annotations(int fn, const LexerState &at, const Token &open);
         bool module_doc_read_ = false; /* the file does not assign __doc__ itself so far */
         bool abort_parse_;     /* stop parsing early after too many errors */
         static const int kMaxCompileErrors = 12;

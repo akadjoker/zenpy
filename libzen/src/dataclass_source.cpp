@@ -69,6 +69,7 @@ namespace zen
             ct::String &out_;
             ct::Vector<Token> toks_;
             ct::Vector<Class> open_, closed_;
+            Span dataclasses_, functools_; /* the names an `import ... as` gives them */
             const char *error_ = nullptr;
             Token error_at_;
             const char *line_from_ = nullptr; /* line_at() counts on from here */
@@ -178,7 +179,8 @@ namespace zen
 
         size_t Writer::callee(size_t i, const char *word, const char *module) const
         {
-            if (named(i, module) && type(i + 1) == TOK_DOT && named(i + 2, word))
+            const Span other = *module == 'd' ? dataclasses_ : functools_; /* import dataclasses as dc */
+            if (type(i + 1) == TOK_DOT && named(i + 2, word) && (named(i, module) || (!other.empty() && span(toks_[i]).same(other))))
                 return i + 3;
             return named(i, word) ? i + 1 : i;
         }
@@ -339,11 +341,17 @@ namespace zen
             if (i == type_at)
                 return i;
             f.type = {toks_[type_at].start, span(toks_[i - 1]).end};
-            const size_t kind = named(type_at, "typing") || named(type_at, "dataclasses") ? type_at + 2 : type_at;
+            const size_t kind = type(type_at + 1) == TOK_DOT ? type_at + 2 : type_at; /* typing.ClassVar */
             const bool class_var = named(kind, "ClassVar");
             if (named(kind, "KW_ONLY"))
             {
-                c.kw_only = true;
+                if (c.made) /* `_` is no name for the compiler */
+                {
+                    c.kw_only = true;
+                    copy_to(toks_[at].start);
+                    out_ += "pass";
+                    done_ = f.type.end;
+                }
                 return i;
             }
             f.init_var = named(kind, "InitVar");
@@ -701,6 +709,15 @@ namespace zen
                     break;
             }
 
+            for (size_t i = 0; i < toks_.size(); i++)
+                if ((type(i) == TOK_IMPORT || type(i) == TOK_COMMA) && type(i + 3) == TOK_IDENTIFIER && span(toks_[i + 2]).is("as"))
+                {
+                    if (named(i + 1, "dataclasses"))
+                        dataclasses_ = span(toks_[i + 3]);
+                    else if (named(i + 1, "functools"))
+                        functools_ = span(toks_[i + 3]);
+                }
+
             int depth = 0;
             bool start = true, decorated = false, any = false;
             Class asked;
@@ -799,7 +816,7 @@ namespace zen
                         open_.back().methods.push_back(span(toks_[name]));
                     decorated = false;
                 }
-                else if (start && t.type == TOK_IDENTIFIER && type(i + 1) == TOK_COLON && !open_.empty() &&
+                else if (start && (t.type == TOK_IDENTIFIER || t.type == TOK_UNDERSCORE) && type(i + 1) == TOK_COLON && !open_.empty() &&
                          (open_.back().one_line || depth == open_.back().depth + 1))
                     next = field(i, open_.back());
                 if (next > i)

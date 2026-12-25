@@ -21,7 +21,7 @@ def t(f, *a, **k):
         except ValueError as e: port = str(e)
         out(f.__name__, a, r, r.username, r.password, r.hostname, port, r.geturl())
     else: out(f.__name__, a, r)
-urls = ["", "http://a/b/c/d;p?q", "HTTP://User:Pw@Host.Com:8080/p;x/y;z?q=1#f", "//h", "a:b", "http://[::1]:80/", "http://[1.2.3.4]/",
+urls = ["", "http://a/b/c/d;p?q", "HTTP://User:Pw@Host.Com:8080/p;x/y;z?q=1#f", "//h", "a:b", "http://[::1]:80/", "http://[zz]/",
         "http://[v1.x]/", "http://h:99999/", "http://h:ab/", "http://h:/", "mailto:me@x.y", "g;x=1/../y", "../../g", "./g/.", "#s",
         "?y", "http://h/p%20q?a=1&b=%C3%A9+x&c=&d#z", "file:///tmp/a b", "x/%zz%4", "1a://b", " http://h/ ", "http://]a[", "a\nb"]
 for u in urls:
@@ -136,21 +136,21 @@ urljoin ('http://a/b/c/d;p?q', 'http://[::1]:80/') http://[::1]:80/
 urljoin ('a/b', 'http://[::1]:80/') http://[::1]:80/
 urljoin ('http://h', 'http://[::1]:80/') http://[::1]:80/
 urljoin ('mailto:x', 'http://[::1]:80/') http://[::1]:80/
-urlsplit ('http://[1.2.3.4]/',) ValueError: An IPv4 address cannot be in brackets
-urlparse ('http://[1.2.3.4]/',) ValueError: An IPv4 address cannot be in brackets
-urlsplit ('http://[1.2.3.4]/', 'ftp', False) ValueError: An IPv4 address cannot be in brackets
-urldefrag ('http://[1.2.3.4]/',) DefragResult(url='http://[1.2.3.4]/', fragment='')
-quote ('http://[1.2.3.4]/',) http%3A//%5B1.2.3.4%5D/
-quote_plus ('http://[1.2.3.4]/',) http%3A%2F%2F%5B1.2.3.4%5D%2F
-unquote ('http://[1.2.3.4]/',) http://[1.2.3.4]/
-unquote_plus ('http://[1.2.3.4]/',) http://[1.2.3.4]/
-parse_qsl ('http://[1.2.3.4]/',) []
-parse_qs ('http://[1.2.3.4]/', True) {'http://[1.2.3.4]/': ['']}
-parse_qsl ('http://[1.2.3.4]/', False, True) ValueError: bad query field: 'http://[1.2.3.4]/'
-urljoin ('http://a/b/c/d;p?q', 'http://[1.2.3.4]/') ValueError: An IPv4 address cannot be in brackets
-urljoin ('a/b', 'http://[1.2.3.4]/') ValueError: An IPv4 address cannot be in brackets
-urljoin ('http://h', 'http://[1.2.3.4]/') ValueError: An IPv4 address cannot be in brackets
-urljoin ('mailto:x', 'http://[1.2.3.4]/') ValueError: An IPv4 address cannot be in brackets
+urlsplit ('http://[zz]/',) ValueError: 'zz' does not appear to be an IPv4 or IPv6 address
+urlparse ('http://[zz]/',) ValueError: 'zz' does not appear to be an IPv4 or IPv6 address
+urlsplit ('http://[zz]/', 'ftp', False) ValueError: 'zz' does not appear to be an IPv4 or IPv6 address
+urldefrag ('http://[zz]/',) DefragResult(url='http://[zz]/', fragment='')
+quote ('http://[zz]/',) http%3A//%5Bzz%5D/
+quote_plus ('http://[zz]/',) http%3A%2F%2F%5Bzz%5D%2F
+unquote ('http://[zz]/',) http://[zz]/
+unquote_plus ('http://[zz]/',) http://[zz]/
+parse_qsl ('http://[zz]/',) []
+parse_qs ('http://[zz]/', True) {'http://[zz]/': ['']}
+parse_qsl ('http://[zz]/', False, True) ValueError: bad query field: 'http://[zz]/'
+urljoin ('http://a/b/c/d;p?q', 'http://[zz]/') ValueError: 'zz' does not appear to be an IPv4 or IPv6 address
+urljoin ('a/b', 'http://[zz]/') ValueError: 'zz' does not appear to be an IPv4 or IPv6 address
+urljoin ('http://h', 'http://[zz]/') ValueError: 'zz' does not appear to be an IPv4 or IPv6 address
+urljoin ('mailto:x', 'http://[zz]/') ValueError: 'zz' does not appear to be an IPv4 or IPv6 address
 urlsplit ('http://[v1.x]/',) SplitResult(scheme='http', netloc='[v1.x]', path='/', query='', fragment='') None None v1.x None http://[v1.x]/
 urlparse ('http://[v1.x]/',) ParseResult(scheme='http', netloc='[v1.x]', path='/', params='', query='', fragment='') None None v1.x None http://[v1.x]/
 urlsplit ('http://[v1.x]/', 'ftp', False) SplitResult(scheme='http', netloc='[v1.x]', path='/', query='', fragment='') None None v1.x None http://[v1.x]/

@@ -43,11 +43,12 @@ Always available in the `zen` binary.
 | [**textwrap**](zenpy_textwrap.md) | `wrap`, `fill`, `dedent`, `indent`, `shorten` | |
 | [**argparse**](zenpy_argparse.md) | Python's command lines, with its help and messages | |
 | [**optparse**](zenpy_optparse.md) | The older command lines, for scripts that use them | |
+| [**unittest**](zenpy_unittest.md) | `TestCase`, the assertions and the runner of Python | |
 | [**urllib.parse**](zenpy_urllib_parse.md) | Addresses and their `%xx` texts, `urlencode`, `parse_qs` | |
 | [**pathlib, shutil, tempfile**](zenpy_pathlib.md) | `Path`; copy, move and remove folders; temporary files | |
 | [**fractions**](zenpy_fractions.md) | `Fraction` | 1 class |
 | [**threading**](zenpy_threading.md) | The locks, for one thread | |
-| [**warnings, types, platform, timeit, pprint, html, shlex, getopt, queue, binascii**](zenpy_small_modules.md) | The used part of each | |
+| [**warnings, traceback, gc, types, platform, timeit, pprint, html, shlex, getopt, queue, binascii**](zenpy_small_modules.md) | The used part of each | |
 | [**datetime**](zenpy_datetime.md) | Dates, times and intervals | |
 | [**csv**](zenpy_csv.md) | Reading and writing CSV | |
 | [**statistics**](zenpy_statistics.md) | Mean, median, deviation, quantiles | |

@@ -3839,7 +3839,7 @@
                 map_set(&gc_, mod, val_obj((Obj *)name), val);
                 goto setfield_done;
             }
-            if (function_set_attr(receiver, name, val))
+            if (function_set_attr(receiver, name, val) || set_library_attr(receiver, name, val))
                 goto setfield_done;
             RT_ERROR("AttributeError: '%s' object has no attribute '%s'", zen_type_name_of(receiver), name->chars);
         setfield_done:
@@ -5760,6 +5760,14 @@
         CASE(OP_PRINT)
         {
             uint32_t i = *ip;
+            if (__builtin_expect(!is_nil(print_to_), 0))
+            {
+                SAVE_IP();
+                if (!print_elsewhere(R[ZEN_A(i)], ZEN_C(i), ZEN_B(i) != 0))
+                    ERROR_EXIT();
+                LOAD_STATE();
+                NEXT();
+            }
             if (ZEN_C(i) != 1)
             { /* C=0: value + separator/newline; C=2: value only (print(sep=, end=)) */
                 SAVE_IP();
@@ -6076,10 +6084,13 @@
             }
             else
             {
-                const Value *rv[3] = {&vs, &vl, &vst};
-                for (int k = 0; k < 3; k++)
-                    if (rv[k]->type != VAL_INT && rv[k]->type != VAL_BOOL)
-                        RT_ERROR("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name_of(*rv[k]));
+                SAVE_IP();
+                if (!range_arguments(&R[a]))
+                    ERROR_EXIT();
+                LOAD_STATE();
+                vs = R[a];
+                vl = R[a + 1];
+                vst = R[a + 2];
                 start = to_integer(vs);
                 stop = to_integer(vl);
                 step = to_integer(vst);

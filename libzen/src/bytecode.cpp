@@ -1626,6 +1626,7 @@ ObjFunc *load_bytecode_buffer(VM *vm, const uint8_t *data, size_t size, char *er
         set_error(err, err_len, "invalid bytecode input");
         return nullptr;
     }
+    vm->note_script_globals();
 
     BytecodeReader r(data, size);
     uint8_t magic[sizeof(ZEN_BYTECODE_MAGIC)];
@@ -1676,6 +1677,20 @@ ObjFunc *load_bytecode_buffer(VM *vm, const uint8_t *data, size_t size, char *er
         r.read_raw(skip, sizeof(skip));
     }
 
+    /* Most files of an older zenpy still load. One that does not: say why, not only what was found inside. */
+    const auto failed = [&]() -> ObjFunc *
+    {
+        if (minor != ZEN_BYTECODE_VERSION_MINOR && err)
+        {
+            char what[200];
+            snprintf(what, sizeof(what), "%.199s", err);
+            set_error(err, err_len, "%s (a file of version %u.%u, this zenpy has %u.%u: compile the script again)",
+                      what[0] ? what : "failed to load bytecode", (unsigned)major, (unsigned)minor,
+                      (unsigned)ZEN_BYTECODE_VERSION_MAJOR, (unsigned)ZEN_BYTECODE_VERSION_MINOR);
+        }
+        return nullptr;
+    };
+
     /* Disable GC for the entire load: objects created during read_global_names /
        read_selectors / read_func are not yet reachable from any GC root, so a
        collection triggered by an allocation would sweep them prematurely.      */
@@ -1686,7 +1701,7 @@ ObjFunc *load_bytecode_buffer(VM *vm, const uint8_t *data, size_t size, char *er
     if (!read_global_names(vm, r, minor, err, err_len))
     {
         gc.vm = saved_vm;
-        return nullptr;
+        return failed();
     }
 
     /* The selector table goes in BEFORE any lib code runs. Selector slots are
@@ -1699,7 +1714,7 @@ ObjFunc *load_bytecode_buffer(VM *vm, const uint8_t *data, size_t size, char *er
     if (!read_selectors(vm, r, err, err_len))
     {
         gc.vm = saved_vm;
-        return nullptr;
+        return failed();
     }
 
     /* Resolve native functions/constants that weren't serialized.
@@ -1714,7 +1729,7 @@ ObjFunc *load_bytecode_buffer(VM *vm, const uint8_t *data, size_t size, char *er
     {
         if (err && err[0] == '\0')
             set_error(err, err_len, "failed to load bytecode");
-        return nullptr;
+        return failed();
     }
 
     vm->keep_function(fn);

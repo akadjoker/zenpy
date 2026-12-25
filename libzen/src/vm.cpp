@@ -2268,15 +2268,31 @@ namespace zen
         return gen;
     }
 
+    /* The generator a suspended one gets its items from: `yield from` compiles to COLD_DELEGATE, a jump, the yield. */
+    ObjFiber *VM::delegated_to(ObjFiber *gen)
+    {
+        if (gen->state != FIBER_SUSPENDED || gen->yield_dest < 0 || gen->frame_count <= 0)
+            return nullptr;
+        const CallFrame &frame = gen->frames[gen->frame_count - 1];
+        if (frame.ip - frame.func->code < 3 || ZEN_OP(frame.ip[-1]) != OP_YIELD)
+            return nullptr;
+        const int from = (int)ZEN_A(frame.ip[-1]) - 2;
+        if (from < 0 || frame.ip[-3] != ZEN_ENCODE(OP_COLD, from + 4, from, COLD_DELEGATE) || !is_fiber(frame.base[from]))
+            return nullptr;
+        return as_fiber(frame.base[from]);
+    }
+
     /* Suspended at a yield with a `finally`, a `with` or an `except` around it: closing it runs script. */
-    static bool waits_in_try(const ObjFiber *gen)
+    static bool waits_in_try(ObjFiber *gen)
     {
         if (gen->state != FIBER_SUSPENDED || gen->yield_dest < 0 || gen->frame_count <= 0)
             return false;
+        if (ObjFiber *inner = VM::delegated_to(gen); inner && waits_in_try(inner))
+            return true;
         const CallFrame &frame = gen->frames[gen->frame_count - 1];
         const int pc = (int)(frame.ip - frame.func->code) - 1; /* the yield */
         for (int h = 0; h < frame.func->handler_count; h++)
-            if (pc >= frame.func->handlers[h].start && pc <= frame.func->handlers[h].end)
+            if (pc >= frame.func->handlers[h].start && pc <= frame.func->handlers[h].end && frame.func->handlers[h].target >= 0)
                 return true;
         return false;
     }
@@ -2336,6 +2352,11 @@ namespace zen
         at_safepoint_ = true;
         gc_poll();
         at_safepoint_ = false;
+        close_dropped();
+    }
+
+    void VM::close_dropped()
+    {
         if (host_refs_->dropped.size() == 0 || closing_generators_ || had_error_ || !is_nil(pending_exception_))
             return;
         closing_generators_ = true;
@@ -2378,8 +2399,13 @@ namespace zen
             return;
         ObjFiber *gen = as_fiber(iterable);
         const ObjFunc *fn = current_fiber_->frames[current_fiber_->frame_count - 1].func;
-        if (gen->made_at >= fn->code && gen->made_at < fn->code + fn->code_count &&
-            *gen->made_at == ZEN_ENCODE_SBX(OP_LOADI, reg + 1, 0)) /* the loop's own start follows the call */
+        const uint32_t *at = gen->made_at, *const end = fn->code + fn->code_count;
+        if (at < fn->code || at >= end)
+            return;
+        /* the loop's own start follows the call, which may give its result one register above: LOADI writes over that */
+        if (ZEN_OP(*at) == OP_MOVE && (int)ZEN_A(*at) == reg && (int)ZEN_B(*at) == reg + 1)
+            at++;
+        if (at < end && *at == ZEN_ENCODE_SBX(OP_LOADI, reg + 1, 0))
             close_quietly(gen);
     }
 
@@ -3534,6 +3560,8 @@ namespace zen
             *out = val_obj((Obj *)make_string(own));
             return true;
         }
+        if (module_extra(module, name->chars, out))
+            return true;
         char text[900];
         module_missing_attr_text(module, name->chars, text, (int)sizeof(text));
         runtime_error("%s", text);

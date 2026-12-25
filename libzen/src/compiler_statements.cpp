@@ -2118,12 +2118,13 @@ namespace zen
             advance();
             const LexerState ls = lexer_.save_state();
             const Token first = current_, before = previous_;
-            Token last = current_;
+            Token last = current_, owner = current_; /* `@Base.x.setter`: x */
             bool dotted = false;
             if (match(TOK_IDENTIFIER))
                 while (match(TOK_DOT))
                 {
                     dotted = true;
+                    owner = last;
                     last = current_;
                     consume(TOK_IDENTIFIER, "Expected a name after '.'.");
                 }
@@ -2144,7 +2145,7 @@ namespace zen
                     error_at(last, "A method takes one of @staticmethod, @classmethod or @property, not two of them.");
                 d.kind = kind;
                 d.property = property;
-                d.property_name = property && dotted ? first : Token();
+                d.property_name = property && dotted ? owner : Token();
                 advance();
                 continue;
             }

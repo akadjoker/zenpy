@@ -137,7 +137,8 @@ sign, `#`, `0`, width, `,` and `_`, precision, types `b c d e E f F g G n o s x 
   (`m.SCALE = 5`, `m.helper = other`), and `m.counter` reads what the module's functions changed with `global counter`.
   A new attribute (`m.extra = 1`) can be read as `m.extra` but is not a name the module's code can use.
 - `import a.b.c` binds `a`, with `b` and `c` reachable in it, and runs the `__init__.py` of `a` and `a.b` first, as in
-  Python (it used to bind `c`); `import a.b.c as m` binds the module itself.
+  Python (it used to bind `c`); `import a.b.c as m` binds the module itself. `from a import x` finds the module `a/x.py`,
+  `from . import x` and `from ..b import y` work inside a package, and a name that is not there is an `ImportError`.
 - `os.path` has `exists`, `isfile`, `isdir`, `join`, `basename`, `dirname`, `split`, `splitext`, `abspath`, `realpath`,
   `samefile`, `normpath`, `isabs`, `expanduser`, `getsize`, and `ext`, `stem`, `norm` of the `path` module;
   `import os.path`, `import os.path as p` and `from os.path import join` work. `split` and `splitext` return a list (a tuple
@@ -162,7 +163,7 @@ sign, `#`, `0`, width, `,` and `_`, precision, types `b c d e E f F g G n o s x 
   it; there is no `__kwdefaults__` or `__module__`, and a class has no `__annotations__`.
 - `errno` has the common codes and no `errorcode`. `io` has `StringIO` (positions count bytes), not `BytesIO`.
 - `__doc__` is there for the file and for classes, not for functions. `Cls.__bases__` and `Cls.__mro__` are lists.
-- `__file__` is the path the script was started with, not made absolute.
+- `__file__` starts at the root, also in an imported module. With a host that reads files its own way it is the path the host gave.
 - `random`, `heapq`, and the rest of Python's `math` (see their pages).
 - `sys` has `argv`, `stdin`, `stdout`, `stderr`, `exit`, `platform`, `maxsize`, `version`, `version_info` (a list) and
   `byteorder` ([zenpy_sys.md](zenpy_sys.md)). A host such as the animator has it only if it

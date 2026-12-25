@@ -15,6 +15,7 @@
 #include "zenconf.h"
 #include "text_internal.h"
 #include "c_number.h"
+#include "platform_file.h"
 #include <cassert>
 #include <cmath>
 #include <ctime>

@@ -6356,6 +6356,7 @@
             if (!lib)
             {
                 /* Try loading as a .py script module */
+                SAVE_IP();
                 ObjMap *script_mod = import_script_module(mod_name->chars);
                 if (script_mod)
                 {

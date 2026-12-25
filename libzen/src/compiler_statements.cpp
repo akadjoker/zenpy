@@ -437,6 +437,8 @@ namespace zen
         static const int kMaxWalrusNames = 32;
         Token names[kMaxWalrusNames];
         int name_count = 0;
+        ct::Vector<Token> outside; /* global x, nonlocal x: read by the statement itself only later */
+        bool scope_line = false;
 
         const LexerState saved_lex = lexer_.save_state();
         int depth = 0;
@@ -467,7 +469,10 @@ namespace zen
             }
             else if (t.type == TOK_NEWLINE)
             {
-                if (skip_depth >= 0 && !skip_entered && depth == skip_depth)
+                scope_line = false;
+                if (prev.type == TOK_COLON)
+                    ; /* the block follows */
+                else if (skip_depth >= 0 && !skip_entered && depth == skip_depth)
                     skip_depth = -1;
                 else if (!entered && skip_depth < 0 && depth == 0)
                     break; /* a one-line body */
@@ -477,6 +482,10 @@ namespace zen
                 skip_depth = depth;
                 skip_entered = false;
             }
+            else if (skip_depth < 0 && (t.type == TOK_GLOBAL || t.type == TOK_NONLOCAL))
+                scope_line = true;
+            else if (scope_line && t.type == TOK_IDENTIFIER)
+                outside.push_back(t);
             else if (skip_depth < 0 && t.type == TOK_WALRUS && prev.type == TOK_IDENTIFIER && name_count < kMaxWalrusNames)
             {
                 bool known = false;
@@ -490,7 +499,13 @@ namespace zen
         lexer_.restore_state(saved_lex);
 
         for (int i = 0; i < name_count; i++)
-            declare_function_local(names[i]);
+        {
+            bool ours = true;
+            for (const Token &name : outside)
+                ours = ours && !identifiers_equal(name, names[i]);
+            if (ours)
+                declare_function_local(names[i]);
+        }
     }
 
     /* Which reads of a local of the function may come before any assignment (`if a: x = 1` and then `x`): a pass over the

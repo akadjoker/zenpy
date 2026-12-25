@@ -64,3 +64,40 @@ def total(tree):
 
 
 print(total([[], [[], []], [[[]]]]))
+
+
+# (name := v) makes a local of the function it is in, not of the one around it, unless that one is told so
+kept = 1
+
+
+def around(c, d):
+    def own(u):
+        u += (c := -7)
+        return u, c
+
+    def other(u):
+        nonlocal c
+        for i in range(2):
+            u += (c := c + 1)
+
+        def inner():
+            return (d := u)
+        return u, inner(), d
+
+    def module():
+        global kept
+        return (kept := kept + 1)
+
+    def gen(u):
+        try:
+            for i in range(2):
+                u += (yield u + i) or ((d := -4) + d)
+        finally:
+            print("end", u)
+    print(own(1), c, other(1), c, module(), kept)
+    it = gen(1)
+    print(next(it), it.send(0), d)
+    it.close()
+
+
+print(around(2, 3))

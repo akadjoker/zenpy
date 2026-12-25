@@ -519,6 +519,73 @@
         return !had_error_;
     }
 
+    /* Is the attribute read at ip one of `from m import a, b`? The names follow the import of m, with nothing between them
+    ** but what stores them. Read back from the code: only an error asks. */
+    bool VM::reads_from_import() const
+    {
+        const CallFrame &frame = current_fiber_->frames[current_fiber_->frame_count - 1];
+        if (!frame.func || ZEN_OP(*frame.ip) != OP_GETFIELD)
+            return false;
+        const int module = ZEN_B(*frame.ip);
+        for (const uint32_t *ip = frame.ip - 1; ip >= frame.func->code; ip--)
+            switch (ZEN_OP(*ip))
+            {
+            case OP_IMPORT:
+                return (int)ZEN_A(*ip) == module;
+            case OP_GETFIELD:
+                if ((int)ZEN_B(*ip) != module)
+                    return false;
+                break;
+            case OP_COLD:
+                if (ZEN_C(*ip) != COLD_IMPORT_FROM)
+                    return false;
+                break;
+            case OP_SETGLOBAL: case OP_SETUPVAL: case OP_MOVE: case OP_LOADK: case OP_LOADNAME:
+                break;
+            default:
+                return false;
+            }
+        return false;
+    }
+
+    /* `from pk import x` before pk itself is read: x may be a module in the folder pk, that no one has imported yet.
+    ** Nothing found is not an error here: the import that follows says what is missing. */
+    bool VM::import_from(Value *module, ObjString *path)
+    {
+        if (!import_packages(module, path, false))
+            return false;
+        char package[256];
+        const char *const dot = strrchr(path->chars, '.');
+        const int length = dot ? (int)(dot - path->chars) : 0;
+        if (length <= 0 || length >= (int)sizeof(package))
+            return true;
+        memcpy(package, path->chars, (size_t)length);
+        package[length] = '\0';
+        const int outer = find_global(package);
+        bool there = false;
+        if (outer >= 0 && is_map(globals_[outer]))
+            map_get(as_map(globals_[outer]), val_obj((Obj *)make_string(dot + 1)), &there);
+        if (there || find_lib(package))
+            return true;
+        int slot = find_global(path->chars);
+        if (slot < 0 || !is_map(globals_[slot]))
+        {
+            ObjMap *own = import_script_module(path->chars);
+            if (!own)
+            {
+                if (!import_error_reported_)
+                    return !had_error_ && is_nil(pending_exception_);
+                import_error_reported_ = false;
+                runtime_error("ImportError: cannot import module '%s' (its own error is shown above)", path->chars);
+                return false;
+            }
+            slot = def_global(path->chars, val_obj((Obj *)own));
+            remember_script_module(slot);
+        }
+        *module = globals_[slot];
+        return import_packages(module, path, true);
+    }
+
     /* The global names of a file and their values. An imported module's are called "<file>:<name>". module: as a
     ** module object, that reads and writes the names themselves. */
     ObjMap *VM::script_names(const char *file, bool module)
@@ -1226,6 +1293,36 @@
     ** most programs cut it at once: `(a * b + c) % m`, `(h + x) & mask`. The instructions that follow are read here with 128 bits until the value fits again; frame->ip is
     ** then the one after. Nothing is stored before that, so an OverflowError leaves the registers as they were: the value
     ** does not come back to 64 bits, or something else needs it first. */
+    /* The nearest double, rounded once. */
+    static double wide_double(Wide a)
+    {
+        const bool negative = wide_negative(a);
+        if (negative)
+            a = wide_neg(a);
+        int shift = 0;
+        for (; a.hi != 0; shift++)
+            a = {a.hi >> 1, (a.lo >> 1) | (a.hi << 63) | (a.lo & 1)}; /* what falls off stays seen in the last bit */
+        const double value = ldexp((double)a.lo, shift);
+        return negative ? -value : value;
+    }
+
+    /* x ** y % m, y >= 0. m is not 0 or INT64_MIN. */
+    static int64_t wide_pow_mod(int64_t x, int64_t y, int64_t m)
+    {
+        const int64_t size = m < 0 ? -m : m;
+        int64_t base = x % size, result = 1 % size;
+        if (base < 0)
+            base += size;
+        Wide unused;
+        for (; y > 0; y >>= 1)
+        {
+            if (y & 1)
+                wide_divmod(wide_mul64((uint64_t)result, (uint64_t)base), size, &unused, &result);
+            wide_divmod(wide_mul64((uint64_t)base, (uint64_t)base), size, &unused, &base);
+        }
+        return m < 0 && result != 0 ? result - size : result;
+    }
+
     bool VM::wide_result()
     {
         CallFrame *frame = &current_fiber_->frames[current_fiber_->frame_count - 1];
@@ -1251,7 +1348,15 @@
         bool in_place = false;
         const char *const sign = arithmetic_sign(first, &in_place);
         Wide wide;
-        if (*sign == '*')
+        bool power = first == OP_POW || first == OP_POW_AUG; /* the value is still x ** y itself */
+        bool huge = false; /* and it does not fit in 127 bits: only `% m`, or a float beside it, can use it */
+        if (power)
+        {
+            wide = wide_of(1);
+            for (int64_t i = 0; i < y && !huge; i++) /* 127 turns at most: x is not 0, 1 or -1 */
+                huge = !wide_mul(wide, x, &wide);
+        }
+        else if (*sign == '*')
         {
             wide = wide_mul64(magnitude(x), magnitude(y));
             if ((x < 0) != (y < 0))
@@ -1345,8 +1450,48 @@
             bool ok = false;
             Wide rest = wide;
             int64_t small;
+            const bool with_k = op == OP_ADDK || op == OP_SUBK || op == OP_RSUBK || op == OP_MULK;
+            const bool divides = op == OP_DIV || op == OP_DIV_AUG;
+            if (power && huge && left && (op == OP_MODI || op == OP_MODK || op == OP_MOD || op == OP_MOD_AUG))
+            {
+                if (op == OP_MODI)
+                    k = (int8_t)c;
+                else if (op == OP_MODK ? !is_int(K[c]) : !read(c, &k))
+                    break;
+                else if (op == OP_MODK)
+                    k = K[c].as.integer;
+                if (k == 0 || k == INT64_MIN || (a != at && is_variable(at)))
+                    break;
+                R[a] = val_int(wide_pow_mod(x, y, k));
+                frame->ip = const_cast<uint32_t *>(ip + (two_words(w) ? 2 : 1));
+                return true;
+            }
+            if (divides || with_k || op == OP_ADD || op == OP_ADD_AUG || op == OP_SUB || op == OP_SUB_AUG || op == OP_MUL || op == OP_MUL_AUG)
+            {
+                /* 1 / 2 ** 64, random() * 2 ** 64: the result is a float */
+                const int other = left ? c : b;
+                const bool whole = with_k ? is_int(K[c]) : read(other, &k); /* read() knows what the registers will hold */
+                const Value beside = with_k ? K[c] : R[other];
+                if ((whole ? divides : is_float(beside)) && (left || (!with_k && c == at)) && b != c)
+                {
+                    const double v = power ? pow((double)x, (double)y) : wide_double(wide);
+                    const double o = whole ? (double)k : beside.as.number;
+                    if (std::isinf(v) || (a != at && is_variable(at)) || (divides && left && o == 0.0))
+                        break;
+                    const bool swapped = !left || op == OP_RSUBK;
+                    const double p = swapped ? o : v, q = swapped ? v : o;
+                    R[a] = val_float(divides ? p / q : op == OP_ADDK || op == OP_ADD || op == OP_ADD_AUG ? p + q
+                                     : op == OP_MULK || op == OP_MUL || op == OP_MUL_AUG ? p * q : p - q);
+                    frame->ip = const_cast<uint32_t *>(ip + (two_words(w) ? 2 : 1));
+                    return true;
+                }
+            }
+            if (huge)
+                break;
+            power = false;
             switch (op)
             {
+            case OP_NEG: case OP_NEG_OBJ: ok = left; rest = wide_neg(wide); break;
             case OP_ADDI: case OP_ADDI_AUG: ok = left; rest = wide_add(wide, wide_of((int8_t)c)); break;
             case OP_SUBI: case OP_SUBI_AUG: ok = left; rest = wide_add(wide, wide_of(-(int64_t)(int8_t)c)); break;
             case OP_MULI: ok = left && wide_mul(wide, (int8_t)c, &rest); break;
@@ -1424,7 +1569,7 @@
         if (first == OP_NEG || first == OP_NEG_OBJ)
             runtime_error("OverflowError: -(%lld) does not fit in a 64-bit integer", (long long)y);
         else
-            runtime_error("OverflowError: %lld %s %lld does not fit in a 64-bit integer", (long long)x, sign, (long long)y);
+            runtime_error("OverflowError: %lld %.2s %lld does not fit in a 64-bit integer", (long long)x, sign, (long long)y);
         return false;
     }
 
@@ -2741,6 +2886,20 @@
         case COLD_IMPORT_OUTER:
         case COLD_IMPORT_LINK:
             return import_packages(a, as_string(*b), kind == COLD_IMPORT_LINK);
+        case COLD_FILE: /* a host with files of its own (an archive) gets the name it gave */
+            if (!sandbox() && callbacks_.io.open == zen_default_callbacks().io.open)
+            {
+                char full[4096 + 1024];
+                if (platform_getcwd(full, 4096))
+                {
+                    const size_t used = strlen(full);
+                    snprintf(full + used, sizeof(full) - used, "/%s", as_cstring(*b));
+                    *a = val_obj((Obj *)make_string(full));
+                }
+            }
+            return true;
+        case COLD_IMPORT_FROM:
+            return import_from(a, as_string(*b));
         case COLD_DROP_ITER:
             drop_iterator(a[0], (int)(a - current_fiber_->frames[current_fiber_->frame_count - 1].base));
             return !had_error_;

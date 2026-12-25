@@ -1929,7 +1929,38 @@ namespace zen
             const int r = (dest >= 0) ? dest : alloc_reg();
             state_->emitter.emit_abx(OP_LOADK, r, state_->emitter.add_string_constant(current_file_, (int)strlen(current_file_)),
                                      name.line);
+            const char *const p = current_file_;
+            if (p[0] != '/' && p[0] != '\\' && p[0] != '<' && !(p[0] && p[1] == ':'))
+                state_->emitter.emit_abc(OP_COLD, r, r, COLD_FILE, name.line);
             return r;
+        }
+
+        /* __import__("name") with the name written there is an import */
+        if (name.length == 10 && memcmp(name.start, "__import__", 10) == 0 && check(TOK_LPAREN))
+        {
+            const Token open = current_, before = previous_;
+            const LexerState at = lexer_.save_state();
+            advance();
+            const Token text = current_;
+            bool plain = check(TOK_STRING) && text.length > 2 && text.length < 200;
+            for (int i = 1; plain && i < text.length - 1; i++)
+                plain = isalnum((unsigned char)text.start[i]) || text.start[i] == '_';
+            if (plain)
+            {
+                advance();
+                if (match(TOK_RPAREN))
+                {
+                    const int r = (dest >= 0) ? dest : alloc_reg();
+                    char module[200];
+                    memcpy(module, text.start + 1, (size_t)text.length - 2);
+                    module[text.length - 2] = '\0';
+                    emit_import(r, module, text.length - 2, name.line);
+                    return r;
+                }
+            }
+            lexer_.restore_state(at);
+            current_ = open;
+            previous_ = before;
         }
 
         /* Global */
@@ -2313,7 +2344,7 @@ namespace zen
                             add(defined, defined_count, line[last]);
                         last = -1;
                     }
-                    else if (line[i].type == TOK_IDENTIFIER)
+                    else if (line[i].type == TOK_IDENTIFIER && line[i - 1].type != TOK_DOT) /* import a.b binds a */
                         last = i;
                 }
                 return;

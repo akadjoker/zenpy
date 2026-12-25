@@ -3564,7 +3564,11 @@ namespace zen
             return true;
         char text[900];
         module_missing_attr_text(module, name->chars, text, (int)sizeof(text));
-        runtime_error("%s", text);
+        if (reads_from_import())
+            runtime_error("ImportError: cannot import name '%s' from '%s'%s", name->chars, module_name_of(module),
+                          strstr(text, "; it has:") ? strstr(text, "; it has:") : "");
+        else
+            runtime_error("%s", text);
         return false;
     }
 
@@ -3768,6 +3772,11 @@ namespace zen
 
     ObjMap *VM::import_script_module(const char *mod_name)
     {
+        if (mod_name[0] == '.') /* Compiler::from_import_statement() found no package around the file */
+        {
+            runtime_error("ImportError: attempted relative import with no known parent package");
+            return nullptr;
+        }
         for (int i = import_depth - 1; i >= 0; i--)
             if (import_frames[i].vm == this && strcmp(import_frames[i].name, mod_name) == 0)
                 return build_module_map(import_frames[i].saved_globals, import_frames[i].post_compile_globals,
@@ -3871,6 +3880,7 @@ namespace zen
         /* Compile the module source */
         Compiler compiler;
         compiler.set_module_namespace(true);
+        compiler.set_module_name(mod_name);
         ObjFunc *mod_func = compiler.compile_unkept(&gc_, this, text, resolved, (size_t)src_size);
         free(source);
 

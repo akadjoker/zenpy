@@ -224,6 +224,7 @@ namespace zen
             s[7] += h;
         }
 
+        ZEN_SMALL_BEGIN
         /* =========================================================
         ** data in pieces
         ** ========================================================= */
@@ -567,6 +568,7 @@ namespace zen
             }
             gc_resume(gc);
         }
+        ZEN_SMALL_END
 
         const NativeReg hashlib_functions[] = {
             {"new", nat_new, -1, 0},       {"md5", nat_md5, -1, 0},       {"sha1", nat_sha1, -1, 0},

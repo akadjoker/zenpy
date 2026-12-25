@@ -17,7 +17,6 @@
 
 #include "module.h"
 #include <ct/vector.hpp>
-#include <ct/sort.hpp>
 #include "vm.h"
 #include "memory.h"
 #include "text_internal.h"
@@ -206,6 +205,35 @@ namespace zen
         return true;
     }
 
+    ZEN_SMALL_BEGIN
+    static bool key_less(Value a, Value b, bool text)
+    {
+        if (!text)
+            return to_number(a) < to_number(b);
+        const ObjString *x = as_string(a), *y = as_string(b);
+        const int c = memcmp(x->chars, y->chars, (size_t)(x->length < y->length ? x->length : y->length));
+        return c != 0 ? c < 0 : x->length < y->length;
+    }
+
+    /* A merge sort from the bottom up: sort.hpp's would be 3 KB for this one use. */
+    static void sort_by_key(const MapNode *nodes, ct::Vector<int32_t> &order, bool text)
+    {
+        const size_t n = order.size();
+        ct::Vector<int32_t> from;
+        for (size_t half = 1; half < n; half *= 2)
+        {
+            from = order;
+            for (size_t at = 0; at < n;)
+            {
+                size_t a = at, b = at + half < n ? at + half : n;
+                const size_t middle = b, end = b + half < n ? b + half : n;
+                for (; at < end; at++)
+                    order[at] = b < end && (a == middle || key_less(nodes[from[b]].key, nodes[from[a]].key, text)) ? from[b++] : from[a++];
+            }
+        }
+    }
+    ZEN_SMALL_END
+
     static bool json_stringify_map(StringifyCtx *ctx, StrBuf *sb, ObjMap *map, int depth)
     {
         if (!ctx_push(ctx, map))
@@ -238,18 +266,7 @@ namespace zen
                     ctx_pop(ctx);
                     return false;
                 }
-                const MapNode *nodes = map->nodes;
-                ct::stable_sort(order.begin(), order.end(), [nodes, all_str](int32_t a, int32_t b) {
-                    const Value ka = nodes[a].key, kb = nodes[b].key;
-                    if (all_str)
-                    {
-                        const ObjString *sa = as_string(ka), *sb2 = as_string(kb);
-                        const int32_t n = sa->length < sb2->length ? sa->length : sb2->length;
-                        const int c = memcmp(sa->chars, sb2->chars, (size_t)n);
-                        return c != 0 ? c < 0 : sa->length < sb2->length;
-                    }
-                    return to_number(ka) < to_number(kb);
-                });
+                sort_by_key(map->nodes, order, all_str);
             }
 
             bool first = true;
@@ -494,6 +511,7 @@ namespace zen
         return false;
     }
 
+    ZEN_SMALL_BEGIN
     /* The first error, with CPython's words for the place; characters are counted, not bytes. `at`: not the read position */
     static void jp_error(JsonParser *p, const char *msg, int at = -1)
     {
@@ -517,6 +535,8 @@ namespace zen
         snprintf(p->error, sizeof(p->error), "%s: line %d column %d (char %d)", msg, line, col, chars);
     }
 
+    ZEN_SMALL_END
+    /* outside the region: a function keeps the attribute of its first declaration */
     static bool jp_parse_value(JsonParser *p, Value *out);
     static bool jp_parse_array_items(JsonParser *p, Value *out);
     static bool jp_parse_object_items(JsonParser *p, Value *out);
@@ -549,6 +569,7 @@ namespace zen
         return 4;
     }
 
+    ZEN_SMALL_BEGIN
     static int jp_parse_hex4(JsonParser *p)
     {
         if (p->pos + 4 > p->len)
@@ -577,6 +598,7 @@ namespace zen
         return val;
     }
 
+    ZEN_SMALL_END
     static bool jp_parse_string(JsonParser *p, char **out, int *out_len)
     {
         if (!jp_consume(p, '"'))
@@ -1006,6 +1028,7 @@ namespace zen
     static int decode_error_colno(VM *vm, Value *args, int) { return decode_error_part(vm, args, 2); }
     static int decode_error_pos(VM *vm, Value *args, int) { return decode_error_part(vm, args, 3); }
 
+    ZEN_SMALL_BEGIN
     static ObjClass *decode_error_class(VM *vm)
     {
         int at = vm->find_global(kDecodeError);
@@ -1026,6 +1049,7 @@ namespace zen
         return as_class(vm->get_global(at));
     }
 
+    ZEN_SMALL_END
     static int decode_error(VM *vm, const char *text)
     {
         ObjClass *klass = decode_error_class(vm);
@@ -1035,6 +1059,7 @@ namespace zen
         return -1;
     }
 
+    ZEN_SMALL_BEGIN
     /* =========================================================
     ** json.parse(string) → value
     ** ========================================================= */
@@ -1077,6 +1102,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_END
     static int nat_json_parse(VM *vm, Value *args, int nargs)
     {
         return json_parse_text(vm, args, nargs, "parse");
@@ -1088,6 +1114,7 @@ namespace zen
         return json_parse_text(vm, args, nargs, "loads");
     }
 
+    ZEN_SMALL_BEGIN
     /* =========================================================
     ** json.stringify(value, indent?) → string
     **   indent: true (default 2), int (spaces), or omit (compact)
@@ -1304,6 +1331,7 @@ namespace zen
         {nullptr, nullptr, 0}
     };
 
+    ZEN_SMALL_END
     /* JSONEncoder().default(o), what a subclass gives dumps(cls=...) in its place */
     static int encoder_default(VM *vm, Value *args, int nargs)
     {
@@ -1311,11 +1339,13 @@ namespace zen
         return -1;
     }
 
+    ZEN_SMALL_BEGIN
     static void json_lib_init(VM *vm)
     {
         vm->module_define("JSONDecodeError", val_obj((Obj *)decode_error_class(vm)));
         vm->module_define("JSONEncoder", val_obj((Obj *)vm->def_class("JSONEncoder").method("default", encoder_default, 1).end(false)));
     }
+    ZEN_SMALL_END
 
     extern const NativeLib zen_lib_json = {
         "json",

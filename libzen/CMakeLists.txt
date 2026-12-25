@@ -148,12 +148,20 @@ if(ZEN_EXPORT_LIST AND UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
 endif()
 
 # --- Size of the code that runs once ---
-# The compiler, the bytecode files and what waits for the system: -Os takes a third of them, and no loop of a script is there.
-option(ZEN_COLD_SMALL "Release: the files that no script loops in are built for size (-Os)" ON)
+# The compiler and the bytecode files (-Os takes a third of them) and what waits for the system (-Oz, a tenth more; the compiler
+# would be a sixth slower with it): no loop of a script is there. ZEN_SMALL_BEGIN (common.h) does it for parts of the other files.
+option(ZEN_COLD_SMALL "Release: the files that no script loops in are built for size" ON)
 if(ZEN_COLD_SMALL AND NOT MSVC AND CMAKE_BUILD_TYPE STREQUAL "Release")
     set(cold ${CORE_SRCS})
-    list(FILTER cold INCLUDE REGEX "/(compiler|compiler_expressions|compiler_statements|dataclass_source|emitter|lexer|bytecode|debug|zen_script_info|platform_file|inflate|native_args|process_posix|process_win32|builtin_(errno|http|net|os|path|subprocess|sys|time|xml|zlib))\\.cpp$")
+    list(FILTER cold INCLUDE REGEX "/(compiler|compiler_expressions|compiler_statements|dataclass_source|emitter|lexer|bytecode|inflate)\\.cpp$")
     set_property(SOURCE ${cold} APPEND PROPERTY COMPILE_OPTIONS -Os)
+    set(cold ${CORE_SRCS})
+    list(FILTER cold INCLUDE REGEX "/(debug|zen_script_info|platform_file|native_args|process_posix|process_win32|builtin_(errno|http|net|os|path|subprocess|sys|time|xml|zlib))\\.cpp$")
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        set_property(SOURCE ${cold} APPEND PROPERTY COMPILE_OPTIONS -Oz)
+    else()
+        set_property(SOURCE ${cold} APPEND PROPERTY COMPILE_OPTIONS -Os)
+    endif()
 endif()
 
 # tests/fuzz forces a GC cycle on every allocation via ZEN_DEBUG_STRESS_GC —

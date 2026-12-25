@@ -55,6 +55,7 @@ namespace zen
     ** Constructors
     ** ============================================================ */
 
+    ZEN_SMALL_BEGIN
     /* zeros(n) → Float64Array of n zeros */
     static int nat_zeros(VM *vm, Value *args, int nargs)
     {
@@ -206,6 +207,7 @@ namespace zen
 
     typedef double (*BinOp)(double, double);
 
+    ZEN_SMALL_END
     static inline double op_add(double a, double b) { return a + b; }
     static inline double op_sub(double a, double b) { return a - b; }
     static inline double op_mul(double a, double b) { return a * b; }
@@ -403,6 +405,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_BEGIN
     /* std(a) → float (population standard deviation) */
     static int nat_std(VM *vm, Value *args, int nargs)
     {
@@ -424,6 +427,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_END
     /* dot(a, b) → float (inner product) */
     static int nat_dot(VM *vm, Value *args, int nargs)
     {
@@ -479,6 +483,7 @@ namespace zen
     ** Utility
     ** ============================================================ */
 
+    ZEN_SMALL_BEGIN
     /* zeros_like(a) → buffer of same type+size, filled with 0 */
     static int nat_zeros_like(VM *vm, Value *args, int nargs)
     {
@@ -547,6 +552,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_END
     /* clip(a, lo, hi) → element-wise clamp */
     static int nat_clip(VM *vm, Value *args, int nargs)
     {
@@ -591,6 +597,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_BEGIN
     /* diff(a) → differences (length n-1) */
     static int nat_diff(VM *vm, Value *args, int nargs)
     {
@@ -645,6 +652,7 @@ namespace zen
         args[0] = val_obj((Obj *)out);
         return 1;
     }
+    ZEN_SMALL_END
 
     /* ============================================================
     ** Module registration

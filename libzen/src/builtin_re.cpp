@@ -22,6 +22,7 @@
 #include "vm.h"
 #include "memory.h"
 #include "text_internal.h"
+#include "native_args.h"
 #include <ct/span.hpp>
 #include <ct/string.hpp>
 #include <ct/vector.hpp>
@@ -1861,14 +1862,9 @@ namespace zen
         ZEN_SMALL_BEGIN
         ObjArray *state_of(VM *vm)
         {
-            /* where it was last time: right for as long as one VM runs on the thread, checked by name */
             static thread_local int hint = -1;
-            const char *name = hint >= 0 && hint < vm->num_globals() ? vm->global_name(hint) : nullptr;
-            if (!name || strcmp(name, kStateName) != 0)
-                hint = vm->find_global(kStateName);
-            const Value v = hint >= 0 ? vm->get_global(hint) : val_nil();
-            if (is_array(v) && arr_count(as_array(v)) == ST_COUNT)
-                return as_array(v);
+            if (ObjArray *state = native_state(vm, kStateName, ST_COUNT, hint))
+                return state;
             vm->runtime_error("RuntimeError: the state of the re module is gone");
             return nullptr;
         }
@@ -2000,107 +1996,6 @@ namespace zen
         ** arguments
         ** ========================================================= */
 
-        /* Puts positional and keyword arguments in their places, with CPython's messages: those of a def for the
-        ** module's functions, those of a C function for the methods. */
-        struct Signature
-        {
-            const char *name;
-            const char *params[5];
-            int count;
-            int required;
-            bool is_def;
-        };
-
-        int count_keywords(ObjMap *kw) { return kw ? kw->count : 0; }
-
-        bool bind(VM *vm, const Signature &sig, Value *args, int nargs, Value *out, bool *given)
-        {
-            ObjMap *kw = vm->kwargs();
-            for (int i = 0; i < sig.count; i++)
-            {
-                out[i] = i < nargs ? args[i] : val_nil();
-                given[i] = i < nargs;
-            }
-            if (sig.is_def ? nargs > sig.count : nargs + count_keywords(kw) > sig.count)
-            {
-                if (sig.is_def)
-                    vm->runtime_error("TypeError: %s() takes from %d to %d positional arguments but %d were given", sig.name,
-                                      sig.required, sig.count, nargs);
-                else
-                    vm->runtime_error("TypeError: %s() takes at most %d argument%s (%d given)", sig.name, sig.count,
-                                      sig.count == 1 ? "" : "s", nargs + count_keywords(kw));
-                return false;
-            }
-            for (int32_t i = 0; kw && i < kw->capacity; i++)
-            {
-                if (kw->nodes[i].hash == 0xFFFFFFFFu)
-                    continue;
-                const Value key = kw->nodes[i].key;
-                int at = -1;
-                for (int k = 0; k < sig.count && is_string(key); k++)
-                    if (strcmp(sig.params[k], as_string(key)->chars) == 0)
-                        at = k;
-                const char *shown = is_string(key) ? as_string(key)->chars : "?";
-                if (at < 0)
-                {
-                    if (sig.is_def)
-                        vm->runtime_error("TypeError: %s() got an unexpected keyword argument '%s'", sig.name, shown);
-                    else
-                        vm->runtime_error("TypeError: '%s' is an invalid keyword argument for %s()", shown, sig.name);
-                    return false;
-                }
-                if (given[at])
-                {
-                    if (sig.is_def)
-                        vm->runtime_error("TypeError: %s() got multiple values for argument '%s'", sig.name, shown);
-                    else
-                        vm->runtime_error("TypeError: argument for %s() given by name ('%s') and position (%d)", sig.name, shown,
-                                          at + 1);
-                    return false;
-                }
-                out[at] = kw->nodes[i].value;
-                given[at] = true;
-            }
-            int missing[5], n = 0;
-            for (int i = 0; i < sig.required; i++)
-                if (!given[i])
-                    missing[n++] = i;
-            if (n == 0)
-                return true;
-            if (!sig.is_def)
-            {
-                vm->runtime_error("TypeError: %s() missing required argument '%s' (pos %d)", sig.name, sig.params[missing[0]],
-                                  missing[0] + 1);
-                return false;
-            }
-            ct::String names;
-            for (int i = 0; i < n; i++)
-            {
-                if (i)
-                    names += n == 2 ? " and " : i == n - 1 ? ", and " : ", ";
-                names += '\'';
-                names += sig.params[missing[i]];
-                names += '\'';
-            }
-            vm->runtime_error("TypeError: %s() missing %d required positional argument%s: %s", sig.name, n, n == 1 ? "" : "s",
-                              names.c_str());
-            return false;
-        }
-
-        bool int_arg(VM *vm, Value v, int64_t *out)
-        {
-            if (is_int(v))
-                *out = v.as.integer;
-            else if (is_bool(v))
-                *out = is_truthy_full(v) ? 1 : 0;
-            else
-            {
-                vm->runtime_error("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name(v));
-                return false;
-            }
-            return true;
-        }
-
         bool subject_arg(VM *vm, Value v)
         {
             if (is_string(v))
@@ -2173,7 +2068,7 @@ namespace zen
         Value pattern_of(VM *vm, Value v, Value flags_value)
         {
             int64_t flags = 0;
-            if (!is_nil(flags_value) && !int_arg(vm, flags_value, &flags))
+            if (!is_nil(flags_value) && !native_int(vm, flags_value, &flags))
                 return val_nil();
             if (pattern_data(v))
             {
@@ -2369,11 +2264,11 @@ namespace zen
         ZEN_SMALL_BEGIN
         int match_groups(VM *vm, Value *args, int nargs)
         {
-            static const Signature sig = {"groups", {"default"}, 1, 0, false};
+            static const NativeSignature sig = {"groups", {"default"}, 1, 0, ARGS_C, 0};
             Value none;
             bool given;
             const MatchData *m = match_self(vm, args);
-            if (!m || !bind(vm, sig, args, nargs, &none, &given))
+            if (!m || !native_bind(vm, sig, args, nargs, &none, &given))
                 return -1;
             GC *gc = &vm->get_gc();
             ObjArray *list = new_tuple(gc, m->groups - 1);
@@ -2385,11 +2280,11 @@ namespace zen
 
         int match_groupdict(VM *vm, Value *args, int nargs)
         {
-            static const Signature sig = {"groupdict", {"default"}, 1, 0, false};
+            static const NativeSignature sig = {"groupdict", {"default"}, 1, 0, ARGS_C, 0};
             Value none;
             bool given;
             const MatchData *m = match_self(vm, args);
-            if (!m || !bind(vm, sig, args, nargs, &none, &given))
+            if (!m || !native_bind(vm, sig, args, nargs, &none, &given))
                 return -1;
             GC *gc = &vm->get_gc();
             const PatternData *p = match_pattern(args[-1]);
@@ -2720,11 +2615,11 @@ namespace zen
 
         int match_expand(VM *vm, Value *args, int nargs)
         {
-            static const Signature sig = {"expand", {"template"}, 1, 1, false};
+            static const NativeSignature sig = {"expand", {"template"}, 1, 1, ARGS_C, 0};
             Value repl;
             bool given;
             const MatchData *m = match_self(vm, args);
-            if (!m || !bind(vm, sig, args, nargs, &repl, &given))
+            if (!m || !native_bind(vm, sig, args, nargs, &repl, &given))
                 return -1;
             const PatternData *p = match_pattern(args[-1]);
             Template t;
@@ -3042,13 +2937,13 @@ namespace zen
         /* (string, pos=0, endpos=sys.maxsize) */
         bool scan_args(VM *vm, const char *name, Value *args, int nargs, Value *text, int64_t *pos, int64_t *endpos)
         {
-            const Signature sig = {name, {"string", "pos", "endpos"}, 3, 1, false};
+            const NativeSignature sig = {name, {"string", "pos", "endpos"}, 3, 1, ARGS_C, 0};
             Value v[3];
             bool given[3];
             *pos = 0;
             *endpos = kEnd;
-            if (!pattern_self(vm, args) || !bind(vm, sig, args, nargs, v, given) || (given[1] && !int_arg(vm, v[1], pos)) ||
-                (given[2] && !int_arg(vm, v[2], endpos)) || !subject_arg(vm, v[0]))
+            if (!pattern_self(vm, args) || !native_bind(vm, sig, args, nargs, v, given) || (given[1] && !native_int(vm, v[1], pos)) ||
+                (given[2] && !native_int(vm, v[2], endpos)) || !subject_arg(vm, v[0]))
                 return false;
             *text = v[0];
             return true;
@@ -3092,23 +2987,23 @@ namespace zen
         }
         int pattern_split(VM *vm, Value *args, int nargs)
         {
-            static const Signature sig = {"split", {"string", "maxsplit"}, 2, 1, false};
+            static const NativeSignature sig = {"split", {"string", "maxsplit"}, 2, 1, ARGS_C, 0};
             Value v[2];
             bool given[2];
             int64_t maxsplit = 0;
-            if (!pattern_self(vm, args) || !bind(vm, sig, args, nargs, v, given) ||
-                (given[1] && !int_arg(vm, v[1], &maxsplit)) || !subject_arg(vm, v[0]))
+            if (!pattern_self(vm, args) || !native_bind(vm, sig, args, nargs, v, given) ||
+                (given[1] && !native_int(vm, v[1], &maxsplit)) || !subject_arg(vm, v[0]))
                 return -1;
             return do_split(vm, args, args[-1], v[0], maxsplit);
         }
         int pattern_sub_mode(VM *vm, const char *name, Value *args, int nargs, bool with_count)
         {
-            const Signature sig = {name, {"repl", "string", "count"}, 3, 2, false};
+            const NativeSignature sig = {name, {"repl", "string", "count"}, 3, 2, ARGS_C, 0};
             Value v[3];
             bool given[3];
             int64_t count = 0;
-            if (!pattern_self(vm, args) || !bind(vm, sig, args, nargs, v, given) ||
-                (given[2] && !int_arg(vm, v[2], &count)) || !subject_arg(vm, v[1]))
+            if (!pattern_self(vm, args) || !native_bind(vm, sig, args, nargs, v, given) ||
+                (given[2] && !native_int(vm, v[2], &count)) || !subject_arg(vm, v[1]))
                 return -1;
             return do_sub(vm, args, args[-1], v[0], v[1], count, with_count);
         }
@@ -3197,10 +3092,10 @@ namespace zen
 
         int nat_compile(VM *vm, Value *args, int nargs)
         {
-            static const Signature sig = {"compile", {"pattern", "flags"}, 2, 1, true};
+            static const NativeSignature sig = {"compile", {"pattern", "flags"}, 2, 1, ARGS_DEF, 0};
             Value v[2];
             bool given[2];
-            if (!bind(vm, sig, args, nargs, v, given))
+            if (!native_bind(vm, sig, args, nargs, v, given))
                 return -1;
             args[0] = pattern_of(vm, v[0], v[1]);
             return is_nil(args[0]) ? -1 : 1;
@@ -3209,10 +3104,10 @@ namespace zen
         /* (pattern, string, flags=0) */
         bool find_args(VM *vm, const char *name, Value *args, int nargs, Value *pattern, Value *text)
         {
-            const Signature sig = {name, {"pattern", "string", "flags"}, 3, 2, true};
+            const NativeSignature sig = {name, {"pattern", "string", "flags"}, 3, 2, ARGS_DEF, 0};
             Value v[3];
             bool given[3];
-            if (!bind(vm, sig, args, nargs, v, given))
+            if (!native_bind(vm, sig, args, nargs, v, given))
                 return false;
             *pattern = pattern_of(vm, v[0], v[2]);
             *text = v[1];
@@ -3247,28 +3142,28 @@ namespace zen
         }
         int nat_split(VM *vm, Value *args, int nargs)
         {
-            static const Signature sig = {"split", {"pattern", "string", "maxsplit", "flags"}, 4, 2, true};
+            static const NativeSignature sig = {"split", {"pattern", "string", "maxsplit", "flags"}, 4, 2, ARGS_DEF, 0};
             Value v[4];
             bool given[4];
-            if (!bind(vm, sig, args, nargs, v, given))
+            if (!native_bind(vm, sig, args, nargs, v, given))
                 return -1;
             const Value pattern = pattern_of(vm, v[0], v[3]);
             int64_t maxsplit = 0;
-            if (is_nil(pattern) || (given[2] && !int_arg(vm, v[2], &maxsplit)) || !subject_arg(vm, v[1]))
+            if (is_nil(pattern) || (given[2] && !native_int(vm, v[2], &maxsplit)) || !subject_arg(vm, v[1]))
                 return -1;
             return do_split(vm, args, pattern, v[1], maxsplit);
         }
         int nat_sub_mode(VM *vm, const char *name, Value *args, int nargs, bool with_count)
         {
-            const Signature sig = {name, {"pattern", "repl", "string", "count", "flags"}, 5, 3, true};
+            const NativeSignature sig = {name, {"pattern", "repl", "string", "count", "flags"}, 5, 3, ARGS_DEF, 0};
             Value v[5];
             bool given[5];
-            if (!bind(vm, sig, args, nargs, v, given))
+            if (!native_bind(vm, sig, args, nargs, v, given))
                 return -1;
             /* new_pattern pauses the collector itself and do_sub roots what it gets */
             const Value pattern = pattern_of(vm, v[0], v[4]);
             int64_t count = 0;
-            if (is_nil(pattern) || (given[3] && !int_arg(vm, v[3], &count)) || !subject_arg(vm, v[2]))
+            if (is_nil(pattern) || (given[3] && !native_int(vm, v[3], &count)) || !subject_arg(vm, v[2]))
                 return -1;
             return do_sub(vm, args, pattern, v[1], v[2], count, with_count);
         }
@@ -3277,10 +3172,10 @@ namespace zen
 
         int nat_escape(VM *vm, Value *args, int nargs)
         {
-            static const Signature sig = {"escape", {"pattern"}, 1, 1, true};
+            static const NativeSignature sig = {"escape", {"pattern"}, 1, 1, ARGS_DEF, 0};
             Value v;
             bool given;
-            if (!bind(vm, sig, args, nargs, &v, &given))
+            if (!native_bind(vm, sig, args, nargs, &v, &given))
                 return -1;
             if (!is_string(v))
             {

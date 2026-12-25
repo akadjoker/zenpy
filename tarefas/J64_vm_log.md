@@ -21,6 +21,8 @@ Base de comparação: `09a5547` (binário de 1 073 008 bytes). Tudo foi compilad
 | `s \|= t`, `s -= t`, `s ^= t` custam o tamanho de `t`; `k in d.keys()` não faz lista | `6323e2b` | 406, 407 |
 | `9 ** 20` é `OverflowError`; `10**30 % 7`, `2**63 - 1`, `-2**63`, `1 / 2**64` dão o valor certo | `3ac9b96` | 407 |
 | Uma função decorada dentro de outra, que se chama a si própria ou tem um valor por omissão não constante (`m=a`): o nome e o valor ficavam na janela da chamada do decorador e perdiam-se. 1100 programas ao acaso: 220 em 500 diferentes do python3 antes, 0 depois | `be3730c`, `4b6936e` | 408 |
+| Ordem de avaliação: `b + (b := 2)`, `(b := 1) + (b := 2)`, `b + f()` com `nonlocal b` em `f`, `b += f()`, `return b, f()` liam o valor novo; `(b := [9, b][-1])` lia o que ainda se estava a construir | `75ef35c` | 409 |
+| `(c := v)` numa função interna escrevia na variável `c` da função de fora | `667b09c` | 409 |
 | Proposta para `bytes` | `J65_bytes.md` | |
 
 `import pkg.mod` dava o nome `mod`. Procurei nos projetos: nenhum script do zenpy conta com isso (os 490 casos são módulos do `python3`,
@@ -41,6 +43,10 @@ quase todo o código novo dessa altura: 1 163 008 bytes antes e 1 167 152 depois
 
 ## Fica por fazer
 
+- `C.__members__["X"] = 5` já não rebenta, mas `list(C)` perde o membro X (no CPython é TypeError): `__members__` é o próprio dict da classe e
+  falta um dict só de leitura.
+- Uma função muito grande (umas 150 linhas com muitas chamadas dentro de chamadas) pode passar os 250 registos: é um erro claro ao compilar,
+  `Too many registers` ou `Too many arguments`.
 - `pow(9, 20)` com dois argumentos ainda dá um float (`builtin_base.cpp`, que não é desta parte); `9 ** 20` já é erro.
 - Uma função interna que lê uma variável que a de fora ainda não tem dá `None`; `e.__context__` é sempre `None`; `",".join` de `(str, Enum)`,
   `chr` e `[1] * obj` com `__index__` dão erro claro.

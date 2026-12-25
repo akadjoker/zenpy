@@ -473,30 +473,10 @@ namespace zen
         return add_constant(val_obj((Obj *)s));
     }
 
-    /* --- Verbatim string constant ---
-    ** No escape processing. Only "" → " (doubled quote = literal quote).
-    */
+    /* The text of r"...": as it is written */
     int Emitter::add_verbatim_string_constant(const char *str, int len)
     {
-        char *buf = (char *)malloc(len + 1);
-        int out = 0;
-
-        for (int i = 0; i < len; i++)
-        {
-            if (str[i] == '"' && i + 1 < len && str[i + 1] == '"')
-            {
-                buf[out++] = '"';
-                i++; /* skip second quote */
-            }
-            else
-            {
-                buf[out++] = str[i];
-            }
-        }
-
-        ObjString *s = intern_string(gc_, buf, out);
-        free(buf);
-        return add_constant(val_obj((Obj *)s));
+        return add_constant(val_obj((Obj *)intern_string(gc_, str, len)));
     }
 
     /* --- Jumps --- */

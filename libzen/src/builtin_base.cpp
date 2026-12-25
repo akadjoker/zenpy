@@ -657,6 +657,46 @@ namespace zen
     ** isinstance(obj, cls) → bool
     ** ========================================================= */
 
+    static bool instance_has(VM *vm, Value v, const char *method)
+    {
+        Value fn;
+        return is_instance(v) && vm->find_instance_method(v, method, &fn);
+    }
+
+    /* The classes of collections.abc (typing.py): what obj can do counts, not its class. */
+    static bool follows_protocol(VM *vm, Value obj, const char *name)
+    {
+        const auto is = [name](const char *other) { return strcmp(name, other) == 0; };
+        const auto has = [vm, obj](const char *method) { return instance_has(vm, obj, method); };
+        const bool dict = is_map(obj) && !as_map(obj)->is_module, sequence = is_array(obj) || is_string(obj) || is_range(obj);
+        const bool holds = dict || sequence || is_set(obj);
+        if (is("Iterable"))
+            return holds || is_fiber(obj) || has("__iter__");
+        if (is("Iterator"))
+            return is_fiber(obj) || (has("__next__") && has("__iter__"));
+        if (is("Generator"))
+            return is_fiber(obj);
+        if (is("Callable"))
+            return vm->is_callable(obj);
+        if (is("Sequence"))
+            return sequence;
+        if (is("MutableSequence"))
+            return is_array(obj) && !is_tuple(obj);
+        if (is("Mapping") || is("MutableMapping"))
+            return dict || (has("keys") && has("__getitem__"));
+        if (is("MutableSet"))
+            return is_set(obj);
+        if (is("Hashable"))
+            return !dict && !is_set(obj) && (!is_array(obj) || is_tuple(obj));
+        if (is("Sized"))
+            return holds || has("__len__");
+        if (is("Container"))
+            return holds || has("__contains__");
+        if (is("Collection"))
+            return holds || (has("__len__") && has("__contains__") && has("__iter__"));
+        return is("Reversible") && (dict || sequence || has("__reversed__"));
+    }
+
     /* Is obj of the class `cls`, of a builtin type (its function: isinstance(1, int), or its name, which is what type(1)
     ** gives), or of one in a tuple of them? -1: cls is none of these. */
     static int py_isinstance_one(VM *vm, Value obj, Value cls, int depth = 0)
@@ -674,10 +714,11 @@ namespace zen
         {
             ObjClass *target = as_class(cls);
             if (!target->parent && target->sealed && !strcmp(target->name->chars, "object")) return 1; /* everything is one */
-            if (!is_instance(obj)) return 0;
-            for (ObjClass *k = as_instance(obj)->klass; k; k = k->parent)
+            for (ObjClass *k = is_instance(obj) ? as_instance(obj)->klass : nullptr; k; k = k->parent)
                 if (k == target) return 1;
-            return 0;
+            return target->num_fields == 0 && target->methods &&
+                   map_find_string(target->methods, intern_string(&vm->get_gc(), "__protocol__", 12)) >= 0 &&
+                   follows_protocol(vm, obj, target->name->chars);
         }
         if (is_string(cls) || (is_native(cls) && as_native(cls)->name))
         {
@@ -688,7 +729,7 @@ namespace zen
             if (!strcmp(n, "bool")) return is_bool(obj);
             if (!strcmp(n, "list")) return is_array(obj) && !is_tuple(obj);
             if (!strcmp(n, "tuple")) return is_tuple(obj);
-            if (!strcmp(n, "dict")) return is_map(obj) && !as_map(obj)->is_module;
+            if (!strcmp(n, "dict")) return is_map(obj) ? !as_map(obj)->is_module : instance_has(vm, obj, "__as_dict__");
             if (!strcmp(n, "set") || !strcmp(n, "frozenset")) return is_set(obj);
             if (!strcmp(n, "range")) return is_range(obj);
             if (!strcmp(n, "object")) return 1;
@@ -845,9 +886,8 @@ namespace zen
     }
 
     /* vars(obj): a new dict with what the instance (or the module) holds; writing to it changes nothing in obj. */
-    static int nat_vars(VM *vm, Value *args, int nargs)
+    bool zen_vars(VM *vm, Value subject, Value *result)
     {
-        const Value subject = nargs == 1 ? args[0] : val_nil();
         GC *gc = &vm->get_gc();
         ObjMap *out = new_map(gc);
         if (is_instance(subject))
@@ -868,16 +908,23 @@ namespace zen
         else if (is_map(subject) && as_map(subject)->is_module)
         {
             if (!zen_map_fill(vm, out, subject))
-                return -1;
+                return false;
         }
         else
         {
-            vm->runtime_error(nargs == 1 ? "TypeError: vars() argument must have __dict__ attribute"
-                                         : "TypeError: vars() without an object is not supported: a function's variables have no dict");
-            return -1;
+            vm->runtime_error("TypeError: vars() argument must have __dict__ attribute");
+            return false;
         }
-        args[0] = val_obj((Obj *)out);
-        return 1;
+        *result = val_obj((Obj *)out);
+        return true;
+    }
+
+    static int nat_vars(VM *vm, Value *args, int nargs)
+    {
+        if (nargs == 1)
+            return zen_vars(vm, args[0], &args[0]) ? 1 : -1;
+        vm->runtime_error("TypeError: vars() without an object is not supported: a function's variables have no dict");
+        return -1;
     }
 
     /* =========================================================

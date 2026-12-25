@@ -29,7 +29,7 @@ def gettempprefix():
 def _new_name():
     # not the numbers of `random`: a program that seeds them would get the same names twice
     global _state
-    _state = (_state * 25214903917 + time_ns() * 31 + os.getpid() * 7919 + 11) % 281474976710656
+    _state = (_state * 8191 + time_ns() % 1099511627776 * 31 + os.getpid() * 7919 + 11) % 35184372088832
     n = _state
     name = ""
     for i in range(8):

@@ -241,7 +241,14 @@ namespace zen
 
 namespace zen
 {
-    FILE *platform_fopen(const char *path, const char *mode) { return fopen(path, mode); }
+    FILE *platform_fopen(const char *path, const char *mode)
+    {
+        if (mode[0] != 'x')
+            return fopen(path, mode);
+        char exclusive[8]; /* Python's "xb" is C's "wbx" */
+        snprintf(exclusive, sizeof exclusive, "w%.4sx", mode + 1);
+        return fopen(path, exclusive);
+    }
 
     int64_t platform_fseek(FILE *file, int64_t offset, int whence)
     {

@@ -21,6 +21,9 @@ def _plain(obj):
 
 # What every dict-like class here shares. The values are in self._d.
 class _Mapping:
+    def __as_dict__(self):      # isinstance(x, dict) looks for it
+        pass
+
     def __getitem__(self, key):
         if key not in self._d:
             raise KeyError(key)
@@ -324,7 +327,7 @@ class OrderedDict(_Mapping):
 
     def copy(self):
         return type(self)(self)
-
+            return list(self._d.items()) == list(other._d.items())
     def __eq__(self, other):
         if isinstance(other, OrderedDict):
             return self._d.items() == other._d.items()

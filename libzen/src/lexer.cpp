@@ -668,6 +668,8 @@ namespace zen
             return make_token(TOK_UNDERSCORE);
 
         TokenType type = check_keyword(start_, length);
+        if (type == TOK_SELF && self_is_name)
+            type = TOK_IDENTIFIER;
         switch (type)
         {
         case TOK_MATCH:

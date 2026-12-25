@@ -13,6 +13,20 @@ All notable changes to Zen are documented in this file.
 - **Breaking:** `with` gives `__exit__` the exception that is leaving, and a true answer stops it.
 - A class variable written through its class (`Account.count += 1`, `cls.count = 0`, `type(self).n += 1`) is one variable
   for the class and its instances; it was a compile error. `tests/265_class_variables.py`.
+- A function takes attributes, `__name__` can be set and `__doc__` is the docstring; `functools` has `wraps`, `update_wrapper`,
+  `cached_property`, `singledispatch`, `total_ordering`, and `cache_info()` of a cached function. `tests/268_function_attributes.py`.
+- `del x`, and `del` of several targets. `tests/269_del_names.py`.
+- `obj.__dict__`, `obj.__doc__`, `obj._Cls__name`, and `raise ... from ...` sets `__cause__`. `tests/270_instance_dict_and_cause.py`.
+- The wrong number of arguments is told in Python's words, with the names of the missing ones:
+  `f() missing 1 required positional argument: 'a'`. `tests/271_argument_count.py`.
+- `with (a as x, b as y):`, `with a as self.x`, `with a as (x, y)`, and `@x.deleter`. `tests/272_with_targets_and_deleter.py`.
+- `__new__` and `__init_subclass__` (they were ignored), `tests/275_new_and_init_subclass.py`; `class P(NamedTuple)`,
+  `tests/274_named_tuple_class.py`; `A, B = range(2)` and `a = b = 0` in a class body, `tests/277_class_body_targets.py`; `self`
+  as a plain name outside methods, `tests/278_self_as_a_name.py`.
+- `d.keys() & e.keys()`, `seen - d.keys()` and `d.keys() == {"a"}`, `tests/276_dict_views.py`; `obj.method == obj.method`.
+- The exception classes of Python that the VM never raises (`UnicodeError`, `ConnectionError`, `Warning`...), `exit()` and
+  `quit()`. `tests/273_late_exceptions.py`.
+- `type(x) is int` and `type(a) is type(b)`; a builtin type prints as `<class 'int'>`. `tests/267_type_compare.py`.
 - New modules `argparse`, `pathlib`, `shutil`, `tempfile`, `fractions` and `threading` (locks only: there is one thread).
 - `os.stat`, `os.lstat`, `os.getpid`, `os.fspath`, `os.path.getmtime`, `islink`, `lexists` and `relpath`; `open`, `os` and `os.path` take an
   object with `__fspath__`. `math.floor`, `ceil` and `trunc` call the method of an object, the others its `__float__`.

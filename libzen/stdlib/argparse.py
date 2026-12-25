@@ -57,6 +57,23 @@ class Namespace:
         return hasattr(self, name)
 
 
+def _new_namespace():
+    # a class each time: the attributes of zen objects come in the order the class first saw them
+    kind = Namespace
+
+    class Namespace_(kind):
+        pass
+
+    return Namespace_()
+
+
+def _name_of(thing):
+    try:
+        return thing.__name__
+    except AttributeError:
+        return repr(thing)
+
+
 # ---------------------------------------------------------------- actions
 
 class Action:
@@ -388,7 +405,7 @@ class HelpFormatter:
                 continue
             if name == "choices" and value is not None:
                 value = ", ".join([str(c) for c in value])
-            words[name] = getattr(value, "__name__", value)
+            words[name] = _name_of(value) if callable(value) else value
         for name in ("default", "const", "type", "nargs", "metavar"):
             words.setdefault(name, None)
         return self._get_help_string(action) % words
@@ -674,7 +691,7 @@ class ArgumentParser:
     def parse_known_args(self, args=None, namespace=None):
         args = list(sys.argv[1:] if args is None else args)
         if namespace is None:
-            namespace = Namespace()
+            namespace = _new_namespace()
         for action in self._actions:
             if action.dest != SUPPRESS and not hasattr(namespace, action.dest):
                 if not (isinstance(action.default, str) and action.default == SUPPRESS):
@@ -931,7 +948,7 @@ class _Run:
         except ArgumentTypeError as err:
             raise ArgumentError(action, str(err))
         except (TypeError, ValueError):
-            raise ArgumentError(action, "invalid " + getattr(convert, "__name__", repr(convert)) + " value: " + repr(text))
+            raise ArgumentError(action, "invalid " + _name_of(convert) + " value: " + repr(text))
 
     def checked(self, action, value):
         if action.choices is not None and value not in action.choices:

@@ -31,6 +31,15 @@ def _join(folder, text):
     return folder + text if folder[-1] == "/" else folder + "/" + text
 
 
+def _text_of(part):
+    if isinstance(part, str):
+        return _clean(part)
+    if not hasattr(part, "__fspath__"):
+        raise TypeError("argument should be a str or an os.PathLike object where __fspath__ returns a str, not "
+                        + repr(type(part).__name__))
+    return _clean(part.__fspath__())
+
+
 def _made(text):
     path = Path()
     path._path = text
@@ -41,7 +50,7 @@ class Path:
     def __init__(self, *parts):
         text = ""
         for part in parts:
-            text = _join(text, _clean(os.fspath(part)))
+            text = _join(text, _text_of(part))
         self._path = text
 
     @classmethod
@@ -88,9 +97,13 @@ class Path:
         return self.parts >= other.parts
 
     def __truediv__(self, other):
-        return _made(_join(self._path, _clean(os.fspath(other))))
+        if not isinstance(other, str) and not hasattr(other, "__fspath__"):
+            return NotImplemented
+        return _made(_join(self._path, _text_of(other)))
 
     def __rtruediv__(self, other):
+        if not isinstance(other, str):
+            return NotImplemented
         return Path(other, self)
 
     def joinpath(self, *others):

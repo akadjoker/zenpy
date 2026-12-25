@@ -21,7 +21,7 @@ def copyfileobj(source, target, length=65536):
 
 def copyfile(source, target, follow_symlinks=True):
     if os.path.realpath(source) == os.path.realpath(target):
-        raise SameFileError(repr(str(source)) + " and " + repr(str(target)) + " are the same file")
+        raise SameFileError(repr(source) + " and " + repr(target) + " are the same file")
     with open(source, "rb") as reader:
         with open(target, "wb") as writer:
             copyfileobj(reader, writer)
@@ -93,17 +93,17 @@ def rmtree(path, ignore_errors=False, onerror=None, onexc=None, dir_fd=None):
 
 def move(source, target, copy_function=copy2):
     source = os.fspath(source).rstrip("/")
-    place = os.fspath(target)
+    place = target
     if os.path.isdir(place) and os.path.realpath(source) != os.path.realpath(place):
         place = os.path.join(place, os.path.basename(source))
         if os.path.exists(place):
-            raise Error("Destination path '" + place + "' already exists")
+            raise Error("Destination path '" + str(place) + "' already exists")
     try:
         os.rename(source, place)
     except OSError:                 # another disk
         if os.path.isdir(source) and not os.path.islink(source):
             if (os.path.realpath(place) + "/").startswith(os.path.realpath(source) + "/"):
-                raise Error("Cannot move a directory '" + source + "' into itself '" + place + "'.")
+                raise Error("Cannot move a directory '" + source + "' into itself '" + str(place) + "'.")
             copytree(source, place, copy_function=copy_function)
             rmtree(source)
         else:

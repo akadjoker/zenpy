@@ -127,6 +127,8 @@ namespace zen
         gc->extra_mark = nullptr;
         gc->extra_mark_ud = nullptr;
         memset(gc->char_strings, 0, sizeof(gc->char_strings));
+        gc->func_attrs = nullptr;
+        gc->func_attrs_count = gc->func_attrs_capacity = gc->func_attrs_free = 0;
 
         /* Pool allocator */
         arena_init(&gc->arena);
@@ -365,6 +367,36 @@ namespace zen
     ** Criação de objectos compostos
     ** ========================================================= */
 
+    ObjMap *func_attrs(GC *gc, ObjClosure *cl, bool create)
+    {
+        if (cl->obj.flags & OBJ_FLAG_ATTRS)
+            return gc->func_attrs[cl->attrs].map;
+        if (!create)
+            return nullptr;
+        gc_pause(gc);
+        ObjMap *map = new_map(gc);
+        int32_t at = gc->func_attrs_free - 1;
+        if (at >= 0)
+            gc->func_attrs_free = gc->func_attrs[at].next_free;
+        else
+        {
+            if (gc->func_attrs_count == gc->func_attrs_capacity)
+            {
+                const int32_t now = gc->func_attrs_capacity ? gc->func_attrs_capacity * 2 : 8;
+                const size_t bytes = sizeof(GC::FuncAttrs) * (size_t)now;
+                gc->func_attrs = (GC::FuncAttrs *)checked(realloc(gc->func_attrs, bytes), bytes);
+                gc->func_attrs_capacity = now;
+            }
+            at = gc->func_attrs_count++;
+        }
+        gc->func_attrs[at] = {map, 0};
+        cl->attrs = at;
+        cl->obj.flags |= OBJ_FLAG_ATTRS;
+        obj_owns(&cl->obj);
+        gc_resume(gc);
+        return map;
+    }
+
     ObjFunc *new_func(GC *gc)
     {
         ObjFunc *fn = (ObjFunc *)alloc_obj(gc, sizeof(ObjFunc), OBJ_FUNC);
@@ -378,6 +410,7 @@ namespace zen
         fn->upvalue_count = 0;
         fn->default_count = 0;
         fn->method_kind = 0;
+        fn->doc = 0;
         fn->code = nullptr;
         fn->lines = nullptr;
         fn->constants = nullptr;
@@ -1001,10 +1034,16 @@ namespace zen
             if (!is_nil(slots[kSlotEq]))
                 return 0; /* two of them can be equal, and nothing says what they share: one bucket, __eq__ decides */
         }
+        uintptr_t address = (uintptr_t)o;
+        if (o->type == OBJ_BOUND_METHOD) /* obj.m == obj.m, two objects: the receiver says which bucket */
+        {
+            const Value receiver = ((const ObjBoundMethod *)o)->receiver;
+            address = receiver.type == VAL_OBJ ? (uintptr_t)receiver.as.obj : 0;
+        }
         /* Equal only to itself, and the collector never moves it: its address. The low bits of the hash pick the
         ** bucket, so they come from the high half of the product, folded: the addresses are evenly spaced, and one
         ** multiplication alone leaves long chains past 100 000 objects. */
-        const uint64_t p = (uint64_t)((uintptr_t)o >> 4) * 0x9E3779B97F4A7C15ull;
+        const uint64_t p = (uint64_t)(address >> 4) * 0x9E3779B97F4A7C15ull;
         return (uint32_t)((p >> 32) ^ (p >> 44));
     }
 
@@ -1183,7 +1222,8 @@ namespace zen
     {
         if (a.type == VAL_OBJ && b.type == VAL_OBJ && a.as.obj->type == OBJ_ARRAY && b.as.obj->type == OBJ_ARRAY)
             return array_key_equal((ObjArray *)a.as.obj, (ObjArray *)b.as.obj, 0);
-        if (a.type == VAL_OBJ && b.type == VAL_OBJ && a.as.obj->type == OBJ_SET && b.as.obj->type == OBJ_SET)
+        if (a.type == VAL_OBJ && b.type == VAL_OBJ && a.as.obj->type == b.as.obj->type &&
+            (a.as.obj->type == OBJ_SET || a.as.obj->type == OBJ_BOUND_METHOD))
             return values_deep_equal(a, b);
         for (int k = 0; k < 2; k++)
         {
@@ -2261,6 +2301,8 @@ namespace zen
             gc_mark_obj(gc, (Obj *)cl->func);
             for (int i = 0; i < cl->upvalue_count; i++)
                 gc_mark_obj(gc, (Obj *)cl->upvalues[i]);
+            if (cl->obj.flags & OBJ_FLAG_ATTRS)
+                gc_mark_obj(gc, (Obj *)gc->func_attrs[cl->attrs].map);
             break;
         }
 
@@ -2485,6 +2527,11 @@ namespace zen
             ObjClosure *cl = (ObjClosure *)obj;
             if (cl->upvalues)
                 zen_free(gc, cl->upvalues, sizeof(ObjUpvalue *) * cl->upvalue_count);
+            if (cl->obj.flags & OBJ_FLAG_ATTRS)
+            {
+                gc->func_attrs[cl->attrs] = {nullptr, gc->func_attrs_free};
+                gc->func_attrs_free = cl->attrs + 1;
+            }
             break;
         }
         case OBJ_UPVALUE:
@@ -2521,7 +2568,7 @@ namespace zen
             return inst->fields && !inst->fields_inline;
         }
         case OBJ_CLOSURE:
-            return ((const ObjClosure *)o)->upvalues != nullptr;
+            return ((const ObjClosure *)o)->upvalues != nullptr || (o->flags & OBJ_FLAG_ATTRS);
         case OBJ_ARRAY:
         {
             const ObjArray *arr = (const ObjArray *)o;
@@ -2883,6 +2930,29 @@ namespace zen
         return !strcmp(text, ((const ObjNative *)type)->name->chars) && is_builtin_type_name(text);
     }
 
+    /* The keys (or items) of a dict against a set or other keys: the order says nothing. */
+    static bool view_equal(Value a, Value b)
+    {
+        const Value view = is_dict_view(a) ? a : b, other = is_dict_view(a) ? b : a;
+        const ObjArray *list = as_array(view);
+        if (!is_set(other) && !is_dict_view(other))
+            return false;
+        if (arr_count(list) != (is_set(other) ? as_set(other)->count : (int32_t)arr_count(as_array(other))))
+            return false;
+        for (int i = 0; i < arr_count(list); i++)
+        {
+            bool found = false;
+            if (is_set(other))
+                found = set_contains(as_set(other), list->data[i]);
+            else
+                for (int k = 0; k < arr_count(as_array(other)) && !found; k++)
+                    found = values_deep_equal(list->data[i], as_array(other)->data[k]);
+            if (!found)
+                return false;
+        }
+        return true;
+    }
+
     static bool deep_equal_step(Value a, Value b)
     {
         bool decided;
@@ -2921,6 +2991,7 @@ namespace zen
                     return true;
                 if (a.as.obj->type != b.as.obj->type)
                     return type_name_equal(a.as.obj, b.as.obj) || type_name_equal(b.as.obj, a.as.obj) ||
+                           ((is_dict_view(a) || is_dict_view(b)) && view_equal(a, b)) ||
                            mixed_instance_equal(a, b, &decided);
 
                 switch (a.as.obj->type)
@@ -2943,9 +3014,16 @@ namespace zen
                     for (int i = 0; i < arr_count(aa) && i < arr_count(ab); i++)
                     {
                         if (!values_deep_equal(aa->data[i], ab->data[i]))
-                            return false;
+                            return is_dict_view(a) && is_dict_view(b) && view_equal(a, b);
                     }
                     return arr_count(aa) == arr_count(ab);
+                }
+
+                case OBJ_BOUND_METHOD: /* the same method of the same object */
+                {
+                    const ObjBoundMethod *ba = (const ObjBoundMethod *)a.as.obj, *bb = (const ObjBoundMethod *)b.as.obj;
+                    return ba->receiver.type == bb->receiver.type && ba->receiver.as.obj == bb->receiver.as.obj &&
+                           values_deep_equal(ba->method, bb->method);
                 }
 
                 case OBJ_RANGE: /* equal when they give the same numbers */

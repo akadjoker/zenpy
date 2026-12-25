@@ -504,6 +504,70 @@ namespace zen
         return "object";
     }
 
+    /* None until something sets them, not undefined: e.__traceback__, e.filename, e.filename2 */
+    void VM::exception_defaults(ObjClass *klass)
+    {
+        const int32_t count = klass->num_fields;
+        klass->field_defaults = (Value *)zen_alloc(&gc_, sizeof(Value) * (size_t)count);
+        for (int32_t i = 0; i < count; i++)
+            klass->field_defaults[i] = i == kFieldArgs ? val_unset_default() : val_nil();
+        klass->num_field_defaults = count;
+    }
+
+    /* Classes a script names in `except`, `raise` or `class X(...)` and nothing here raises: made when one is read. */
+    ObjClass *VM::late_exception(const char *name)
+    {
+        static const struct { const char *name; ExcKind parent; const char *late_parent; } kLate[kLateExceptions] = {
+            {"UnicodeError", EXC_VALUE, nullptr},
+            {"UnicodeDecodeError", EXC_VALUE, "UnicodeError"},
+            {"UnicodeEncodeError", EXC_VALUE, "UnicodeError"},
+            {"ConnectionError", EXC_OS, nullptr},
+            {"ConnectionRefusedError", EXC_OS, "ConnectionError"},
+            {"ConnectionResetError", EXC_OS, "ConnectionError"},
+            {"ConnectionAbortedError", EXC_OS, "ConnectionError"},
+            {"BrokenPipeError", EXC_OS, "ConnectionError"},
+            {"BlockingIOError", EXC_OS, nullptr},
+            {"InterruptedError", EXC_OS, nullptr},
+            {"ChildProcessError", EXC_OS, nullptr},
+            {"ProcessLookupError", EXC_OS, nullptr},
+            {"BufferError", EXC_EXCEPTION, nullptr},
+            {"ReferenceError", EXC_EXCEPTION, nullptr},
+            {"SystemError", EXC_EXCEPTION, nullptr},
+            {"StopAsyncIteration", EXC_EXCEPTION, nullptr},
+            {"FloatingPointError", EXC_ARITHMETIC, nullptr},
+            {"IndentationError", EXC_SYNTAX, nullptr},
+            {"TabError", EXC_SYNTAX, "IndentationError"},
+            {"Warning", EXC_EXCEPTION, nullptr},
+            {"UserWarning", EXC_EXCEPTION, "Warning"},
+            {"DeprecationWarning", EXC_EXCEPTION, "Warning"},
+            {"PendingDeprecationWarning", EXC_EXCEPTION, "Warning"},
+            {"RuntimeWarning", EXC_EXCEPTION, "Warning"},
+            {"FutureWarning", EXC_EXCEPTION, "Warning"},
+            {"SyntaxWarning", EXC_EXCEPTION, "Warning"},
+            {"ImportWarning", EXC_EXCEPTION, "Warning"},
+            {"ResourceWarning", EXC_EXCEPTION, "Warning"},
+            {"UnicodeWarning", EXC_EXCEPTION, "Warning"},
+            {"BytesWarning", EXC_EXCEPTION, "Warning"},
+        };
+        for (int i = 0; i < kLateExceptions; i++)
+        {
+            if (strcmp(name, kLate[i].name) != 0)
+                continue;
+            if (!late_exceptions_[i])
+            {
+                ObjClass *parent = kLate[i].late_parent ? late_exception(kLate[i].late_parent) : exception_classes_[kLate[i].parent];
+                ClassBuilder b = def_class(name);
+                b.parent(parent).field("args").field("__traceback__");
+                if (kLate[i].parent == EXC_OS)
+                    b.field("filename").field("filename2");
+                late_exceptions_[i] = b.end(false);
+                exception_defaults(late_exceptions_[i]);
+            }
+            return late_exceptions_[i];
+        }
+        return nullptr;
+    }
+
     void VM::define_exceptions()
     {
         for (const ExcSpec &spec : kSpecs)
@@ -527,12 +591,7 @@ namespace zen
                     .property("errno", os_errno).property("strerror", os_strerror);
             ObjClass *klass = b.end();
             exception_classes_[spec.kind] = klass;
-            /* None until something sets them, not undefined: e.__traceback__, e.filename, e.filename2 */
-            const int32_t count = klass->num_fields;
-            klass->field_defaults = (Value *)zen_alloc(&gc_, sizeof(Value) * (size_t)count);
-            for (int32_t i = 0; i < count; i++)
-                klass->field_defaults[i] = i == kFieldArgs ? val_unset_default() : val_nil();
-            klass->num_field_defaults = count;
+            exception_defaults(klass);
         }
         def_native("__exc_match__", nat_exc_match, 2);
         /* Aliases Python code uses */

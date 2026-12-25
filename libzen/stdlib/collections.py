@@ -327,10 +327,10 @@ class OrderedDict(_Mapping):
 
     def copy(self):
         return type(self)(self)
-            return list(self._d.items()) == list(other._d.items())
+
     def __eq__(self, other):
         if isinstance(other, OrderedDict):
-            return self._d.items() == other._d.items()
+            return list(self._d.items()) == list(other._d.items())
         return _Mapping.__eq__(self, other)
 
     def __repr__(self):

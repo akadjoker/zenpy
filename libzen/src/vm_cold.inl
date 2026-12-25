@@ -1457,7 +1457,8 @@
         return found && is_map(members) ? as_map(members) : nullptr;
     }
 
-    /* The members in the order they were written, without the second names of a value. */
+    /* The members in the order they were written, without the second names of a value. A script reaches the dict
+    ** (Color.__members__) and may put anything in it: only what is a member counts. */
     bool VM::enum_list(Value v, Value *out)
     {
         ObjMap *members = enum_members(v);
@@ -1473,6 +1474,8 @@
         while (iter_step_table(members, pos, key) > 0)
         {
             const Value member = map_get(members, key, &found);
+            if (!is_instance(member) || !class_is_or_inherits(as_instance(member)->klass, as_class(v)))
+                continue;
             const Value name = as_instance(member)->fields[name_at], held = as_instance(member)->fields[value_at];
             if (flags && is_int(held) && (held.as.integer <= 0 || (held.as.integer & (held.as.integer - 1)) != 0))
                 continue;
@@ -1553,7 +1556,8 @@
             const Value name = val_obj((Obj *)klass->field_names[fi]);
             Value same = val_nil();
             for (int32_t i = 0; i < members->capacity && is_nil(same); i++)
-                if (members->nodes[i].hash != 0xFFFFFFFFu)
+                if (members->nodes[i].hash != 0xFFFFFFFFu && is_instance(members->nodes[i].value) &&
+                    as_instance(members->nodes[i].value)->klass == klass)
                 {
                     const Value held = as_instance(members->nodes[i].value)->fields[value_at];
                     if (held.type == value.type && (values_equal(held, value) || values_deep_equal(held, value)))
@@ -1861,7 +1865,8 @@
             const int32_t value_at = class_field_index(klass, "value");
             for (int32_t i = 0; i < members->capacity; i++)
             {
-                if (members->nodes[i].hash == 0xFFFFFFFFu)
+                if (members->nodes[i].hash == 0xFFFFFFFFu || !is_instance(members->nodes[i].value) ||
+                    !class_is_or_inherits(as_instance(members->nodes[i].value)->klass, klass))
                     continue;
                 const Value member = members->nodes[i].value, held = as_instance(member)->fields[value_at];
                 if (values_equal(member, value) || values_equal(held, value) ||

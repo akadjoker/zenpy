@@ -13,12 +13,21 @@ namespace zen
     bool platform_remove(const char *path);                         /* a file or an empty folder */
     bool platform_rename(const char *from, const char *to);  /* Windows: fails when `to` is there */
     bool platform_replace(const char *from, const char *to); /* takes the place of `to` */
-    bool platform_mkdir(const char *path);
+    bool platform_mkdir(const char *path, int mode = 0777); /* mode: less the umask; Windows has none */
     bool platform_chdir(const char *path);
     bool platform_getcwd(char *buf, size_t cap);
 
     enum PathKind { PATH_NONE, PATH_FILE, PATH_DIR, PATH_OTHER };
     PathKind platform_path_kind(const char *path);
+
+    struct PathInfo
+    {
+        int64_t size;
+        double modified, accessed, changed; /* seconds since 1970 */
+        int mode;                           /* st_mode, as POSIX has it */
+        bool is_link;                       /* only when links are not followed */
+    };
+    bool platform_path_info(const char *path, bool follow_links, PathInfo *out); /* false: errno says why */
 
     /* The names in a folder, without "." and "..". */
     class PlatformDir

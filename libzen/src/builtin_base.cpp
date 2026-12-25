@@ -859,7 +859,7 @@ namespace zen
                 const Value v = inst->fields[i];
                 if (!k->field_names[i] || is_missing_field(v))
                     continue;
-                if (i < k->num_field_defaults && !is_unset_default(k->field_defaults[i]) && v.type == k->field_defaults[i].type &&
+                if (i < k->num_field_defaults && !is_unset_default(k->field_defaults[i]) && !is_missing_field(k->field_defaults[i]) && v.type == k->field_defaults[i].type &&
                     values_equal(v, k->field_defaults[i]))
                     continue; /* still what the class body gave it: a class variable */
                 map_set(gc, out, val_obj((Obj *)k->field_names[i]), v);
@@ -3081,7 +3081,7 @@ namespace zen
             count = 2;
             n = format_impl(vm, args, count, &consumed, is_string(fmt));
         }
-        if (n > 0 && consumed < count)
+        if (n > 0 && consumed < count && !is_map(rhs))
         {
             vm->runtime_error("TypeError: not all arguments converted during string formatting");
             return val_nil();

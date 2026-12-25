@@ -32,7 +32,7 @@ namespace zen
 
     static bool path_argument(VM *vm, const char *who, Value *args, int nargs)
     {
-        if (nargs >= 1 && is_string(args[0]))
+        if (nargs >= 1 && zen_path_arg(vm, &args[0]))
             return true;
         if (nargs < 1)
             vm->runtime_error("TypeError: %s() missing 1 required positional argument", who);
@@ -53,7 +53,7 @@ namespace zen
         ct::String out;
         for (int i = 0; i < nargs; i++)
         {
-            if (!is_string(args[i]))
+            if (!zen_path_arg(vm, &args[i]))
             {
                 vm->runtime_error("TypeError: join() argument must be str, bytes, or os.PathLike object, not '%s'", zen_type_name(args[i]));
                 return -1;
@@ -71,7 +71,7 @@ namespace zen
     /* path.dirname(p) → string */
     static int nat_dirname(VM *vm, Value *args, int nargs)
     {
-        if (nargs != 1 || !is_string(args[0]))
+        if (nargs != 1 || !zen_path_arg(vm, &args[0]))
         { vm->runtime_error("path.dirname: expected string"); return -1; }
         const char *p = as_cstring(args[0]);
         int len = as_string(args[0])->length;
@@ -89,7 +89,7 @@ namespace zen
     /* path.basename(p) → string */
     static int nat_basename(VM *vm, Value *args, int nargs)
     {
-        if (nargs != 1 || !is_string(args[0]))
+        if (nargs != 1 || !zen_path_arg(vm, &args[0]))
         { vm->runtime_error("path.basename: expected string"); return -1; }
         const char *p = as_cstring(args[0]);
         int len = as_string(args[0])->length;
@@ -106,7 +106,7 @@ namespace zen
     /* path.ext(p) → string (includes the dot) */
     static int nat_ext(VM *vm, Value *args, int nargs)
     {
-        if (nargs != 1 || !is_string(args[0]))
+        if (nargs != 1 || !zen_path_arg(vm, &args[0]))
         { vm->runtime_error("path.ext: expected string"); return -1; }
         const char *p = as_cstring(args[0]);
         int len = as_string(args[0])->length;
@@ -128,7 +128,7 @@ namespace zen
     ** (a leading dot, as in ".bashrc", is part of the name, not an extension). */
     static int nat_splitext(VM *vm, Value *args, int nargs)
     {
-        if (nargs != 1 || !is_string(args[0]))
+        if (nargs != 1 || !zen_path_arg(vm, &args[0]))
         { vm->runtime_error("path.splitext: expected string"); return -1; }
         const char *p = as_cstring(args[0]);
         const int len = as_string(args[0])->length;
@@ -151,7 +151,7 @@ namespace zen
     /* path.stem(p) → string (basename without ext) */
     static int nat_stem(VM *vm, Value *args, int nargs)
     {
-        if (nargs != 1 || !is_string(args[0]))
+        if (nargs != 1 || !zen_path_arg(vm, &args[0]))
         { vm->runtime_error("path.stem: expected string"); return -1; }
         const char *p = as_cstring(args[0]);
         int len = as_string(args[0])->length;
@@ -172,7 +172,7 @@ namespace zen
     /* path.isabs(p) → bool */
     static int nat_isabs(VM *vm, Value *args, int nargs)
     {
-        if (nargs != 1 || !is_string(args[0]))
+        if (nargs != 1 || !zen_path_arg(vm, &args[0]))
         { vm->runtime_error("path.isabs: expected string"); return -1; }
         const char *p = as_cstring(args[0]);
         args[0] = val_bool(p[0] == '/');
@@ -311,6 +311,59 @@ namespace zen
         return give_path(vm, args, normalized(full.c_str(), full.size()));
     }
 
+    /* relpath(path, start="."): how to go from start to path */
+    static int os_path_relpath(VM *vm, Value *args, int nargs)
+    {
+        if (nargs < 1 || nargs > 2)
+        {
+            vm->runtime_error("TypeError: relpath() takes 1 or 2 arguments (%d given)", nargs);
+            return -1;
+        }
+        Value start = val_nil();
+        if (nargs == 2 && os_path_abspath(vm, args + 1, 1) < 0)
+            return -1;
+        if (nargs == 2)
+            start = args[1];
+        else
+        {
+            char cwd[4096];
+            if (!platform_getcwd(cwd, sizeof cwd))
+                cwd[0] = '\0';
+            start = val_obj((Obj *)vm->make_string(cwd));
+        }
+        if (is_string(args[0]) && as_string(args[0])->length == 0)
+        {
+            vm->runtime_error("ValueError: no path specified");
+            return -1;
+        }
+        if (os_path_abspath(vm, args, 1) < 0)
+            return -1;
+        const ct::String from = normalized(as_cstring(start), (size_t)as_string(start)->length);
+        const char *a = from.c_str(), *b = as_cstring(args[0]);
+        size_t i = 0, same = 0; /* same: where the last shared folder ends */
+        for (;; i++)
+        {
+            const bool end_a = !a[i] || a[i] == '/', end_b = !b[i] || b[i] == '/';
+            if (end_a && end_b)
+                same = i;
+            if (!a[i] || !b[i] || a[i] != b[i])
+                break;
+        }
+        ct::String out;
+        for (const char *p = a + same; *p; p++)
+            if (p[0] == '/' && p[1])
+                out += out.empty() ? ".." : "/..";
+        const char *rest = b + same;
+        while (*rest == '/')
+            rest++;
+        if (*rest && !out.empty())
+            out += '/';
+        out += rest;
+        if (out.empty())
+            out += '.';
+        return give_path(vm, args, out);
+    }
+
     /* "~" and "~/x": the user's folder; "~name" stays as it is */
     static int os_path_expanduser(VM *vm, Value *args, int nargs)
     {
@@ -340,6 +393,7 @@ namespace zen
         {"realpath", os_path_abspath, 1}, /* links are not followed */
         {"normpath", nat_norm, 1},
         {"expanduser", os_path_expanduser, 1},
+        {"relpath", os_path_relpath, -1},
         {nullptr, nullptr, 0},
     };
 

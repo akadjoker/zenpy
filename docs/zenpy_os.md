@@ -25,6 +25,9 @@ File system and process control operations. Provides directory navigation, file 
 | `environ` | | Dict of the environment when `os` was imported. |
 | `name`, `sep`, `linesep`, `pathsep`, `curdir` | | Strings, as in Python. |
 | `exit` | -1 | Terminate process with code. |
+| `stat`, `lstat` | 1 | `st_size`, `st_mtime`, `st_atime`, `st_ctime`, `st_mode`; `lstat` does not follow a link. |
+| `getpid` | 0 | The number of this process. |
+| `fspath` | 1 | The string of a `Path` (any object with `__fspath__`). |
 | `isdir` | 1 | Check if path is directory. |
 | `isfile` | 1 | Check if path is regular file. |
 

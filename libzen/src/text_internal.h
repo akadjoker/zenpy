@@ -220,6 +220,9 @@ namespace zen
     bool zen_set_fill(VM *vm, ObjSet *st, Value src);
     /* builtin_file.cpp: open(path, mode="r"), and the File class it makes, defined as the global File */
     int zen_open_file(VM *vm, Value *args, int nargs);
+    /* An object with __fspath__ (a pathlib.Path) becomes its path in *v, which must be a rooted slot. True: *v is a string. */
+    bool zen_fspath(VM *vm, Value *v);
+    inline bool zen_path_arg(VM *vm, Value *v) { return is_string(*v) || zen_fspath(vm, v); }
     void zen_define_file_class(VM *vm);
     /* The lines of raw[0..n), each with its "\n", as a new list in *root (a register or a rooted slot); "\r\n" and "\r"
     ** end one too when `text`. Writes in raw. */

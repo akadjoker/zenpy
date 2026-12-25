@@ -170,6 +170,7 @@ namespace zen
         has_nested_ = false;
         prescan_signatures(source, filename);
         has_walrus_ = source && strstr(source, ":=") != nullptr;
+        has_nonlocal_ = source && strstr(source, "nonlocal") != nullptr;
         src_begin_ = source;
         annotations_read_ = -1;
         src_end_ = source ? source + strlen(source) : nullptr;
@@ -287,6 +288,7 @@ namespace zen
         has_nested_ = false;
         prescan_signatures(source, filename);
         has_walrus_ = source && strstr(source, ":=") != nullptr;
+        has_nonlocal_ = source && strstr(source, "nonlocal") != nullptr;
         src_begin_ = source;
         annotations_read_ = -1;
         src_end_ = source ? source + strlen(source) : nullptr;
@@ -1639,6 +1641,27 @@ namespace zen
         free_reg(text);
     }
 
+    /* The local in reg may get another value in what is left of the statement: `b + (b := 2)`, or `b + f()` where f says
+    ** `nonlocal b`. Its reader then takes a copy, Python evaluates from left to right. */
+    bool Compiler::local_changes_ahead(int reg, const Token &name)
+    {
+        bool shared = false;
+        for (int i = 0; i < state_->local_count && has_nonlocal_; i++)
+            shared = shared || (state_->locals[i].reg == reg && state_->locals[i].captured);
+        if (!(has_walrus_ || shared))
+            return false;
+        const LexerState at = lexer_.save_state();
+        bool changes = false;
+        Token prev = previous_;
+        for (Token t = current_; !changes && t.type != TOK_NEWLINE && t.type != TOK_SEMICOLON && t.type != TOK_EOF &&
+                                 t.type != TOK_ERROR; prev = t, t = lexer_.next_token())
+            changes = (t.type == TOK_WALRUS && identifiers_equal(prev, name)) ||
+                      (shared && t.type == TOK_LPAREN &&
+                       (prev.type == TOK_IDENTIFIER || prev.type == TOK_RPAREN || prev.type == TOK_RBRACKET));
+        lexer_.restore_state(at);
+        return changes;
+    }
+
     int Compiler::named_variable(const Token &name, int dest, AssignLevel can_assign)
     {
         bool walrus = false;
@@ -1709,10 +1732,23 @@ namespace zen
                         return reg;
                     }
                 }
-                int val = walrus ? expression(reg) : chain_expression(reg);
-                if (val != reg)
+                /* not made in reg: the value may still have to read the name, `(b := [9, b][-1] + b)` */
+                const int start = state_->emitter.current_offset();
+                const int jumps = state_->emitter.jump_count();
+                const int val = walrus ? expression(-1) : chain_expression(-1);
+                const int end = state_->emitter.current_offset();
+                /* `x + (b := 2)`: a constant loaded right into b would become the operand of the sum, and b would not get it */
+                const bool constant = walrus && end == start + 1 && !is_local_reg(val);
+                if (constant || !retarget_last_producer(start, jumps, val, reg))
                     emit_move(reg, val);
+                free_reg(val);
                 infer_assigned_class_local(reg);
+                if (walrus && local_changes_ahead(reg, name))
+                {
+                    const int copy = dest >= 0 ? dest : alloc_reg();
+                    emit_move(copy, reg);
+                    return copy;
+                }
                 return reg;
             }
             /* Augmented assignment */
@@ -1735,6 +1771,9 @@ namespace zen
                 advance();
                 last_expr_ctor_valid_ = false;
                 infer_assigned_class_local(reg); /* drops an inferred class */
+                int left = reg;
+                if (local_changes_ahead(reg, name))
+                    emit_move(left = alloc_reg(), reg);
                 int rhs_start = state_->emitter.current_offset();
                 int rhs = expression(-1);
 
@@ -1755,7 +1794,7 @@ namespace zen
                         state_->emitter.shrink_to(rhs_start);
                         free_reg(rhs);
                         state_->emitter.emit_abc(op.type == TOK_PLUS_EQ ? OP_ADDI_AUG : OP_SUBI_AUG,
-                                                 reg, reg, (uint8_t)(int8_t)imm, op.line);
+                                                 reg, left, (uint8_t)(int8_t)imm, op.line);
                         return reg;
                     }
                 }
@@ -1771,11 +1810,18 @@ namespace zen
                 case TOK_DSTAR_EQ:   arith = OP_POW_AUG;  break;   case TOK_AMP_EQ:   arith = OP_BAND_AUG;   break;   case TOK_PIPE_EQ:   arith = OP_BOR_AUG;   break;   case TOK_CARET_EQ:   arith = OP_BXOR_AUG;   break;   case TOK_LSHIFT_EQ:   arith = OP_SHL_AUG;   break;   case TOK_RSHIFT_EQ:   arith = OP_SHR_AUG;   break;
                 default: break;
                 }
-                emit_arith(arith, reg, reg, rhs, rhs_start, previous_.line);
+                emit_arith(arith, reg, left, rhs, rhs_start, previous_.line);
                 free_reg(rhs);
+                free_reg(left);
                 return reg;
             }
             /* Read */
+            if (!check(TOK_DOT) && !check(TOK_LPAREN) && local_changes_ahead(reg, name))
+            {
+                const int copy = dest >= 0 ? dest : alloc_reg();
+                emit_move(copy, reg);
+                return copy;
+            }
             if (dest >= 0 && dest != reg)
             {
                 /* `n = self.item`, `v = xs[i]`, `r = f(x)`: the link that

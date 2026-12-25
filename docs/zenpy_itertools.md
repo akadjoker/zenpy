@@ -13,9 +13,7 @@ Written in zen (`libzen/stdlib/itertools.py`) with generators, so everything is 
 
 `tee` gives a list of iterators, where Python gives a tuple.
 
-**Do not feed an endless or a lazy iterator to zen's own `map`, `filter`, `zip` or `enumerate` used as a value.** They
-read all of their input at once, so `map(f, count())` runs out of memory and `zip(count(), xs)` outside a `for` does
-not end. A `for` over `zip(...)` or `enumerate(...)` is lazy. Use `starmap`, `takewhile`, `islice` or a generator.
+`map`, `filter`, `zip` and `enumerate` are lazy too: `zip(count(), xs)` and `map(f, count())` work.
 
 Other differences: a generator has no finalizer and stops at zen's limits (see `zenpy_python_compat.md`); counters are
 64-bit; `chain(...)` is an object around a generator; strings are read byte by byte, as everywhere in zen.

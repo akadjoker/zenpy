@@ -110,9 +110,10 @@ namespace zen
             return !vm->had_error();
         }
         IterWalk walk(src);
+        const bool direct = VM::is_iterator(src);
         Value item;
         int r;
-        while ((r = walk.next(vm, &item)) > 0)
+        while ((r = direct ? vm->iterator_step(as_instance(src), &item) : walk.next(vm, &item)) > 0)
             if (!each(item))
                 break;
         return r >= 0 && !vm->had_error();

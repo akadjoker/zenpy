@@ -4,6 +4,10 @@ All notable changes to Zen are documented in this file.
 
 ## Unreleased
 
+- **Breaking:** `map`, `filter`, `zip`, `enumerate` and `reversed` give an iterator, as in Python: an item is made when it is asked
+  for. They gave a list made at once, so `for x in map(f, xs)` called every `f` before the first turn and `any(map(f, xs))` called too
+  many. A script that wants the list (`len`, `[k]`, two passes) writes `list(map(f, xs))`. `tests/411_lazy_iterators.py`.
+- **Breaking:** `pow(9, 20)` is an `OverflowError`, as `9 ** 20`; it gave a float.
 - **Breaking:** a tuple prints as a tuple (`(1, 2)`, `(1,)`), `type(t).__name__` is `"tuple"` and `isinstance` tells it from a
   list; `t += u` on one makes a new one, and `xs += (a, b)` extends the list `xs`. The library gives tuples where Python
   does (`divmod`, `zip`, `items`, `groups`, `args`...). A tuple is still a list for everything else (`==`, `append`).

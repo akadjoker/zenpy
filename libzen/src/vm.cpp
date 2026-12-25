@@ -1019,9 +1019,9 @@ namespace zen
         }
         if (len == 8 && memcmp(name, "__init__", 8) == 0)
             init_selector_ = idx; /* constructors are found through this slot */
-        if (len == 8 && iterator_class_ &&
+        if (len == 8 && iterator_classes_[ITER_PLAIN] &&
             (memcmp(name, "__iter__", 8) == 0 || memcmp(name, "__next__", 8) == 0))
-            bind_iterator_selector(&gc_, iterator_class_, selectors_[idx], idx);
+            bind_iterator_selector(&gc_, iterator_classes_[ITER_PLAIN], selectors_[idx], idx);
         return idx;
     }
 
@@ -1945,8 +1945,9 @@ namespace zen
         for (int i = 0; i < EXC_COUNT; i++)
             if (exception_classes_[i])
                 gc_mark_obj(gc, (Obj *)exception_classes_[i]);
-        if (iterator_class_)
-            gc_mark_obj(gc, (Obj *)iterator_class_);
+        for (ObjClass *k : iterator_classes_)
+            if (k)
+                gc_mark_obj(gc, (Obj *)k);
         mark_late_builtins();
 
         /* 1. Mark globals (values and names) */

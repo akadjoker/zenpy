@@ -208,10 +208,9 @@ shows the file, the line, the function, the line of source and a caret under the
   only what a failing program prints before the error changes.
 - `len`, `range`, `super`, `iter` and `next` with the wrong number of arguments (`len()`, `len(x, 0)`) are compile
   errors, not a `TypeError` when the line runs.
-- `zip()` and `enumerate()` used as a value (`z = zip(a, b)`, `enumerate(zip(a, b))`, `list(zip(a, b))`) take the items
-  when they are called: a change to `b` before `z` is read is not seen (CPython reads the lists as it goes). As the
-  iterable of a `for`, of a list, set or dict comprehension or of a generator expression passed to a call
-  (`sum(x * y for x, y in zip(a, b))`) they are live, as in Python.
+- `map`, `filter`, `zip`, `enumerate` and `reversed` give iterators, as in Python, but they are functions and not classes
+  (`isinstance(x, map)` is an error). A `zip` that ended does not read its arguments again. `for x in map(f, gen()): break`
+  leaves `gen()` open until it is collected, so a `finally` in it runs later.
 - A float result past the double range (`10.0 ** 400`,
   `math.exp(1000)`, `math.pow`, `sinh`, `cosh`, `exp2`, `expm1`) is an `OverflowError`, as in CPython.
 - A `*` width or precision in `%` formatting (`"%*d"`) is a `ValueError` (build the format string or use `str.format`);

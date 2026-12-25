@@ -324,34 +324,43 @@ namespace zen
         return find_instance_method(v, "__iter__", &m) || find_instance_method(v, "__getitem__", &m);
     }
 
-    int VM::iter_instance_next(Value *src, Value *idx, Value *out)
+    /* fn(args), or self.fn(args) with `method`, for one step of an iteration: *ended when it raised `stop` or
+    ** StopIteration, which is swallowed. */
+    Value VM::call_iteration(Value self, Value fn, bool method, Value *args, int nargs, ExcKind stop, bool *ended)
     {
-        Value fn;
         ObjFiber *fiber = current_fiber_;
         /* The callee's frames and registers are dropped when its exception is the
         ** end of the iteration. */
         Value *const base = fiber->stack_top;
         const int frames = fiber->frame_count;
-        auto call = [&](Value m, Value *args, int n, VM::ExcKind stop, bool *ended) -> Value {
-            ++exception_probe_;
-            Value r = call_method(*src, m, args, n);
-            --exception_probe_;
-            *ended = false;
-            if (had_error_)
+        ++exception_probe_;
+        const Value r = method ? call_method(self, fn, args, nargs) : call_fn(fn, args, nargs);
+        --exception_probe_;
+        *ended = false;
+        if (had_error_)
+        {
+            const Value exc = pending_exception_;
+            if (take_exception(stop, VM::EXC_STOP_ITERATION))
             {
-                const Value exc = pending_exception_;
-                if (take_exception(stop, VM::EXC_STOP_ITERATION))
-                {
-                    iteration_end_ = exc;
-                    close_upvalues(fiber, base);
-                    fiber->frame_count = frames;
-                    fiber->stack_top = base;
-                    fiber->state = FIBER_RUNNING;
-                    *ended = true;
-                }
-                return val_nil();
+                iteration_end_ = exc;
+                close_upvalues(fiber, base);
+                fiber->frame_count = frames;
+                fiber->stack_top = base;
+                fiber->state = FIBER_RUNNING;
+                *ended = true;
             }
-            return r;
+            return val_nil();
+        }
+        return r;
+    }
+
+    int VM::iter_instance_next(Value *src, Value *idx, Value *out)
+    {
+        if (is_iterator(*src))
+            return iterator_step(as_instance(*src), out);
+        Value fn;
+        auto call = [&](Value m, Value *args, int n, VM::ExcKind stop, bool *ended) -> Value {
+            return call_iteration(*src, m, true, args, n, stop, ended);
         };
         bool ended;
         const int64_t at = idx->as.integer;
@@ -405,6 +414,8 @@ namespace zen
         runtime_error("TypeError: '%s' object is not iterable", zen_type_name(*src));
         return -1;
     }
+
+    static constexpr int kZipStrict = 0x40; /* zip_step: strict=True, beside the ZIP_ bits of OP_ZIPNEXT */
 
     int VM::iter_step(Value *src, Value *idx, Value *out)
     {
@@ -469,31 +480,115 @@ namespace zen
             return had_error_ ? -1 : 0;
         }
         if (is_instance(it))
-        {
-            /* An iterator iter() made: its own fields are the state, *idx is not used.
-            ** Tested here and not in iter_instance_next, which `for` calls for every
-            ** step over an instance of a script class. */
-            ObjInstance *inst = as_instance(it);
-            if (inst->klass == iterator_class_)
-            {
-                Value s = inst->fields[0], pos = inst->fields[1];
-                if (is_nil(s))
-                    return 0;
-                int r;
-                while ((r = iter_step(&s, &pos, out)) == 2)
-                    ;
-                inst->fields[0] = r == 0 ? val_nil() : s;
-                inst->fields[1] = pos;
-                return r;
-            }
             return iter_instance_next(src, idx, out);
-        }
         return iter_other(src, idx);
+    }
+
+    /* The state is in the fields, so that a script function called here finds it whole: it may collect, step this same
+    ** iterator, or fail and be followed by another next(). The slots stay allocated until the iterator goes. */
+    int VM::iterator_step(ObjInstance *it, Value *out)
+    {
+        const int kind = -1 - it->klass->cpp_type_id;
+        const Value *const f = it->fields; /* not after a call: an attribute given to the iterator moves them */
+        if (kind == ITER_PLAIN)
+        {
+            Value s = f[0], pos = f[1];
+            if (is_nil(s))
+                return 0;
+            int r;
+            while ((r = iter_step(&s, &pos, out)) == 2)
+                ;
+            it->fields[0] = r == 0 ? val_nil() : s;
+            it->fields[1] = pos;
+            return r;
+        }
+        if (kind == ITER_REVERSED)
+        {
+            const int64_t at = f[1].as.integer;
+            const Value s = f[0];
+            it->fields[1] = val_int(at - 1);
+            if (is_array(s) && at >= 0 && at < arr_count(as_array(s)))
+            {
+                *out = as_array(s)->data[at];
+                return 1;
+            }
+            Value fn;
+            if (is_instance(s) && at >= 0 && find_instance_method(s, "__getitem__", &fn))
+            {
+                bool ended;
+                Value arg = val_int(at);
+                *out = call_iteration(s, fn, true, &arg, 1, EXC_INDEX, &ended);
+                if (!ended)
+                    return had_error_ ? -1 : 1;
+            }
+            it->fields[0] = val_nil();
+            return 0;
+        }
+
+        const int n = (int)f[1].as.integer; /* 0: finished */
+        if (n == 0)
+            return 0;
+        if (iterator_depth_ >= kMaxFiberDepth && c_stack_low())
+        {
+            runtime_error("RecursionError: maximum recursion depth exceeded (iterators inside iterators)");
+            return -1;
+        }
+        ++iterator_depth_;
+        Value *const slots = as_array(f[0])->data, *const item = slots + 2 * n;
+        const Value fn = f[2];
+        const bool pairs = kind >= ITER_ZIP;
+        const int cfg = !pairs ? ZIP_SPREAD : kind == ITER_ENUMERATE ? ZIP_COUNTS : !is_nil(fn) ? kZipStrict : 0;
+        int r;
+        for (;;)
+        {
+            r = zip_step(slots, n, cfg, pairs ? out : item);
+            if (r <= 0 || pairs)
+                break;
+            Value v = item[0];
+            if (kind == ITER_MAP || !is_nil(fn))
+            {
+                bool ended;
+                v = call_iteration(val_nil(), fn, false, kind == ITER_MAP ? item : &v, n, EXC_STOP_ITERATION, &ended);
+                if (had_error_ || ended)
+                {
+                    --iterator_depth_;
+                    return ended ? 0 : -1; /* the next step goes on with the next item */
+                }
+            }
+            if (kind == ITER_MAP)
+            {
+                *out = v;
+                break;
+            }
+            const bool keep = is_instance(v) && instance_has_truth_method(v) ? instance_truth(v) : is_truthy_full(v);
+            if (had_error_)
+            {
+                r = -1;
+                break;
+            }
+            if (keep)
+            {
+                *out = item[0];
+                break;
+            }
+        }
+        --iterator_depth_;
+        if (r == 0)
+        {
+            it->fields[1] = val_int(0);
+            for (int k = 0; k < 3 * n; k++)
+                slots[k] = val_nil(); /* what they hold can go */
+        }
+        return r;
     }
 
     int VM::zip_next(Value *slots, int cfg, Value *dst)
     {
-        const int n = cfg & ZIP_COUNT_MASK;
+        return zip_step(slots, cfg & ZIP_COUNT_MASK, cfg, dst);
+    }
+
+    int VM::zip_step(Value *slots, int n, int cfg, Value *dst)
+    {
         const int first = (cfg & ZIP_COUNTS) ? 1 : 0;
         Value *pos = slots + n, *item = slots + 2 * n;
         if (is_nil(pos[n - 1]))
@@ -522,7 +617,7 @@ namespace zen
             while ((r = iter_step(&slots[k], &pos[k], &item[k])) == 2)
                 ;
             if (r <= 0)
-                return r;
+                return r == 0 && (cfg & kZipStrict) ? zip_strict_end(slots, n, k) : r;
         }
         if (first)
         {
@@ -544,9 +639,63 @@ namespace zen
         return 1;
     }
 
+    /* strict: argument `ended` ended first; the ones before it gave one more, the ones after it must have ended too */
+    int VM::zip_strict_end(Value *slots, int n, int ended)
+    {
+        bool longer = false;
+        if (ended == 0)
+            for (ended = 1; ended < n && !longer; ended += !longer)
+            {
+                int r;
+                while ((r = iter_step(&slots[ended], &slots[n + ended], &slots[2 * n + ended])) == 2)
+                    ;
+                if (r < 0)
+                    return -1;
+                longer = r > 0;
+            }
+        if (ended == n)
+            return 0;
+        runtime_error("ValueError: zip() argument %d is %s than argument%s%d", ended + 1, longer ? "longer" : "shorter",
+                      ended == 1 ? " " : "s 1-", ended);
+        return -1;
+    }
+
+    bool VM::make_iterator(IteratorKind kind, Value fn, const Value *sources, int n, int64_t at, Value *out)
+    {
+        const bool walks = kind != ITER_PLAIN && kind != ITER_REVERSED;
+        const int first = kind == ITER_ENUMERATE ? 1 : 0;
+        const int slots = first + n;
+        Value state = sources[0];
+        if (walks)
+        {
+            ObjArray *all = new_array_inline(&gc_, 3 * slots);
+            all->end = all->cap_end;
+            state = val_obj((Obj *)all);
+            Value *const s = all->data;
+            for (int k = 0; k < 3 * slots; k++)
+                s[k] = val_int(k == 0 ? at : 0);
+            for (int k = first; k < slots; k++)
+            {
+                s[k] = sources[k - first];
+                if (is_string(s[k]))
+                    s[k].as.obj->flags |= OBJ_FLAG_SHARED;
+                else if (!(is_array(s[k]) || is_map(s[k]) || is_set(s[k]) || is_range(s[k])) && !iter_of(s[k], &s[k]))
+                    return false;
+            }
+            at = slots;
+        }
+        ObjInstance *it = new_instance(&gc_, iterator_class(kind));
+        it->fields[0] = state;
+        it->fields[1] = val_int(at);
+        if (walks)
+            it->fields[2] = fn;
+        *out = val_obj((Obj *)it);
+        return true;
+    }
+
     bool VM::iter_of(Value x, Value *out)
     {
-        if (is_fiber(x) || (is_instance(x) && iterator_class_ && as_instance(x)->klass == iterator_class_))
+        if (is_fiber(x) || is_iterator(x))
         {
             *out = x;
             return true;
@@ -584,7 +733,7 @@ namespace zen
             runtime_error("TypeError: '%s' object is not iterable", zen_type_name(x));
             return false;
         }
-        if (!iterator_class_)
+        if (!iterator_classes_[ITER_PLAIN])
         {
             runtime_error("iter() is not available: the base library was not loaded");
             return false;
@@ -592,12 +741,18 @@ namespace zen
         if (is_string(x))
             x.as.obj->flags |= OBJ_FLAG_SHARED;
         gc_pause(&gc_);
-        ObjInstance *it = new_instance(&gc_, iterator_class_);
-        it->fields[0] = x;
-        it->fields[1] = val_int(0);
+        const bool ok = make_iterator(ITER_PLAIN, val_nil(), &x, 1, 0, out);
         gc_resume(&gc_);
-        *out = val_obj((Obj *)it);
-        return true;
+        return ok;
+    }
+
+    /* False with the error set: a class of the script that derives from type(iter(x)) has no such state. */
+    static bool needs_iterator(VM *vm, Value self)
+    {
+        if (VM::is_iterator(self))
+            return true;
+        vm->runtime_error("TypeError: '%s' object is not an iterator", zen_type_name(self));
+        return false;
     }
 
     static int iterator_self(VM *, Value *args, int)
@@ -608,8 +763,10 @@ namespace zen
 
     static int iterator_next(VM *vm, Value *args, int)
     {
-        Value self = args[-1], pos = val_int(0), item;
-        const int r = vm->iter_step(&self, &pos, &item);
+        Value item;
+        if (!needs_iterator(vm, args[-1]))
+            return -1;
+        const int r = vm->iterator_step(as_instance(args[-1]), &item);
         if (r < 0)
             return -1;
         if (r == 0)
@@ -626,11 +783,19 @@ namespace zen
         /* Neither a global (end(false)) nor a selector (the methods go into `methods`
         ** by hand; VM::intern_selector gives them a vtable entry when the name is
         ** first interned): the slot numbers a .zbc file holds do not move. */
-        iterator_class_ = def_class("iterator")
-                              .field("__iterable")
-                              .field("__position")
-                              .constructable(false)
-                              .end(false);
+        iterator_class(ITER_PLAIN);
+    }
+
+    ObjClass *VM::iterator_class(IteratorKind kind)
+    {
+        ObjClass *&k = iterator_classes_[kind];
+        if (k)
+            return k;
+        static const char *const names[ITER_KINDS] = {"iterator", "map", "filter", "zip", "enumerate", "reversed"};
+        k = kind == ITER_PLAIN || kind == ITER_REVERSED
+                ? def_class(names[kind]).field("__iterable").field("__position").constructable(false).end(false)
+                : def_class(names[kind]).field("__iterable").field("__position").field("__function").constructable(false).end(false);
+        k->cpp_type_id = -1 - (int32_t)kind;
         gc_pause(&gc_);
         const struct
         {
@@ -641,9 +806,10 @@ namespace zen
         {
             ObjString *s = intern_string(&gc_, m.name, (int)strlen(m.name), hash_string(m.name, (int)strlen(m.name)));
             ObjNative *nat = new_native(&gc_, m.fn, 0, s);
-            map_set(&gc_, iterator_class_->methods, val_obj((Obj *)s), val_obj((Obj *)nat));
+            map_set(&gc_, k->methods, val_obj((Obj *)s), val_obj((Obj *)nat));
         }
         gc_resume(&gc_);
+        return k;
     }
 
     /* Clear unused registers in a new call frame so GC never sees stale Values.

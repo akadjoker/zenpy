@@ -145,14 +145,14 @@ Functional programming utilities.
 
 | Function | Arity | Description |
 |----------|-------|-------------|
-| `enumerate` | 1–2 | Enumerate any iterable, generators included: `[[0, item0], [1, item1], ...]`; `start=` or a second argument sets the first index. |
-| `zip` | -1 | Zip multiple arrays to an array of tuples. |
-| `map` | 2 | Transform an array: `map(func, array)`. |
-| `filter` | 2 | Filter an array: `filter(predicate, array)`. |
+| `enumerate` | 1–2 | `(0, item0)`, `(1, item1)`, ... of any iterable; `start=` or a second argument sets the first index. |
+| `zip` | -1 | A tuple with one item from each iterable, until the shortest ends; `strict=True` asks for the same length. |
+| `map` | -1 | `func(item)` for each item: `map(func, xs)`, or `map(func, xs, ys)` with two arguments. |
+| `filter` | 2 | The items for which `predicate(item)` is true: `filter(predicate, xs)`; `None` keeps the true ones. |
 
-Called as a value, `enumerate` and `zip` build their list at once. Written as the whole iterable of a `for` statement
-(`for i, x in enumerate(a):`, `for a, b in zip(xs, ys):`) they step their arguments as the loop runs, as in Python:
-a list the body changes is seen and a generator is pulled one item at a time. A comprehension still builds first.
+The four, and `reversed`, give an iterator, as in Python: an item is made when it is asked for, a list changed meanwhile is
+seen, and a second pass finds nothing. For a list with `len()` and `[k]`, or to go over it twice: `list(map(f, xs))`.
+`map(f, xs)` alone on a line calls nothing.
 
 **Example:**
 ```python
@@ -174,8 +174,8 @@ def is_even(x):
     return x % 2 == 0
 
 nums = [1, 2, 3, 4, 5]
-doubled = map(double, nums)    # [2, 4, 6, 8, 10]
-evens = filter(is_even, nums)  # [2, 4]
+doubled = list(map(double, nums))    # [2, 4, 6, 8, 10]
+evens = list(filter(is_even, nums))  # [2, 4]
 ```
 
 ---

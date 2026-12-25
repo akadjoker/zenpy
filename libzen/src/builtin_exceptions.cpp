@@ -684,7 +684,7 @@ namespace zen
 
     void VM::raise_iteration_end(Value it, Value returned)
     {
-        if (is_instance(it) && as_instance(it)->klass != iterator_class_)
+        if (is_instance(it) && !is_iterator(it))
         {
             gc_pause(&gc_); /* nothing else holds it until it is raised */
             raise_value(iteration_end_, false);

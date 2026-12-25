@@ -895,7 +895,7 @@ namespace zen
     {
         GC *gc = &vm->get_gc();
         ObjMap *out = new_map(gc);
-        if (is_instance(subject))
+        if (is_instance(subject) && !VM::is_iterator(subject))
         {
             const ObjInstance *inst = as_instance(subject);
             const ObjClass *k = inst->klass;
@@ -1721,96 +1721,35 @@ namespace zen
 
 
 
-    /* =========================================================
-    ** enumerate(iterable) → [[0,v0],[1,v1],...]
-    ** ========================================================= */
+    /* enumerate, zip, map and filter give an iterator: the items are taken when they are asked for (VM::iterator_step). */
+    ZEN_SMALL_BEGIN
     static int nat_enumerate(VM *vm, Value *args, int nargs)
     {
-        GC *gc = &vm->get_gc();
         if (nargs < 1)
         {
             vm->runtime_error("TypeError: enumerate() missing required argument 'iterable'");
             return -1;
         }
-        Value start_value = val_int(0);
+        Value start = val_int(0);
         if (nargs >= 2)
-            start_value = args[1];
+            start = args[1];
         else
-            kwarg_get(vm, "start", &start_value);
-        if (!is_int(start_value))
+            kwarg_get(vm, "start", &start);
+        if (!is_int(start) && !is_bool(start))
         {
-            vm->runtime_error("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name(start_value));
+            vm->runtime_error("TypeError: '%s' object cannot be interpreted as an integer", zen_type_name(start));
             return -1;
         }
-        int64_t n = start_value.as.integer;
-
-        ObjArray *result = new_array(gc);
-        const bool ok = for_each_item(vm, args[0], [&](Value item) {
-            ObjArray *pair = new_tuple(gc, 2);
-            array_push(gc, pair, val_int(n++));
-            array_push(gc, pair, item);
-            array_push(gc, result, val_obj((Obj *)pair));
-            return true;
-        });
-        if (!ok)
-            return -1;
-
-        args[0] = val_obj((Obj *)result);
-        return 1;
+        return vm->make_iterator(VM::ITER_ENUMERATE, val_nil(), args, 1, to_integer(start), args) ? 1 : -1;
     }
 
-    /* =========================================================
-    ** zip(a, b, ...) → [[a0,b0],[a1,b1],...]
-    ** ========================================================= */
     static int nat_zip(VM *vm, Value *args, int nargs)
     {
-        GC *gc = &vm->get_gc();
-        ObjArray *result = new_array(gc);
         Value strict;
         const bool check = kwarg_get(vm, "strict", &strict) && py_truthy(vm, strict);
-
-        /* One item from each in turn, as CPython: zip(it, it) pairs neighbours, and one endless generator is fine. */
-        ct::Vector<IterWalk> walks;
-        for (int a = 0; a < nargs; a++)
-            walks.push_back(IterWalk(args[a]));
-        while (nargs > 0)
-        {
-            ObjArray *tuple = new_tuple(gc, nargs);
-            int a = 0, r = 1;
-            Value item;
-            for (; a < nargs && (r = walks[(size_t)a].next(vm, &item)) > 0; a++)
-                array_push(gc, tuple, item);
-            if (r < 0)
-                return -1;
-            if (r > 0)
-            {
-                array_push(gc, result, val_obj((Obj *)tuple));
-                continue;
-            }
-            if (!check)
-                break;
-            /* strict: argument a ended first; the ones before it gave one more, the ones after it must have ended too */
-            bool longer = false;
-            if (a == 0)
-                for (a = 1; a < nargs && !longer; a += !longer)
-                {
-                    if ((r = walks[(size_t)a].next(vm, &item)) < 0)
-                        return -1;
-                    longer = r > 0;
-                }
-            if (a == nargs)
-                break;
-            vm->runtime_error("ValueError: zip() argument %d is %s than argument%s%d", a + 1, longer ? "longer" : "shorter",
-                              a == 1 ? " " : "s 1-", a);
-            return -1;
-        }
-        args[0] = val_obj((Obj *)result);
-        return 1;
+        return !vm->had_error() && vm->make_iterator(VM::ITER_ZIP, check ? val_bool(true) : val_nil(), args, nargs, 0, args) ? 1 : -1;
     }
 
-    /* =========================================================
-    ** map(fn, iterable, ...) → [fn(a0, b0), fn(a1, b1), ...]
-    ** ========================================================= */
     static int nat_map(VM *vm, Value *args, int nargs)
     {
         if (nargs < 2)
@@ -1818,74 +1757,14 @@ namespace zen
             vm->runtime_error("TypeError: map() must have at least two arguments.");
             return -1;
         }
-        GC *gc = &vm->get_gc();
-        const Value fn = args[0];
-        ObjArray *result = new_array(gc);
-        if (nargs == 2)
-        {
-            const bool ok = for_each_item(vm, args[1], [&](Value item) {
-                const Value r = vm->call_fn(fn, &item, 1);
-                if (vm->had_error())
-                    return false;
-                array_push(gc, result, r);
-                return true;
-            });
-            if (!ok)
-                return -1;
-        }
-        else
-        {
-            ct::Vector<IterWalk> walks;
-            ct::Vector<Value> items;
-            for (int a = 1; a < nargs; a++)
-                walks.push_back(IterWalk(args[a]));
-            items.resize(walks.size());
-            for (;;)
-            {
-                int r = 1;
-                for (size_t a = 0; a < walks.size() && r > 0; a++)
-                    r = walks[a].next(vm, &items[a]);
-                if (r < 0)
-                    return -1;
-                if (r == 0)
-                    break;
-                const Value v = vm->call_fn(fn, items.data(), nargs - 1);
-                if (vm->had_error())
-                    return -1;
-                array_push(gc, result, v);
-            }
-        }
-        args[0] = val_obj((Obj *)result);
-        return 1;
+        return vm->make_iterator(VM::ITER_MAP, args[0], args + 1, nargs - 1, 0, args) ? 1 : -1;
     }
 
-    /* =========================================================
-    ** filter(fn, iterable) → [v for v in iterable if fn(v)]; fn None keeps the true ones
-    ** ========================================================= */
-    static int nat_filter(VM *vm, Value *args, int nargs)
+    static int nat_filter(VM *vm, Value *args, int)
     {
-        (void)nargs;
-        GC *gc = &vm->get_gc();
-        const Value fn = args[0];
-        ObjArray *result = new_array(gc);
-        const bool ok = for_each_item(vm, args[1], [&](Value item) {
-            Value r = item; /* a native fn leaves its result in its argument */
-            if (!is_nil(fn))
-                r = vm->call_fn(fn, &r, 1);
-            if (vm->had_error())
-                return false;
-            const bool keep = py_truthy(vm, r);
-            if (vm->had_error())
-                return false;
-            if (keep)
-                array_push(gc, result, item);
-            return true;
-        });
-        if (!ok)
-            return -1;
-        args[0] = val_obj((Obj *)result);
-        return 1;
+        return vm->make_iterator(VM::ITER_FILTER, args[0], args + 1, 1, 0, args) ? 1 : -1;
     }
+    ZEN_SMALL_END
 
     /* =========================================================
     ** Registration table
@@ -2014,6 +1893,13 @@ namespace zen
             while (out.size() < limit && vm->generator_next(as_fiber(v), &item))
                 out.push_back(item);
             return !vm->had_error();
+        }
+        if (VM::is_iterator(v))
+        {
+            int r = 1;
+            while (out.size() < limit && (r = vm->iterator_step(as_instance(v), &item)) > 0)
+                out.push_back(item);
+            return r >= 0;
         }
         if (is_instance(v))
         {
@@ -2605,39 +2491,44 @@ namespace zen
     static int nat_reversed(VM *vm, Value *args, int nargs)
     {
         if (!one_argument(vm, "reversed", nargs)) return -1;
-        ct::Vector<Value> items;
         const Value v = args[0];
-        if (is_instance(v))
+        int64_t last = is_array(v) ? arr_count(as_array(v)) - 1 : -2;
+        if (is_instance(v) && !VM::is_iterator(v))
         {
             const int done = call_dunder(vm, v, "__reversed__", &args[0]);
             if (done != 0)
-                return done > 0 && py_collect(vm, args[0], items, "reversed") ? (args[0] = py_array_from(vm, items), 1) : -1;
-            Value n, item, at;
+                return done > 0 && vm->iter_of(args[0], &args[0]) ? 1 : -1;
+            Value n, get;
             const int sized = call_dunder(vm, v, "__len__", &n);
             if (sized < 0)
                 return -1;
-            if (sized > 0 && is_int(n) && vm->find_instance_method(v, "__getitem__", &at))
-            {
-                for (int64_t i = n.as.integer - 1; i >= 0; i--)
-                {
-                    at = val_int(i);
-                    if (call_dunder(vm, v, "__getitem__", &item, &at) < 0)
-                        return -1;
-                    items.push_back(item);
-                }
-                args[0] = py_array_from(vm, items);
-                return 1;
-            }
+            if (sized > 0 && is_int(n) && vm->find_instance_method(v, "__getitem__", &get))
+                last = n.as.integer - 1;
         }
+        if (last >= -1)
+            return vm->make_iterator(VM::ITER_REVERSED, val_nil(), &v, 1, last, args) ? 1 : -1;
         if (is_instance(v) || is_set(v) || is_fiber(v))
         {
             vm->runtime_error("TypeError: '%s' object is not reversible", zen_type_name(v));
             return -1;
         }
-        if (!py_collect(vm, args[0], items, "reversed")) return -1;
-        py_reverse(items);
-        args[0] = py_array_from(vm, items);
-        return 1;
+        const ObjRange *r = is_range(v) ? as_range(v) : nullptr;
+        const uint64_t count = r ? range_count(r) : 0;
+        int64_t end, start;
+        if (r && r->step != INT64_MIN && !sub_overflow_i64(r->start, r->step, &end))
+        {
+            if (!count || !range_item(r, count - 1, &start))
+                start = end = 0;
+            args[0] = val_obj((Obj *)new_range(&vm->get_gc(), start, end, -r->step));
+        }
+        else
+        {
+            ct::Vector<Value> items;
+            if (!py_collect(vm, v, items, "reversed")) return -1;
+            py_reverse(items);
+            args[0] = py_array_from(vm, items);
+        }
+        return vm->iter_of(args[0], &args[0]) ? 1 : -1;
     }
 
     ZEN_SMALL_END
@@ -2946,7 +2837,7 @@ namespace zen
         }
         if (ZEN_INTLIKE_V(args[0]) && ZEN_INTLIKE_V(args[1]) && to_integer(args[1]) >= 0)
         {
-            /* by squaring, as `**`: a result past 64 bits becomes a float, as `**` does */
+            /* by squaring, as `**` */
             int64_t b = to_integer(args[0]), e = to_integer(args[1]), r = 1;
             bool overflow = false;
             while (e > 0 && !overflow)
@@ -2955,11 +2846,14 @@ namespace zen
                 e >>= 1;
                 if (e > 0 && mul_overflow_i64(b, b, &b)) overflow = true;
             }
-            if (!overflow)
+            if (overflow)
             {
-                args[0] = val_int(r);
-                return 1;
+                vm->runtime_error("OverflowError: %lld ** %lld does not fit in a 64-bit integer", (long long)to_integer(args[0]),
+                                  (long long)to_integer(args[1]));
+                return -1;
             }
+            args[0] = val_int(r);
+            return 1;
         }
         const double x = to_number(args[0]), y = to_number(args[1]);
         if (x == 0.0 && y < 0.0)

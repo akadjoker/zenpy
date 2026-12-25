@@ -1765,9 +1765,10 @@ namespace zen
             return class_attr(as_class(receiver), name, out);
         if (!is_instance(receiver))
             return function_attr(receiver, name, out);
+        const ObjString *const wanted = name;
         name = interned_name(&gc_, name);
-        if (!name)
-            return 0;
+        if (!name) /* a text no class can have as a name */
+            return instance_own_attr(receiver, wanted, out);
         ObjInstance *inst = as_instance(receiver);
         ObjClass *klass = inst->klass;
         for (int32_t fi = 0; fi < klass->num_fields; fi++)
@@ -1801,14 +1802,52 @@ namespace zen
                 return 0;
             return 1;
         }
-        return class_shared_get(klass, name, out) || instance_own_attr(receiver, name, out);
+        return class_shared_get(klass, name, out) ? 1 : instance_own_attr(receiver, name, out);
+    }
+
+    ZEN_FAILURE int VM::find_attr(Value receiver, ObjString *name, Value *out)
+    {
+        ObjFiber *const fiber = current_fiber_;
+        Value *const base = fiber->stack_top;
+        const int frames = fiber->frame_count;
+        ++exception_probe_;
+        const int found = instance_attr(receiver, name, out);
+        --exception_probe_;
+        if (found >= 0 || !take_exception(EXC_ATTRIBUTE, EXC_ATTRIBUTE))
+            return found;
+        close_upvalues(fiber, base);
+        fiber->frame_count = frames;
+        fiber->stack_top = base;
+        fiber->state = FIBER_RUNNING;
+        return 0;
+    }
+
+    ZEN_FAILURE const Value *VM::missing_field_value(ObjInstance *inst, int32_t field)
+    {
+        const ObjClass *const klass = inst->klass;
+        cold_value_ = instance_field(inst, field);
+        if (!is_missing_field(cold_value_))
+            return &cold_value_;
+        const ObjString *const name = field < klass->num_fields ? klass->field_names[field] : nullptr;
+        const int found = name ? instance_own_attr(val_obj((Obj *)inst), name, &cold_value_) : 0;
+        if (found == 0)
+            runtime_error("AttributeError: '%s' object has no attribute '%s'", klass->name->chars, name ? name->chars : "?");
+        return found > 0 ? &cold_value_ : nullptr;
     }
 
     ZEN_FAILURE int VM::instance_own_attr(Value receiver, const ObjString *name, Value *out)
     {
         ObjClass *klass = as_instance(receiver)->klass;
+        const auto by_script = [&]() { /* __getattr__(name): asked last */
+            Value method;
+            if (!find_method_in_chain(klass, intern_string(&gc_, "__getattr__", 11), &method))
+                return 0;
+            Value arg = val_obj((Obj *)name);
+            *out = call_fn_bound(is_free_method(method) ? as_bound_method(method)->method : method, true, receiver, &arg, 1);
+            return had_error_ ? -1 : 1;
+        };
         if (name->chars[0] != '_' || name->length < 5)
-            return 0;
+            return by_script();
         for (ObjClass *k = klass; k && name->chars[1] != '_'; k = k->parent) /* _Cls__x: here self.__x is called __x */
         {
             const int n = k->name->length + 1;
@@ -1824,7 +1863,7 @@ namespace zen
         else if ((!strcmp(name->chars, "__cause__") || !strcmp(name->chars, "__context__")) && is_exception_instance(receiver))
             *out = val_nil();
         else
-            return 0;
+            return by_script();
         return 1;
     }
 
@@ -1977,9 +2016,11 @@ namespace zen
             Value unused;
             return function_attr(receiver, name, &unused);
         }
+        Value held;
+        ObjString *const wanted = name;
         name = interned_name(&gc_, name);
         if (!name)
-            return false;
+            return find_attr(receiver, wanted, &held) == 1;
         ObjClass *klass = as_instance(receiver)->klass;
         for (int32_t fi = 0; fi < klass->num_fields; fi++)
             if (klass->field_names[fi] == name)
@@ -1989,11 +2030,9 @@ namespace zen
                 return true;
             }
         if (const NativeProperty *prop = class_find_property(klass, name))
-            return prop->getter != nullptr;
-        Value method;
-        return find_method_in_chain(klass, name, &method)
-                   ? is_closure(method) || is_native(method) || is_free_method(method)
-                   : class_shared_get(klass, name, &method);
+            if (!prop->getter)
+                return false;
+        return find_attr(receiver, name, &held) == 1; /* runs the getter of a property: it may say there is none */
     }
 
     static void grow_field_defaults(GC *gc, ObjClass *klass, int32_t count)

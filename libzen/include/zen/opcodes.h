@@ -417,6 +417,8 @@ namespace zen
         COLD_VARS_UPDATE, /* R[A].__dict__.update(R[B]) */
         COLD_VARS_SET,    /* R[A].__dict__[R[B]] = R[B+1] */
         COLD_CAUSE,       /* R[A].__cause__ = R[B], for `raise R[A] from R[B]` */
+        COLD_MAKE_SLICE,  /* R[A] = slice(R[B], R[B+1], R[B+2]), for m[:, 1:] */
+        COLD_BY_ANNOTATION, /* R[A] = R[B] is the register() of a singledispatch */
         COLD_COUNT
     };
 

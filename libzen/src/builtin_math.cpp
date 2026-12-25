@@ -47,6 +47,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_BEGIN
     /* What is not a plain number: an object with __float__ becomes one (true, when all of them do); the rest is an error. */
     static ZEN_NOINLINE bool math_numbers_slow(VM *vm, const char *name, Value *args, int nargs, int n, double *x)
     {
@@ -71,6 +72,7 @@ namespace zen
         return false;
     }
 
+    ZEN_SMALL_END
     /* The `n` arguments of a fixed-arity math function as numbers (the call does not count them). */
     static ZEN_ALWAYS_INLINE bool math_numbers(VM *vm, const char *name, Value *args, int nargs, int n, double *x)
     {
@@ -116,6 +118,25 @@ namespace zen
         return 1;                                                               \
     }
 
+    /* One body for the functions that no loop of a game calls: 25 bytes each, and not 150. */
+    static ZEN_NOINLINE int math_rare(VM *vm, const char *name, Value *args, int nargs, double (*fn)(double))
+    {
+        double x[1];
+        if (!math_numbers(vm, name, args, nargs, 1, x))
+            return -1;
+        const double r = fn(x[0]);
+        if (std::isinf(r) && std::isfinite(x[0]) && (fn == (double (*)(double))::sinh || fn == (double (*)(double))::cosh ||
+                                                     fn == (double (*)(double))::expm1 || fn == (double (*)(double))::exp2))
+        {
+            vm->runtime_error("OverflowError: math range error");
+            return -1;
+        }
+        args[0] = val_float(r);
+        return 1;
+    }
+#define MATH_RARE(name, fn) \
+    static int nat_math_##name(VM *vm, Value *args, int nargs) { return math_rare(vm, #name, args, nargs, fn); }
+
     MATH_1(sin, ::sin)
     MATH_1(cos, ::cos)
     MATH_1(tan, ::tan)
@@ -124,7 +145,7 @@ namespace zen
     MATH_1(atan, ::atan)
     MATH_2(atan2, ::atan2)
     MATH_1(sqrt, ::sqrt)
-    MATH_1(cbrt, ::cbrt)
+    MATH_RARE(cbrt, ::cbrt)
     MATH_1_RANGE(exp, ::exp)
     static int nat_math_log(VM *vm, Value *args, int nargs)
     {
@@ -137,8 +158,8 @@ namespace zen
         args[0] = val_float(r);
         return 1;
     }
-    MATH_1(log2, ::log2)
-    MATH_1(log10, ::log10)
+    MATH_RARE(log2, ::log2)
+    MATH_RARE(log10, ::log10)
 #define MATH_TO_INT(name, fn)                                                 \
     static int nat_math_##name(VM *vm, Value *args, int nargs)                \
     {                                                                         \
@@ -250,6 +271,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_BEGIN
     static int nat_math_hermite(VM *vm, Value *args, int nargs)
     {
         double x[5];
@@ -279,6 +301,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_END
     static int nat_math_smooth_step(VM *vm, Value *args, int nargs)
     {
         double x[3];
@@ -298,6 +321,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_BEGIN
     static int nat_math_ping_pong(VM *vm, Value *args, int nargs)
     {
         double x[2];
@@ -318,6 +342,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_END
     static double shortest_angle_delta(double from_deg, double to_deg)
     {
         double delta = to_deg - from_deg;
@@ -470,19 +495,19 @@ namespace zen
 
 
     MATH_1(fabs, ::fabs)
-    MATH_1_RANGE(sinh, ::sinh)
-    MATH_1_RANGE(cosh, ::cosh)
-    MATH_1(tanh, ::tanh)
-    MATH_1(asinh, ::asinh)
-    MATH_1(acosh, ::acosh)
-    MATH_1(atanh, ::atanh)
-    MATH_1(log1p, ::log1p)
-    MATH_1_RANGE(expm1, ::expm1)
-    MATH_1_RANGE(exp2, ::exp2)
-    MATH_1(erf, ::erf)
-    MATH_1(erfc, ::erfc)
-    MATH_1(gamma, ::tgamma)
-    MATH_1(lgamma, ::lgamma)
+    MATH_RARE(sinh, ::sinh)
+    MATH_RARE(cosh, ::cosh)
+    MATH_RARE(tanh, ::tanh)
+    MATH_RARE(asinh, ::asinh)
+    MATH_RARE(acosh, ::acosh)
+    MATH_RARE(atanh, ::atanh)
+    MATH_RARE(log1p, ::log1p)
+    MATH_RARE(expm1, ::expm1)
+    MATH_RARE(exp2, ::exp2)
+    MATH_RARE(erf, ::erf)
+    MATH_RARE(erfc, ::erfc)
+    MATH_RARE(gamma, ::tgamma)
+    MATH_RARE(lgamma, ::lgamma)
     MATH_2(copysign, ::copysign)
     MATH_2(fmod, ::fmod)
     MATH_2(remainder, ::remainder)
@@ -498,6 +523,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_BEGIN
     static int nat_math_ldexp(VM *vm, Value *args, int nargs)
     {
         double x[2];
@@ -530,6 +556,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_END
     static Value math_pair(VM *vm, Value first, Value second)
     {
         GC *gc = &vm->get_gc();
@@ -539,6 +566,7 @@ namespace zen
         return val_obj((Obj *)r);
     }
 
+    ZEN_SMALL_BEGIN
     static int nat_math_modf(VM *vm, Value *args, int nargs)
     {
         double x[1];
@@ -602,6 +630,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_END
     static bool math_int_args(VM *vm, const char *who, Value *args, int n)
     {
         for (int i = 0; i < n; i++)
@@ -628,6 +657,7 @@ namespace zen
 
     static uint64_t math_abs_u(int64_t v) { return v < 0 ? 0 - (uint64_t)v : (uint64_t)v; }
 
+    ZEN_SMALL_BEGIN
     static int nat_math_gcd(VM *vm, Value *args, int nargs)
     {
         if (!math_int_args(vm, "gcd", args, nargs))
@@ -690,6 +720,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_END
     static bool math_mul_checked(uint64_t a, uint64_t b, uint64_t *out)
     {
         if (a != 0 && b > (uint64_t)INT64_MAX / a)
@@ -698,6 +729,7 @@ namespace zen
         return true;
     }
 
+    ZEN_SMALL_BEGIN
     static int nat_math_factorial(VM *vm, Value *args, int nargs)
     {
         (void)nargs;
@@ -722,6 +754,7 @@ namespace zen
         return 1;
     }
 
+    ZEN_SMALL_END
     static bool math_perm_comb(VM *vm, const char *who, int64_t n, int64_t k, bool comb, int64_t *out)
     {
         if (n < 0 || k < 0)
@@ -762,6 +795,7 @@ namespace zen
         return true;
     }
 
+    ZEN_SMALL_BEGIN
     static int nat_math_comb(VM *vm, Value *args, int nargs)
     {
         (void)nargs;
@@ -942,6 +976,7 @@ namespace zen
         args[0] = val_float(::sqrt(sum) * maxv);
         return 1;
     }
+    ZEN_SMALL_END
 
     /* ----- function table ----- */
 

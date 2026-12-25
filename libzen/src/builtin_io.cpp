@@ -34,6 +34,7 @@ namespace zen
     ** Module-level convenience functions (all use ZenIO callbacks)
     ** ============================================================ */
 
+    ZEN_SMALL_BEGIN
     /* io.read(path) → string */
     static int nat_read(VM *vm, Value *args, int nargs)
     {
@@ -155,6 +156,7 @@ namespace zen
         free(raw);
         return 1;
     }
+    ZEN_SMALL_END
 
     /* ---- Module registration ---- */
 
@@ -172,6 +174,7 @@ namespace zen
 
     namespace
     {
+        ZEN_SMALL_BEGIN
         struct TextStream
         {
             ct::String text;
@@ -219,6 +222,7 @@ namespace zen
             return 0;
         }
 
+        ZEN_SMALL_END
         bool sio_put(VM *vm, TextStream *s, Value v)
         {
             if (!is_string(v))
@@ -254,6 +258,7 @@ namespace zen
             return 1;
         }
 
+        ZEN_SMALL_BEGIN
         int sio_writelines(VM *vm, Value *args, int nargs)
         {
             if (!stream(vm, args, nargs, "StringIO.writelines", 1, 1))
@@ -328,6 +333,7 @@ namespace zen
             return 1;
         }
 
+        ZEN_SMALL_END
         int sio_readline(VM *vm, Value *args, int nargs)
         {
             TextStream *s = stream(vm, args, nargs, "StringIO.readline", 0, 1);
@@ -339,6 +345,7 @@ namespace zen
             return 1;
         }
 
+        ZEN_SMALL_BEGIN
         int sio_readlines(VM *vm, Value *args, int nargs)
         {
             TextStream *s = stream(vm, args, nargs, "StringIO.readlines", 0, 1);
@@ -369,6 +376,7 @@ namespace zen
             return 1;
         }
 
+        ZEN_SMALL_END
         int sio_next(VM *vm, Value *args, int nargs)
         {
             TextStream *s = stream(vm, args, nargs, "StringIO.__next__", 0, 0);
@@ -384,6 +392,7 @@ namespace zen
             return 1;
         }
 
+        ZEN_SMALL_BEGIN
         int sio_tell(VM *vm, Value *args, int nargs)
         {
             TextStream *s = stream(vm, args, nargs, "StringIO.tell", 0, 0);
@@ -462,10 +471,12 @@ namespace zen
             args[0] = val_bool(!s || s->closed);
             return 1;
         }
+        ZEN_SMALL_END
 
         const char *const kStateName = "io.__state__";
     } /* namespace */
 
+    ZEN_SMALL_BEGIN
     /* io.File is the class open() gives (builtin_file.cpp); StringIO is this module's own */
     static void io_lib_init(VM *vm)
     {
@@ -502,6 +513,7 @@ namespace zen
         if (at >= 0)
             vm->module_define("StringIO", vm->get_global(at));
     }
+    ZEN_SMALL_END
 
     extern const NativeLib zen_lib_io = {
         "io",

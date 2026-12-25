@@ -843,6 +843,7 @@ namespace zen
         ** the module
         ** ========================================================= */
 
+        ZEN_SMALL_BEGIN
         int nat_deepcopy(VM *vm, Value *args, int nargs)
         {
             static const NativeSignature sig = {"deepcopy", {"x", "memo", "_nil"}, 3, 1, ARGS_DEF, 0};
@@ -956,6 +957,7 @@ namespace zen
             vm->module_define("error", error);
         }
 
+        ZEN_SMALL_END
 
         const NativeReg copy_functions[] = {
             {"copy", nat_copy, -1, ZEN_NATIVE_GC_SAFE},

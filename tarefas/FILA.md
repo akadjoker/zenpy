@@ -124,7 +124,7 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
   (`J62_scripts_dos_projetos.md`). Correr os jogos fica por fazer (precisa dos hosts compilados)
 - [x] **T6**, 1.ª volta: 10 programas naturais novos, 2 de 10 à primeira, 7 de 10 com a VM em curso (`J64_caca_2.md` tem o que falta, por
   frequência: `b"..."`, `threading.Thread`, `globals()`, duas classes de base, `traceback`)
-- [ ] **Tamanho, 2.ª volta** desde as 00:40: o normal está a +24,8 % (alvo +15 %). Agente a5f215159fc985a5f no `re` e na biblioteca;
+- [ ] **Tamanho, 2.ª volta** desde as 00:40: o normal desceu de +24,8 % para +5,7 % (1 134 320 bytes) segundo o agente, por confirmar. Agente a5f215159fc985a5f no `re` e na biblioteca;
   VM, compilador e `dataclass_source.cpp` depois do fecho do agente a3551ec699ae74c8d, pedido para cerca da 01:25
 - Decidido: `"a" + 1` passa a `TypeError`, como no CPython (só três usos à vista em 3247 scripts, todos testes do zenpy)
 - Decisões do utilizador: ligar `ZEN_NO_LIBSTDCXX` nos releases (arranque com -73 % de instruções; falta experimentar com o plugin `zwv`);

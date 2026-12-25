@@ -7,7 +7,7 @@ Dono: **V** agente da VM (J64), **B** agente da biblioteca.
 |---|---|---|---|
 | 1 | B | `shutil.copy("a","b")` com `b` a apontar para `a` esvazia o ficheiro (perda de dados) | comparar `st_dev`/`st_ino`; `SameFileError` |
 | 2 | V | método nativo chamado pela classe com um `self` errado rebenta: `slice.__str__(3)`, `io.StringIO.write(3,"x")`, `Exception.__str__(5)`, `type(f).read(3)`, `object.__new__(type(sys.path)).append("a")` | uma verificação central do recetor; `is_array` em `path_items` |
-| 3 | B | `setattr` nos campos escondidos de `re.Match`, `Pattern`, `finditer`, `sys.path` lê fora da memória | recusar, ou verificar tipo e tamanho no uso |
+| 3 | B e V | também `iter([..])` com `__position` mudado (V, recusa central);  `setattr` nos campos escondidos de `re.Match`, `Pattern`, `finditer`, `sys.path` lê fora da memória | recusar, ou verificar tipo e tamanho no uso |
 | 4 | V | `C.__members__["X"] = 5` num `Enum` e depois `list(C)` rebenta | dar uma cópia, ou `is_instance` |
 | 5 | V | `match n: case [n, m]` estraga o que está a ser comparado (resultado errado sem erro); caso falhado deixa capturas; `[a, *b]` num tuplo dá `b` tuplo | copiar para um registo próprio; capturas em temporários; tirar a marca |
 | 6 | V | `.zbc` com `--strip-debug`: `t = a*b; s = t % m` acima de 64 bits dá valores errados; `f.__name__` falta | guardar os intervalos dos registos |

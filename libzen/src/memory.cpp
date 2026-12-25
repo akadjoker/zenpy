@@ -662,6 +662,7 @@ namespace zen
         map->buckets = nullptr;
         map->nodes = nullptr;
         map->is_module = false;
+        map->walk_end = 0;
         map->slots = nullptr;
         return map;
     }
@@ -1641,7 +1642,6 @@ namespace zen
         s->free_head = -1;
         s->buckets = nullptr;
         s->nodes = nullptr;
-        s->walk_count = 0;
         return s;
     }
 

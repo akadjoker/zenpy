@@ -66,6 +66,11 @@ case MAP_KEYS:
 {
     /* map.keys() → array of keys */
     NO_ARGS();
+    if (loop_over_dict(ip, &R[base], base, LOOP_KEYS)) /* `for ... in d.keys()`: the loop walks the dict itself, no list is made */
+    {
+        ip += 2; /* the MOVE and the LOADI that this did */
+        break;
+    }
     if (ZEN_OP(ip[1]) == OP_CONTAINS && ZEN_A(ip[1]) == base && ZEN_C(ip[1]) == base && ZEN_B(ip[1]) != base)
     {
         R[base] = receiver; /* `k in d.keys()` writes over the keys: the dict answers it, with no list made */
@@ -81,6 +86,11 @@ case MAP_VALUES:
 {
     /* map.values() → array of values */
     NO_ARGS();
+    if (loop_over_dict(ip, &R[base], base, LOOP_VALUES)) /* `for ... in d.values()`: the loop walks the dict itself, no list is made */
+    {
+        ip += 2; /* the MOVE and the LOADI that this did */
+        break;
+    }
     ObjArray *result = new_array(&gc_);
     R[base] = val_obj((Obj *)result);
     map_values(&gc_, map, as_array(R[base]));
@@ -90,6 +100,11 @@ case MAP_ITEMS:
 {
     /* map.items() → array of [key, value] pairs */
     NO_ARGS();
+    if (loop_over_dict(ip, &R[base], base, LOOP_ITEMS)) /* `for ... in d.items()`: the loop walks the dict itself, no list is made */
+    {
+        ip += 2; /* the MOVE and the LOADI that this did */
+        break;
+    }
     gc_pause(&gc_);
     ObjArray *result = new_array(&gc_);
     for (int32_t mi = 0; mi < map->capacity; mi++)

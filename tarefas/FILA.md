@@ -111,7 +111,8 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
   (eram 0); `natural3` 9 de 10; TheAlgorithms 798 iguais (eram 542, contagem de outra ferramenta); instruções -3,4 % em média, pior +0,84 %. O chefe
   correu um programa próprio com 40 casos: igual ao CPython à primeira. Animator e cocoshape avisados. Adotado: tuplos escritos como
   tuplos (2e13514), `KeyError` (5ca6c16), variáveis de classe partilhadas (e82dfec), `readlines` com `\n` (c44ae72), `"a" + 1` `TypeError` (ec327b2)
-- [ ] **Antes do `main`:** `J65_revisao.md` 1 a 6 corrigidos e provados (revisor independente, 25/12 01:50)
+- [x] **Antes do `main`:** `J65_revisao.md` 1 a 6 e 12 corrigidos; o chefe correu-os às 04:30 no binário da corrida 51722010064 (a797ef7), e também 7, 8, 9 e 11. Sobra
+  pequena na 4: `C.__members__["X"] = 5` já não rebenta, mas `list(C)` perde o membro sem erro (no CPython é `TypeError`)
 - [ ] **J64**, desde a 01:20: agente novo na VM (`+`/`-` acima de 64 bits, tamanho, `traceback`...), log `J64_vm_log.md`; e um revisor independente
   de 09a5547..ec327b2, só leitura
 - [x] **T5a (J60) e o tamanho (J61 ponto 4)** feitos e provados na nuvem, 21:45 (corridas 51672077510 e 51670798788, `J61_J60_log.md`):
@@ -127,7 +128,9 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
 - [x] **Tamanho, 2.ª volta**, 02:35 (corrida 51705689807): normal 1 142 512 (**+6,5 %** face a 09a5547, alvo +15 %), pequeno 756 800
   (**-29,5 %**), completo 1 265 456 (+17,9 %), com todos os módulos. `re` de 104 para 58 KB; um só ciclo do interpretador em vez de dois. `lib_hash` +3,5 %
   de instruções (+1,8 % de tempo), aceite. J65 linhas 1, 3 (biblioteca) e 10 corrigidas (abc4694), menores da biblioteca (a27e082); MSVC, web e ASAN verdes
-- [ ] **TheAlgorithms**, desde as 02:40, agente a5f215159fc985a5f: os 25 diferentes e os 74 que falham, por causa
+- [x] **TheAlgorithms**, 04:23, corrida 51722010064: iguais 798 -> 827, falham 74 -> 42, diferentes 25 -> 29 (`J66_algorithms.md`). Testes, ASAN, web, MSVC
+  verdes; normal 1 179 376 bytes. O vermelho `15-gc-skip-main` é de uma opção desligada, dois testes contam com o limiar antigo. Entraram `unittest`,
+  `optparse`, `urllib.parse`, `timeit`. Em curso: plano dos iteradores preguiçosos (`J66_lazy.md`), só documento
 - Decidido: `"a" + 1` passa a `TypeError`, como no CPython (só três usos à vista em 3247 scripts, todos testes do zenpy)
 - Decisões do utilizador: ligar `ZEN_NO_LIBSTDCXX` nos releases (arranque com -73 % de instruções; falta experimentar com o plugin `zwv`);
   o `re` custa 103 KB no perfil normal (sem ele seria +2,6 %), fica dentro enquanto não disser o contrário.

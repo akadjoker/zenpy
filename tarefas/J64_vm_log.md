@@ -20,7 +20,7 @@ Base de comparação: `09a5547` (binário de 1 073 008 bytes). Tudo foi compilad
 | `from pk import modulo`, `from . import x`, `from ..y import z`; um nome que falta é `ImportError`; `__file__` desde a raiz; `__import__("nome")` | `1ec3090` | 406 |
 | `s \|= t`, `s -= t`, `s ^= t` custam o tamanho de `t`; `k in d.keys()` não faz lista | `6323e2b` | 406, 407 |
 | `9 ** 20` é `OverflowError`; `10**30 % 7`, `2**63 - 1`, `-2**63`, `1 / 2**64` dão o valor certo | `3ac9b96` | 407 |
-| Uma função decorada dentro de outra, que se chama a si própria (`@lru_cache` numa recursiva): o nome ficava na janela da chamada do decorador e perdia-se | o commit do teste 408 | 408 |
+| Uma função decorada dentro de outra, que se chama a si própria ou tem um valor por omissão não constante (`m=a`): o nome e o valor ficavam na janela da chamada do decorador e perdiam-se. 1100 programas ao acaso: 220 em 500 diferentes do python3 antes, 0 depois | `be3730c`, `4b6936e` | 408 |
 | Proposta para `bytes` | `J65_bytes.md` | |
 
 `import pkg.mod` dava o nome `mod`. Procurei nos projetos: nenhum script do zenpy conta com isso (os 490 casos são módulos do `python3`,

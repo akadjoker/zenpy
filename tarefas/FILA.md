@@ -94,7 +94,12 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
   verde, build local e **444 testes, 0 falhas**, os 1072 scripts dos projetos dão o mesmo. CI completo: corrida 51742271957. Nada em curso, nenhum agente ativo.
   **Por fazer de dia:** replay com o animator e o coco compilados, depois `main`; `ZEN_NO_LIBSTDCXX` com o plugin `zwv`; `bytes` (`J65_bytes.md`); inteiros grandes; duas
   classes de base; `threading.Thread`; descritores (`__set_name__`); `locals()`; no kinetix2d, três nativas ignoram em silêncio o que não é lista (`J66_lazy.md`, secção 9)
-- [x] **Versão provada mais recente: cf0d478, ramo `j66-lazy`**, 25/12 08:41. CI completo 51754043809 verde em todas as plataformas; nuvem 51753358909 (ASAN, recolha
+- [ ] **Candidata a `main`: 502caba, ramo `j66-lazy`**, 25/12. Corrige os valores por omissão de um `def` num ciclo e o nome igual ao de um módulo (testes 421 e 422), o `for`
+  sobre uma expressão que começa por `range(...)` (420) e a lista de nomes de um módulo (419). Nuvem 51775769669: testes, ASAN e recolha forçada verdes; velocidade igual à de
+  bf8bf80 (47 programas). 1072 scripts dos projetos com a linha de comandos: nenhum pior. **Animator** (build Debug à parte): scripts de pessoas sem falhas do zenpy, 38 ficheiros
+  iguais byte a byte aos de 05d9f8f. **Falta:** o CI completo 51776724209 (só o macOS, à espera de máquina) e o replay com o coco (a sessão cocoshape faz depois do Raid).
+  Não usar 4028c41: correta, mas +3 % de instruções. O corpo de `OP_IMPORT` decide os registos do ciclo principal: medir qualquer mudança em `vm_execute.inl` antes do push
+- [x] **Versão provada em todas as plataformas: cf0d478, ramo `j66-lazy`**, 25/12 08:41. CI completo 51754043809 verde em todas as plataformas; nuvem 51753358909 (ASAN, recolha
   forçada, MSVC) verde; velocidade igual (−0,09 %, 47 programas); 448 testes locais, 0 falham. Traz as correções da J67 e o `import *` dentro de módulos
 - [x] **Versão provada da noite: bb1f315, ramo `j66-lazy`**, 06:14. CI completo 51736550549 verde em todas as plataformas; build local às 06:13 e **443 testes passam, 0 falham**; ASAN e
   recolha forçada verdes (51734689521, 51734926832), já com os dois erros de memória dos iteradores corrigidos (f1ba350). 1 195 760 bytes (+11,4 % face a 09a5547).

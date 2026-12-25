@@ -1516,6 +1516,8 @@
                 return bind_keyword_args(as_closure(made_by)->func, slot, &count, kw, current_fiber_->stack_end) &&
                                construct_other(as_class(callee), slot, count - 1) ? 2 : 0;
             }
+            if (!as_class(callee)->constructable && kw && kw->count == 0) /* f(*args, **{}) */
+                return construct_other(as_class(callee), slot, nargs) ? 2 : 0;
             runtime_error("TypeError: %s() takes no arguments", as_class(callee)->name->chars);
         }
         else if (is_bound_method(callee))

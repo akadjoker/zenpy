@@ -2224,9 +2224,24 @@ namespace zen
             }
             if (!match(TOK_NONE))
             {
-                const int r = expression(fn);
-                if (r != fn)
-                    emit_move(fn, r);
+                const TokenType after = check(TOK_IDENTIFIER) ? peek_token().type : TOK_ERROR;
+                if ((after == TOK_COMMA || after == TOK_RPAREN) && class_body_method(current_))
+                {
+                    /* the method itself: its name read here is a function that looks for it in the instance's class */
+                    advance();
+                    emit_move(fn, class_reg);
+                    state_->emitter.emit_abx(OP_LOADK, text, state_->emitter.add_string_constant(previous_.start, previous_.length),
+                                             name.line);
+                    state_->emitter.emit_abc(OP_COLD, fn, text, COLD_METHOD, name.line);
+                }
+                else
+                {
+                    const int r = expression(fn);
+                    if (r != fn)
+                        emit_move(fn, r);
+                    if (part < 3)
+                        state_->emitter.emit_abc(OP_COLD, 0, fn, COLD_FREE_METHOD, name.line); /* a function: self is its first argument */
+                }
                 char key[300]; /* `del obj.name` looks for a method that no script can write */
                 const int len = snprintf(key, sizeof key, part == 2 ? "%.*s.deleter" : "%.*s", name.length, name.start);
                 const int ki = state_->emitter.add_string_constant(key, len);
@@ -2974,7 +2989,7 @@ namespace zen
             }
             else
             {
-                error("Expected method definition in class body.");
+                error_at_current("A class body has names with a value, methods and classes here, no other statement.");
                 advance();
             }
         }
@@ -5938,7 +5953,15 @@ namespace zen
             }
             starred[nvals] = match(TOK_STAR); /* print(*xs): each item of xs is one value (bug 170) */
             any_star = any_star || starred[nvals];
-            vals[nvals++] = expression(-1);
+            vals[nvals] = expression(-1);
+            if (starred[nvals]) /* a copy: the __str__ of an item may change the list */
+            {
+                const int own = alloc_reg();
+                state_->emitter.emit_abc(OP_NEWARRAY, own, 0, 0, previous_.line);
+                state_->emitter.emit_abc(OP_COLD, own, vals[nvals], COLD_EXTEND, previous_.line);
+                vals[nvals] = own;
+            }
+            nvals++;
         } while (match(TOK_COMMA) && !check(TOK_RPAREN));
         consume(TOK_RPAREN, "Expected ')' after print arguments.");
 
@@ -6408,10 +6431,10 @@ namespace zen
                 else if (plain && declare == kTargetsLoopLocals)
                 {
                     /* in a function the names outlive the loop: function locals, not the loop's own */
-                    if (state_->parent != nullptr && first.type == TOK_IDENTIFIER && !is_declared_global(first))
-                        declare_function_local(first);
-                    else
+                    if (state_->parent == nullptr || first.type != TOK_IDENTIFIER)
                         add_local(first);
+                    else if (!is_declared_global(first)) /* else each iteration stores it where `global` or `nonlocal` says */
+                        declare_function_local(first);
                     *declared = true;
                 }
                 skip_target();
@@ -6781,6 +6804,26 @@ namespace zen
         if (reg >= 0)
             free_reg(reg);
         state_->next_reg = saved;
+        if (!check(TOK_COMMA) || inject_reg_ >= 0)
+            return;
+        /* `next(it), next(it)`: a tuple nobody keeps. Not after an assignment, where the comma belongs to the value. */
+        const LexerState here = lexer_.save_state();
+        const char *const end = current_.start;
+        lexer_.restore_state(lex_saved);
+        int depth = 0;
+        bool assigns = false;
+        for (Token t = cur_saved; t.start < end && t.type != TOK_EOF && t.type != TOK_ERROR; t = lexer_.next_token())
+        {
+            depth += is_open_bracket(t.type) ? 1 : is_close_bracket(t.type) ? -1 : 0;
+            assigns = assigns || (depth == 0 && t.length > 0 && t.start[t.length - 1] == '=' &&
+                                  (t.length != 2 || !strchr("=!<>:", t.start[0])));
+        }
+        lexer_.restore_state(here);
+        while (!assigns && match(TOK_COMMA) && !check(TOK_NEWLINE) && !check(TOK_EOF) && !check(TOK_SEMICOLON))
+        {
+            expression(-1);
+            state_->next_reg = saved;
+        }
     }
 
     /* =========================================================

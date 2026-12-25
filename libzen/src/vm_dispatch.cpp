@@ -447,23 +447,25 @@ namespace zen
         if (is_map(it))
         {
             int64_t pos = idx->as.integer;
-            const int step = iter_step_table(as_map(it), pos, *out);
+            uint32_t skipped = iter_table_skipped(*idx);
+            const int step = iter_step_table(as_map(it), pos, *out, skipped);
             if (step < 0)
-                runtime_error("RuntimeError: dictionary changed size during iteration");
+                runtime_error(iter_table_error(as_map(it), pos));
             if (step <= 0)
                 return step;
-            *idx = val_int(pos);
+            *idx = iter_table_position(pos, skipped);
             return 1;
         }
         if (is_set(it))
         {
             int64_t pos = idx->as.integer;
-            const int step = iter_step_table(as_set(it), pos, *out);
+            uint32_t skipped = iter_table_skipped(*idx);
+            const int step = iter_step_table(as_set(it), pos, *out, skipped);
             if (step < 0)
-                runtime_error("RuntimeError: set changed size during iteration");
+                runtime_error(iter_table_error(as_set(it), pos));
             if (step <= 0)
                 return step;
-            *idx = val_int(pos);
+            *idx = iter_table_position(pos, skipped);
             return 1;
         }
         if (is_range(it))
@@ -524,6 +526,58 @@ namespace zen
         return r >= 0;
     }
 
+    /* Does the method call whose second word is at ip fill the hidden register of a `for`? MOVE x, base; LOADI base, 0;
+    ** JMP to a FOR_NEXT over x, with base = x + 1. */
+    ZEN_NOINLINE bool VM::loop_over_dict(const Instruction *ip, Value *reg, int base, uint32_t what)
+    {
+        if (base < 1 || ip[1] != ZEN_ENCODE(OP_MOVE, base - 1, base, 0) || ZEN_OP(ip[2]) != OP_LOADI || (int)ZEN_A(ip[2]) != base ||
+            ZEN_SBX(ip[2]) != 0 || ZEN_OP(ip[3]) != OP_JMP || ZEN_SBX(ip[3]) < 0)
+            return false;
+        const Instruction step = ip[4 + ZEN_SBX(ip[3])];
+        ObjMap *const map = as_map(reg[0]);
+        if (ZEN_OP(step) != OP_FOR_NEXT || (int)ZEN_B(step) != base - 1 || (uint32_t)map->count >= LOOP_VALUES)
+            return false;
+        reg[-1] = reg[0];
+        reg[0] = iter_table_position((int64_t)((uint64_t)iter_table_start(map) | (uint64_t)what << 32), 0);
+        return true;
+    }
+
+    /* OP_FOR_NEXT over a dict or a set when the next node is not simply the item: the first step, a deleted node, the end,
+    ** a changed size, and the loops over d.values() and d.items(). As iter_step. */
+    ZEN_NOINLINE int VM::loop_table_step(const Value &table, Value &position, Value &out)
+    {
+        if (is_set(table))
+            return iter_step(const_cast<Value *>(&table), &position, &out);
+        ObjMap *const map = as_map(table);
+        const uint32_t high = (uint32_t)((uint64_t)position.as.integer >> 32);
+        const uint32_t what = (uint32_t)map->count < LOOP_VALUES ? high & LOOP_WHAT : 0; /* a size that needs those bits: only keys */
+        int64_t pos = position.as.integer & ~(int64_t)((uint64_t)what << 32);
+        uint32_t skipped = iter_table_skipped(position);
+        const int step = iter_step_table(map, pos, out, skipped);
+        if (step < 0)
+        {
+            if (what && (uint32_t)((uint64_t)pos >> 32) == (uint32_t)map->count)
+                return 0; /* d.keys(), d.values(), d.items(): new keys took the place of old ones, and all it had are out */
+            runtime_error(iter_table_error(map, pos));
+        }
+        if (step <= 0)
+            return step;
+        position = iter_table_position((int64_t)((uint64_t)pos | (uint64_t)what << 32), skipped);
+        const MapNode &n = map->nodes[(uint32_t)pos - 1];
+        if (what == LOOP_VALUES)
+            out = n.value;
+        else if (what == LOOP_ITEMS)
+        {
+            gc_pause(&gc_);
+            ObjArray *const pair = new_tuple(&gc_, 2);
+            array_push(&gc_, pair, n.key);
+            array_push(&gc_, pair, n.value);
+            out = val_obj((Obj *)pair);
+            gc_resume(&gc_);
+        }
+        return 1;
+    }
+
     /* A step while another step of the same iterator waits for one of its sources: that one's items are in the slots. */
     ZEN_NOINLINE int VM::iterator_walk_inside(ObjInstance *it, int kind, Value *out, ItemList *all)
     {
@@ -568,7 +622,10 @@ namespace zen
                     it->fields[0] = val_nil();
             }
             else if (r > 0 && !is_nil(it->fields[1]))
-                it->fields[1] = val_int(pos.as.integer + it->fields[1].as.integer - at);
+            {
+                pos.as.integer += it->fields[1].as.integer - at;
+                it->fields[1] = pos;
+            }
             return r;
         }
         if (kind == ITER_REVERSED)
@@ -807,7 +864,7 @@ namespace zen
         }
         ObjInstance *it = new_instance(&gc_, iterator_class(kind));
         it->fields[0] = state;
-        it->fields[1] = val_int(at);
+        it->fields[1] = iter_table_position(at, 0); /* also the plain position of what is no table */
         if (walks)
             it->fields[2] = fn;
         *out = val_obj((Obj *)it);
@@ -862,7 +919,8 @@ namespace zen
         if (is_string(x))
             x.as.obj->flags |= OBJ_FLAG_SHARED;
         gc_pause(&gc_);
-        const bool ok = make_iterator(ITER_PLAIN, val_nil(), &x, 1, 0, out);
+        const int64_t at = is_map(x) ? iter_table_start(as_map(x)) : is_set(x) ? iter_table_start(as_set(x)) : 0;
+        const bool ok = make_iterator(ITER_PLAIN, val_nil(), &x, 1, at, out);
         gc_resume(&gc_);
         return ok;
     }

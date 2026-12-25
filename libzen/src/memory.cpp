@@ -662,6 +662,7 @@ namespace zen
         map->buckets = nullptr;
         map->nodes = nullptr;
         map->is_module = false;
+        map->walked = false;
         map->slots = nullptr;
         return map;
     }
@@ -1323,7 +1324,8 @@ namespace zen
     {
         if (__builtin_expect(map->free_head >= map->capacity, 0))
         {
-            if (map->capacity - map->count >= map->capacity / 4 && map->capacity > 0)
+            /* a loop may put a new key in the place of each old one: room for all of them first */
+            if (map->capacity - map->count >= map->capacity / 4 && map->capacity > 0 && !(map->walked && map->capacity / 4 <= map->count))
                 map_compact_nodes(map);
             else
                 map_grow_nodes(gc, map);
@@ -1641,7 +1643,6 @@ namespace zen
         s->free_head = -1;
         s->buckets = nullptr;
         s->nodes = nullptr;
-        s->walk_count = 0;
         return s;
     }
 

@@ -1,6 +1,6 @@
 # J65: revisão independente de 09a5547..ec327b2 (25/12, 01:50)
 
-Tudo corrido no binário de ec327b2 e comparado com o CPython 3.12; o chefe confirmou o 1 e o 5. **1 a 6 têm de estar corrigidos antes do `main`.**
+Tudo corrido no binário de ec327b2 e comparado com o CPython 3.12; o chefe confirmou o 1 e o 5. **1 a 6 e o 12 têm de estar corrigidos antes do `main`.**
 Dono: **V** agente da VM (J64), **B** agente da biblioteca.
 
 | N.º | Dono | O quê | Correção |
@@ -16,6 +16,7 @@ Dono: **V** agente da VM (J64), **B** agente da biblioteca.
 | 9 | V | `__post_init__` herdado não é chamado | percorrer as classes de base |
 | 10 | B | `sys.path` contorna `set_import_sandbox` | testar também `import_sandbox_` |
 | 11 | V | `xs *= 2` faz uma lista nova | estender no lugar, menos nos tuplos |
+| 12 | V | `print(*l)` ou `"..".format(*l)`: se o `__str__` de um item mexe em `l`, os argumentos são reescritos ou libertados (bloqueia o `main`) | `stack_top` acima dos argumentos durante a chamada |
 
 ## Menores, com erro claro
 - V: nome de compreensão contado como local (`def g(): return j` com `[j for j in ..]`, **recusa um script válido**); `l += x` com dict, set, range ou gerador;

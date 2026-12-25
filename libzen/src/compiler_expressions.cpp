@@ -1080,7 +1080,30 @@ namespace zen
             state_->next_reg = (dest >= 0 && top > reg + 1) ? top : reg + 1;
             return reg;
         }
+        if (in_class_ && check(TOK_DOT))
+        {
+            const int reg = builtin_base_method(token, dest);
+            if (reg >= 0)
+                return reg;
+        }
         return named_variable(token, dest, can_assign);
+    }
+
+    /* `dict.__init__(self, ...)` in a method: the class that stands for dict as a parent. -1: it is not that. */
+    int Compiler::builtin_base_method(const Token &type, int dest)
+    {
+        const char *const base = builtin_base_class(type);
+        if (!base || !class_has_parent_)
+            return -1;
+        const LexerState ls = lexer_.save_state();
+        const bool receiver = lexer_.next_token().type == TOK_IDENTIFIER && lexer_.next_token().type == TOK_LPAREN;
+        const Token first = receiver ? lexer_.next_token() : type;
+        lexer_.restore_state(ls);
+        if (!receiver || (first.type != TOK_SELF && !token_is(first, "self") && !token_is(first, "cls")) || name_is_rebound(type))
+            return -1;
+        const int reg = dest >= 0 ? dest : alloc_reg();
+        script_module_class(reg, "_builtin_bases", base, type.line);
+        return reg;
     }
 
     /* =========================================================
@@ -3307,7 +3330,9 @@ namespace zen
         {
             if (check(TOK_RBRACKET))
                 break;
-            int elem = expression(-1);
+            int elem = check(TOK_COLON) ? -1 : expression(-1);
+            if (check(TOK_COLON))
+                elem = slice_object(elem);
             state_->emitter.emit_abc(OP_APPEND, tup, elem, 0, previous_.line);
             free_reg(elem);
             count++;
@@ -3324,14 +3349,15 @@ namespace zen
 
     int Compiler::subscript_expr(int obj, int dest, AssignLevel can_assign)
     {
-        /* Slice: a[start:stop:step]. */
-        if (check(TOK_COLON))
-            return slice_expr(obj, dest, -1, can_assign);
+        int index = check(TOK_COLON) ? -1 : expression(-1);
 
-        int index = expression(-1);
-
+        /* Slice: a[start:stop:step]; m[1:, 0] is an index that has a slice in it. */
         if (check(TOK_COLON))
-            return slice_expr(obj, dest, index, can_assign);
+        {
+            if (!slice_in_tuple_ahead())
+                return slice_expr(obj, dest, index, can_assign);
+            index = slice_object(index);
+        }
 
         index = subscript_tuple_tail(index);
 
@@ -3432,6 +3458,58 @@ namespace zen
 
     int Compiler::slice_operands(int start_reg)
     {
+        const int base = slice_parts(start_reg);
+        consume(TOK_RBRACKET, "Expected ']' after slice.");
+        return base;
+    }
+
+    /* current_ is the ':' of a slice: does a comma come before the ']' that ends the index? */
+    bool Compiler::slice_in_tuple_ahead()
+    {
+        const LexerState ls = lexer_.save_state();
+        int depth = 0;
+        bool comma = false;
+        for (;;)
+        {
+            const TokenType t = lexer_.next_token().type;
+            if (t == TOK_EOF || t == TOK_ERROR || (depth == 0 && t == TOK_RBRACKET))
+                break;
+            if (t == TOK_LAMBDA)
+            {
+                /* the commas of its parameters */
+                TokenType p;
+                do
+                    p = lexer_.next_token().type;
+                while (p != TOK_COLON && p != TOK_EOF && p != TOK_ERROR);
+                continue;
+            }
+            if (t == TOK_LPAREN || t == TOK_LBRACKET || t == TOK_LBRACE)
+                depth++;
+            else if (t == TOK_RPAREN || t == TOK_RBRACKET || t == TOK_RBRACE)
+                depth--;
+            else if (t == TOK_COMMA && depth == 0)
+            {
+                comma = true;
+                break;
+            }
+        }
+        lexer_.restore_state(ls);
+        return comma;
+    }
+
+    /* start:stop:step as an object of the class slice, for an index of several parts */
+    int Compiler::slice_object(int start_reg)
+    {
+        const bool reuse = start_reg >= 0 && !is_local_reg(start_reg);
+        const int base = slice_parts(start_reg);
+        const int reg = reuse ? start_reg : base;
+        state_->emitter.emit_abc(OP_COLD, reg, base, COLD_MAKE_SLICE, previous_.line);
+        state_->next_reg = reg + 1;
+        return reg;
+    }
+
+    int Compiler::slice_parts(int start_reg)
+    {
         int line = previous_.line;
         int base = alloc_reg(); /* start */
 
@@ -3451,7 +3529,7 @@ namespace zen
         int stop_reg = alloc_reg(); /* must be base+1 */
 
         /* stop */
-        if (check(TOK_RBRACKET) || check(TOK_COLON))
+        if (check(TOK_RBRACKET) || check(TOK_COLON) || check(TOK_COMMA))
         {
             state_->emitter.emit_abc(OP_LOADNIL, stop_reg, 0, 0, line);
         }
@@ -3467,7 +3545,7 @@ namespace zen
         int step_reg = alloc_reg(); /* must be base+2 */
         if (match(TOK_COLON))
         {
-            if (check(TOK_RBRACKET))
+            if (check(TOK_RBRACKET) || check(TOK_COMMA))
                 state_->emitter.emit_abc(OP_LOADNIL, step_reg, 0, 0, line);
             else
             {
@@ -3481,8 +3559,6 @@ namespace zen
         {
             state_->emitter.emit_abc(OP_LOADNIL, step_reg, 0, 0, line);
         }
-
-        consume(TOK_RBRACKET, "Expected ']' after slice.");
         return base;
     }
 

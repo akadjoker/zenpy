@@ -361,6 +361,9 @@ namespace zen
         bool find_instance_method(Value instance, const char *name, Value *out);
         /* An instance in `if obj:`: __bool__, else __len__ != 0, else true. False with the error set when
         ** the method fails. Only for a class that has one of the two (instance_has_truth_method). */
+        static int stands_for(Value v) { return is_instance(v) ? as_instance(v)->klass->stands_for : STANDS_FOR_NONE; }
+        ZEN_FAILURE Value plain_value(Value v);          /* the dict, list... of an instance that stands for one, else v itself */
+        ZEN_FAILURE ObjMap *mapping_of(Value v);         /* v as a dict, or nullptr (check had_error()) */
         static bool instance_has_truth_method(Value v)
         {
             const ObjClass *k = as_instance(v)->klass;

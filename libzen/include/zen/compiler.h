@@ -458,6 +458,9 @@ namespace zen
         void class_declaration();
         void end_class_item();
         int class_parent(Token &parent_name);
+        void script_module_class(int reg, const char *module, const char *name, int line);
+        int builtin_base_method(const Token &type, int dest);
+        void register_by_annotation(int decorator);
         void skip_brackets();
         struct MethodDecorators
         {
@@ -649,6 +652,10 @@ namespace zen
         int null_coalesce(int left, int dest);
         int subscript_expr(int obj, int dest, AssignLevel can_assign);
         int subscript_tuple_tail(int index);
+        int slice_parts(int start_reg);
+        int slice_object(int start_reg);
+        bool slice_in_tuple_ahead();
+        static const char *builtin_base_class(const Token &type);
         int result_reg(int dest, int left);
         int result_reg_after(int dest, int left, int right);
         int slice_operands(int start_reg);

@@ -1181,6 +1181,13 @@
                     NUM_BINOP_OVF(*, mul_overflow_i64);
                 }
             }
+            else if ((is_string(vb) && is_bool(vc)) || (is_bool(vb) && is_string(vc)))
+            {
+                /* "s" * (n != 1) */
+                const Value text = is_string(vb) ? vb : vc;
+                text.as.obj->flags |= OBJ_FLAG_SHARED; /* two names for one string: += must not grow it in place */
+                R[ZEN_A(i)] = (is_bool(vb) ? vb : vc).as.boolean ? text : val_obj((Obj *)new_string(&gc_, "", 0));
+            }
             else if (is_vec(vb) || is_vec(vc))
             {
                 VEC_BINOP(VOP_MUL, "*");

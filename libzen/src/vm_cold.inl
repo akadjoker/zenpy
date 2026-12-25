@@ -491,6 +491,17 @@
                 raise_key_error(key);
             return found;
         }
+        if (is_class(container)) /* Stack[int]() of a Generic, Callable[[int], str]: types say nothing at run time */
+        {
+            Value hook;
+            *out = container;
+            if (find_method_in_chain(as_class(container), intern_string(&gc_, "__class_getitem__", 17), &hook))
+            {
+                Value arg = key;
+                *out = call_fn_bound(is_free_method(hook) ? as_bound_method(hook)->method : hook, true, container, &arg, 1);
+            }
+            return !had_error_;
+        }
         if (is_array(container))
             runtime_error("list indices must be integers or slices, not %s", zen_type_name(key));
         else if (is_string(container))
@@ -964,9 +975,14 @@
 
     /* The class builds its instances with a native __init__ or, without any __init__, a native constructor: both read
     ** their keyword arguments themselves. */
+    static Value class_init(const ObjClass *k, int init_slot)
+    {
+        return init_slot >= 0 && init_slot < k->vtable_size ? k->vtable[init_slot] : val_nil();
+    }
+
     static bool class_is_native_made(const ObjClass *k, int init_slot)
     {
-        const Value init = init_slot >= 0 && init_slot < k->vtable_size ? k->vtable[init_slot] : val_nil();
+        const Value init = class_init(k, init_slot);
         if (!is_nil(init))
             return is_native(init);
         while (k && !k->native_ctor)
@@ -1116,6 +1132,15 @@
         {
             if (class_is_native_made(as_class(callee), init_selector_))
                 return construct_native_kw(as_class(callee), slot, nargs, kw) ? 2 : 0;
+            Value made_by;
+            if (!as_class(callee)->constructable && kw && is_nil(class_init(as_class(callee), init_selector_)) &&
+                find_method_in_chain(as_class(callee), intern_string(&gc_, "__new__", 7), &made_by) && is_closure(made_by))
+            {
+                slot[0] = callee; /* its first parameter */
+                int count = nargs + 1;
+                return bind_keyword_args(as_closure(made_by)->func, slot, &count, kw, current_fiber_->stack_end) &&
+                               construct_other(as_class(callee), slot, count - 1) ? 2 : 0;
+            }
             runtime_error("TypeError: %s() takes no arguments", as_class(callee)->name->chars);
         }
         else if (is_bound_method(callee))
@@ -1305,7 +1330,8 @@
         ObjMap *members = enum_members(v);
         if (!members)
             return false;
-        const int32_t name_at = class_field_index(as_class(v), "name");
+        const int32_t name_at = class_field_index(as_class(v), "name"), value_at = class_field_index(as_class(v), "value");
+        const bool flags = class_answers(&gc_, as_class(v), "__flag__"); /* only the ones of a single bit */
         gc_pause(&gc_);
         ObjArray *list = new_array(&gc_);
         int64_t pos = 0;
@@ -1314,7 +1340,9 @@
         while (iter_step_table(members, pos, key) > 0)
         {
             const Value member = map_get(members, key, &found);
-            const Value name = as_instance(member)->fields[name_at];
+            const Value name = as_instance(member)->fields[name_at], held = as_instance(member)->fields[value_at];
+            if (flags && is_int(held) && (held.as.integer <= 0 || (held.as.integer & (held.as.integer - 1)) != 0))
+                continue;
             if (is_string(name) && values_equal(name, key))
                 array_push(&gc_, list, member);
         }
@@ -1362,7 +1390,31 @@
                 continue;
             Value value = klass->field_defaults[fi];
             if (is_instance(value) && class_answers(&gc_, as_instance(value)->klass, "__enum_auto__"))
+            {
                 value = val_int(next_auto);
+                Value made_by;
+                if (find_method_in_chain(klass, intern_string(&gc_, "_generate_next_value_", 21), &made_by))
+                {
+                    if (is_free_method(made_by))
+                        made_by = as_bound_method(made_by)->method;
+                    gc_pause(&gc_);
+                    ObjArray *last = new_array(&gc_);
+                    for (int32_t k = 0; k < fi; k++)
+                        if (klass->field_names[k] && is_instance(klass->field_defaults[k]) &&
+                            as_instance(klass->field_defaults[k])->klass == klass)
+                            array_push(&gc_, last, as_instance(klass->field_defaults[k])->fields[value_at]);
+                    gc_resume(&gc_);
+                    Value args[4] = {val_obj((Obj *)klass->field_names[fi]), val_int(1), val_int(arr_count(last)), val_obj((Obj *)last)};
+                    const int alive = ref(args[3]);
+                    value = call_fn(made_by, args, 4);
+                    unref(alive);
+                    if (had_error_)
+                        return false;
+                    klass->field_defaults[fi] = value; /* alive while __init__ runs */
+                    if (is_obj(value))
+                        gc_write_barrier(&gc_, (Obj *)klass, value.as.obj);
+                }
+            }
             if (is_int(value) && value.as.integer >= next_auto)
                 next_auto = value.as.integer + 1;
             const Value name = val_obj((Obj *)klass->field_names[fi]);
@@ -1412,6 +1464,9 @@
         }
         klass->sealed = true;
         Value hook;
+        for (int kind = 1; kind < STANDS_FOR_COUNT && klass->stands_for == STANDS_FOR_NONE; kind++)
+            if (map_find_string(klass->methods, intern_string(&gc_, kPlainMethods[kind], (int)strlen(kPlainMethods[kind]))) >= 0)
+                klass->stands_for = (uint8_t)kind;
         if (find_method_in_chain(klass, intern_string(&gc_, "__new__", 7), &hook) && is_closure(hook))
             klass->constructable = false; /* so that a call of the class comes to construct_other */
         if (!klass->parent)
@@ -1434,16 +1489,48 @@
         return true;
     }
 
+    static const char *const kPlainMethods[STANDS_FOR_COUNT] = {nullptr, "__as_dict__", "__as_list__", "__as_tuple__", "__as_str__", "__as_int__"};
+
+    Value VM::plain_value(Value v)
+    {
+        const int kind = stands_for(v);
+        Value method;
+        if (kind == STANDS_FOR_NONE || !find_instance_method(v, kPlainMethods[kind], &method))
+            return v;
+        return call_fn_bound(method, true, v, nullptr, 0);
+    }
+
+    ObjMap *VM::mapping_of(Value v)
+    {
+        if (stands_for(v) == STANDS_FOR_DICT)
+            v = plain_value(v); /* alive: the instance holds it */
+        return is_map(v) && !had_error_ ? as_map(v) : nullptr;
+    }
+
     /* A class with a __new__ of its own: what it returns is the value of the call, and __init__ runs when that is an
     ** instance of the class. */
     bool VM::construct_by_new(ObjClass *klass, Value method, Value *slot, int nargs)
     {
         const Value cls = val_obj((Obj *)klass);
+        ObjMap *const extras = kw_extras_; /* the **kw of the call, for both */
+        kw_extras_ = nullptr;
         gc_pause(&gc_);
-        ObjArray *all = new_tuple(&gc_, nargs + 1); /* the arguments of __init__ live here while __new__ runs */
+        ObjArray *all = new_tuple(&gc_, nargs + 2); /* the arguments of __init__ live here while __new__ runs */
         array_push(&gc_, all, cls);
         for (int i = 0; i < nargs; i++)
             array_push(&gc_, all, slot[1 + i]);
+        if (extras)
+        {
+            array_push(&gc_, all, val_obj((Obj *)extras)); /* after the last argument: only to be alive */
+            if (is_closure(method) && as_closure(method)->func->has_kwargs)
+            {
+                ObjMap *copy = new_map(&gc_); /* each has its own dict */
+                for (int32_t i = 0; i < extras->capacity; i++)
+                    if (extras->nodes[i].hash != 0xFFFFFFFFu)
+                        map_set(&gc_, copy, extras->nodes[i].key, extras->nodes[i].value);
+                kw_extras_ = copy;
+            }
+        }
         gc_resume(&gc_);
         const int args_alive = ref(val_obj((Obj *)all));
         const Value made = call_fn_bound(method, true, cls, all->data, nargs + 1);
@@ -1452,6 +1539,7 @@
         if (!had_error_ && !is_nil(init) && is_instance(made) && class_is_or_inherits(as_instance(made)->klass, klass))
         {
             const int alive = ref(made);
+            kw_extras_ = is_closure(init) && as_closure(init)->func->has_kwargs ? extras : nullptr;
             call_fn_bound(init, true, made, all->data + 1, nargs);
             unref(alive);
         }
@@ -1517,6 +1605,21 @@
                     (is_obj(held) && is_obj(value) && values_deep_equal(held, value)))
                 {
                     slot[0] = member;
+                    return true;
+                }
+            }
+            Value missing;
+            if (find_method_in_chain(klass, intern_string(&gc_, "_missing_", 9), &missing))
+            {
+                if (is_free_method(missing))
+                    missing = as_bound_method(missing)->method;
+                Value arg = value;
+                const Value made = call_fn_bound(missing, true, val_obj((Obj *)klass), &arg, 1);
+                if (had_error_)
+                    return false;
+                if (is_instance(made) && class_is_or_inherits(as_instance(made)->klass, klass))
+                {
+                    slot[0] = made;
                     return true;
                 }
             }
@@ -1815,16 +1918,22 @@
         }
         case COLD_MATCH_SEQ:
         {
-            const int64_t want = a->as.integer, n = is_array(*b) ? arr_count(as_array(*b)) : -1;
+            const int kind = stands_for(*b);
+            const Value seq = kind == STANDS_FOR_LIST || kind == STANDS_FOR_TUPLE ? plain_value(*b) : *b;
+            if (had_error_)
+                return false;
+            const int64_t want = a->as.integer, n = is_array(seq) ? arr_count(as_array(seq)) : -1;
             *a = val_bool(n >= 0 && (want < 0 ? n >= -want - 1 : n == want));
             return true;
         }
         case COLD_MATCH_MAP:
-            *a = val_bool(is_map(*b) && !as_map(*b)->is_module);
+            *a = val_bool(is_map(*b) ? !as_map(*b)->is_module : stands_for(*b) == STANDS_FOR_DICT);
             return true;
         case COLD_MATCH_REST:
         {
-            const ObjMap *from = as_map(*b);
+            const ObjMap *from = mapping_of(*b);
+            if (!from)
+                return false;
             ObjMap *copy = new_map(&gc_);
             *a = val_obj((Obj *)copy);
             for (int32_t i = 0; i < from->capacity; i++)
@@ -1911,16 +2020,26 @@
         }
         case COLD_MAP_UPDATE:
         {
-            if (!is_map(*b))
+            const ObjMap *from = is_map(*b) ? as_map(*b) : mapping_of(*b);
+            if (!from)
             {
-                runtime_error("TypeError: '%s' object is not a mapping", zen_type_name(*b));
+                if (!had_error_)
+                    runtime_error("TypeError: '%s' object is not a mapping", zen_type_name(*b));
                 return false;
             }
-            const ObjMap *from = as_map(*b);
             for (int32_t i = 0; i < from->capacity && !key_error_; i++)
                 if (from->nodes[i].hash != 0xFFFFFFFFu)
                     map_set(&gc_, as_map(*a), from->nodes[i].key, from->nodes[i].value);
             break;
+        }
+        case COLD_MAKE_SLICE:
+            *a = make_slice(this, b[0], b[1], b[2]);
+            return true;
+        case COLD_BY_ANNOTATION:
+        {
+            const ObjMap *attrs = is_closure(*b) ? func_attrs(&gc_, as_closure(*b), false) : nullptr;
+            *a = val_bool(attrs && map_find_string(attrs, intern_string(&gc_, "__by_annotation__", 17)) >= 0);
+            return true;
         }
         case COLD_SET_SLICE:
             return store_slice(this, *a, b, b + 3);

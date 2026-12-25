@@ -55,7 +55,8 @@ assert divmod(-7, 2) == [-4, 1] or divmod(-7, 2) == (-4, 1)
 assert divmod(7, -2)[0] == -4 and divmod(7, -2)[1] == -1
 assert divmod(7, -1)[0] == -7 and divmod(7, -1)[1] == 0
 
-# 2**63 does not fit an int, so ** falls back to a float rather than wrapping.
-assert -2**63 == -9223372036854775808.0
+# 2**63 does not fit an int, its negative does.
+assert -2**63 == -9223372036854775807 - 1
+assert overflows(lambda: 2**63)
 
 print("int64 edges OK")

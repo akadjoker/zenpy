@@ -53,7 +53,8 @@ allocates a lot at once can call too). The limit counts the VM's own heap, not w
 `set_import_sandbox(true)`: `import name` finds a `.py` file only in the directories given to
 `add_search_path`, not in the working directory and not next to the importing script. A name with `..`, an
 absolute path, a drive or a backslash is refused. Symbolic links inside a directory are not followed
-specially: a host that cares keeps links out of its plugin folders. `set_plugins_enabled(false)` turns off
+specially: a host that cares keeps links out of its plugin folders. What a script puts in `sys.path` stays in that list and
+opens no folder. `set_plugins_enabled(false)` turns off
 `try_load_plugin`, the fallback that opens `<name>.so` with `dlopen`.
 
 The native modules a script can import are the ones the host registered with `register_lib`; the

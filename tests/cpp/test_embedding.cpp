@@ -3606,6 +3606,20 @@ static void test_add_module_source()
         run_source(vm, "import zmem_d\nv = zmem_d.VAL\n", mainp.c_str());
         CHECK(!vm.had_error() && global_int(vm, "v") == 4, "expected 4");
     }
+    for (int sandboxed = 0; sandboxed < 2; sandboxed++)
+    {
+        const std::string file = dir + "/zmem_g.py";
+        write_text(file, "VAL = 6\n");
+        VM vm;
+        vm.open_lib_globals(&zen_lib_base);
+        vm.register_lib(&zen_lib_sys);
+        vm.set_import_sandbox(sandboxed != 0);
+        TEST(sandboxed ? "sys.path opens no folder in an import sandbox" : "sys.path adds a folder");
+        run_source(vm, ("import sys\nsys.path.append('" + dir + "')\nsys.path.insert(0, '" + dir + "/.')\nn = len(sys.path)\nv = 0\n"
+                        "try:\n    import zmem_g\n    v = zmem_g.VAL\nexcept ImportError:\n    v = -1\n").c_str(), "elsewhere.py");
+        CHECK(!vm.had_error() && global_int(vm, "v") == (sandboxed ? -1 : 6) && global_int(vm, "n") == 3, "wrong folders");
+        remove(file.c_str());
+    }
     {
         VM vm;
         vm.add_module_source("zmem_e", "VAL = 1\n");

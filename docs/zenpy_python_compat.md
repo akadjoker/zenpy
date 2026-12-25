@@ -136,8 +136,8 @@ sign, `#`, `0`, width, `,` and `_`, precision, types `b c d e E f F g G n o s x 
 - `module.attr = v` on an imported `.py` module works as in Python: the module's own functions see the new value
   (`m.SCALE = 5`, `m.helper = other`), and `m.counter` reads what the module's functions changed with `global counter`.
   A new attribute (`m.extra = 1`) can be read as `m.extra` but is not a name the module's code can use.
-- `os.path` has `exists`, `isfile`, `isdir`, `join`, `basename`, `dirname`, `split`, `splitext`, `abspath`, `realpath` (links
-  are not followed), `normpath`, `isabs`, `expanduser`, `getsize`, and `ext`, `stem`, `norm` of the `path` module;
+- `os.path` has `exists`, `isfile`, `isdir`, `join`, `basename`, `dirname`, `split`, `splitext`, `abspath`, `realpath`,
+  `samefile`, `normpath`, `isabs`, `expanduser`, `getsize`, and `ext`, `stem`, `norm` of the `path` module;
   `import os.path`, `import os.path as p` and `from os.path import join` work. `split` and `splitext` return a list (a tuple
   in Python). A `\` separates folders on every system, and results are joined with `/`.
 - `os.environ` is a plain dict made when `os` is imported: writing to it does not change the environment. `os.remove` also

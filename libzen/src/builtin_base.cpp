@@ -20,6 +20,7 @@
 #include <cmath>
 #include "module.h"
 #include "vm.h"
+#include "bytecode.h"
 #include "memory.h"
 #include "text_internal.h"
 #include "c_number.h"
@@ -1098,13 +1099,21 @@ namespace zen
         return 0;
     }
 
-    /* from module import *  (a script module): its public names become globals. */
+    /* from module import *  (a script module): its public names become globals. In a module that is being imported they
+    ** become the module's own ("<file>:<name>"), and its code, compiled before anyone knew them, reads them there:
+    ** a bare global is shared, so two modules with a name in common would overwrite each other's, or a builtin. */
     static int nat_import_star(VM *vm, Value *args, int nargs)
     {
         (void)nargs;
         if (!is_map(args[0]))
             return 0;
         ObjMap *mod = as_map(args[0]);
+        bool in_module = false;
+        ObjString *file = vm->caller_file(&in_module);
+        const int globals_before = vm->num_globals();
+        ct::Vector<int32_t> to;
+        if (in_module)
+            to.resize((size_t)globals_before, -1);
         for (int32_t i = 0; i < mod->capacity; i++)
         {
             if (mod->nodes[i].hash == 0xFFFFFFFFu || !is_string(mod->nodes[i].key))
@@ -1112,8 +1121,25 @@ namespace zen
             ObjString *name = as_string(mod->nodes[i].key);
             if (name->length == 0 || name->chars[0] == '_')
                 continue;
-            vm->def_global(name->chars, mod->nodes[i].value);
+            if (is_undefined_global(mod->nodes[i].value))
+                continue;
+            char own[512]; /* as Compiler::global_slot_name writes it */
+            snprintf(own, sizeof(own), "%.240s:%.255s", file ? file->chars : "", name->chars);
+            if (!in_module)
+            {
+                const bool has_own = file && vm->find_global(own) >= 0; /* Compiler::set_private_globals */
+                vm->def_global(has_own ? own : name->chars, mod->nodes[i].value);
+                continue;
+            }
+            const int shared = vm->find_global(name->chars);
+            const int at = vm->def_global(own, mod->nodes[i].value);
+            if (at < 0)
+                return -1;
+            if (shared >= 0 && shared < globals_before)
+                to[(size_t)shared] = at;
         }
+        if (in_module)
+            repoint_globals(&vm->get_gc(), file, to.data(), globals_before);
         return 0;
     }
 

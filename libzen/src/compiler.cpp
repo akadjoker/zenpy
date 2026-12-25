@@ -2318,6 +2318,38 @@ namespace zen
         return class_written_count_ == kMaxClassWritten;
     }
 
+    /* `from math import *` in a module: the names that are something else outside it (the builtin pow, a function of the
+    ** program) are the module's own; the others stay shared, one global for all the modules that do the same. */
+    template <typename Add>
+    void Compiler::own_star_names(const Token &module, const Add &add)
+    {
+        char path[256];
+        if (module.length >= (int)sizeof(path))
+            return;
+        memcpy(path, module.start, (size_t)module.length);
+        path[module.length] = '\0';
+        const NativeLib *lib = vm_->find_lib(path);
+        const auto check = [&](const char *name, bool same) {
+            if (same)
+                return;
+            Token t = module;
+            t.start = name;
+            t.length = (int)strlen(name);
+            add(t);
+        };
+        for (int i = 0; lib && i < lib->num_functions; i++)
+        {
+            const int at = vm_->find_global(lib->functions[i].name);
+            const Value v = at >= 0 ? vm_->get_global(at) : val_nil();
+            check(lib->functions[i].name, at < 0 || (is_native(v) && as_native(v)->fn == lib->functions[i].fn));
+        }
+        for (int i = 0; lib && i < lib->num_constants; i++)
+        {
+            const int at = vm_->find_global(lib->constants[i].name);
+            check(lib->constants[i].name, at < 0 || values_equal(vm_->get_global(at), lib->constants[i].value));
+        }
+    }
+
     void Compiler::scan_module_vars(const char *source)
     {
         module_var_count_ = 0;
@@ -2403,6 +2435,11 @@ namespace zen
                 {
                     if (line[i].type == TOK_IMPORT)
                         names = true;
+                    else if (names && line[i].type == TOK_STAR)
+                    {
+                        if (module_namespace_ && i == from + 3)
+                            own_star_names(line[from + 1], [&](const Token &t) { add(defined, defined_count, t); });
+                    }
                     else if (names && line[i].type == TOK_IDENTIFIER)
                     {
                         const bool renamed = i + 1 < to && line[i + 1].type == TOK_IDENTIFIER &&
@@ -2572,6 +2609,12 @@ namespace zen
     void Compiler::global_slot_name(const char *name, int len, char *buf) const
     {
         int n = len < 255 ? len : 255;
+        if (eval_file_)
+        {
+            snprintf(buf, 512, "%.240s:%.*s", eval_file_, n, name);
+            if (vm_->find_global(buf) >= 0)
+                return;
+        }
         if (private_globals_ && current_file_ && is_module_var(name, len))
         {
             const int file = (int)strlen(current_file_) < 240 ? (int)strlen(current_file_) : 240;

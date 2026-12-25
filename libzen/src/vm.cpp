@@ -3732,6 +3732,16 @@ namespace zen
         };
     }
 
+    ObjString *VM::caller_file(bool *importing) const
+    {
+        const ObjFiber *f = current_fiber_;
+        const ObjFunc *fn = f && f->frame_count > 0 ? f->frames[f->frame_count - 1].func : nullptr;
+        ObjString *file = fn ? fn->source : nullptr;
+        for (int i = import_depth - 1; importing && file && i >= 0 && !*importing; i--)
+            *importing = import_frames[i].vm == this && strcmp(import_frames[i].file, file->chars) == 0;
+        return file;
+    }
+
     void VM::remember_script_module(int gidx)
     {
         if (gidx < 0)

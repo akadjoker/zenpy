@@ -901,6 +901,10 @@ namespace zen
         bool call_make_struct(Value *R, int a, int nargs, Value callee);
         void call_make_native_struct(Value *R, int a, int nargs, Value callee);
         ObjFunc *compile_eval_source(const char *source);
+    public:
+        /* The file of the script code running now (null without one), and whether it is a module still being imported. */
+        ObjString *caller_file(bool *importing = nullptr) const;
+    private:
         /* Innermost list.sort() in progress; slot 0 links to the one around it. */
         ObjArray *sort_hold_ = nullptr;
 

@@ -1088,6 +1088,39 @@ namespace
         }
     }
 
+    void repoint_globals(GC *gc, const ObjString *source, const int32_t *to, int count)
+    {
+        struct Job
+        {
+            const ObjString *source;
+            const int32_t *to;
+            int count;
+        } job = {source, to, count};
+        gc_for_each_obj(gc, [](Obj *o, void *ud) {
+            const Job &j = *(const Job *)ud;
+            ObjFunc *fn = (ObjFunc *)o;
+            if (o->type != OBJ_FUNC || fn->source != j.source)
+                return;
+            const auto moved = [&](int g) { return g < j.count && j.to[g] >= 0; };
+            for (int32_t i = 0; i < fn->code_count; i += instruction_words(fn->code[i]))
+            {
+                const OpCode op = (OpCode)ZEN_OP(fn->code[i]);
+                if (op == OP_SUPER_INVOKE) /* the third word is the index of the parent class */
+                {
+                    if (moved((int)fn->code[i + 2]))
+                        fn->code[i + 2] = (Instruction)j.to[fn->code[i + 2]];
+                    continue;
+                }
+                if (op != OP_GETGLOBAL && op != OP_SETGLOBAL && op != OP_GETGLOBAL_AUG && op != OP_SETGLOBAL_AUG &&
+                    op != OP_CALLGLOBAL)
+                    continue;
+                Instruction &w = fn->code[op == OP_CALLGLOBAL ? i + 1 : i];
+                if (moved(ZEN_BX(w)))
+                    w = ZEN_ENCODE_BX(ZEN_OP(w), ZEN_A(w), j.to[ZEN_BX(w)]);
+            }
+        }, &job);
+    }
+
     static ObjFunc *read_func(VM *vm, BytecodeReader &r, uint16_t minor, char *err, int err_len)
     {
         GC *gc = &vm->get_gc();

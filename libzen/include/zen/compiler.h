@@ -356,6 +356,8 @@ namespace zen
             module_namespace_ = on;
             private_globals_ = on;
         }
+        /* For eval: the names file has of its own ("<file>:<name>") are found before the shared ones. */
+        void set_eval_file(const char *file) { eval_file_ = file; }
         /* The dotted name an import gives the file, for `from . import x`. It must live as long as the compile. */
         void set_module_name(const char *name) { module_name_ = name; }
     private:
@@ -975,10 +977,13 @@ namespace zen
         const char *module_name_ = nullptr;
         bool private_globals_ = false;
         bool module_namespace_ = false;
+        const char *eval_file_ = nullptr;
         static const int kMaxModuleNames = 512;
         Token module_vars_[kMaxModuleNames];
         int module_var_count_ = 0;
         void scan_module_vars(const char *source);
+        template <typename Add>
+        void own_star_names(const Token &module, const Add &add);
         bool is_module_var(const char *name, int len) const;
         /* The class variables this file writes through a class (`Enemy.count += 1`, `cls.count = 0`, `type(self).n = 1`,
         ** `setattr(Enemy, "n", 1)`): found by reading the text once, when the first class body gives a value. */

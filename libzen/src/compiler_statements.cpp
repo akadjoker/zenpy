@@ -3590,9 +3590,19 @@ namespace zen
             /* Mirror `using`: open module and inject unqualified names. */
             vm_->open_lib_globals(lib);
             for (int i = 0; i < lib->num_functions; i++)
-                vm_->def_native(lib->functions[i].name, lib->functions[i].fn, lib->functions[i].arity);
+            {
+                const NativeReg &f = lib->functions[i];
+                char slot[512];
+                global_slot_name(f.name, (int)strlen(f.name), slot);
+                ObjString *shown = intern_string(gc_, f.name, (int)strlen(f.name));
+                vm_->def_global(slot, val_obj((Obj *)new_native(gc_, f.fn, f.arity, shown)));
+            }
             for (int i = 0; i < lib->num_constants; i++)
-                vm_->def_global(lib->constants[i].name, lib->constants[i].value);
+            {
+                char slot[512];
+                global_slot_name(lib->constants[i].name, (int)strlen(lib->constants[i].name), slot);
+                vm_->def_global(slot, lib->constants[i].value);
+            }
             return;
         }
 

@@ -2592,11 +2592,14 @@ namespace zen
     ** Returns nullptr when neither compile attempt succeeded. */
     ZEN_NOINLINE ObjFunc *VM::compile_eval_source(const char *source)
     {
+        const ObjString *file = caller_file();
         Compiler comp;
+        comp.set_eval_file(file ? file->chars : nullptr);
         ObjFunc *fn = comp.compile_eval(&gc_, this, source, "<eval>", /*silent=*/true);
         if (!fn)
         {
             Compiler comp2;
+            comp2.set_eval_file(file ? file->chars : nullptr);
             fn = comp2.compile_unkept(&gc_, this, source, "<eval>");
         }
         return fn;

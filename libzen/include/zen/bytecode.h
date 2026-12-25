@@ -45,6 +45,9 @@ namespace zen
     ObjFunc *load_bytecode_buffer(VM *vm, const uint8_t *data, size_t size,
                                   char *err = nullptr, int err_len = 0);
 
+    /* In every function of the file `source`, global i becomes global to[i] where to[i] >= 0 (`import *` in a module). */
+    void repoint_globals(GC *gc, const ObjString *source, const int32_t *to, int count);
+
     /* CRC-32 (IEEE) of data: the last 4 bytes of a .zbc from minor 25 on. */
     uint32_t bytecode_crc32(const uint8_t *data, size_t size, uint32_t crc = 0);
 

@@ -1,10 +1,11 @@
-# Small modules: warnings, types, platform, timeit, pprint, html, shlex, getopt, queue, binascii
+# Small modules: warnings, traceback, types, platform, timeit, pprint, html, shlex, getopt, queue, binascii
 
 Written in zen (`libzen/stdlib/`), with the names of Python's modules.
 
 | Module | What it has | Differences |
 |--------|-------------|-------------|
 | `warnings` | `warn`, `simplefilter`, `filterwarnings`, `resetwarnings`, `catch_warnings(record=...)` | the line on stderr is `UserWarning: text`, with no file or line; one filter for all categories |
+| `traceback` | `print_exc`, `format_exc`, `print_exception`, `format_exception`, `format_exception_only`, `extract_tb`, `format_list`, `format_tb`, `print_tb` | no `^^^^` line, no `print_stack`; `e.__traceback__` is a list (file, line, function, ...) |
 | `types` | `SimpleNamespace`, `FunctionType`, `LambdaType`, `MethodType`, `GeneratorType`, `NoneType` | the types are only for `isinstance` |
 | `platform` | `system`, `python_version`, `python_version_tuple`, `python_implementation`, `platform` | `platform()` is `system()` |
 | `timeit` | `timeit`, `repeat`, `default_timer` | takes functions, not text |

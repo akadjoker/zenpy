@@ -85,6 +85,7 @@ namespace zen
         expr_depth_ = 0;
         gc_ = gc;
         vm_ = vm;
+        vm_->note_script_globals();
 
         /* Pause GC during compilation — intermediate objects (strings,
            functions, constants) are not yet rooted and would be swept
@@ -1247,7 +1248,7 @@ namespace zen
         }
     }
 
-    int Compiler::add_local(const Token &name, int reg)
+    int Compiler::add_local(const Token &name, int reg, bool of_comprehension)
     {
         if (state_->local_count >= kMaxLocals)
         {
@@ -1255,7 +1256,7 @@ namespace zen
             return -1;
         }
         forget_free_refs(name);
-        for (int k = 0; k < state_->free_ref_count; k++)
+        for (int k = 0; k < state_->free_ref_count && !of_comprehension; k++) /* no other function sees that one */
         {
             const CompilerState::FreeRef &fr = state_->free_refs[k];
             if (fr.name_len != name.length || memcmp(fr.name, name.start, (size_t)name.length) != 0)
@@ -1675,11 +1676,11 @@ namespace zen
         if (reg != -1)
         {
             for (int i = 0; i < state_->local_count && has_nested_; i++)
-                if (Local &l = state_->locals[i]; l.reg == reg && l.unset)
+                if (Local &l = state_->locals[i]; l.reg == reg && (l.unset || (l.late && state_->unsure_reads.size())))
                 {
                     if (check(TOK_EQ) || check(TOK_WALRUS))
                         l.unset = false;
-                    else
+                    else if (l.unset || is_unsure_read(name))
                         need_value(reg, name, COLD_NEED_LOCAL);
                     break;
                 }
@@ -2500,6 +2501,25 @@ namespace zen
         return false;
     }
 
+    bool Compiler::is_nonlocal(const Token &name) const
+    {
+        for (int i = 0; i < state_->global_count; i++)
+            if (state_->globals[i].type == TOK_NONLOCAL && identifiers_equal(state_->globals[i], name))
+                return true;
+        return false;
+    }
+
+    /* The statements that bind a name without an `=` (for, def, class, import, except, del). False: the name is not
+    ** declared nonlocal here. */
+    bool Compiler::store_nonlocal(const Token &name, int reg)
+    {
+        const int upval = is_nonlocal(name) ? resolve_upvalue(state_, name) : -1;
+        if (upval < 0)
+            return false;
+        state_->emitter.emit_abc(OP_SETUPVAL, reg, upval, 0, name.line);
+        return true;
+    }
+
     /* =========================================================
     ** Operator precedence table
     ** ========================================================= */
@@ -3079,7 +3099,17 @@ namespace zen
                     continue;
                 prev_type = TOK_IDENTIFIER;
                 t = scan.next_token();
-                if (t.type == TOK_NEWLINE || t.type == TOK_SEMICOLON || t.type == TOK_EOF)
+                if (t.type == TOK_LPAREN && token_is(method, "property") && sig_reserve(1, 0))
+                {
+                    FuncSig sig = {};
+                    sig.owner = stack[nest - 1].name;
+                    sig.owner_len = stack[nest - 1].len;
+                    sig.name = alias.start;
+                    sig.name_len = alias.length;
+                    sig.decorated = kSigProperty;
+                    sigs_[sig_count_++] = sig;
+                }
+                else if (t.type == TOK_NEWLINE || t.type == TOK_SEMICOLON || t.type == TOK_EOF)
                     alias_signature(stack[nest - 1].name, stack[nest - 1].len, alias, method);
                 continue;
             }

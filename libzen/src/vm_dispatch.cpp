@@ -661,6 +661,26 @@ namespace zen
             *p = val_nil_bare();
     }
 
+    /* The values of a spread may lie above the registers of the frame, where the collector does not look and where a
+    ** native that calls a script would put its frame: the top goes over them, over the places its keywords may be moved
+    ** to and over their map, whose own register the values may have taken. It comes down by itself, when a script call of
+    ** this frame returns or at its next spread; until then the collector marks a few values more. */
+    static ZEN_NOINLINE bool cover_spread(ObjFiber *fiber, const CallFrame *frame, Value *end, ObjMap *keywords)
+    {
+        if (keywords)
+        {
+            Value *const map = end + 32;
+            if (map >= fiber->stack_end)
+                return false;
+            while (end < map)
+                *end++ = val_nil();
+            *end++ = val_obj((Obj *)keywords);
+        }
+        Value *const own = frame->base + frame->func->num_regs;
+        fiber->stack_top = end > own ? end : own;
+        return true;
+    }
+
     static inline const char *val_type_str(Value v)
     {
         switch (v.type)
@@ -953,21 +973,6 @@ namespace zen
         const int64_t x = to_integer(b), y = to_integer(c);
         *out = val_int(kind == 0 ? x | y : kind == 1 ? x & y : x ^ y);
         return true;
-    }
-
-    /* "<bound method Class.name>" -- what print()/str() show for obj.method. */
-    static int bound_method_label(Value v, char *buf, size_t cap)
-    {
-        ObjBoundMethod *bm = as_bound_method(v);
-        ObjString *mn = is_closure(bm->method) ? as_closure(bm->method)->func->name
-                      : is_native(bm->method) ? as_native(bm->method)->name : nullptr;
-        const char *cn = is_instance(bm->receiver) ? as_instance(bm->receiver)->klass->name->chars : nullptr;
-        /* Script methods are already named "Class.name" (the defining
-        ** class, as in Python); natives carry the bare name. */
-        if (mn && strchr(mn->chars, '.'))
-            cn = nullptr;
-        return snprintf(buf, cap, "<bound method %s%s%s>", cn ? cn : "", cn ? "." : "",
-                        mn ? mn->chars : "?");
     }
 
     static ZEN_NOINLINE void print_object(VM *vm, Value v)
@@ -1717,7 +1722,7 @@ namespace zen
             if (!found)
             {
                 if (name->length != 8 || memcmp(name->chars, "__name__", 8) != 0 || !module_name_of(mod)[0])
-                    return 0;
+                    return module_extra(mod, name->chars, out);
                 *out = val_obj((Obj *)make_string(module_name_of(mod)));
                 return 1;
             }
@@ -1892,6 +1897,18 @@ namespace zen
             *out = val_obj((Obj *)fn->name);
         else if (is("__dict__"))
             *out = val_obj((Obj *)func_attrs(&gc_, cl, true));
+        else if (is("__defaults__"))
+        {
+            for (int i = 0; i < fn->default_count; i++) /* one worked out at the def is in a variable of its own */
+                if (is_string(fn->defaults[i]) && as_string(fn->defaults[i])->chars[0] == '\x01')
+                    return false;
+            gc_pause(&gc_);
+            ObjArray *values = fn->default_count > 0 ? new_tuple(&gc_, fn->default_count) : nullptr;
+            for (int i = 0; i < fn->default_count; i++)
+                array_push(&gc_, values, fn->defaults[i]);
+            gc_resume(&gc_);
+            *out = values ? val_obj((Obj *)values) : val_nil();
+        }
         else
             return false;
         return true;
@@ -2078,6 +2095,8 @@ namespace zen
                 map_set(&gc_, mod, key, val);
             return 1;
         }
+        if (set_library_attr(receiver, name, val))
+            return 1;
         if (is_class(receiver)) /* `setattr(Cls, name, v)` */
         {
             ObjClass *klass = as_class(receiver);
@@ -2143,6 +2162,12 @@ namespace zen
                               klass->name->chars, name->chars);
                 return -1;
             }
+            for (int32_t fi = 0; fi < klass->num_fields; fi++) /* a hidden field of a native class (ClassBuilder::field) */
+                if (const ObjString *own = klass->field_names[fi]; own && !own->obj.interned && !strcmp(own->chars, name->chars))
+                {
+                    runtime_error("AttributeError: '%s' object has no attribute '%s'", klass->name->chars, name->chars);
+                    return -1;
+                }
             class_idx = klass->num_fields;
             klass->num_fields = class_idx + 1;
             gc_pause(&gc_);

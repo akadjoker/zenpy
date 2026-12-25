@@ -644,23 +644,17 @@ namespace zen
 
         int length = (int)(current_ - start_);
 
-        /* Check for f-string: f"..." or f'...' */
-        if (length == 1 && start_[0] == 'f' && !is_at_end() &&
-            (*current_ == '"' || *current_ == '\''))
+        /* f"...", r"..." and rf"...": the token keeps its prefix, so the compiler knows how to read the text. */
+        if (length <= 2 && !is_at_end() && (*current_ == '"' || *current_ == '\''))
         {
-            char q = advance_char();
-            Token t = scan_string(q);
-            t.type = TOK_FSTRING; /* mark as f-string for compiler */
-            return t;
-        }
-
-        /* Raw string r"..." : a TOK_STRING whose text keeps its prefix, so the
-        ** compiler knows not to process escapes. */
-        if (length == 1 && (start_[0] == 'r' || start_[0] == 'R') && !is_at_end() &&
-            (*current_ == '"' || *current_ == '\''))
-        {
-            char q = advance_char();
-            return scan_string(q);
+            const int first = tolower((unsigned char)start_[0]), last = tolower((unsigned char)start_[length - 1]);
+            if ((first == 'f' || first == 'r') && (last == 'f' || last == 'r') && (length == 1 || first != last))
+            {
+                Token t = scan_string(advance_char());
+                if (first == 'f' || last == 'f')
+                    t.type = TOK_FSTRING;
+                return t;
+            }
         }
 
         /* Single underscore is TOK_UNDERSCORE */

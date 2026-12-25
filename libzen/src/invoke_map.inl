@@ -239,15 +239,7 @@ default:
         goto op_call_shared;
     }
     if (!found)
-    {
-        if (map->is_module)
-        {
-            char text[900];
-            module_missing_attr_text(map, mname, text, (int)sizeof(text));
-            RT_ERROR("%s", text);
-        }
         goto op_invoke_extra;
-    }
     RT_ERROR("'%s' object is not callable", zen_type_name_of(callable));
 }
 }

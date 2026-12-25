@@ -408,6 +408,11 @@ namespace zen
         ** yielded value, false when it has finished or failed (had_error()
         ** tells which). Natives use it to consume a generator. */
         bool generator_next(ObjFiber *gen, Value *out, Value sent = val_nil());
+        /* The generators still suspended inside a try or a with are closed: their `finally` runs. The end of a program;
+        ** while it runs the collector closes those that nothing holds. */
+        void close_generators();
+        bool keep_dropped_generators(); /* for gc_collect */
+        bool at_safepoint() const { return at_safepoint_; }
         /* The call of a function with `yield` in it: a suspended fiber whose first
         ** frame holds `self` (null: a plain function) and the arguments, with
         ** defaults filled and *args packed as for any other call. Every path that
@@ -549,6 +554,11 @@ namespace zen
         /* The builtin names made when a script first reads them (slice, object, Ellipsis, NotImplemented, and iter and
         ** next as values); undefined for any other name. */
         Value late_builtin(const char *name);
+        Value handled_exception(int *below);
+        ObjMap *script_names(const char *file, bool module);
+        void note_script_globals() { if (!first_script_global_) first_script_global_ = num_globals_; }
+        bool prints_elsewhere() const { return !is_nil(print_to_); }
+        bool print_piece(const char *text, int len);
         bool is_late_builtin(Value v) const; /* iter, next, print: the compiler does their calls itself */
         bool is_not_implemented(Value v) const { return is_obj(v) && is_obj(not_implemented_) && v.as.obj == not_implemented_.as.obj; }
         bool is_callable(Value v);
@@ -718,6 +728,7 @@ namespace zen
         bool match_attr(Value v, Value *a);
         ZEN_FAILURE bool del_index_other(Value container, Value key);
         bool other_method(Value *slot, const char *name, int nargs);
+        bool builtin_dunder(Value *slot, const char *name, int nargs);
         ZEN_FAILURE Value free_method_value(Value receiver, Value marker);
         bool cold_op(int kind, Value *a, Value *b);
         ZEN_FAILURE bool seal_class(ObjClass *klass, ObjMap *keywords);
@@ -739,8 +750,14 @@ namespace zen
         void mark_late_builtins();
         ObjClass *slice_class_ = nullptr, *object_class_ = nullptr;
         Value ellipsis_ = val_nil(), not_implemented_ = val_nil();
-        static const int kLateNatives = 7; /* iter, next, print, property, exit, quit, ascii */
-        Value late_natives_[kLateNatives] = {val_nil(), val_nil(), val_nil(), val_nil(), val_nil(), val_nil(), val_nil()};
+        static const int kLateNatives = 9; /* iter, next, print, property, exit, quit, ascii, globals, sys.exc_info */
+        Value late_natives_[kLateNatives] = {val_nil(), val_nil(), val_nil(), val_nil(), val_nil(),
+                                             val_nil(), val_nil(), val_nil(), val_nil()};
+        Value print_to_ = val_nil(); /* sys.stdout when a script changed it, else None */
+        int first_script_global_ = 0; /* the globals below are the VM's own and the host's */
+        bool module_extra(ObjMap *module, const char *name, Value *out);
+        ZEN_FAILURE bool set_library_attr(Value receiver, ObjString *name, Value val);
+        ZEN_FAILURE bool print_elsewhere(Value v, int kind, bool newline);
         static const int kLateExceptions = 30;
         ObjClass *late_exceptions_[kLateExceptions] = {}; /* the classes of CPython that the VM never raises */
         ObjClass *late_exception(const char *name);
@@ -1003,7 +1020,8 @@ namespace zen
         bool delete_field(Value receiver, ObjString *name); /* `del obj.name`: raises as CPython */
         int instance_set_attr(Value receiver, ObjString *name, Value val);
         bool stores_back(ObjClass *klass, ObjString *name, Value val);
-        ZEN_FAILURE void operand_error(); /* why the arithmetic instruction at frame->ip cannot take its operands */
+        /* Why the arithmetic instruction at frame->ip cannot take its operands. True: it was xs += iterable, now done. */
+        ZEN_FAILURE bool operand_error();
 
         /* Intern a method name → slot index (0..255). Same name → same slot. */
         int intern_selector(const char *name, int len);
@@ -1022,6 +1040,11 @@ namespace zen
         int exit_status_ = 0;
 
         ZEN_COLD_CALL void gc_poll();
+        ZEN_COLD_CALL void gc_safepoint(); /* gc_poll() between two instructions of a script: the dropped generators are closed */
+        void close_quietly(ObjFiber *gen);
+        void drop_iterator(Value iterable, int reg);
+        bool closing_generators_ = false;
+        bool at_safepoint_ = false;
 
         NameIndex global_index_, selector_index_;
     };

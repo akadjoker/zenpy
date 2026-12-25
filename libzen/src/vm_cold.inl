@@ -260,6 +260,8 @@
                 return -1;
         }
         text += end;
+        if (is_nil(file) && vm->prints_elsewhere())
+            return vm->print_piece(text.c_str(), (int)text.size()) ? 0 : -1;
         if (is_nil(file))
         {
             zen_write(text.c_str(), text.size());
@@ -268,6 +270,49 @@
         Value out[2] = {val_obj((Obj *)vm->make_string(text.c_str(), (int)text.size())), file};
         vm->call_fn(vm->get_global(vm->find_global("__print_to__")), out, 2);
         return vm->had_error() ? -1 : 0;
+    }
+
+    /* sys.exc_info(): (type, value, traceback) of the except clause that is running. The third is what e.__traceback__
+    ** gives, the frames from the raise on, without those below the function that caught it. */
+    static int late_exc_info(VM *vm, Value *args, int)
+    {
+        GC *gc = &vm->get_gc();
+        int below;
+        const Value exc = vm->handled_exception(&below);
+        gc_pause(gc);
+        ObjArray *info = new_tuple(gc, 3);
+        Value trace = val_nil();
+        if (is_instance(exc))
+        {
+            vm->instance_attr(exc, vm->make_string("__traceback__"), &trace);
+            if (is_array(trace) && arr_count(as_array(trace)) > 3 * below)
+            {
+                ObjArray *near = new_array(gc);
+                for (int i = 0; i < arr_count(as_array(trace)) - 3 * below; i++)
+                    array_push(gc, near, as_array(trace)->data[i]);
+                trace = val_obj((Obj *)near);
+            }
+        }
+        array_push(gc, info, is_instance(exc) ? val_obj((Obj *)as_instance(exc)->klass) : val_nil());
+        array_push(gc, info, exc);
+        array_push(gc, info, trace);
+        gc_resume(gc);
+        args[0] = val_obj((Obj *)info);
+        return 1;
+    }
+
+    /* globals(): the names of the script (or of the module whose function asks) and what they hold now. A copy. */
+    static int late_globals(VM *vm, Value *args, int nargs)
+    {
+        if (nargs != 0)
+        {
+            vm->runtime_error("TypeError: globals() takes no arguments (%d given)", nargs);
+            return -1;
+        }
+        const ObjFiber *fiber = vm->current_fiber();
+        const ObjString *source = fiber && fiber->frame_count ? fiber->frames[fiber->frame_count - 1].func->source : nullptr;
+        args[0] = val_obj((Obj *)vm->script_names(source ? source->chars : "", false));
+        return 1;
     }
 
     static int late_property(VM *vm, Value *args, int nargs)
@@ -385,7 +430,8 @@
             return singleton(&not_implemented_, "NotImplementedType", not_implemented_str);
         static const struct { const char *name; NativeFn fn; } kNatives[kLateNatives] = {
             {"iter", late_iter}, {"next", late_next}, {"print", late_print}, {"property", late_property},
-            {"exit", late_exit}, {"quit", late_exit}, {"ascii", late_ascii}};
+            {"exit", late_exit}, {"quit", late_exit}, {"ascii", late_ascii}, {"globals", late_globals},
+            {"sys.exc_info", late_exc_info}};
         for (int i = 0; i < kLateNatives; i++)
         {
             if (strcmp(name, kNatives[i].name) != 0)
@@ -404,6 +450,122 @@
         return val_undefined_global();
     }
 
+    /* The global names of a file and their values. An imported module's are called "<file>:<name>". module: as a
+    ** module object, that reads and writes the names themselves. */
+    ObjMap *VM::script_names(const char *file, bool module)
+    {
+        const size_t len = strlen(file) < 240 ? strlen(file) : 240;
+        bool imported = false;
+        for (int gi = first_script_global_; gi < num_globals_ && !imported && len; gi++)
+            imported = !strncmp(global_names_[gi]->chars, file, len) && global_names_[gi]->chars[len] == ':';
+        gc_pause(&gc_);
+        ObjMap *names = new_map(&gc_);
+        names->is_module = module;
+        if (module)
+        {
+            names->slots = new_map(&gc_);
+            gc_write_barrier(&gc_, (Obj *)names, (Obj *)names->slots);
+            map_set(&gc_, names->slots, val_int(-1), val_obj((Obj *)make_string("__main__")));
+        }
+        for (int gi = 0; gi < num_globals_; gi++)
+        {
+            const char *name = global_names_[gi]->chars;
+            const Value v = globals_[gi];
+            const bool own_name = !imported && !strcmp(name, "__name__"); /* it is the main script's */
+            if (is_undefined_global(v) || name[0] == '\x01' ||
+                (gi < first_script_global_ && !own_name && !is_closure(v) && !is_instance(v)))
+                continue;
+            if (imported)
+            {
+                if (strncmp(name, file, len) || name[len] != ':')
+                    continue;
+                name += len + 1;
+            }
+            else if (strpbrk(name, ":."))
+                continue;
+            const Value key = val_obj((Obj *)make_string(name));
+            map_set(&gc_, names, key, v);
+            if (module)
+                map_set(&gc_, names->slots, key, val_int(gi));
+        }
+        gc_resume(&gc_);
+        return names;
+    }
+
+    /* What a module of the library has beside its table, made when a script asks: sys.exc_info, sys.modules. */
+    bool VM::module_extra(ObjMap *module, const char *name, Value *out)
+    {
+        bool sys;
+        map_get(module, val_obj((Obj *)make_string("setrecursionlimit")), &sys);
+        if (!sys || module->slots)
+            return false;
+        if (!strcmp(name, "exc_info"))
+            *out = late_builtin("sys.exc_info");
+        else if (!strcmp(name, "modules")) /* a new dict each time: what is put in it changes nothing */
+        {
+            gc_pause(&gc_);
+            ObjMap *all = new_map(&gc_);
+            *out = val_obj((Obj *)all);
+            for (int gi = 0; gi < num_globals_; gi++)
+                if (is_map(globals_[gi]) && as_map(globals_[gi])->is_module && !strpbrk(global_names_[gi]->chars, ":\x01") &&
+                    (find_lib(global_names_[gi]->chars) || as_map(globals_[gi])->slots))
+                    map_set(&gc_, all, val_obj((Obj *)global_names_[gi]), globals_[gi]);
+            map_set(&gc_, all, val_obj((Obj *)make_string("__main__")), val_obj((Obj *)script_names("", true)));
+            gc_resume(&gc_);
+        }
+        else
+            return false;
+        return true;
+    }
+
+    /* `sys.stdout = out`, or another name of a module of the library: the module's own functions do not look at it, but
+    ** print() writes to the new sys.stdout, until it is the first one again. False: not such a module. */
+    bool VM::set_library_attr(Value receiver, ObjString *name, Value val)
+    {
+        if (!is_map(receiver) || !as_map(receiver)->is_module || as_map(receiver)->slots)
+            return false;
+        ObjMap *module = as_map(receiver);
+        if (is_string(val))
+            val.as.obj->flags |= OBJ_FLAG_SHARED;
+        gc_pause(&gc_);
+        map_set(&gc_, module, val_obj((Obj *)intern_string(&gc_, name->chars, name->length)), val);
+        gc_resume(&gc_);
+        bool sys;
+        map_get(module, val_obj((Obj *)make_string("setrecursionlimit")), &sys);
+        if (sys && !strcmp(name->chars, "stdout"))
+            print_to_ = is_instance(val) && !strcmp(as_instance(val)->klass->name->chars, "StdoutStream") ? val_nil() : val;
+        return true;
+    }
+
+    /* print() while sys.stdout is an object of the script. */
+    bool VM::print_piece(const char *text, int len)
+    {
+        Value write;
+        const Value out = print_to_;
+        gc_pause(&gc_);
+        const int found = instance_attr(out, make_string("write"), &write);
+        Value piece = val_obj((Obj *)make_string(text, len));
+        gc_resume(&gc_);
+        if (found == 0)
+            runtime_error("AttributeError: '%s' object has no attribute 'write'", zen_type_name(out));
+        if (found > 0)
+            call_fn(write, &piece, 1);
+        return !had_error_;
+    }
+
+    /* OP_PRINT then: kind as its C, newline as its B. */
+    bool VM::print_elsewhere(Value v, int kind, bool newline)
+    {
+        if (kind != 1)
+        {
+            ct::String text;
+            zen_append_value(this, text, v, false);
+            if (had_error_ || !print_piece(text.c_str(), (int)text.size()))
+                return false;
+        }
+        return kind == 2 || print_piece(newline ? "\n" : " ", 1);
+    }
+
     bool VM::is_late_builtin(Value v) const
     {
         for (const Value &held : late_natives_)
@@ -420,6 +582,7 @@
             gc_mark_obj(&gc_, (Obj *)object_class_);
         gc_mark_value(&gc_, ellipsis_);
         gc_mark_value(&gc_, not_implemented_);
+        gc_mark_value(&gc_, print_to_);
         for (const Value &v : late_natives_)
             gc_mark_value(&gc_, v);
         for (ObjClass *k : late_exceptions_)
@@ -623,14 +786,42 @@
         return !had_error_;
     }
 
+    /* n.__str__(), xs.__len__() on a value of a builtin type is str(n), len(xs). False: no such name here. */
+    bool VM::builtin_dunder(Value *slot, const char *name, int nargs)
+    {
+        const Value v = slot[0];
+        const int len = (int)strlen(name) - 4;
+        if (len < 3 || len > 6 || memcmp(name, "__", 2) || strcmp(name + 2 + len, "__") ||
+            is_native(v) || is_class(v) || is_closure(v) || is_instance(v))
+            return false;
+        const ct::String plain(name + 2, (size_t)len);
+        if (!strstr(" str repr len hash bool int float abs round divmod format iter ", (" " + plain + " ").c_str()))
+            return false;
+        const int at = find_global(plain.c_str());
+        Value fn = at >= 0 ? get_global(at) : late_builtin(plain.c_str());
+        if (is_undefined_global(fn))
+            fn = late_builtin(plain.c_str());
+        slot[0] = call_fn(fn, slot, nargs + 1);
+        return true;
+    }
+
     /* slot[0].name(slot[1..]) for a method outside the tables of the opcode (or a form they do not take): the result
     ** goes to slot[0]. False: the error is set. */
     bool VM::other_method(Value *slot, const char *name, int nargs)
     {
         const Value receiver = slot[0];
         Value out;
+        if (is_map(receiver) && as_map(receiver)->is_module)
+        {
+            if (!module_missing_attr(as_map(receiver), make_string(name), &out))
+                return false;
+            slot[0] = call_fn(out, slot + 1, nargs);
+            return !had_error_;
+        }
         const int done = is_fiber(receiver) ? generator_method(as_fiber(receiver), name, slot + 1, nargs, &out)
                                             : zen_extra_method(this, receiver, name, slot + 1, nargs, &out);
+        if (done == 0 && builtin_dunder(slot, name, nargs))
+            return !had_error_;
         if (done == 0 && !is_closure(receiver)) /* a function may hold it: relay_function_call */
             runtime_error("AttributeError: '%s' object has no attribute '%s'", zen_type_name(receiver), name);
         if (done <= 0)
@@ -858,7 +1049,7 @@
         }
     }
 
-    void VM::operand_error()
+    bool VM::operand_error()
     {
         const CallFrame *frame = &current_fiber_->frames[current_fiber_->frame_count - 1];
         const uint32_t w = *frame->ip;
@@ -867,6 +1058,20 @@
         const Value a = frame->base[ZEN_B(w)], b = small ? val_int((int8_t)ZEN_C(w)) : frame->base[ZEN_C(w)];
         bool in_place = false;
         const char *const sign = arithmetic_sign(op, &in_place);
+        if (op == OP_ADD_AUG && is_array(a) && !is_tuple(a))
+        {
+            Value items = b;
+            if (is_fiber(b) || is_range(b) || is_set(b) || is_map(b) || (is_instance(b) && instance_iterable(b)))
+            {
+                if (!zen_spread_to_array(this, b, &items))
+                    return false;
+                list_extend(&gc_, as_array(a), items);
+                frame->base[ZEN_A(w)] = a;
+                return true;
+            }
+            runtime_error("TypeError: '%s' object is not iterable", zen_type_name(b));
+            return false;
+        }
         if (is_numeric_like(b) && (is_numeric_like(a) || (is_vec(a) && *sign == '/' && !sign[1])))
         {
             const bool real = is_float(a) || is_float(b);
@@ -890,6 +1095,7 @@
         else
             runtime_error("TypeError: unsupported operand type(s) for %s%s: '%s' and '%s'", sign, in_place ? "=" : "",
                           zen_type_name(a), zen_type_name(b));
+        return false;
     }
 
     /* The instruction at frame->ip has two ints and a result that does not fit in one. In CPython it is a longer int, and
@@ -1457,7 +1663,8 @@
         return found && is_map(members) ? as_map(members) : nullptr;
     }
 
-    /* The members in the order they were written, without the second names of a value. */
+    /* The members in the order they were written, without the second names of a value. A script reaches the dict
+    ** (Color.__members__) and may put anything in it: only what is a member counts. */
     bool VM::enum_list(Value v, Value *out)
     {
         ObjMap *members = enum_members(v);
@@ -1473,6 +1680,8 @@
         while (iter_step_table(members, pos, key) > 0)
         {
             const Value member = map_get(members, key, &found);
+            if (!is_instance(member) || !class_is_or_inherits(as_instance(member)->klass, as_class(v)))
+                continue;
             const Value name = as_instance(member)->fields[name_at], held = as_instance(member)->fields[value_at];
             if (flags && is_int(held) && (held.as.integer <= 0 || (held.as.integer & (held.as.integer - 1)) != 0))
                 continue;
@@ -1553,7 +1762,8 @@
             const Value name = val_obj((Obj *)klass->field_names[fi]);
             Value same = val_nil();
             for (int32_t i = 0; i < members->capacity && is_nil(same); i++)
-                if (members->nodes[i].hash != 0xFFFFFFFFu)
+                if (members->nodes[i].hash != 0xFFFFFFFFu && is_instance(members->nodes[i].value) &&
+                    as_instance(members->nodes[i].value)->klass == klass)
                 {
                     const Value held = as_instance(members->nodes[i].value)->fields[value_at];
                     if (held.type == value.type && (values_equal(held, value) || values_deep_equal(held, value)))
@@ -1861,7 +2071,8 @@
             const int32_t value_at = class_field_index(klass, "value");
             for (int32_t i = 0; i < members->capacity; i++)
             {
-                if (members->nodes[i].hash == 0xFFFFFFFFu)
+                if (members->nodes[i].hash == 0xFFFFFFFFu || !is_instance(members->nodes[i].value) ||
+                    !class_is_or_inherits(as_instance(members->nodes[i].value)->klass, klass))
                     continue;
                 const Value member = members->nodes[i].value, held = as_instance(member)->fields[value_at];
                 if (values_equal(member, value) || values_equal(held, value) ||
@@ -2310,6 +2521,11 @@
             return store_slice(this, *a, b, nullptr);
         case COLD_PROP_GET:
         case COLD_PROP_SET:
+            if (!is_callable(b[1]))
+            {
+                runtime_error("TypeError: property() needs functions, not %s", zen_type_name(b[1]));
+                return false;
+            }
             set_script_property(&gc_, as_class(*a), as_string(b[0]), b[1], kind == COLD_PROP_SET);
             return true;
         case COLD_FREE_METHOD:
@@ -2376,6 +2592,9 @@
                     return false;
             return true;
         }
+        case COLD_DROP_ITER:
+            drop_iterator(a[0], (int)(a - current_fiber_->frames[current_fiber_->frame_count - 1].base));
+            return !had_error_;
         case COLD_CAUSE:
             if (is_class(*a) && class_is_or_inherits(as_class(*a), exception_classes_[EXC_BASE]))
                 *a = make_instance(as_class(*a), nullptr, 0);

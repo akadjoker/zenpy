@@ -45,7 +45,7 @@ Always available in the `zen` binary.
 | [**pathlib, shutil, tempfile**](zenpy_pathlib.md) | `Path`; copy, move and remove folders; temporary files | |
 | [**fractions**](zenpy_fractions.md) | `Fraction` | 1 class |
 | [**threading**](zenpy_threading.md) | The locks, for one thread | |
-| [**warnings, types, platform, timeit, pprint, html, shlex, getopt, queue, binascii**](zenpy_small_modules.md) | The used part of each | |
+| [**warnings, traceback, types, platform, timeit, pprint, html, shlex, getopt, queue, binascii**](zenpy_small_modules.md) | The used part of each | |
 | [**datetime**](zenpy_datetime.md) | Dates, times and intervals | |
 | [**csv**](zenpy_csv.md) | Reading and writing CSV | |
 | [**statistics**](zenpy_statistics.md) | Mean, median, deviation, quantiles | |

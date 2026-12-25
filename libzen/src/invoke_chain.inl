@@ -79,6 +79,10 @@
                 if (arg_count < 1)
                     RT_ERROR("%s.%s() needs the instance as its first argument",
                              as_class(receiver)->name->chars, mname);
+                /* a native method reads the memory of its class: nothing else may come in as self */
+                if (is_native(fn) && !is_instance(args[0]) && as_class(receiver) != object_class_)
+                    RT_ERROR("TypeError: descriptor '%s' requires a '%s' object but received a '%s'", mname,
+                             as_class(receiver)->name->chars, zen_type_name(args[0]));
                 /* the method reads its fields by the class's slots: another class's instance would get them wrong */
                 if (is_instance(args[0]) && as_class(receiver) != object_class_ && !class_is_or_inherits(as_instance(args[0])->klass, as_class(receiver)))
                     RT_ERROR("TypeError: %s.%s() needs an instance of %s as self, got %s", as_class(receiver)->name->chars,

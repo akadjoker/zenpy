@@ -5,6 +5,7 @@
 #include "emitter.h"
 #include "object.h"
 #include "vm.h"
+#include <ct/vector.hpp>
 
 namespace zen
 {
@@ -133,6 +134,7 @@ namespace zen
         int scope_depth;    /* scope depth at loop entry */
         int breaks[64];     /* patch offsets for break jumps */
         int break_count;
+        int drop_reg; /* the iterable, made by a call: leaving the loop early closes a generator (COLD_DROP_ITER). -1: not one */
         /* A numeric for's step instruction sits after the body, so its
         ** `continue` is a forward jump patched once the body is done. */
         bool continue_forward;
@@ -232,6 +234,8 @@ namespace zen
         int reserved_count = 0;
         int reserve_depth = 0; /* loops, trys and withs around the code now compiled */
         int try_body_depth = 0; /* try bodies around the code now compiled */
+
+        ct::Vector<const char *> unsure_reads; /* see Compiler::FlowScan */
 
         /* Upvalues */
         Upvalue upvalues[kMaxUpvalues];
@@ -390,6 +394,10 @@ namespace zen
         bool has_walrus_ = false;
         bool has_nested_ = false; /* a def, class or lambda somewhere below the top level */
         void declare_late_locals();
+        struct FlowScan;
+        void find_unsure_reads();
+        void declare_late(const Token &name, bool unset);
+        bool is_unsure_read(const Token &name) const;
         void has_value(int reg);
         bool upvalue_is_late(const CompilerState *state, int upval) const;
         void need_value(int reg, const Token &name, int kind);
@@ -478,6 +486,7 @@ namespace zen
         void nested_class(const MethodDecorators &deco);
         bool several_fields(const Token &first);
         bool method_alias(const Token &name, int class_reg);
+        bool property_call(const Token &name, int class_reg);
         void decorated_class();
         void struct_declaration();
         void enum_declaration();
@@ -523,11 +532,13 @@ namespace zen
         void emit_return_value(int val_reg, int line);
         void emit_init_return(int val_reg, int line);
         void break_statement();
+        void drop_iterators(int from_loop, int line);
         void continue_statement();
         void pass_statement();
         void assert_statement();
         void del_statement();
         void del_target();
+        void del_nonlocal(const Token &name);
         bool write_through_dict(int obj, int reg);
         bool del_name();
         const char *del_stop_at_ = nullptr; /* `del a.b` / `del a[k]`: the parse of `a` stops at this `.` or `[` */
@@ -606,7 +617,7 @@ namespace zen
         void fstring_literal_one(Token token, int reg);
         void adjacent_strings(int reg);
         /* The pieces of an f-string body (also the nested fields of a format spec), concatenated into `reg`. */
-        void fstring_body(const char *raw, int raw_len, int line, int reg);
+        void fstring_body(const char *raw, int raw_len, int line, int reg, bool verbatim = false);
         int literal(Token token, int dest);
         int variable(Token token, int dest, AssignLevel can_assign);
         int unary(Token token, int dest);
@@ -798,7 +809,7 @@ namespace zen
 
         /* --- Variable declaration/assignment --- */
         int declare_local(const Token &name);
-        int add_local(const Token &name, int reg = -1);
+        int add_local(const Token &name, int reg = -1, bool of_comprehension = false);
         /* add_local() for a name that belongs to the whole function (Python has no block scope). */
         int add_function_local(const Token &name);
         /* A debugger sees the local from here on, once its value is in. */
@@ -833,7 +844,20 @@ namespace zen
             int star = -1; /* the item with a '*' */
             bool comma = false;
         };
+        /* The names of the pattern being compiled. A value waits in a register of its own, or in the subject's, until the
+        ** whole pattern has matched: a case that fails binds nothing, and no name is written over what is compared. */
+        struct MatchCaptures
+        {
+            static const int kMax = 64;
+            Token names[kMax];
+            int waits[kMax]; /* the register store_captures() takes the value from */
+            int count = 0;
+            int subject;
+        };
+        MatchCaptures *captures_ = nullptr;
         void declare_captures();
+        void capture(const Token &name, int from);
+        void store_captures();
         SequenceShape sequence_shape(bool bracket);
         void sequence_pattern(int subject, const SequenceShape &shape, MatchFails &fails);
         void mapping_pattern(int subject, MatchFails &fails);
@@ -904,7 +928,9 @@ namespace zen
         /* --- Helpers --- */
         bool identifiers_equal(const Token &a, const Token &b) const;
         ObjString *token_string(const Token &t);
-        bool is_declared_global(const Token &name) const;
+        bool is_declared_global(const Token &name) const; /* or nonlocal: no local of this function */
+        bool is_nonlocal(const Token &name) const;
+        bool store_nonlocal(const Token &name, int reg);
 
         /* --- State --- */
         GC *gc_;

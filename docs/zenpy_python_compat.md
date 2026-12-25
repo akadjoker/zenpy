@@ -54,7 +54,7 @@ def f(a, b=2, *args, **kw): ...
 f(1, 2, 3, x=4)            # kw == {"x": 4}
 f(*pair, **options)        # the same, with a list and a dict
 g = lambda x, k=2: x * k   # also lambda *a, **k
-def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after it stay positional too
+def h(x, *, flag=False): ... # flag by name only; a bare / is accepted, what stands before it can still be named
 ```
 
 - Keyword arguments to a function the compiler can see are placed at compile time, as before. To
@@ -66,8 +66,7 @@ def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after i
   when the `def` runs, as in Python; `lambda x, i=i: ...` in a loop keeps each `i`.
 - `*args` now works in `__init__`, and a class's methods inherit the operator methods
   (`__str__`, `__add__`, ...) of the class they extend.
-- Parameters after `*args` are keyword-only, with or without a default. Those after a bare `*` stay positional too, and a
-  missing one is reported with the count of arguments, not by name.
+- Parameters after `*args` or a bare `*` are keyword-only, with or without a default.
 - A `def` takes as many parameters and default values as it can have locals (200); a second `*name` is a
   `SyntaxError`. At most 32 defaults that are not literals, and 16 defaults in a `lambda`: more is a compile error.
 - The first parameter of a method is the receiver, whatever it is called: `def __init__(s): s.x = 1`,
@@ -84,7 +83,7 @@ def h(x, *, flag=False): ... # a bare * or / is accepted; the parameters after i
   A class is closed once it is defined: `A.method = f` is `RuntimeError: class 'A' is closed`. An instance whose class has
   `__call__` is called like a function.
 - `@property`, `@x.setter` and your own decorators work on methods, also above or below `@staticmethod` and
-  `@classmethod`. Not there: `@x.deleter`, `property(get, set)` as a call, a decorator on `__init__`, metaclasses.
+  `@classmethod`, and `x = property(get, set, delete)` in the class body. Not there: a decorator on `__init__`, metaclasses.
 
 ## Assignments and expressions
 
@@ -152,7 +151,11 @@ sign, `#`, `0`, width, `,` and `_`, precision, types `b c d e E f F g G n o s x 
   `asdict`, `astuple`, `replace`, `is_dataclass`, `InitVar` and `KW_ONLY`, not `make_dataclass` or `slots=`. The methods are written when the
   file is compiled, so a base that is a dataclass has to be in the same file. The fields of a `frozen=True` class are
   properties: `Point.x` on the class is not the default, and `object.__setattr__(self, "x", v)` does not exist.
-- `contextlib` has `contextmanager`, `closing`, `suppress`, `nullcontext` and `ContextDecorator`.
+- `contextlib` has `contextmanager`, `closing`, `suppress`, `nullcontext`, `ContextDecorator`, `redirect_stdout` and
+  `redirect_stderr`. `sys.stdout = obj` sends `print` to `obj.write`; another name set on a native module (`time.time = f`) is
+  what the script reads there, and the module's own functions do not see it.
+- `globals()` and `sys.modules` are copies: they read the names and the modules, and what is written in them changes nothing.
+- `f.__defaults__` is there when every default is a literal; there is no `__annotations__`, `__kwdefaults__` or `__module__`.
 - `errno` has the common codes and no `errorcode`. `io` has `StringIO` (positions count bytes), not `BytesIO`.
 - `__doc__` is there for the file and for classes, not for functions. `Cls.__bases__` and `Cls.__mro__` are lists.
 - `__file__` is the path the script was started with, not made absolute.
@@ -239,8 +242,9 @@ shows the file, the line, the function, the line of source and a caret under the
   that a function imports or defines is a global.
 - A keyword argument to a method of a receiver the compiler cannot type (`self.f.line(x, z=7)`, `mod.Cls().m(k=1)`) is
   matched by name when the call runs; it is never placed by looking at another class that has a method of that name.
-- A generator that is abandoned (a `break` out of the `for` over it, or the last reference gone) never runs
-  its `finally` or the `__exit__` of a `with` it is inside: there are no finalizers that run script code.
+- A generator left by a `break` or a `return` out of the `for` that called it runs its `finally` (and the `__exit__` of a
+  `with` it is inside) at once, as in Python. When another name held it, or an exception ended the loop, it runs at the
+  next collection that finds it unreachable (`gc.collect()` is one), or at the end of the program.
 - A file opened for writing and not closed is flushed when the collector frees it or when the VM ends, not when
   the last reference goes: use `with` or `close()` before reading it back.
 - `repr`, `==` and dict-key comparison of lists nested more than 1000 levels deep raise `RecursionError` (as CPython's
@@ -251,8 +255,9 @@ shows the file, the line, the function, the line of source and a caret under the
 - A key's `__eq__` that adds to or removes from the dict or set it is being looked up in raises `RuntimeError:
   dictionary changed size during a key comparison` (CPython restarts the lookup).
 - `throw()` on a generator stopped in a `yield from` raises at that line, not inside the generator it reads from.
-- `n += 1` in a function where `n` was never given a value is an `UnboundLocalError`, as in Python; a plain read of `n`
-  before that line in the same function sees the global.
+- A local read before it has a value (`n += 1` with no `n`, `if a: x = 1` and then `x`) is an `UnboundLocalError`, as in
+  Python. The compiler finds these reads in the text of the function: one that only follows a `with` whose object
+  swallowed an exception, or a loop taken again after a `del`, is not found and may give `None`.
 - A generator runs on its own 256-register stack: recursion inside a generator stops near 60 levels with
   `RecursionError` (Python: 1000). Generators resumed inside generators stop when the thread's C stack is nearly used
   up, also with `RecursionError`.
@@ -264,7 +269,7 @@ shows the file, the line, the function, the line of source and a caret under the
   passes them on.
 - `readline(size)` counts bytes.
 - A module is a dict: `math["pi"]` reads the name, where Python raises `TypeError`.
-- `x = property(f)` in a class body, a metaclass, a subclass of `int`, `float`, `str` or `set` and descriptors (`__get__`,
+- A metaclass, a subclass of `int`, `float`, `str` or `set` and descriptors (`__get__`,
   `__set__`, `__set_name__`) are compile errors or a `TypeError` that says so.
 - `class C(dict)`, `class C(list)` and `class C(tuple)` hold a plain dict, list or tuple in the attribute `_held_`, which
   `vars(obj)` shows. They work where the plain one does in scripts (`**obj`, `json.dumps`, `isinstance`, `match`, `==`, `sorted`...),

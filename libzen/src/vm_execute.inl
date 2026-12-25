@@ -255,7 +255,7 @@
         if (gc_.pause_depth == 0 && (gc_stress_due() || gc_.bytes_allocated > gc_.next_gc))                          \
         {                                                                      \
             SAVE_IP();                                                         \
-            gc_collect(this);                                                  \
+            gc_safepoint();                                                    \
             ip = frame->ip;                                                    \
             if (__builtin_expect(had_error_, 0))                               \
                 ERROR_EXIT();                                                  \
@@ -268,7 +268,7 @@
         if (__builtin_expect(gc_.bytes_allocated > gc_.next_gc, 0))            \
         {                                                                      \
             SAVE_IP();                                                         \
-            gc_poll();                                                         \
+            gc_safepoint();                                                    \
             ip = frame->ip;                                                    \
             if (__builtin_expect(had_error_, 0))                               \
                 ERROR_EXIT();                                                  \
@@ -983,9 +983,15 @@
                 if (n > 0 && !check_alloc((size_t)((int64_t)cnt * n) * sizeof(Value)))
                     ERROR_EXIT();
                 gc_pause(&gc_);
-                ObjArray *r = new_array(&gc_);
-                array_same_kind(r, src);
-                for (int64_t k = 0; k < n && cnt > 0; k++)
+                const bool grows = ZEN_OP(i) == OP_MUL_AUG && is_array(vb) && !is_tuple(vb); /* xs *= n: every alias sees it */
+                ObjArray *r = grows ? src : new_array(&gc_);
+                if (!grows)
+                    array_same_kind(r, src);
+                else if (n <= 0)
+                    src->end = src->data;
+                else
+                    array_reserve(&gc_, src, (int32_t)total64); /* it is read while it grows */
+                for (int64_t k = grows; k < n && cnt > 0; k++)
                     array_push_n(&gc_, r, src->data, cnt);
                 /* Rooted before the resume so the collection below cannot
                 ** take it.
@@ -1969,6 +1975,8 @@
                 for (int si = 0; si < arr_len; si++)
                     R[a + 1 + fixed + si] = arr->data[si];
                 nargs = fixed + arr_len;
+                if (!cover_spread(fiber, frame, &R[a + 1] + nargs, kwmap))
+                    RT_ERROR("stack overflow (data)");
             }
             Value callee = R[a];
             if (__builtin_expect(kwmap != nullptr && !is_native(callee) &&
@@ -3831,7 +3839,7 @@
                 map_set(&gc_, mod, val_obj((Obj *)name), val);
                 goto setfield_done;
             }
-            if (function_set_attr(receiver, name, val))
+            if (function_set_attr(receiver, name, val) || set_library_attr(receiver, name, val))
                 goto setfield_done;
             RT_ERROR("AttributeError: '%s' object has no attribute '%s'", zen_type_name_of(receiver), name->chars);
         setfield_done:
@@ -5088,6 +5096,8 @@
                 for (int si = 0; si < arr_len; si++)
                     R[base + 1 + fixed + si] = arr->data[si];
                 arg_count = fixed + arr_len;
+                if (!cover_spread(fiber, frame, &R[base + 1] + arg_count, skw))
+                    RT_ERROR("stack overflow (data)");
             }
 
             /* Resolve parent class from globals table */
@@ -5750,6 +5760,14 @@
         CASE(OP_PRINT)
         {
             uint32_t i = *ip;
+            if (__builtin_expect(!is_nil(print_to_), 0))
+            {
+                SAVE_IP();
+                if (!print_elsewhere(R[ZEN_A(i)], ZEN_C(i), ZEN_B(i) != 0))
+                    ERROR_EXIT();
+                LOAD_STATE();
+                NEXT();
+            }
             if (ZEN_C(i) != 1)
             { /* C=0: value + separator/newline; C=2: value only (print(sep=, end=)) */
                 SAVE_IP();
@@ -6455,8 +6473,10 @@
         op_operand_error:
             frame = &fiber->frames[fiber->frame_count - 1]; /* a method that ran may have moved it */
             SAVE_IP();
-            operand_error();
-            ERROR_EXIT();
+            if (!operand_error())
+                ERROR_EXIT();
+            LOAD_STATE();
+            NEXT();
 
         /* A call relay_call laid out again: from memory, so that the hot calls keep their registers. */
         call_relaid:

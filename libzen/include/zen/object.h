@@ -463,6 +463,7 @@ namespace zen
         int32_t *buckets;     /* bucket_count entries, -1 = empty */
         MapNode *nodes;       /* flat node array */
         bool is_module;       /* true = module map, skip built-in methods */
+        bool walked;          /* a loop has walked it: compacting would move the nodes under its position (map_alloc_node) */
         /* A .py module: name -> the global slot that holds that name now. The
         ** module's own functions read and write globals, so `mod.x` reads the
         ** slot and `mod.x = v` writes it; the entries of the map itself are
@@ -493,7 +494,6 @@ namespace zen
         int32_t free_head;
         int32_t *buckets;
         SetNode *nodes;
-        int32_t walk_count; /* size when the last walk of the set began (iter_steps.h) */
     };
 
     inline bool is_set(Value v) { return is_obj_type(v, OBJ_SET); }

@@ -287,6 +287,11 @@ shows the file, the line, the function, the line of source and a caret under the
 - `__new__` and `__init_subclass__` work, also through `super()` and with the keywords of the class statement; `object.__new__` of a
   class over a native one (an exception) is a `TypeError`.
 - `__getattr__` is asked only for an attribute that does not exist; `__getattribute__` is never called.
+- A `for` straight over `d.keys()`, `d.values()` or `d.items()` walks the dict itself and raises when its size changes; kept in a
+  name or given to a function (`enumerate(d.items())`) they are what the dict held at that moment.
+- `for k in d` where new keys take the place of old ones (the size stays) is a `RuntimeError` when a key more than the dict had
+  would come, as in CPython; in which small dicts CPython lets it pass depends on its table. Over `d.keys()`, `d.values()` and
+  `d.items()` the loop just ends there.
 - `d.keys()` and `d.items()` are lists that take `&`, `|`, `-`, `^` and `==` as Python's views do. They print as lists
   and do not follow later changes of the dict.
 - `class P(NamedTuple)` (from `typing`) gives a class with the methods of a namedtuple: `isinstance(p, tuple)` is `False`

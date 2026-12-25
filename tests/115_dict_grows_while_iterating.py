@@ -1,7 +1,6 @@
 # Adding entries to a dict or a set while walking it used to never end and ate all
-# the memory: the walk now stops where the table ended when it began and then
-# raises RuntimeError. Changing values, removing entries of a dict and walking a copy
-# work; a set whose size changes raises, as in CPython (tests/172).
+# the memory: the step after a change of size raises RuntimeError, as in CPython.
+# Changing values and walking a copy work.
 
 def grows(walk):
     n = []
@@ -51,14 +50,13 @@ def over_cleared_and_refilled(n):
             d[j] = j
         n.append(k)
 
-# a dict walks exactly the keys it had, then raises
+# the first step after the change raises
 assert grows(over_dict) == 1
-assert grows(over_iter) == 2
-assert grows(over_many) == 100
+assert grows(over_iter) == 1
+assert grows(over_many) == 1
 assert grows(over_cleared) == 1
-assert grows(over_cleared_and_refilled) == 2
-# a set walks its free nodes too, and raises at the end of the walk
-assert grows(over_set) > 0
+assert grows(over_cleared_and_refilled) == 1
+assert grows(over_set) == 1
 
 d = {"a": 1, "b": 2, "c": 3}
 seen = []
@@ -67,7 +65,7 @@ for k in d:
     seen.append(k)
 assert seen == ["a", "b", "c"] and d["c"] == 30
 
-for k in d:
+for k in list(d):
     if k != "a":
         del d[k]
 assert len(d) == 1
@@ -79,7 +77,7 @@ for k in d:
 assert len(d) == 2
 
 d = {"a": 1}
-for k in d.keys():
+for k in list(d.keys()):
     d[k + "x"] = 1
 assert len(d) == 2
 

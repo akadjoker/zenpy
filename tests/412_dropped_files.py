@@ -1,6 +1,7 @@
 # J66: a file written and dropped without close(): what reads the disk next finds the text (python3 closes it at once,
 # zen when it is collected, and what was written waits no longer than the next look at the disk)
 import gc
+import io
 import json
 import os
 import shutil
@@ -112,6 +113,16 @@ if os.path.exists("/dev/full"):
     full.close()
     with open("/dev/full") as f:
         assert f.read(3) == "\0\0\0"
+
+    if hasattr(io, "writebytes"): # zen only
+        for size in 1, 1000000:
+            assert fails(io.write, "/dev/full", "x" * size) == 28
+            assert fails(io.append, "/dev/full", "x" * size) == 28
+            assert fails(io.writebytes, "/dev/full", Uint8Array(size)) == 28
+        io.write("/dev/full", "")
+        io.write(p, "one")
+        io.append(p, " two")
+        assert text(p) == "one two"
 
 try:
     import subprocess

@@ -24,6 +24,7 @@
 #include "memory.h"
 #include "native_args.h"
 #include "text_internal.h"
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -59,6 +60,22 @@ namespace zen
         return 1;
     }
 
+    /* The result of the native: a disk that is full may say so only when the C library writes, in the close. No errno: a host
+    ** that gives no reason, and no error (see ZenIO). */
+    static int write_and_close(VM *vm, ZenFile f, const void *data, long size)
+    {
+        const ZenCallbacks &cb = vm->callbacks();
+        errno = 0;
+        int code = cb.io.write(f, data, size, cb.userdata) < size ? errno : 0;
+        errno = 0;
+        if (cb.io.close(f, cb.userdata) != 0 && !code)
+            code = errno;
+        if (!code)
+            return 0;
+        vm->runtime_error("%s: [Errno %d] %s", zen_os_error_class(code), code, strerror(code));
+        return -1;
+    }
+
     /* io.write(path, text) → nil */
     static int nat_write(VM *vm, Value *args, int nargs)
     {
@@ -68,9 +85,7 @@ namespace zen
         ZenFile f = cb.io.open(as_cstring(args[0]), "wb", cb.userdata);
         if (!f) { vm->runtime_error("OSError: io.write: cannot open '%s'", as_cstring(args[0])); return -1; }
         ObjString *data = as_string(args[1]);
-        cb.io.write(f, data->chars, (long)data->length, cb.userdata);
-        cb.io.close(f, cb.userdata);
-        return 0;
+        return write_and_close(vm, f, data->chars, (long)data->length);
     }
 
     /* io.append(path, text) → nil */
@@ -82,9 +97,7 @@ namespace zen
         ZenFile f = cb.io.open(as_cstring(args[0]), "ab", cb.userdata);
         if (!f) { vm->runtime_error("OSError: io.append: cannot open '%s'", as_cstring(args[0])); return -1; }
         ObjString *data = as_string(args[1]);
-        cb.io.write(f, data->chars, (long)data->length, cb.userdata);
-        cb.io.close(f, cb.userdata);
-        return 0;
+        return write_and_close(vm, f, data->chars, (long)data->length);
     }
 
     /* io.readbytes(path) → Uint8Array */
@@ -116,9 +129,7 @@ namespace zen
         if (!f) { vm->runtime_error("OSError: io.writebytes: cannot open '%s'", as_cstring(args[0])); return -1; }
         ObjBuffer *buf = as_buffer(args[1]);
         int elem_sz = buffer_elem_size[buf->btype];
-        cb.io.write(f, buf->data, (long)(buf->count * elem_sz), cb.userdata);
-        cb.io.close(f, cb.userdata);
-        return 0;
+        return write_and_close(vm, f, buf->data, (long)(buf->count * elem_sz));
     }
 
     /* io.exists(path) → bool */

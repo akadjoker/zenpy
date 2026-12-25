@@ -286,7 +286,7 @@ com o texto ainda no buffer do C. Pior: com `open(p, "w")` duas vezes, o texto d
   fechado. `write`, `writelines`, `seek` e `tell` também o dizem quando é neles que o texto se perde. Um ficheiro que o coletor fecha não diz nada.
   Depois de uma perda, `flush` e `close` repetem o erro até fechar, porque o C deita fora o que não conseguiu escrever (o CPython guarda e tenta
   de novo). Um pipe, que não se pode mover, não é erro. Um hospedeiro cujo `ZenIO` falhe sem pôr `errno` fica como estava: sem erro.
-- `io.write`, `io.append` e `io.writebytes` (da zen, não do Python) continuam a não dizer que o disco encheu.
+- `io.write`, `io.append` e `io.writebytes` (da zen, não do Python) dão o mesmo erro.
 - Diferença que fica: um ficheiro **ainda aberto** também é entregue, onde o CPython guarda o texto até ao `flush()`.
 - Não cobre um nativo do hospedeiro que abra o caminho por si, nem `http.download`.
 - Teste: `tests/412_dropped_files.py`. `lib_file` contra `dcb4866`: +0,49 % de instruções (+0,08 % antes do disco cheio).

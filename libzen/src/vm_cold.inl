@@ -592,7 +592,7 @@
     {
         const size_t len = strlen(file) < 240 ? strlen(file) : 240;
         bool imported = false;
-        for (int gi = first_script_global_; gi < num_globals_ && !imported && len; gi++)
+        for (int gi = first_script_global_ > 0 ? first_script_global_ : 0; gi < num_globals_ && !imported && len; gi++)
             imported = !strncmp(global_names_[gi]->chars, file, len) && global_names_[gi]->chars[len] == ':';
         gc_pause(&gc_);
         ObjMap *names = new_map(&gc_);

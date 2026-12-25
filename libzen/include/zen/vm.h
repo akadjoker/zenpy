@@ -577,7 +577,7 @@ namespace zen
         bool import_from(Value *module, ObjString *path);
         bool as_index(Value *v);
         ZEN_FAILURE bool range_arguments(Value *v);
-        void note_script_globals() { if (!first_script_global_) first_script_global_ = num_globals_; }
+        void note_script_globals() { if (first_script_global_ < 0) first_script_global_ = num_globals_; }
         bool prints_elsewhere() const { return !is_nil(print_to_); }
         bool print_piece(const char *text, int len);
         bool is_late_builtin(Value v) const; /* iter, next, print: the compiler does their calls itself */
@@ -792,7 +792,7 @@ namespace zen
         Value late_natives_[kLateNatives] = {val_nil(), val_nil(), val_nil(), val_nil(), val_nil(),
                                              val_nil(), val_nil(), val_nil(), val_nil(), val_nil()};
         Value print_to_ = val_nil(); /* sys.stdout when a script changed it, else None */
-        int first_script_global_ = 0; /* the globals below are the VM's own and the host's */
+        int first_script_global_ = -1; /* the globals below are the VM's own and the host's; -1: no script yet */
         bool module_extra(ObjMap *module, const char *name, Value *out);
         ZEN_FAILURE bool set_library_attr(Value receiver, ObjString *name, Value val);
         ZEN_FAILURE bool print_elsewhere(Value v, int kind, bool newline);

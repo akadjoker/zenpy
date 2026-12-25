@@ -211,8 +211,8 @@ tipo. O que ficou é código espalhado: a função maior é o tradutor, com 5,7 
 - `ZEN_SMALL_BEGIN` / `ZEN_SMALL_END` (`common.h`, só clang): o que um script chama uma vez fica pequeno e os ciclos do mesmo ficheiro ficam a
   `-O3`. Uma função guarda o atributo da **primeira declaração**: uma declaração antecipada dentro da zona faz lenta a função lá fora (aconteceu no `json`).
 - Os ficheiros que esperam pelo sistema vão a `-Oz`. O compilador fica em `-Os`: a `-Oz` os `import` pediam 18 % mais instruções.
-- Os comentários dos módulos `.py` entram como linhas vazias (os números das linhas ficam). **Num módulo de `stdlib`, uma linha de um texto de
-  várias linhas não pode começar por `#`.**
+- Os comentários dos módulos `.py` entram como linhas vazias (os números das linhas ficam). O que está entre aspas triplas fica como está; onde o
+  `embed_modules.cmake` não o distingue (aspas triplas depois de `#` ou de outra aspa na linha), a construção para e diz o ficheiro e a linha.
 
 ### Velocidade
 

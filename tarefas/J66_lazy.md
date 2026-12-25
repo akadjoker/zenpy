@@ -266,7 +266,12 @@ Nuvem, corrida `51730269219`, contra `dcb4866`. Instruções; os programas estã
 | `lazy_small` (`a, b = map(int, ...)`) | +40 % | +26 % | cerca de 430 por chamada: as duas alocações |
 
 O segundo passo foi `iterator_drain` (uma só volta para tudo o que gasta o iterador inteiro) e um passo mais curto. O resto dos 47 programas fica
-entre -0,9 % e +0,1 %. O `zen` sem símbolos tem o mesmo tamanho que o de base (1 191 664; o código cresceu cerca de 1 KB na primeira versão, dentro da folga da página).
+entre -0,9 % e +0,1 %.
+
+Tamanho do código (`text`, `zen` normal): 1 153 942 na base, 1 154 897 com a primeira versão (+955 bytes, só esta mudança), 1 158 929 em `00e8845`.
+O segundo passo e o `ed6dd09` da VM somam 2 764 bytes na mesma corrida e não os separei: os iteradores custam entre 1,0 e 3,7 KB (o limite era 3).
+O ficheiro sem símbolos ficou igual (1 191 664), por causa do alinhamento das secções.
+
 ## 8. O ficheiro escrito e largado sem `close()`
 
 `open(p, "w").write("data"); print(open(p).read())` dava `''`: o CPython fecha o ficheiro logo que ninguém o segura, a zen só quando o coletor passa,

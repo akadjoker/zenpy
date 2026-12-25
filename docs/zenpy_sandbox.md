@@ -83,14 +83,12 @@ vm.set_strict(true);          // open, io, os are still there
 
 | Script | Default | With `set_strict(true)` (or `set_sandbox(true)`) |
 |--------|---------|---------------------------------------------------|
-| `print(naoexiste)` | `None` | `NameError: name 'naoexiste' is not defined` |
+| `print(naoexiste)` | `NameError: name 'naoexiste' is not defined` always | the same |
 | `a, b = [1, 2, 3]` | `ValueError: too many values to unpack` always (since the `OP_UNPACK` change; it never needed a switch) | the same |
-| `1 + 'a'`, `'a' + 1`, `s + 1` | the string `1a` | `TypeError: unsupported operand type(s) for +: 'int' and 'str'` / `can only concatenate str (not "int") to str` |
-| `obj + 'a'` (an instance without `__add__`) | the text of `obj` joined with `a` | `TypeError: unsupported operand type(s) for +` |
+| `1 + 'a'`, `'a' + 1`, `'a' + obj` | `TypeError` always, in Python's words | the same |
 | `dir(x)` | works for modules, classes and instances | the same; a name that is not defined in the script is the `NameError` above |
 
-`1 + 'a'` stays the concatenation outside strict mode on purpose: scripts that were written for it
-(`"n=" + 5`) still run. `f"..."` and `str(x) + 'a'` are not affected. `vm.strict()` tells the state; it is
+`vm.strict()` tells the state; it is
 true when either `set_strict` or `set_sandbox` is on. `for a, b in ...` is not checked yet.
 
 ## Two VMs, two threads

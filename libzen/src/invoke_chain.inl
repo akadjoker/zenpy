@@ -39,7 +39,12 @@
                 ** instance passed by hand — `Base.__init__(self, x)`. */
                 Value fn;
                 if (!find_method_in_chain(as_class(receiver), method, &fn))
-                    RT_ERROR("class '%s' has no method '%s'", as_class(receiver)->name->chars, mname);
+                {
+                    SAVE_IP();
+                    if (relay_field_call(method, &R[base], base, arg_count, nresults, kwmap))
+                        goto call_relaid;
+                    ERROR_EXIT();
+                }
                 if (is_free_method(fn)) /* made by a decorator: called with the arguments as they are */
                 {
                     SAVE_IP();
@@ -75,7 +80,7 @@
                     RT_ERROR("%s.%s() needs the instance as its first argument",
                              as_class(receiver)->name->chars, mname);
                 /* the method reads its fields by the class's slots: another class's instance would get them wrong */
-                if (is_instance(args[0]) && !class_is_or_inherits(as_instance(args[0])->klass, as_class(receiver)))
+                if (is_instance(args[0]) && as_class(receiver) != object_class_ && !class_is_or_inherits(as_instance(args[0])->klass, as_class(receiver)))
                     RT_ERROR("TypeError: %s.%s() needs an instance of %s as self, got %s", as_class(receiver)->name->chars,
                              mname, as_class(receiver)->name->chars, as_instance(args[0])->klass->name->chars);
                 SAVE_IP();

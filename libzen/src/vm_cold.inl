@@ -144,6 +144,16 @@
         return 1;
     }
 
+    static int slice_eq(VM *vm, Value *args, int n)
+    {
+        const ObjInstance *a = as_instance(args[-1]), *b = n > 0 && is_instance(args[0]) ? as_instance(args[0]) : nullptr;
+        bool same = b && b->klass == a->klass;
+        for (int i = 0; i < 3 && same; i++)
+            same = values_deep_equal(a->fields[i], b->fields[i]);
+        args[0] = val_bool(same);
+        return vm->had_error() ? -1 : 1;
+    }
+
     static int slice_str(VM *vm, Value *args, int)
     {
         const ObjInstance *self = as_instance(args[-1]);
@@ -175,7 +185,7 @@
     {
         if (nargs != 1)
         {
-            vm->runtime_error("TypeError: iter(callable, sentinel) is not supported; use a while loop");
+            vm->runtime_error("TypeError: iter(call, sentinel) has to be written as a call of iter, not of another name for it");
             return -1;
         }
         Value it;
@@ -275,7 +285,39 @@
         return 1;
     }
 
-    static int object_new(VM *vm, Value *args, int nargs);
+    /* repr() with what is not ASCII escaped */
+    static int late_ascii(VM *vm, Value *args, int nargs)
+    {
+        if (nargs != 1)
+        {
+            vm->runtime_error("TypeError: ascii() takes exactly one argument (%d given)", nargs);
+            return -1;
+        }
+        ct::String text, out;
+        zen_append_value(vm, text, args[0], true);
+        if (vm->had_error())
+            return -1;
+        const unsigned char *s = (const unsigned char *)text.c_str(), *const end = s + text.size();
+        while (s < end)
+        {
+            const int more = *s < 0xC0 ? 0 : *s < 0xE0 ? 1 : *s < 0xF0 ? 2 : 3;
+            if (*s < 0x80 || more == 0 || end - s <= more)
+            {
+                out.push_back((char)*s++);
+                continue;
+            }
+            uint32_t c = *s++ & (0x3Fu >> more);
+            for (int i = 0; i < more; i++)
+                c = c << 6 | (*s++ & 0x3Fu);
+            char buf[16];
+            snprintf(buf, sizeof buf, c < 0x100 ? "\\x%02x" : c < 0x10000 ? "\\u%04x" : "\\U%08x", (unsigned)c);
+            out += buf;
+        }
+        args[0] = val_obj((Obj *)vm->make_string(out.c_str(), (int)out.size()));
+        return 1;
+    }
+
+    static void add_object_methods(VM *vm, ObjClass *object);
 
     static int late_exit(VM *vm, Value *args, int nargs)
     {
@@ -286,7 +328,7 @@
     }
 
     /* A native method put in a class by hand: interning a selector for it would move the slots a .zbc file numbers. */
-    static void add_hidden_method(VM *vm, ObjClass *k, const char *name, NativeFn fn, int arity)
+    static void add_hidden_method(VM *vm, ObjClass *k, const char *name, NativeFn fn, int arity, bool operators = true)
     {
         GC *gc = &vm->get_gc();
         const int len = (int)strlen(name);
@@ -295,7 +337,7 @@
         const Value nat = val_obj((Obj *)new_native(gc, fn, arity, s));
         map_set(gc, k->methods, val_obj((Obj *)s), nat);
         const int slot = operator_slot_for_name(name, len);
-        if (slot >= 0)
+        if (slot >= 0 && operators)
             k->operator_slots[slot] = nat;
         gc_resume(gc);
     }
@@ -307,6 +349,7 @@
             slice_class_ = def_class("slice").field("start").field("stop").field("step").method("__init__", slice_init, -1).end(false);
             add_hidden_method(this, slice_class_, "indices", slice_indices, 1);
             add_hidden_method(this, slice_class_, "__str__", slice_str, 0);
+            add_hidden_method(this, slice_class_, "__eq__", slice_eq, -1);
         }
         return slice_class_;
     }
@@ -331,7 +374,8 @@
             if (!object_class_)
             {
                 object_class_ = def_class("object").end(false);
-                add_hidden_method(this, object_class_, "__new__", object_new, -1);
+                /* not in the operator slots: object() == x and hash(object()) stay the VM's own */
+                add_object_methods(this, object_class_);
             }
             return val_obj((Obj *)object_class_);
         }
@@ -341,7 +385,7 @@
             return singleton(&not_implemented_, "NotImplementedType", not_implemented_str);
         static const struct { const char *name; NativeFn fn; } kNatives[kLateNatives] = {
             {"iter", late_iter}, {"next", late_next}, {"print", late_print}, {"property", late_property},
-            {"exit", late_exit}, {"quit", late_exit}};
+            {"exit", late_exit}, {"quit", late_exit}, {"ascii", late_ascii}};
         for (int i = 0; i < kLateNatives; i++)
         {
             if (strcmp(name, kNatives[i].name) != 0)
@@ -491,6 +535,17 @@
                 raise_key_error(key);
             return found;
         }
+        if (is_class(container)) /* Stack[int]() of a Generic, Callable[[int], str]: types say nothing at run time */
+        {
+            Value hook;
+            *out = container;
+            if (find_method_in_chain(as_class(container), intern_string(&gc_, "__class_getitem__", 17), &hook))
+            {
+                Value arg = key;
+                *out = call_fn_bound(is_free_method(hook) ? as_bound_method(hook)->method : hook, true, container, &arg, 1);
+            }
+            return !had_error_;
+        }
         if (is_array(container))
             runtime_error("list indices must be integers or slices, not %s", zen_type_name(key));
         else if (is_string(container))
@@ -504,9 +559,13 @@
         return false;
     }
 
+    static bool store_slice(VM *vm, Value container, const Value *bounds, const Value *values);
+
     /* container[key] = val for the same keys, a list or a buffer. */
     bool VM::set_index_other(Value container, Value key, Value val)
     {
+        if (is_array(container) && slice_class_ && is_instance(key) && as_instance(key)->klass == slice_class_)
+            return store_slice(this, container, as_instance(key)->fields, &val);
         const int own = is_instance(key) ? index_of(container, &key) : 0;
         if (own < 0)
             return false;
@@ -541,6 +600,8 @@
     {
         if (is_array(container))
         {
+            if (slice_class_ && is_instance(key) && as_instance(key)->klass == slice_class_)
+                return store_slice(this, container, as_instance(key)->fields, nullptr);
             if (key.type == VAL_BOOL && (int32_t)key.as.boolean < arr_count(as_array(container)))
             {
                 array_remove(as_array(container), (int32_t)key.as.boolean);
@@ -964,9 +1025,14 @@
 
     /* The class builds its instances with a native __init__ or, without any __init__, a native constructor: both read
     ** their keyword arguments themselves. */
+    static Value class_init(const ObjClass *k, int init_slot)
+    {
+        return init_slot >= 0 && init_slot < k->vtable_size ? k->vtable[init_slot] : val_nil();
+    }
+
     static bool class_is_native_made(const ObjClass *k, int init_slot)
     {
-        const Value init = init_slot >= 0 && init_slot < k->vtable_size ? k->vtable[init_slot] : val_nil();
+        const Value init = class_init(k, init_slot);
         if (!is_nil(init))
             return is_native(init);
         while (k && !k->native_ctor)
@@ -1116,6 +1182,15 @@
         {
             if (class_is_native_made(as_class(callee), init_selector_))
                 return construct_native_kw(as_class(callee), slot, nargs, kw) ? 2 : 0;
+            Value made_by;
+            if (!as_class(callee)->constructable && kw && is_nil(class_init(as_class(callee), init_selector_)) &&
+                find_method_in_chain(as_class(callee), intern_string(&gc_, "__new__", 7), &made_by) && is_closure(made_by))
+            {
+                slot[0] = callee; /* its first parameter */
+                int count = nargs + 1;
+                return bind_keyword_args(as_closure(made_by)->func, slot, &count, kw, current_fiber_->stack_end) &&
+                               construct_other(as_class(callee), slot, count - 1) ? 2 : 0;
+            }
             runtime_error("TypeError: %s() takes no arguments", as_class(callee)->name->chars);
         }
         else if (is_bound_method(callee))
@@ -1125,12 +1200,23 @@
         return 0;
     }
 
+    void VM::add_error(Value a, Value b, bool in_place)
+    {
+        const char *const type = is_string(a) ? "str" : is_array(a) ? zen_type_name(a) : nullptr;
+        if (type)
+            runtime_error("TypeError: can only concatenate %s (not \"%s\") to %s", type, zen_type_name(b), type);
+        else
+            runtime_error("TypeError: unsupported operand type(s) for %s: '%s' and '%s'", in_place ? "+=" : "+",
+                          zen_type_name(a), zen_type_name(b));
+    }
+
     /* obj.name(...) with no method of that name: a field, or a property, that holds something callable. */
     bool VM::relay_field_call(ObjString *name, Value *slot, int a, int nargs, int nresults, ObjMap *kw)
     {
-        ObjInstance *inst = as_instance(slot[0]);
+        const bool of_class = is_class(slot[0]); /* Cls.name(...): a class variable */
+        const char *const owner = (of_class ? as_class(slot[0]) : as_instance(slot[0])->klass)->name->chars;
         Value held;
-        int found = instance_field_callee(this, inst, name, &held);
+        int found = of_class ? 0 : instance_field_callee(this, as_instance(slot[0]), name, &held);
         if (found == 0)
         {
             found = instance_attr(slot[0], name, &held);
@@ -1142,10 +1228,11 @@
         if (found <= 0)
         {
             if (found < 0)
-                runtime_error("'%s.%s' is not callable (it holds %s)", inst->klass->name->chars, name->chars,
-                              zen_type_name(held));
+                runtime_error("'%s.%s' is not callable (it holds %s)", owner, name->chars, zen_type_name(held));
+            else if (of_class)
+                runtime_error("AttributeError: class '%s' has no method '%s'", owner, name->chars);
             else
-                runtime_error("'%s' has no method '%s'", inst->klass->name->chars, name->chars);
+                runtime_error("'%s' has no method '%s'", owner, name->chars);
             return false;
         }
         slot[0] = held;
@@ -1227,6 +1314,8 @@
 
     /* ---- what the end of a class statement checks and makes: enum and abc ---- */
 
+    static const char *const kPlainMethods[STANDS_FOR_COUNT] = {nullptr, "__as_dict__", "__as_list__", "__as_tuple__", "__as_str__", "__as_int__"};
+
     static bool class_answers(GC *gc, ObjClass *k, const char *method)
     {
         Value v;
@@ -1305,7 +1394,8 @@
         ObjMap *members = enum_members(v);
         if (!members)
             return false;
-        const int32_t name_at = class_field_index(as_class(v), "name");
+        const int32_t name_at = class_field_index(as_class(v), "name"), value_at = class_field_index(as_class(v), "value");
+        const bool flags = class_answers(&gc_, as_class(v), "__flag__"); /* only the ones of a single bit */
         gc_pause(&gc_);
         ObjArray *list = new_array(&gc_);
         int64_t pos = 0;
@@ -1314,7 +1404,9 @@
         while (iter_step_table(members, pos, key) > 0)
         {
             const Value member = map_get(members, key, &found);
-            const Value name = as_instance(member)->fields[name_at];
+            const Value name = as_instance(member)->fields[name_at], held = as_instance(member)->fields[value_at];
+            if (flags && is_int(held) && (held.as.integer <= 0 || (held.as.integer & (held.as.integer - 1)) != 0))
+                continue;
             if (is_string(name) && values_equal(name, key))
                 array_push(&gc_, list, member);
         }
@@ -1362,7 +1454,31 @@
                 continue;
             Value value = klass->field_defaults[fi];
             if (is_instance(value) && class_answers(&gc_, as_instance(value)->klass, "__enum_auto__"))
+            {
                 value = val_int(next_auto);
+                Value made_by;
+                if (find_method_in_chain(klass, intern_string(&gc_, "_generate_next_value_", 21), &made_by))
+                {
+                    if (is_free_method(made_by))
+                        made_by = as_bound_method(made_by)->method;
+                    gc_pause(&gc_);
+                    ObjArray *last = new_array(&gc_);
+                    for (int32_t k = 0; k < fi; k++)
+                        if (klass->field_names[k] && is_instance(klass->field_defaults[k]) &&
+                            as_instance(klass->field_defaults[k])->klass == klass)
+                            array_push(&gc_, last, as_instance(klass->field_defaults[k])->fields[value_at]);
+                    gc_resume(&gc_);
+                    Value args[4] = {val_obj((Obj *)klass->field_names[fi]), val_int(1), val_int(arr_count(last)), val_obj((Obj *)last)};
+                    const int alive = ref(args[3]);
+                    value = call_fn_bound(made_by, true, val_obj((Obj *)klass), args, 4); /* the unused receiver of a static method */
+                    unref(alive);
+                    if (had_error_)
+                        return false;
+                    klass->field_defaults[fi] = value; /* alive while __init__ runs */
+                    if (is_obj(value))
+                        gc_write_barrier(&gc_, (Obj *)klass, value.as.obj);
+                }
+            }
             if (is_int(value) && value.as.integer >= next_auto)
                 next_auto = value.as.integer + 1;
             const Value name = val_obj((Obj *)klass->field_names[fi]);
@@ -1401,8 +1517,8 @@
         return true;
     }
 
-    /* The last instruction of a class statement. */
-    bool VM::seal_class(ObjClass *klass)
+    /* The last instruction of a class statement. keywords: of `class Square(Shape, tag="sq")`, for __init_subclass__. */
+    bool VM::seal_class(ObjClass *klass, ObjMap *keywords)
     {
         if (const ObjString *hidden = class_field_hiding_method(klass))
         {
@@ -1412,16 +1528,31 @@
         }
         klass->sealed = true;
         Value hook;
+        for (int kind = 1; kind < STANDS_FOR_COUNT && klass->stands_for == STANDS_FOR_NONE; kind++)
+            if (map_find_string(klass->methods, intern_string(&gc_, kPlainMethods[kind], (int)strlen(kPlainMethods[kind]))) >= 0)
+                klass->stands_for = (uint8_t)kind;
         if (find_method_in_chain(klass, intern_string(&gc_, "__new__", 7), &hook) && is_closure(hook))
             klass->constructable = false; /* so that a call of the class comes to construct_other */
-        if (!klass->parent)
-            return true;
-        if (find_method_in_chain(klass->parent, intern_string(&gc_, "__init_subclass__", 17), &hook) && is_closure(hook))
+        if (klass->parent && find_method_in_chain(klass->parent, intern_string(&gc_, "__init_subclass__", 17), &hook) &&
+            is_closure(hook))
         {
-            call_fn_bound(hook, true, val_obj((Obj *)klass), nullptr, 0);
+            Value args[33];
+            for (Value &arg : args)
+                arg = val_nil();
+            int count = 0;
+            if (keywords && !bind_keyword_args(as_closure(hook)->func, args, &count, keywords, args + 33))
+                return false;
+            call_fn_bound(hook, true, val_obj((Obj *)klass), args, count);
             if (had_error_)
                 return false;
         }
+        else if (keywords)
+        {
+            runtime_error("TypeError: %s.__init_subclass__() takes no keyword arguments", klass->name->chars);
+            return false;
+        }
+        if (!klass->parent)
+            return true;
         if (class_answers(&gc_, klass, "__enum__"))
             return finish_enum(klass);
         if (class_answers(&gc_, klass, "__abc__"))
@@ -1434,16 +1565,46 @@
         return true;
     }
 
+    Value VM::plain_value(Value v)
+    {
+        const int kind = stands_for(v);
+        Value method;
+        if (kind == STANDS_FOR_NONE || !find_instance_method(v, kPlainMethods[kind], &method))
+            return v;
+        return call_fn_bound(method, true, v, nullptr, 0);
+    }
+
+    ObjMap *VM::mapping_of(Value v)
+    {
+        if (stands_for(v) == STANDS_FOR_DICT)
+            v = plain_value(v); /* alive: the instance holds it */
+        return is_map(v) && !had_error_ ? as_map(v) : nullptr;
+    }
+
     /* A class with a __new__ of its own: what it returns is the value of the call, and __init__ runs when that is an
     ** instance of the class. */
     bool VM::construct_by_new(ObjClass *klass, Value method, Value *slot, int nargs)
     {
         const Value cls = val_obj((Obj *)klass);
+        ObjMap *const extras = kw_extras_; /* the **kw of the call, for both */
+        kw_extras_ = nullptr;
         gc_pause(&gc_);
-        ObjArray *all = new_tuple(&gc_, nargs + 1); /* the arguments of __init__ live here while __new__ runs */
+        ObjArray *all = new_tuple(&gc_, nargs + 2); /* the arguments of __init__ live here while __new__ runs */
         array_push(&gc_, all, cls);
         for (int i = 0; i < nargs; i++)
             array_push(&gc_, all, slot[1 + i]);
+        if (extras)
+        {
+            array_push(&gc_, all, val_obj((Obj *)extras)); /* after the last argument: only to be alive */
+            if (is_closure(method) && as_closure(method)->func->has_kwargs)
+            {
+                ObjMap *copy = new_map(&gc_); /* each has its own dict */
+                for (int32_t i = 0; i < extras->capacity; i++)
+                    if (extras->nodes[i].hash != 0xFFFFFFFFu)
+                        map_set(&gc_, copy, extras->nodes[i].key, extras->nodes[i].value);
+                kw_extras_ = copy;
+            }
+        }
         gc_resume(&gc_);
         const int args_alive = ref(val_obj((Obj *)all));
         const Value made = call_fn_bound(method, true, cls, all->data, nargs + 1);
@@ -1452,6 +1613,7 @@
         if (!had_error_ && !is_nil(init) && is_instance(made) && class_is_or_inherits(as_instance(made)->klass, klass))
         {
             const int alive = ref(made);
+            kw_extras_ = is_closure(init) && as_closure(init)->func->has_kwargs ? extras : nullptr;
             call_fn_bound(init, true, made, all->data + 1, nargs);
             unref(alive);
         }
@@ -1484,16 +1646,136 @@
         return new_bare(vm, args[-1], &args[0]) ? 1 : -1;
     }
 
-    /* 1: the result is in slot[0]. 0: object has no such method. -1: the error is set. */
+    /* The rest of what object has: `super().__repr__()`, `object.__setattr__(self, name, value)`. args[-1] is the object. */
+    static int object_repr(VM *vm, Value *args, int)
+    {
+        ct::String text;
+        if (is_instance(args[-1]))
+        {
+            text += '<';
+            text += as_instance(args[-1])->klass->name->chars;
+            text += " object>";
+        }
+        else
+            zen_append_value(vm, text, args[-1], true);
+        args[0] = val_obj((Obj *)vm->make_string(text.c_str(), (int)text.size()));
+        return vm->had_error() ? -1 : 1;
+    }
+
+    static int object_str(VM *vm, Value *args, int)
+    {
+        ct::String text;
+        zen_append_value(vm, text, args[-1], true);
+        if (vm->had_error())
+            return -1;
+        args[0] = val_obj((Obj *)vm->make_string(text.c_str(), (int)text.size()));
+        return 1;
+    }
+
+    static int object_eq(VM *vm, Value *args, int nargs)
+    {
+        const bool same = nargs > 0 && is_obj(args[0]) && is_obj(args[-1]) && args[0].as.obj == args[-1].as.obj;
+        args[0] = same ? val_bool(true) : vm->late_builtin("NotImplemented");
+        return 1;
+    }
+
+    static int object_ne(VM *vm, Value *args, int nargs)
+    {
+        object_eq(vm, args, nargs);
+        if (is_bool(args[0]))
+            args[0] = val_bool(false);
+        return 1;
+    }
+
+    static int object_hash(VM *, Value *args, int)
+    {
+        args[0] = val_int(is_obj(args[-1]) ? (int64_t)((uintptr_t)args[-1].as.obj >> 4) : 0);
+        return 1;
+    }
+
+    /* The name __getattribute__ and the like take, with `count` arguments. nullptr: the error is set. */
+    static ObjString *attribute_name(VM *vm, const char *method, Value *args, int nargs, int count)
+    {
+        if (nargs == count && is_string(args[0]))
+            return as_string(args[0]);
+        if (nargs != count)
+            vm->runtime_error("TypeError: object.%s() takes %d arguments after the object (%d given)", method, count, nargs);
+        else
+            vm->runtime_error("TypeError: attribute name must be string, not '%s'", zen_type_name(args[0]));
+        return nullptr;
+    }
+
+    /* What the VM answered: 0, there is no such attribute. */
+    static int attribute_done(VM *vm, Value self, const ObjString *name, int done)
+    {
+        if (done == 0 && !vm->had_error())
+            vm->runtime_error("AttributeError: '%s' object has no attribute '%s'", zen_type_name(self), name->chars);
+        return done > 0 ? 1 : -1;
+    }
+
+    static int object_getattribute(VM *vm, Value *args, int nargs)
+    {
+        ObjString *const name = attribute_name(vm, "__getattribute__", args, nargs, 1);
+        Value got = val_nil();
+        const int done = name ? attribute_done(vm, args[-1], name, vm->instance_attr(args[-1], name, &got)) : -1;
+        args[0] = got;
+        return done;
+    }
+
+    static int object_setattr(VM *vm, Value *args, int nargs)
+    {
+        ObjString *const name = attribute_name(vm, "__setattr__", args, nargs, 2);
+        const int done = name ? attribute_done(vm, args[-1], name, vm->instance_set_attr(args[-1], name, args[1])) : -1;
+        args[0] = val_nil();
+        return done;
+    }
+
+    static int object_delattr(VM *vm, Value *args, int nargs)
+    {
+        ObjString *const name = attribute_name(vm, "__delattr__", args, nargs, 1);
+        const int done = name ? attribute_done(vm, args[-1], name, vm->instance_delete_attr(args[-1], name)) : -1;
+        args[0] = val_nil();
+        return done;
+    }
+
+    static int object_init(VM *, Value *args, int)
+    {
+        args[0] = val_nil();
+        return 1;
+    }
+
+    static const struct { const char *name; NativeFn fn; } kObjectMethods[] = {
+        {"__new__", object_new}, {"__init__", object_init}, {"__repr__", object_repr}, {"__str__", object_str},
+        {"__eq__", object_eq}, {"__ne__", object_ne}, {"__hash__", object_hash}, {"__getattribute__", object_getattribute},
+        {"__setattr__", object_setattr}, {"__delattr__", object_delattr}};
+
+    static void add_object_methods(VM *vm, ObjClass *object)
+    {
+        for (const auto &m : kObjectMethods)
+            add_hidden_method(vm, object, m.name, m.fn, -1, false);
+    }
+
+    /* 1: the result is in slot[0]. 0: object has no such method. -1: the error is set. slot[0] is self. */
     int VM::object_method(const char *name, Value *slot, int nargs)
     {
         if (!strcmp(name, "__init_subclass__"))
+        {
             slot[0] = val_nil();
-        else if (strcmp(name, "__new__") != 0)
-            return 0;
-        else if (!new_bare(this, nargs > 0 ? slot[1] : val_nil(), &slot[0]))
-            return -1;
-        return 1;
+            return 1;
+        }
+        if (!strcmp(name, "__new__"))
+            return new_bare(this, nargs > 0 ? slot[1] : val_nil(), &slot[0]) ? 1 : -1;
+        for (const auto &m : kObjectMethods)
+        {
+            if (strcmp(name, m.name) != 0)
+                continue;
+            Value args[3] = {slot[0], nargs > 0 ? slot[1] : val_nil(), nargs > 1 ? slot[2] : val_nil()};
+            if (m.fn(this, args + 1, nargs) < 0)
+                return -1;
+            slot[0] = args[1];
+            return 1;
+        }
+        return 0;
     }
 
     /* Cls(...) of a class that makes no instances: Color(2) is the member with that value; the rest is an error. */
@@ -1517,6 +1799,21 @@
                     (is_obj(held) && is_obj(value) && values_deep_equal(held, value)))
                 {
                     slot[0] = member;
+                    return true;
+                }
+            }
+            Value missing;
+            if (find_method_in_chain(klass, intern_string(&gc_, "_missing_", 9), &missing))
+            {
+                if (is_free_method(missing))
+                    missing = as_bound_method(missing)->method;
+                Value arg = value;
+                const Value made = call_fn_bound(missing, true, val_obj((Obj *)klass), &arg, 1);
+                if (had_error_)
+                    return false;
+                if (is_instance(made) && class_is_or_inherits(as_instance(made)->klass, klass))
+                {
+                    slot[0] = made;
                     return true;
                 }
             }
@@ -1815,16 +2112,22 @@
         }
         case COLD_MATCH_SEQ:
         {
-            const int64_t want = a->as.integer, n = is_array(*b) ? arr_count(as_array(*b)) : -1;
+            const int kind = stands_for(*b);
+            const Value seq = kind == STANDS_FOR_LIST || kind == STANDS_FOR_TUPLE ? plain_value(*b) : *b;
+            if (had_error_)
+                return false;
+            const int64_t want = a->as.integer, n = is_array(seq) ? arr_count(as_array(seq)) : -1;
             *a = val_bool(n >= 0 && (want < 0 ? n >= -want - 1 : n == want));
             return true;
         }
         case COLD_MATCH_MAP:
-            *a = val_bool(is_map(*b) && !as_map(*b)->is_module);
+            *a = val_bool(is_map(*b) ? !as_map(*b)->is_module : stands_for(*b) == STANDS_FOR_DICT);
             return true;
         case COLD_MATCH_REST:
         {
-            const ObjMap *from = as_map(*b);
+            const ObjMap *from = mapping_of(*b);
+            if (!from)
+                return false;
             ObjMap *copy = new_map(&gc_);
             *a = val_obj((Obj *)copy);
             for (int32_t i = 0; i < from->capacity; i++)
@@ -1911,16 +2214,26 @@
         }
         case COLD_MAP_UPDATE:
         {
-            if (!is_map(*b))
+            const ObjMap *from = is_map(*b) ? as_map(*b) : mapping_of(*b);
+            if (!from)
             {
-                runtime_error("TypeError: '%s' object is not a mapping", zen_type_name(*b));
+                if (!had_error_)
+                    runtime_error("TypeError: '%s' object is not a mapping", zen_type_name(*b));
                 return false;
             }
-            const ObjMap *from = as_map(*b);
             for (int32_t i = 0; i < from->capacity && !key_error_; i++)
                 if (from->nodes[i].hash != 0xFFFFFFFFu)
                     map_set(&gc_, as_map(*a), from->nodes[i].key, from->nodes[i].value);
             break;
+        }
+        case COLD_MAKE_SLICE:
+            *a = make_slice(this, b[0], b[1], b[2]);
+            return true;
+        case COLD_BY_ANNOTATION:
+        {
+            const ObjMap *attrs = is_closure(*b) ? func_attrs(&gc_, as_closure(*b), false) : nullptr;
+            *a = val_bool(attrs && map_find_string(attrs, intern_string(&gc_, "__by_annotation__", 17)) >= 0);
+            return true;
         }
         case COLD_SET_SLICE:
             return store_slice(this, *a, b, b + 3);

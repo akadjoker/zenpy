@@ -222,13 +222,12 @@
     {                                                                                                         \
         if (__builtin_expect(is_missing_field(v), 0))                                                         \
         {                                                                                                     \
-            (v) = instance_field((inst), (idx));                                                              \
-            if (is_missing_field(v))                                                                          \
-            {                                                                                                 \
-                const ObjClass *fk_ = (inst)->klass;                                                          \
-                RT_ERROR("AttributeError: '%s' object has no attribute '%s'", fk_->name->chars,               \
-                         (idx) < fk_->num_fields && fk_->field_names[idx] ? fk_->field_names[idx]->chars : "?"); \
-            }                                                                                                 \
+            SAVE_IP();                                                                                        \
+            const Value *const held_ = missing_field_value((inst), (idx));                                    \
+            if (!held_)                                                                                       \
+                ERROR_EXIT();                                                                                 \
+            (v) = *held_;                                                                                     \
+            LOAD_STATE();                                                                                     \
         }                                                                                                     \
     } while (0)
 
@@ -549,6 +548,7 @@
             &&lbl_OP_MUL, &&lbl_OP_DIV, &&lbl_OP_IDIV, &&lbl_OP_MOD, &&lbl_OP_POW, &&lbl_OP_SHL, &&lbl_OP_SHR, &&lbl_OP_ADDI, &&lbl_OP_SUBI, /* OP_MUL_AUG .. OP_SUBI_AUG */
             &&lbl_OP_COLD,
             &&lbl_OP_NEWTUPLE,
+            &&lbl_OP_SETFIELD, &&lbl_OP_SETINDEX, /* OP_SETFIELD_BACK, OP_SETINDEX_BACK */
         };
 
         /* Same rule as s_opnames in debug.cpp, and worse when it breaks: a
@@ -904,114 +904,15 @@
                 else
                 {
                     LOAD_STATE();
-                    /* only `"text" + obj` / `obj + "text"` turn the object into text, and not in strict mode */
-                    if (__builtin_expect(strict() || !(is_string(vb) || is_string(vc)), 0))
-                        RT_ERROR("TypeError: unsupported operand type(s) for +: '%s' and '%s'",
-                                 zen_type_name_of(vb), zen_type_name_of(vc));
-                    Value sv = vb, sc = vc;
-                    if (!is_string(sv))
-                    {
-                        Value str_result;
-                        if (try_string_operator(this, sv, &str_result))
-                            sv = str_result;
-                        else
-                            sv = default_to_string(&gc_, sv);
-                        if (had_error_) ERROR_EXIT();
-                    }
-                    if (!is_string(sc))
-                    {
-                        Value str_result;
-                        if (try_string_operator(this, sc, &str_result))
-                            sc = str_result;
-                        else
-                            sc = default_to_string(&gc_, sc);
-                        if (had_error_) ERROR_EXIT();
-                    }
-                    LOAD_STATE();
-                    R[ZEN_A(i)] = val_obj((Obj *)new_string_concat(&gc_, as_string(sv), as_string(sc)));
+                    add_error(vb, vc, ZEN_OP(i) == OP_ADD_AUG);
+                    ERROR_EXIT();
                 }
             }
             else if (is_string(vb) || is_string(vc))
             {
-                if (__builtin_expect(strict(), 0))
-                {
-                    if (is_string(vb))
-                        RT_ERROR("TypeError: can only concatenate str (not \"%s\") to str", zen_type_name_of(vc));
-                    RT_ERROR("TypeError: unsupported operand type(s) for +: '%s' and 'str'", zen_type_name_of(vb));
-                }
-                char buf[64], buf2[64];
-                const char *sa;
-                int la;
-                const char *sb;
-                int lb;
-                if (is_string(vb))
-                {
-                    sa = safe_string_chars(vb);
-                    la = safe_string_len(vb);
-                }
-                else if (is_int(vb))
-                {
-                    la = int_to_cstr(vb.as.integer, buf);
-                    sa = buf;
-                }
-                else if (is_float(vb))
-                {
-                    la = c_snprintf(buf, sizeof(buf), "%g", vb.as.number);
-                    sa = buf;
-                }
-                else if (is_bool(vb))
-                {
-                    sa = vb.as.boolean ? "true" : "false";
-                    la = vb.as.boolean ? 4 : 5;
-                }
-                else if (is_vec(vb))
-                {
-                    la = format_vec_py(vb, buf, sizeof(buf));
-                    sa = buf;
-                }
-                else
-                {
-                    sa = "nil";
-                    la = 3;
-                }
-
-                if (is_string(vc))
-                {
-                    sb = safe_string_chars(vc);
-                    lb = safe_string_len(vc);
-                }
-                else if (is_int(vc))
-                {
-                    lb = int_to_cstr(vc.as.integer, buf2);
-                    sb = buf2;
-                }
-                else if (is_float(vc))
-                {
-                    lb = c_snprintf(buf2, sizeof(buf2), "%g", vc.as.number);
-                    sb = buf2;
-                }
-                else if (is_bool(vc))
-                {
-                    sb = vc.as.boolean ? "true" : "false";
-                    lb = vc.as.boolean ? 4 : 5;
-                }
-                else if (is_vec(vc))
-                {
-                    lb = format_vec_py(vc, buf2, sizeof(buf2));
-                    sb = buf2;
-                }
-                else
-                {
-                    sb = "nil";
-                    lb = 3;
-                }
-
-                /* Fix: new_string_uninit — zero buffer intermédio */
-                ObjString *result = new_string_uninit(&gc_, la + lb);
-                memcpy(result->chars, sa, la);
-                memcpy(result->chars + la, sb, lb);
-                result->obj.hash = hash_string(result->chars, la + lb);
-                R[ZEN_A(i)] = val_obj((Obj *)result);
+                SAVE_IP();
+                add_error(vb, vc, ZEN_OP(i) == OP_ADD_AUG);
+                ERROR_EXIT();
             }
             else if (is_vec(vb) || is_vec(vc))
             {
@@ -1184,6 +1085,13 @@
             else if (is_vec(vb) || is_vec(vc))
             {
                 VEC_BINOP(VOP_MUL, "*");
+            }
+            else if ((is_string(vb) && is_bool(vc)) || (is_bool(vb) && is_string(vc)))
+            {
+                /* "s" * (n != 1) */
+                const Value text = is_string(vb) ? vb : vc;
+                text.as.obj->flags |= OBJ_FLAG_SHARED; /* two names for one string: += must not grow it in place */
+                R[ZEN_A(i)] = (is_bool(vb) ? vb : vc).as.boolean ? text : val_obj((Obj *)new_string(&gc_, "", 0));
             }
             else
             {
@@ -1463,8 +1371,8 @@
             ** produce exactly what OP_ADD would with vc = val_int(imm). The
             ** two numeric paths below ARE NUM_BINOP(+) specialised for an
             ** int right operand; the object path mirrors OP_ADD's remaining
-            ** branches (instance operator overload, string + number
-            ** concatenation, everything else an error). */
+            ** branches (instance operator overload, everything else
+            ** an error). */
             uint32_t i = *ip;
             Value vb = R[ZEN_B(i)];
             int8_t imm = (int8_t)ZEN_C(i);
@@ -1486,23 +1394,11 @@
                 LOAD_STATE();
                 R[ZEN_A(i)] = result;
             }
-            else if (is_string(vb))
-            {
-                if (__builtin_expect(strict(), 0))
-                    RT_ERROR("TypeError: can only concatenate str (not \"int\") to str");
-                char buf2[64];
-                const char *sa = safe_string_chars(vb);
-                int la = safe_string_len(vb);
-                int lb = int_to_cstr((int64_t)imm, buf2);
-                ObjString *result = new_string_uninit(&gc_, la + lb);
-                memcpy(result->chars, sa, la);
-                memcpy(result->chars + la, buf2, lb);
-                result->obj.hash = hash_string(result->chars, la + lb);
-                R[ZEN_A(i)] = val_obj((Obj *)result);
-            }
             else
             {
-                RT_ERROR("unsupported operand type(s) for +: '%s' and 'int'", zen_type_name_of(vb));
+                SAVE_IP();
+                add_error(vb, val_int(imm), ZEN_OP(i) == OP_ADDI_AUG);
+                ERROR_EXIT();
             }
             NEXT();
         }
@@ -3737,8 +3633,16 @@
                         goto getfield_done;
                     }
                 }
-                if (class_shared_get(klass, name, &R[ZEN_A(i)]) || instance_own_attr(receiver, name, &R[ZEN_A(i)]))
+                if (class_shared_get(klass, name, &R[ZEN_A(i)]))
                     goto getfield_done;
+                SAVE_IP();
+                if (const int own = instance_own_attr(receiver, name, &R[ZEN_A(i)]))
+                {
+                    if (own < 0)
+                        ERROR_EXIT();
+                    LOAD_STATE();
+                    goto getfield_done;
+                }
                 RT_ERROR("AttributeError: '%s' object has no attribute '%s'", klass->name->chars, name->chars);
             }
             if (is_vec(receiver))
@@ -3837,6 +3741,9 @@
         getfield_done:
             NEXT();
         }
+#ifndef ZEN_COMPUTED_GOTO
+        case OP_SETFIELD_BACK:
+#endif
         CASE(OP_SETFIELD)
         {
             /* R[A].field_by_name(constants[B]) = R[C] — pointer compare fallback */
@@ -3849,7 +3756,7 @@
             if (is_class(receiver))
             {
                 ObjClass *klass = as_class(receiver);
-                if (class_set_shared(klass, name, val))
+                if (class_set_shared(klass, name, val) || (ZEN_OP(i) == OP_SETFIELD_BACK && !is_vec(val)))
                     NEXT();
                 /* Written from a file that is not the class's own: the class variable is only the value each
                 ** new instance starts with, so the existing ones would keep the old value. */
@@ -3964,6 +3871,8 @@
                 }
                 /* A field this instance has not grown to yet, a native
                 ** property, or a brand new field. */
+                if (ZEN_OP(i) == OP_SETFIELD_BACK && !stores_back(klass, name, val))
+                    goto setfield_done;
                 SAVE_IP();
                 if (instance_set_attr(receiver, name, val) < 0)
                     ERROR_EXIT();
@@ -4347,6 +4256,9 @@
             }
             NEXT();
         }
+#ifndef ZEN_COMPUTED_GOTO
+        case OP_SETINDEX_BACK:
+#endif
         CASE(OP_SETINDEX)
         {
             uint32_t i = *ip;
@@ -4413,11 +4325,12 @@
             }
             else if (is_instance(container))
             {
-                /* Bug 184: `inst[k] = v` calls __setitem__ (it was never called). Without one, the write-back the
-                ** compiler puts after `inst[k].field = v` (right after that SETFIELD of the same register) stores the
-                ** very reference back: nothing to do for an object. */
+                /* `inst[k].field = v`: the object inst[k] gave is not stored back, only what is a copy */
                 Value fn;
-                if (find_instance_method(container, "__setitem__", &fn))
+                const bool found = find_instance_method(container, "__setitem__", &fn);
+                if (ZEN_OP(i) == OP_SETINDEX_BACK && is_obj(val) && !(found && is_native(fn)))
+                    NEXT();
+                if (found)
                 {
                     SAVE_IP();
                     Value fargs[2] = {key, val};
@@ -4427,13 +4340,7 @@
                         ERROR_EXIT();
                 }
                 else
-                {
-                    const uint32_t prev = ip[-1];
-                    const bool writeback = (ZEN_OP(prev) == OP_SETFIELD || ZEN_OP(prev) == OP_SETFIELD_IDX) &&
-                                           ZEN_A(prev) == ZEN_C(i);
-                    if (!writeback || !is_obj(val))
-                        RT_ERROR("TypeError: '%s' object does not support item assignment", zen_type_name_of(container));
-                }
+                    RT_ERROR("TypeError: '%s' object does not support item assignment", zen_type_name_of(container));
             }
             else
             {
@@ -5715,7 +5622,7 @@
             uint32_t i = *ip;
             ObjClass *klass = as_class(R[ZEN_A(i)]);
             SAVE_IP();
-            if (!seal_class(klass))
+            if (!seal_class(klass, ZEN_C(i) ? as_map(R[ZEN_B(i)]) : nullptr))
                 ERROR_EXIT();
             LOAD_STATE();
             NEXT();
@@ -5815,59 +5722,9 @@
             }
             else if (is_string(va) || is_string(vb))
             {
-                /* At least one is string — coerce the other and concat */
-                char buf[64], buf2[64];
-                const char *sa;
-                int la;
-                const char *sb;
-                int lb;
-                if (is_string(va))
-                {
-                    sa = safe_string_chars(va);
-                    la = safe_string_len(va);
-                }
-                else if (is_int(va))
-                {
-                    la = int_to_cstr(va.as.integer, buf);
-                    sa = buf;
-                }
-                else if (is_float(va))
-                {
-                    la = c_snprintf(buf, sizeof(buf), "%g", va.as.number);
-                    sa = buf;
-                }
-                else
-                {
-                    sa = "nil";
-                    la = 3;
-                }
-
-                if (is_string(vb))
-                {
-                    sb = safe_string_chars(vb);
-                    lb = safe_string_len(vb);
-                }
-                else if (is_int(vb))
-                {
-                    lb = int_to_cstr(vb.as.integer, buf2);
-                    sb = buf2;
-                }
-                else if (is_float(vb))
-                {
-                    lb = c_snprintf(buf2, sizeof(buf2), "%g", vb.as.number);
-                    sb = buf2;
-                }
-                else
-                {
-                    sb = "nil";
-                    lb = 3;
-                }
-
-                ObjString *result = new_string_uninit(&gc_, la + lb);
-                memcpy(result->chars, sa, la);
-                memcpy(result->chars + la, sb, lb);
-                result->obj.hash = hash_string(result->chars, la + lb);
-                R[a] = val_obj((Obj *)result);
+                SAVE_IP();
+                add_error(va, vb, false);
+                ERROR_EXIT();
             }
             else
             {

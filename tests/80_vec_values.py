@@ -142,8 +142,11 @@ assert str(Vec2(0.1, 0.2)) == "Vec2(0.1, 0.2)"         # float32-shortest, not 0
 assert repr(Vec3(0, 0, 0)) == "Vec3(0.0, 0.0, 0.0)"
 assert str([Vec2(1, 2), Vec2(3, 4)]) == "[Vec2(1.0, 2.0), Vec2(3.0, 4.0)]"
 assert "p=" + str(Vec2(1, 2)) == "p=Vec2(1.0, 2.0)"
-assert "p=" + Vec2(1, 2) == "p=Vec2(1.0, 2.0)"
-assert Vec3(1, 2, 3) + "!" == "Vec3(1.0, 2.0, 3.0)!"
+try:
+    "p=" + Vec2(1, 2)
+    assert False
+except TypeError:
+    pass
 
 # --- containers ---------------------------------------------------------------------
 d = {}

@@ -40,11 +40,14 @@ assert f + 1 == f + one
 assert True + 1 == True + one
 assert False - 1 == False - one
 
-# --- string left operand: OP_ADD concatenates a formatted number ---
+# --- string left operand: the TypeError of OP_ADD ---
 s = "n="
-assert s + 1 == "n=1"
-assert s + 1 == s + one
-assert s + neg == "n=-3"     # neg isn't a literal: plain ADD; same output
+for add in (lambda: s + 1, lambda: s + one, lambda: s + neg):
+    try:
+        add()
+        assert False
+    except TypeError as e:
+        assert str(e) == 'can only concatenate str (not "int") to str'
 
 # --- instance with __add__/__sub__/__radd__: the overload must still run ---
 class Vec:

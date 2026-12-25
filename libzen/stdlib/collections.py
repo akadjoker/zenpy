@@ -21,8 +21,8 @@ def _plain(obj):
 
 # What every dict-like class here shares. The values are in self._d.
 class _Mapping:
-    def __as_dict__(self):      # isinstance(x, dict) looks for it
-        pass
+    def __as_dict__(self):      # isinstance(x, dict), {**x}, f(**x) and json look for it
+        return self._d
 
     def __getitem__(self, key):
         if key not in self._d:
@@ -172,6 +172,33 @@ class Counter(_Mapping):
             if key not in self._d and count < 0:
                 result._d[key] = 0 - count
         return result
+
+    def __and__(self, other):
+        self._need_counter(other, "&")
+        result = Counter()
+        for key, count in self._d.items():
+            least = min(count, other[key])
+            if least > 0:
+                result._d[key] = least
+        return result
+
+    def __or__(self, other):
+        self._need_counter(other, "|")
+        result = Counter()
+        for key, count in self._d.items():
+            most = max(count, other[key])
+            if most > 0:
+                result._d[key] = most
+        for key, count in other._d.items():
+            if key not in self._d and count > 0:
+                result._d[key] = count
+        return result
+
+    def __pos__(self):
+        return self + Counter()
+
+    def __neg__(self):
+        return Counter() - self
 
     def __eq__(self, other):
         if isinstance(other, Counter):
@@ -586,3 +613,50 @@ class ChainMap:
 
     def __repr__(self):
         return type(self).__name__ + "(" + ", ".join([repr(m) for m in self.maps]) + ")"
+
+
+# ---------------------------------------------------------------- UserDict
+
+class UserDict(_Mapping):
+    def __init__(self, other=None, **kwds):
+        self._d = {}
+        self.update(other, **kwds)
+
+    @property
+    def data(self):
+        return self._d
+
+    @data.setter
+    def data(self, value):
+        self._d = value
+
+    def __getitem__(self, key):
+        if key in self._d:
+            return self._d[key]
+        return self.__missing__(key)
+
+    def __missing__(self, key):
+        raise KeyError(key)
+
+    def __delitem__(self, key):
+        del self._d[key]
+
+    # through self[key] = value, which a subclass writes over
+    def update(self, other=None, **kwds):
+        if other is not None:
+            for key, value in other.items() if _is_mapping(other) else other:
+                self[key] = value
+        for key, value in kwds.items():
+            self[key] = value
+
+    def __repr__(self):
+        return repr(self._d)
+
+    def copy(self):
+        return self.__copy__()
+
+    def __copy__(self):
+        made = object.__new__(type(self))
+        made.__dict__.update(self.__dict__)
+        made._d = dict(self._d)
+        return made

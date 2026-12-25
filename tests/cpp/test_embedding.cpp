@@ -3889,9 +3889,9 @@ static void test_strict_mode()
         TEST("without set_strict an undefined name is a NameError too");
         const std::string undefined_msg = strict_probe(vm, "    x1 = nao_existe");
         CHECK(undefined_msg.find("name 'nao_existe' is not defined") != std::string::npos, undefined_msg.c_str());
-        TEST("without set_strict 1 + 'a' concatenates");
-        run_source(vm, "cat = 1 + 'a'");
-        CHECK(global_text(vm, "cat") == "1a", "expected 1a");
+        TEST("without set_strict 1 + 'a' is a TypeError too");
+        const std::string sum_msg = strict_probe(vm, "    x1 = 1 + 'a'");
+        CHECK(sum_msg.find("unsupported operand type(s) for +: 'int' and 'str'") != std::string::npos, sum_msg.c_str());
     }
     {
         VM vm;

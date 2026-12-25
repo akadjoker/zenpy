@@ -115,7 +115,8 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
   pequena na 4: `C.__members__["X"] = 5` já não rebenta, mas `list(C)` perde o membro sem erro (no CPython é `TypeError`)
 - [x] **J64** fechada às 04:40, corrida 51724819702 (437 testes, ASAN, recolha forçada, MSVC, web, medição): 1 191 664 bytes (+11,1 %), instruções -7,8 %
   em média de 37 programas; pior `lib_struct` +28,7 % (por ver). **Candidato a `main`: dcb4866 em `j62-lacunas`**, que não leva mais nada; o `ci.yml` completo
-  é a corrida 51726286355. O que vem depois está no ramo `j66-lazy` (iteradores preguiçosos, `lib_struct`, `pow`, `__members__`), até às 06:30.
+  é a corrida 51726286355, **verde em tudo** às 04:55. Falta correr os scripts dos projetos (de manhã); não se junta antes. Tem ainda a falha antiga
+  `open(p,"w").write(s)` seguido de leitura dá vazio, que se corrige em `j66-lazy`. O que vem depois está no ramo `j66-lazy` (iteradores preguiçosos, `lib_struct`, `pow`, `__members__`), até às 06:30.
 - [x] J64, como começou, 01:20: agente novo na VM (`+`/`-` acima de 64 bits, tamanho, `traceback`...), log `J64_vm_log.md`; e um revisor independente
   de 09a5547..ec327b2, só leitura
 - [x] **T5a (J60) e o tamanho (J61 ponto 4)** feitos e provados na nuvem, 21:45 (corridas 51672077510 e 51670798788, `J61_J60_log.md`):

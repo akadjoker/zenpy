@@ -2205,17 +2205,26 @@ namespace zen
         return fn;
     }
 
+/* One loop for both when the dispatch reads the table inside the VM: see vm_execute.inl. */
+#if defined(ZEN_COMPUTED_GOTO) && !ZEN_DEBUG_HOOK && !defined(ZEN_OPCODE_PROFILE)
+#define ZEN_METER_BY_TABLE 1
+#else
+#define ZEN_METER_BY_TABLE 0
+#endif
+
 #define ZEN_METERED 0
 #define ZEN_EXECUTE_NAME execute_plain
 #include "vm_execute.inl"
 #undef ZEN_METERED
 #undef ZEN_EXECUTE_NAME
 
+#if !ZEN_METER_BY_TABLE
 #define ZEN_METERED 1
 #define ZEN_EXECUTE_NAME execute_metered
 #include "vm_execute.inl"
 #undef ZEN_METERED
 #undef ZEN_EXECUTE_NAME
+#endif
 
     static_assert(VM::SLOT_EQ == kSlotEq && VM::SLOT_HASH == kSlotHash, "operator slot indices used by memory.cpp");
 
@@ -2311,9 +2320,11 @@ namespace zen
         const bool outer_taken = kwargs_taken_;
         if (__builtin_expect(outer_kwargs != nullptr, 0))
             kwargs_ = nullptr;
+#if !ZEN_METER_BY_TABLE
         if (__builtin_expect(metered_, 0))
             execute_metered(fiber);
         else
+#endif
             execute_plain(fiber);
         if (__builtin_expect(outer_kwargs != nullptr, 0))
         {

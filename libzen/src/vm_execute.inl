@@ -1,10 +1,11 @@
 /*
-** vm_execute.inl — the interpreter loop. Included twice by vm_dispatch.cpp:
-** as VM::execute_plain (ZEN_METERED 0), which is the loop and nothing else, and
-** as VM::execute_metered (ZEN_METERED 1), which also counts instructions against
-** a budget and looks at the host's stop request. A VM runs the metered one only
-** after the host asked for a budget or for stop requests, so a VM that did not
-** pays nothing for them.
+** vm_execute.inl — the interpreter loop. A VM whose host asked for an instruction
+** budget or for stop requests is metered: it counts instructions and looks at the
+** request, and a VM that did not pays nothing for it.
+** Where the loop jumps through the table inside the VM (ZEN_METER_BY_TABLE) there is
+** one loop, and metering puts the label that counts in every slot of that table.
+** Elsewhere vm_dispatch.cpp includes this file twice: as VM::execute_plain
+** (ZEN_METERED 0) and as VM::execute_metered (ZEN_METERED 1).
 */
 
     void VM::ZEN_EXECUTE_NAME(ObjFiber *fiber)
@@ -396,7 +397,7 @@
         **  DISPATCH SETUP
         ** ================================================================= */
 
-/* The metered loop takes one tick per instruction; op_meter runs when the chunk is used up. */
+/* A metered loop of its own takes one tick per instruction; op_meter runs when the chunk is used up. */
 #if ZEN_METERED
 #define ZEN_METER_TICK()                                      \
     do                                                        \
@@ -578,22 +579,14 @@
         goto *table[ZEN_OP(*ip)];      \
     } while (0)
 #else
-/* The plain loop jumps through a copy of the table at the start of the VM: its address is `this`, which every handler
-** has at hand, so it needs no register of its own (LuaJIT keeps its table beside the state for the same). */
-#if ZEN_METERED
-#define ZEN_DISPATCH_TABLE dispatch_table
-#else
-#define ZEN_DISPATCH_TABLE dispatch_
+/* The loop jumps through a copy of the table at the start of the VM: its address is `this`, which every handler
+** has at hand, so it needs no register of its own (LuaJIT keeps its table beside the state for the same).
+** Metered, every slot of the copy is lbl_meter, which counts and goes on through dispatch_table. */
         static_assert(sizeof(dispatch_table) <= sizeof(dispatch_), "a slot for every opcode");
-        if (__builtin_expect(dispatch_[0] == nullptr, 0))
-            memcpy(dispatch_, dispatch_table, sizeof(dispatch_table));
-#endif
-#define DISPATCH()                     \
-    do                                 \
-    {                                  \
-        ZEN_METER_TICK();              \
-        goto *ZEN_DISPATCH_TABLE[ZEN_OP(*ip)]; \
-    } while (0)
+        if (__builtin_expect(dispatch_[0] != (metered_ ? &&lbl_meter : dispatch_table[0]), 0))
+            for (size_t d = 0; d < sizeof(dispatch_table) / sizeof(dispatch_table[0]); ++d)
+                dispatch_[d] = metered_ ? &&lbl_meter : dispatch_table[d];
+#define DISPATCH() goto *dispatch_[ZEN_OP(*ip)]
 #endif
 #define CASE(op) lbl_##op:
 #define NEXT()      \
@@ -6501,7 +6494,18 @@
             NEXT();
         }
 
-#if ZEN_METERED
+#if ZEN_METER_BY_TABLE
+        lbl_meter:
+        {
+            if (__builtin_expect(--meter_left_ <= 0, 0))
+            {
+                SAVE_IP();
+                if (!meter_refill())
+                    return;
+            }
+            goto *dispatch_table[ZEN_OP(*ip)];
+        }
+#elif ZEN_METERED
         op_meter:
         {
             SAVE_IP();
@@ -6627,7 +6631,6 @@
 #endif
 
 #undef DISPATCH
-#undef ZEN_DISPATCH_TABLE
 #undef CASE
 #undef NEXT
 #undef LOAD_STATE

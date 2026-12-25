@@ -588,7 +588,7 @@ namespace zen
         bool refuse_host_call();
         bool reentry_limit(ObjFiber *fiber); /* past kMaxFiberDepth frames: the frame table, then the C stack */
         void execute_plain(ObjFiber *fiber);   /* the interpreter loop */
-        void execute_metered(ObjFiber *fiber); /* the same loop, counting instructions (vm_execute.inl) */
+        void execute_metered(ObjFiber *fiber); /* the same, counting instructions, where one loop cannot do both (vm_execute.inl) */
         bool metered_ = false;
         bool budget_enabled_ = false;
         bool stop_enabled_ = false;

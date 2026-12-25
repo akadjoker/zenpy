@@ -103,6 +103,7 @@
         return false;
     }
 
+    ZEN_SMALL_BEGIN
     /* slice(stop) and slice(start, stop[, step]) */
     static int slice_init(VM *vm, Value *args, int nargs)
     {
@@ -597,6 +598,8 @@
             if (k)
                 gc_mark_obj(&gc_, (Obj *)k);
     }
+
+    ZEN_SMALL_END
 
     static Value make_slice(VM *vm, Value a, Value b, Value c)
     {
@@ -1608,6 +1611,7 @@
 
     /* ---- properties and decorated methods of script classes ---- */
 
+    ZEN_SMALL_BEGIN
     static void set_script_property(GC *gc, ObjClass *k, ObjString *name, Value fn, bool setter)
     {
         int32_t idx = 0;
@@ -1886,6 +1890,8 @@
         return true;
     }
 
+    ZEN_SMALL_END
+
     Value VM::plain_value(Value v)
     {
         const int kind = stands_for(v);
@@ -1943,6 +1949,7 @@
         return !had_error_;
     }
 
+    ZEN_SMALL_BEGIN
     /* object.__new__(cls) */
     static bool new_bare(VM *vm, Value cls, Value *out)
     {
@@ -2098,6 +2105,8 @@
         }
         return 0;
     }
+
+    ZEN_SMALL_END
 
     /* Cls(...) of a class that makes no instances: Color(2) is the member with that value; the rest is an error. */
     bool VM::construct_other(ObjClass *klass, Value *slot, int nargs)

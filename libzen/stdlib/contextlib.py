@@ -1,4 +1,4 @@
-# contextlib: contextmanager, closing, suppress, nullcontext, ContextDecorator.
+# contextlib: contextmanager, closing, suppress, nullcontext, ContextDecorator, redirect_stdout, redirect_stderr.
 
 
 class ContextDecorator:
@@ -89,3 +89,27 @@ class nullcontext:
 
     def __exit__(self, kind, value, traceback):
         pass
+
+
+class _Redirect:
+    def __init__(self, new_target):
+        self._new_target = new_target
+        self._old_targets = []
+
+    def __enter__(self):
+        import sys
+        self._old_targets.append(getattr(sys, self._stream))
+        setattr(sys, self._stream, self._new_target)
+        return self._new_target
+
+    def __exit__(self, kind, value, traceback):
+        import sys
+        setattr(sys, self._stream, self._old_targets.pop())
+
+
+class redirect_stdout(_Redirect):
+    _stream = "stdout"
+
+
+class redirect_stderr(_Redirect):
+    _stream = "stderr"

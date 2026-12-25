@@ -86,6 +86,7 @@ namespace zen
         expr_depth_ = 0;
         gc_ = gc;
         vm_ = vm;
+        vm_->note_script_globals();
 
         /* Pause GC during compilation — intermediate objects (strings,
            functions, constants) are not yet rooted and would be swept
@@ -169,6 +170,7 @@ namespace zen
         prescan_signatures(source, filename);
         has_walrus_ = source && strstr(source, ":=") != nullptr;
         src_begin_ = source;
+        annotations_read_ = -1;
         src_end_ = source ? source + strlen(source) : nullptr;
         current_fn_name_ = nullptr;
         module_var_count_ = 0;
@@ -277,6 +279,7 @@ namespace zen
         prescan_signatures(source, filename);
         has_walrus_ = source && strstr(source, ":=") != nullptr;
         src_begin_ = source;
+        annotations_read_ = -1;
         src_end_ = source ? source + strlen(source) : nullptr;
         current_fn_name_ = nullptr;
         module_var_count_ = 0;
@@ -2110,6 +2113,36 @@ namespace zen
                 q += twice;
                 return q < end && *q == '=';
             };
+            /* C.x, C.y = 1, 2   C.x: int = 5   for C.x in xs   with f() as C.x: -- owner: where C starts, p: after x */
+            const auto is_target = [&](const char *owner, const char *p) {
+                const char *line = owner;
+                while (line > src_begin_ && line[-1] != '\n')
+                    line--;
+                line = blank(line);
+                const char *before = owner;
+                while (before > line && (before[-1] == ' ' || before[-1] == '\t'))
+                    before--;
+                const auto after_word = [&](const char *s, int n) {
+                    return before - line >= n && !memcmp(before - n, s, (size_t)n) && (before - line == n || !letter(before[-n - 1]));
+                };
+                p = blank(p);
+                const bool loop = same(word(p), "in", 2);
+                if (after_word("for", 3) || (loop && before > line && before[-1] == ','))
+                    return true;
+                if (after_word("as", 2) || p >= end || !strchr(",:)]", *p) || *p == '\0')
+                    return after_word("as", 2);
+                for (const char *q = line; q < owner; q++)
+                    if (!letter(*q) && !strchr(" \t.,*[(", *q))
+                        return false;
+                    else if (*q == '(' && q > line && letter(q[-1]))
+                        return false;
+                for (; p < end && *p != '\n'; p++)
+                    if (*p == '=')
+                        return p + 1 >= end || p[1] != '=';
+                return false;
+            };
+            struct Alias { TextSpan name, of; };
+            ct::Vector<Alias> aliases;
             for (const char *p = src_begin_; p && p < end;)
             {
                 if (!letter(*p))
@@ -2121,9 +2154,12 @@ namespace zen
                 p += w.length;
                 if (w.start > src_begin_ && w.start[-1] == '.')
                 {
-                    if (!assigns(p))
-                        continue;
                     const char *o = w.start - 1;
+                    const char *at = o;
+                    while (at > src_begin_ && letter(at[-1]))
+                        at--;
+                    if (!assigns(p) && !is_target(at, p))
+                        continue;
                     if (o > src_begin_ && o[-1] == ')')
                     {
                         /* type(x).name */
@@ -2166,8 +2202,21 @@ namespace zen
                     q = blank(q + 1);
                     if ((end - q > 5 && !memcmp(q, "type(", 5)) || (end - q >= 14 && !memcmp(q, "self.__class__", 14)))
                         classes.push_back(w);
+                    else if (const TextSpan of = word(q); of.length > 0) /* K = C */
+                    {
+                        q = blank(of.start + of.length);
+                        if (q >= end || strchr("\r\n#;", *q))
+                            aliases.push_back({w, of});
+                    }
                 }
             }
+            for (size_t k = 0; k < aliases.size(); k++)
+                for (size_t i = 0; i < classes.size(); i++)
+                    if (same(classes[i], aliases[k].of.start, aliases[k].of.length))
+                    {
+                        classes.push_back(aliases[k].name);
+                        break;
+                    }
             for (const Write &one : writes)
             {
                 bool of_class = same(one.owner, "cls", 3) || same(one.owner, "__class__", 9);

@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <random>
 
 #if defined(__APPLE__)
 #include <crt_externs.h>
@@ -71,6 +72,30 @@ namespace zen
     }
 
     /* getcwd() → string */
+    /* n bytes from the system's own source, never from a seed: scripts make keys and tokens of them */
+    static int nat_urandom(VM *vm, Value *args, int)
+    {
+        const int64_t n = is_int(args[0]) ? args[0].as.integer : -1;
+        if (n < 0 || n > INT32_MAX / 2)
+        {
+            vm->runtime_error(!is_int(args[0]) ? "TypeError: '%s' object cannot be interpreted as an integer"
+                              : n < 0          ? "ValueError: negative argument not allowed"
+                                               : "MemoryError",
+                              zen_type_name(args[0]));
+            return -1;
+        }
+        std::random_device source;
+        ct::String bytes;
+        while ((int64_t)bytes.size() < n)
+        {
+            const uint32_t word = (uint32_t)source();
+            const int64_t left = n - (int64_t)bytes.size();
+            bytes.append((const char *)&word, (size_t)(left < 4 ? left : 4));
+        }
+        args[0] = val_obj((Obj *)vm->make_string(bytes.data(), (int)n));
+        return 1;
+    }
+
     static int nat_getcwd(VM *vm, Value *args, int nargs)
     {
         if (nargs != 0)
@@ -715,6 +740,7 @@ namespace zen
 
     static const NativeReg os_functions[] = {
         {"getcwd",  nat_getcwd,  0},
+        {"urandom", nat_urandom, 1},
         {"chdir",   nat_chdir,   1},
         {"listdir", nat_listdir, -1, ZEN_NATIVE_GC_SAFE},
         {"mkdir",   nat_mkdir,  -1, ZEN_NATIVE_MAX(2)},

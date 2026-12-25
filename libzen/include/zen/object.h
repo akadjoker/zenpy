@@ -158,7 +158,8 @@ namespace zen
 
     /* A try statement as a table row: an error raised while the frame's pc is in
     ** [start, end] goes to `target` with the exception in R[exc_reg]; registers from
-    ** close_reg up belong to the try body and their upvalues are closed on the way. */
+    ** close_reg up belong to the try body and their upvalues are closed on the way. A target of -1 catches nothing: the
+    ** row says that [start, end] is the body of an except clause (VM::handled_exception). */
     struct ExcHandler
     {
         int32_t start;

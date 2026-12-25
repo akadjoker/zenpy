@@ -1709,6 +1709,8 @@ namespace zen
         begin_scope();
 
         /* Parameters */
+        const LexerState signature = lexer_.save_state();
+        const Token signature_open = current_;
         consume(TOK_LPAREN, "Expected '(' after function name.");
         /* Type params occupy registers R[0..generic_count-1], ahead of the
         ** value params — but count separately (ObjFunc::generic_arity), NOT
@@ -1772,6 +1774,7 @@ namespace zen
             /* Local function — local_reg was pre-declared before body compilation */
             int reg = local_reg;
             state_->emitter.emit_abx(OP_CLOSURE, reg, ki, name.line);
+            store_annotations(reg, signature, signature_open);
 
             /* Decorators, the innermost first: see declaration() for the registers */
             if (decorator_count > 0)
@@ -1788,6 +1791,7 @@ namespace zen
             const int gidx = is_nonlocal(name) ? -1 : find_or_add_global(name.start, name.length);
             int reg = alloc_reg();
             state_->emitter.emit_abx(OP_CLOSURE, reg, ki, name.line);
+            store_annotations(reg, signature, signature_open);
 
             if (decorator_count > 0)
             {
@@ -1807,6 +1811,54 @@ namespace zen
             }
             free_reg(reg);
         }
+    }
+
+    /* fn.__annotations__ = {...}: only in a file that reads the name, as each def then makes the dict. The signature is
+    ** read a second time, `at` its bracket, and the types are worked out where the def stands. */
+    void Compiler::store_annotations(int fn, const LexerState &at, const Token &open)
+    {
+        if (had_error_ || !src_begin_)
+            return;
+        if (annotations_read_ < 0)
+            annotations_read_ = strstr(src_begin_, "__annotations__") != nullptr;
+        if (!annotations_read_)
+            return;
+        const LexerState here = lexer_.save_state();
+        const Token cur = current_, prev = previous_;
+        lexer_.restore_state(at);
+        current_ = open;
+        advance();
+        const int top = state_->next_reg;
+        const int types = alloc_reg(), key = alloc_reg();
+        state_->emitter.emit_abc(OP_NEWMAP, types, 0, 0, open.line);
+        const auto note = [&](const char *name, int length) {
+            state_->emitter.emit_abx(OP_LOADK, key, state_->emitter.add_string_constant(name, length), open.line);
+            state_->emitter.emit_abc(OP_SETINDEX, types, key, expression(-1), open.line);
+            state_->next_reg = key + 1;
+        };
+        int depth = 0; /* of the brackets of a default */
+        while (!check(TOK_EOF) && !(depth == 0 && check(TOK_RPAREN)) && !had_error_)
+        {
+            if (match(TOK_LAMBDA)) /* a default: its colon is not a type's */
+                while (!check(TOK_COLON) && !check(TOK_EOF))
+                    advance();
+            const bool name = depth == 0 && (check(TOK_IDENTIFIER) || check(TOK_SELF) || check(TOK_UNDERSCORE));
+            const bool first = previous_.type != TOK_EQ && previous_.type != TOK_DOT;
+            depth += is_open_bracket(current_.type) ? 1 : is_close_bracket(current_.type) ? -1 : 0;
+            advance();
+            const Token param = previous_;
+            if (name && first && match(TOK_COLON))
+                note(param.start, param.length);
+        }
+        advance();
+        if (match(TOK_ARROW))
+            note("return", 6);
+        const int field = name_operand(state_->emitter.add_string_constant("__annotations__", 15), open.line);
+        state_->emitter.emit_abc(OP_SETFIELD, fn, field, types, open.line);
+        state_->next_reg = top;
+        lexer_.restore_state(here);
+        current_ = cur;
+        previous_ = prev;
     }
 
     /* =========================================================
@@ -2066,12 +2118,13 @@ namespace zen
             advance();
             const LexerState ls = lexer_.save_state();
             const Token first = current_, before = previous_;
-            Token last = current_;
+            Token last = current_, owner = current_; /* `@Base.x.setter`: x */
             bool dotted = false;
             if (match(TOK_IDENTIFIER))
                 while (match(TOK_DOT))
                 {
                     dotted = true;
+                    owner = last;
                     last = current_;
                     consume(TOK_IDENTIFIER, "Expected a name after '.'.");
                 }
@@ -2092,7 +2145,7 @@ namespace zen
                     error_at(last, "A method takes one of @staticmethod, @classmethod or @property, not two of them.");
                 d.kind = kind;
                 d.property = property;
-                d.property_name = property && dotted ? first : Token();
+                d.property_name = property && dotted ? owner : Token();
                 advance();
                 continue;
             }
@@ -2171,9 +2224,24 @@ namespace zen
             }
             if (!match(TOK_NONE))
             {
-                const int r = expression(fn);
-                if (r != fn)
-                    emit_move(fn, r);
+                const TokenType after = check(TOK_IDENTIFIER) ? peek_token().type : TOK_ERROR;
+                if ((after == TOK_COMMA || after == TOK_RPAREN) && class_body_method(current_))
+                {
+                    /* the method itself: its name read here is a function that looks for it in the instance's class */
+                    advance();
+                    emit_move(fn, class_reg);
+                    state_->emitter.emit_abx(OP_LOADK, text, state_->emitter.add_string_constant(previous_.start, previous_.length),
+                                             name.line);
+                    state_->emitter.emit_abc(OP_COLD, fn, text, COLD_METHOD, name.line);
+                }
+                else
+                {
+                    const int r = expression(fn);
+                    if (r != fn)
+                        emit_move(fn, r);
+                    if (part < 3)
+                        state_->emitter.emit_abc(OP_COLD, 0, fn, COLD_FREE_METHOD, name.line); /* a function: self is its first argument */
+                }
                 char key[300]; /* `del obj.name` looks for a method that no script can write */
                 const int len = snprintf(key, sizeof key, part == 2 ? "%.*s.deleter" : "%.*s", name.length, name.start);
                 const int ki = state_->emitter.add_string_constant(key, len);
@@ -2575,6 +2643,8 @@ namespace zen
                 /* Parameters */
                 const bool self_was_name = lexer_.self_is_name;
                 lexer_.self_is_name = true;
+                const LexerState signature = lexer_.save_state();
+                const Token signature_open = current_;
                 consume(TOK_LPAREN, "Expected '(' after method name.");
                 /* Type params counted separately — see fun_declaration. */
                 for (int gi = 0; gi < generic_count; gi++)
@@ -2684,6 +2754,7 @@ namespace zen
                 int ki = state_->emitter.add_constant(val_obj((Obj *)fn));
                 int method_reg = wrapped ? deco.arg : alloc_reg();
                 state_->emitter.emit_abx(OP_CLOSURE, method_reg, ki, method_name.line);
+                store_annotations(method_reg, signature, signature_open);
                 if (wrapped)
                 {
                     /* the decorators and the function are in a row: each result is where the next call has its argument */
@@ -2918,7 +2989,7 @@ namespace zen
             }
             else
             {
-                error("Expected method definition in class body.");
+                error_at_current("A class body has names with a value, methods and classes here, no other statement.");
                 advance();
             }
         }
@@ -3226,9 +3297,10 @@ namespace zen
     void Compiler::emit_import(int reg, const char *path, int len, int line)
     {
         const bool os_path = len == 7 && memcmp(path, "os.path", 7) == 0;
-        const char *name = os_path ? "os" : path;
-        const int name_len = os_path ? 2 : len;
-        refuse_shadowed_module(os_path ? "os" : path);
+        const bool abc = len == 15 && memcmp(path, "collections.abc", 15) == 0; /* the module typing has them all */
+        const char *name = os_path ? "os" : abc ? "typing" : path;
+        const int name_len = os_path ? 2 : abc ? 6 : len;
+        refuse_shadowed_module(name);
         ObjString *mod_str = intern_string(gc_, name, name_len, hash_string(name, name_len));
         state_->emitter.emit_abx(OP_IMPORT, reg, state_->emitter.add_constant(val_obj((Obj *)mod_str)), line);
         if (os_path)
@@ -3256,21 +3328,21 @@ namespace zen
             const char *alias_start = previous_.start;
             int alias_len = previous_.length;
             int line = previous_.line;
+            bool dotted = false;
             while (match(TOK_DOT))
             {
+                dotted = true;
                 consume(TOK_IDENTIFIER, "Expected identifier after '.' in module path.");
                 if (mlen < 254)
                     mod_path[mlen++] = '.';
                 int add = previous_.length < (254 - mlen) ? previous_.length : (254 - mlen);
                 memcpy(mod_path + mlen, previous_.start, add);
                 mlen += add;
-                /* The binding name is the last component */
-                alias_start = previous_.start;
-                alias_len = previous_.length;
             }
             mod_path[mlen] = '\0';
             if (match_as())
             {
+                dotted = false;
                 consume(TOK_IDENTIFIER, "Expected a name after 'as'.");
                 alias_start = previous_.start;
                 alias_len = previous_.length;
@@ -3280,14 +3352,24 @@ namespace zen
                 /* `import os.path` binds os, as in Python */
                 memcpy(mod_path, "os", 3);
                 mlen = 2;
-                alias_start = "os";
-                alias_len = 2;
+                dotted = false;
             }
 
+            /* "import pkg.utils" binds "pkg", which has utils; "import pkg.utils as u" binds "u" to the module itself */
             int reg = alloc_reg();
+            const int path_reg = dotted ? alloc_reg() : -1;
+            if (dotted)
+            {
+                state_->emitter.emit_abx(OP_LOADK, path_reg, state_->emitter.add_string_constant(mod_path, mlen), line);
+                state_->emitter.emit_abc(OP_COLD, reg, path_reg, COLD_IMPORT_OUTER, line);
+            }
             emit_import(reg, mod_path, mlen, line);
+            if (dotted)
+            {
+                state_->emitter.emit_abc(OP_COLD, reg, path_reg, COLD_IMPORT_LINK, line);
+                free_reg(path_reg);
+            }
 
-            /* "import pkg.utils" binds "utils"; "import pkg.utils as u" binds "u" */
             Token bound_name = previous_;
             bound_name.start = alias_start;
             bound_name.length = alias_len;
@@ -3341,6 +3423,7 @@ namespace zen
                 advance();
             return;
         }
+
         if (strcmp(mod_path, "collections.abc") == 0) /* names for annotations: the module typing has them all */
         {
             strcpy(mod_path, "typing");
@@ -5308,7 +5391,9 @@ namespace zen
                     state_->except_regs[state_->except_depth++] = val_reg;
                 else
                     error("except clauses nested too deeply.");
+                const int clause_start = state_->emitter.current_offset();
                 colon_block();
+                add_handler(clause_start, state_->emitter.current_offset(), -1, val_reg, close_reg);
                 if (state_->except_depth > 0)
                     state_->except_depth--;
                 if (outer_name.length)
@@ -5880,7 +5965,15 @@ namespace zen
             }
             starred[nvals] = match(TOK_STAR); /* print(*xs): each item of xs is one value (bug 170) */
             any_star = any_star || starred[nvals];
-            vals[nvals++] = expression(-1);
+            vals[nvals] = expression(-1);
+            if (starred[nvals]) /* a copy: the __str__ of an item may change the list */
+            {
+                const int own = alloc_reg();
+                state_->emitter.emit_abc(OP_NEWARRAY, own, 0, 0, previous_.line);
+                state_->emitter.emit_abc(OP_COLD, own, vals[nvals], COLD_EXTEND, previous_.line);
+                vals[nvals] = own;
+            }
+            nvals++;
         } while (match(TOK_COMMA) && !check(TOK_RPAREN));
         consume(TOK_RPAREN, "Expected ')' after print arguments.");
 
@@ -6350,10 +6443,10 @@ namespace zen
                 else if (plain && declare == kTargetsLoopLocals)
                 {
                     /* in a function the names outlive the loop: function locals, not the loop's own */
-                    if (state_->parent != nullptr && first.type == TOK_IDENTIFIER && !is_declared_global(first))
-                        declare_function_local(first);
-                    else
+                    if (state_->parent == nullptr || first.type != TOK_IDENTIFIER)
                         add_local(first);
+                    else if (!is_declared_global(first)) /* else each iteration stores it where `global` or `nonlocal` says */
+                        declare_function_local(first);
                     *declared = true;
                 }
                 skip_target();
@@ -6723,6 +6816,26 @@ namespace zen
         if (reg >= 0)
             free_reg(reg);
         state_->next_reg = saved;
+        if (!check(TOK_COMMA) || inject_reg_ >= 0)
+            return;
+        /* `next(it), next(it)`: a tuple nobody keeps. Not after an assignment, where the comma belongs to the value. */
+        const LexerState here = lexer_.save_state();
+        const char *const end = current_.start;
+        lexer_.restore_state(lex_saved);
+        int depth = 0;
+        bool assigns = false;
+        for (Token t = cur_saved; t.start < end && t.type != TOK_EOF && t.type != TOK_ERROR; t = lexer_.next_token())
+        {
+            depth += is_open_bracket(t.type) ? 1 : is_close_bracket(t.type) ? -1 : 0;
+            assigns = assigns || (depth == 0 && t.length > 0 && t.start[t.length - 1] == '=' &&
+                                  (t.length != 2 || !strchr("=!<>:", t.start[0])));
+        }
+        lexer_.restore_state(here);
+        while (!assigns && match(TOK_COMMA) && !check(TOK_NEWLINE) && !check(TOK_EOF) && !check(TOK_SEMICOLON))
+        {
+            expression(-1);
+            state_->next_reg = saved;
+        }
     }
 
     /* =========================================================

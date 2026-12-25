@@ -1621,6 +1621,7 @@ bool dump_bytecode_file(VM *vm, ObjFunc *func, const char *path, bool strip_debu
 
 ObjFunc *load_bytecode_buffer(VM *vm, const uint8_t *data, size_t size, char *err, int err_len)
 {
+        vm->note_script_globals();
     if (!vm || !data)
     {
         set_error(err, err_len, "invalid bytecode input");

@@ -45,7 +45,8 @@ raise                                   # inside an except clause: the same exce
 - A file or directory that cannot be opened is the class Python picks (`FileNotFoundError`, `FileExistsError`,
   `IsADirectoryError`, `NotADirectoryError`, `PermissionError`, else `OSError`), with its text: `[Errno 2] No such file or
   directory: 'x'`. A closed file is a `RuntimeError`, not a `ValueError`.
-- Not there: `except*`, `__context__` (always `None`; `raise ... from` sets `__cause__`, which an uncaught error does not print).
+- A nested function that reads a variable its outer function may not have set (`if c: v = 1`) gets `None`, not a `NameError`.
+- Not there: `if`, `for` and other statements in the body of a class, `except*`, `__context__` (always `None`; `raise ... from` sets `__cause__`, which an uncaught error does not print).
 
 ## Functions and calls
 
@@ -102,7 +103,7 @@ def h(x, *, flag=False): ... # flag by name only; a bare / is accepted, what sta
 - Annotations are read and dropped: `-> None`, `-> A | B`, `a: list[int] | None = None`, `x: int | None = 5` and
   `self.x: int = 5` (an attribute annotation needs its value). A single class name is a speed hint; a union
   (`A | B`) is not. `list[int]` and `Cls[T]` as values give the type itself, `int | None` a list of the types (what
-  `isinstance` takes), and `type X = ...` binds a plain name. Unary `+x` is `-(-x)`: the number itself, a `TypeError` for anything else. A backslash before
+  `isinstance` takes), and `type X = ...` binds a plain name. Unary `+x` is the number itself, or what `__pos__` gives. A backslash before
   a newline inside a string (`"a \` + newline + `b"`) continues the line, as in Python.
 - `/ // % **`, `+`, `-` and unary minus on operands they do not take are a `TypeError`. A class can define
   the operator methods, their reflected (`__radd__`, `__rpow__`...) and in-place (`__iadd__`...) forms, `__matmul__`,
@@ -135,6 +136,8 @@ sign, `#`, `0`, width, `,` and `_`, precision, types `b c d e E f F g G n o s x 
 - `module.attr = v` on an imported `.py` module works as in Python: the module's own functions see the new value
   (`m.SCALE = 5`, `m.helper = other`), and `m.counter` reads what the module's functions changed with `global counter`.
   A new attribute (`m.extra = 1`) can be read as `m.extra` but is not a name the module's code can use.
+- `import a.b.c` binds `a`, with `b` and `c` reachable in it, and runs the `__init__.py` of `a` and `a.b` first, as in
+  Python (it used to bind `c`); `import a.b.c as m` binds the module itself.
 - `os.path` has `exists`, `isfile`, `isdir`, `join`, `basename`, `dirname`, `split`, `splitext`, `abspath`, `realpath`,
   `samefile`, `normpath`, `isabs`, `expanduser`, `getsize`, and `ext`, `stem`, `norm` of the `path` module;
   `import os.path`, `import os.path as p` and `from os.path import join` work. `split` and `splitext` return a list (a tuple
@@ -151,7 +154,12 @@ sign, `#`, `0`, width, `,` and `_`, precision, types `b c d e E f F g G n o s x 
   `asdict`, `astuple`, `replace`, `is_dataclass`, `InitVar` and `KW_ONLY`, not `make_dataclass` or `slots=`. The methods are written when the
   file is compiled, so a base that is a dataclass has to be in the same file. The fields of a `frozen=True` class are
   properties: `Point.x` on the class is not the default, and `object.__setattr__(self, "x", v)` does not exist.
-- `contextlib` has `contextmanager`, `closing`, `suppress`, `nullcontext` and `ContextDecorator`.
+- `contextlib` has `contextmanager`, `closing`, `suppress`, `nullcontext`, `ContextDecorator`, `redirect_stdout` and
+  `redirect_stderr`. `sys.stdout = obj` sends `print` to `obj.write`; another name set on a native module (`time.time = f`) is
+  what the script reads there, and the module's own functions do not see it.
+- `globals()` and `sys.modules` are copies: they read the names and the modules, and what is written in them changes nothing.
+- `f.__defaults__` is there when every default is a literal, `f.__annotations__` for a function of a file that has that name in
+  it; there is no `__kwdefaults__` or `__module__`, and a class has no `__annotations__`.
 - `errno` has the common codes and no `errorcode`. `io` has `StringIO` (positions count bytes), not `BytesIO`.
 - `__doc__` is there for the file and for classes, not for functions. `Cls.__bases__` and `Cls.__mro__` are lists.
 - `__file__` is the path the script was started with, not made absolute.

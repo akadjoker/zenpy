@@ -425,6 +425,9 @@ namespace zen
         COLD_MAKE_SLICE,  /* R[A] = slice(R[B], R[B+1], R[B+2]), for m[:, 1:] */
         COLD_BY_ANNOTATION, /* R[A] = R[B] is the register() of a singledispatch */
         COLD_DROP_ITER,   /* a loop over R[A] is left early: a generator that only the loop holds is closed */
+        COLD_POS,         /* R[A] = +R[B] */
+        COLD_IMPORT_OUTER, /* import a.b.c, before the module itself: the packages around R[B] (the dotted name) run */
+        COLD_IMPORT_LINK, /* R[A] is the module a.b.c: each package gets the next name as an attribute, R[A] = a */
         COLD_COUNT
     };
 

@@ -111,6 +111,7 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
   (eram 0); `natural3` 9 de 10; TheAlgorithms 798 iguais (eram 542, contagem de outra ferramenta); instruções -3,4 % em média, pior +0,84 %. O chefe
   correu um programa próprio com 40 casos: igual ao CPython à primeira. Animator e cocoshape avisados. Adotado: tuplos escritos como
   tuplos (2e13514), `KeyError` (5ca6c16), variáveis de classe partilhadas (e82dfec), `readlines` com `\n` (c44ae72), `"a" + 1` `TypeError` (ec327b2)
+- [ ] **Antes do `main`:** `J65_revisao.md` 1 a 6 corrigidos e provados (revisor independente, 25/12 01:50)
 - [ ] **J64**, desde a 01:20: agente novo na VM (`+`/`-` acima de 64 bits, tamanho, `traceback`...), log `J64_vm_log.md`; e um revisor independente
   de 09a5547..ec327b2, só leitura
 - [x] **T5a (J60) e o tamanho (J61 ponto 4)** feitos e provados na nuvem, 21:45 (corridas 51672077510 e 51670798788, `J61_J60_log.md`):

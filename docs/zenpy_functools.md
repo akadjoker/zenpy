@@ -11,17 +11,24 @@ Written in zen (`libzen/stdlib/functools.py`).
 | `cmp_to_key(mycmp)` | a sort key from an old style comparison |
 | `lru_cache(maxsize=128, typed=False)` | decorator, with or without arguments; keeps the last `maxsize` results |
 | `cache(func)` | `lru_cache(maxsize=None)` |
+| `wraps(wrapped)`, `update_wrapper(wrapper, wrapped)` | copies `__name__`, `__qualname__`, `__doc__` and the attributes, sets `__wrapped__` |
+| `cached_property(func)` | a property that runs once for each object |
+| `total_ordering` | class decorator: the missing comparisons, from `__eq__` and one of `<`, `<=`, `>`, `>=` |
+| `singledispatch(func)` | picks the function by the type of the first argument; `register`, `dispatch` |
+
+A cached function has `cache_info()`, `cache_clear()`, `cache_parameters()` and `__wrapped__`.
 
 Arguments of a cached function are compared as dict keys. A dict or a set as argument is a `TypeError`. A list is
 accepted, because zen's tuples are lists with a mark: do not change a list after passing it.
 
 Differences:
 
-- `partial` returns a plain function: no `.func`, `.args`, `.keywords`.
-- A cached function has no `cache_info()`, `cache_clear()`, `cache_parameters()` or `__wrapped__`: zen functions
-  cannot hold attributes.
+- `partial` returns a plain function with `.func`, `.args` and `.keywords`; it prints as a function.
+- `total_ordering` is written out by the compiler: only as `@total_ordering` or `@functools.total_ordering` above a class.
+- `cached_property` keeps its value in the attribute `_cached_<name>`; `del obj.name` does not forget it.
+- `singledispatch` reads the type given to `register(cls)`, not the annotation of the function: a bare
+  `@f.register` is a `TypeError` that says so.
 - For a function the compiler can see, it turns keyword arguments into positions before the decorator gets them, so
   `f(1, 2)` and `f(1, b=2)` share a cache entry (Python keeps two). The results are the same.
 
-Not implemented: `wraps`, `update_wrapper` (a zen function's `__name__` cannot be set), `total_ordering` (classes are
-closed), `cached_property`, `partialmethod`, `singledispatch`, `singledispatchmethod`.
+Not implemented: `partialmethod`, `singledispatchmethod`.

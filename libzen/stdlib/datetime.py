@@ -1216,31 +1216,37 @@ def _longest(item):
 
 
 # A token is [code, None] or [None, literal]; a literal of None is a run of white space.
-def _match(tokens, k, s, i, found):
-    if k == len(tokens):
-        return i
-    code = tokens[k][0]
-    if code is None:
-        text = tokens[k][1]
-        if text is None:
-            j = i
-            while j < len(s) and s[j].isspace():
-                j += 1
-            while j > i:
-                end = _match(tokens, k + 1, s, j, found)
-                if end is not None:
-                    return end
-                j -= 1
-            return None
-        if s[i:i + len(text)].lower() != text.lower():
-            return None
-        return _match(tokens, k + 1, s, i + len(text), found)
-    for item in _candidates(code, s, i):
-        end = _match(tokens, k + 1, s, item[0], found)
-        if end is not None:
-            found[code] = item[1]
-            return end
-    return None
+# The [end, value] each token can take at position i, best first.
+def _choices(token, s, i):
+    code, text = token
+    if code is not None:
+        return _candidates(code, s, i)
+    if text is None:
+        j = i
+        while j < len(s) and s[j].isspace():
+            j += 1
+        return [[end, None] for end in range(j, i, -1)]
+    return [[i + len(text), None]] if s[i:i + len(text)].lower() == text.lower() else []
+
+
+# Where the tokens end in s, None when they do not match it. No recursion: a generator has little room for calls.
+def _match(tokens, s, found):
+    left = []       # for each token up to now, the choices not tried
+    chosen = []
+    at = 0
+    while len(chosen) < len(tokens):
+        left.append(_choices(tokens[len(chosen)], s, at))
+        while not left[-1]:
+            left.pop()
+            if not left:
+                return None
+            chosen.pop()
+        chosen.append(left[-1].pop(0))
+        at = chosen[-1][0]
+    for token, choice in zip(tokens, chosen):
+        if token[0] is not None:
+            found[token[0]] = choice[1]
+    return at
 
 
 def _tokens(format):
@@ -1281,7 +1287,7 @@ def _strptime(data_string, format):
         raise TypeError("strptime() argument 2 must be str, not " + _type_name(format))
     tokens = _tokens(format)
     found = {}
-    end = _match(tokens, 0, data_string, 0, found)
+    end = _match(tokens, data_string, found)
     if end is None:
         raise ValueError("time data " + repr(data_string) + " does not match format "
                          + repr(format))

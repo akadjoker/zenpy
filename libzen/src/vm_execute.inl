@@ -195,6 +195,15 @@
         ERROR_EXIT();               \
     } while (0)
 
+/* A script function called with the wrong number of arguments. */
+#define ARGS_ERROR(fn, n)            \
+    do                               \
+    {                                \
+        SAVE_IP();                   \
+        raise_argument_count(fn, n); \
+        ERROR_EXIT();                \
+    } while (0)
+
 /* A method that takes no arguments, called with some (the method name is in mname). */
 #define NO_ARGS()                                                                                  \
     do                                                                                             \
@@ -225,11 +234,11 @@
 
 /* A call with the wrong number of arguments is the caller's error: the frame already pushed for the callee goes first,
 ** or the trace would name the callee at line 0. */
-#define ARG_COUNT_ERROR(...)        \
+#define ARG_COUNT_ERROR(fn, n)      \
     do                              \
     {                               \
         fiber->frame_count--;       \
-        RT_ERROR(__VA_ARGS__);      \
+        ARGS_ERROR(fn, n);          \
     } while (0)
 
 /* GC safe point: between two instructions every live value sits in a
@@ -1059,6 +1068,16 @@
             else if (is_vec(vb) || is_vec(vc))
             {
                 VEC_BINOP(VOP_SUB, "-");
+            }
+            else if (is_array(vb) || is_array(vc))
+            {
+                Value left;
+                SAVE_IP();
+                if (!view_operator(&gc_, vb, vc, 2, &left))
+                    RT_ERROR("TypeError: unsupported operand type(s) for -: '%s' and '%s'", zen_type_name_of(vb), zen_type_name_of(vc));
+                if (had_error_)
+                    ERROR_EXIT();
+                R[ZEN_A(i)] = left;
             }
             else
             {
@@ -2269,7 +2288,7 @@
                 {
                     int min_args = (-fn->arity) - 1;
                     if (nargs < min_args - fn->default_count)
-                        ARG_COUNT_ERROR("TypeError: expected at least %d args but got %d", min_args - fn->default_count, nargs);
+                        ARG_COUNT_ERROR(fn, nargs);
                     FILL_VARARG_DEFAULTS(fn, new_frame->base + so, nargs, min_args);
                     int extra = nargs - min_args;
                     gc_pause(&gc_);
@@ -2284,9 +2303,9 @@
                     /* Apply defaults for missing trailing args */
                     int required = fn->arity - fn->default_count;
                     if (nargs < required)
-                        ARG_COUNT_ERROR("TypeError: expected at least %d args but got %d", required, nargs);
+                        ARG_COUNT_ERROR(fn, nargs);
                     if (nargs > fn->arity)
-                        ARG_COUNT_ERROR("TypeError: expected at most %d args but got %d", fn->arity, nargs);
+                        ARG_COUNT_ERROR(fn, nargs);
                     /* Extend stack first so writes are within bounds */
                     fiber->stack_top = new_frame->base + fn->num_regs;
                     for (int di = nargs; di < fn->arity; di++)
@@ -2381,19 +2400,19 @@
                     {
                         int min_args = (-fn->arity) - 1;
                         if (nargs < min_args - fn->default_count)
-                            RT_ERROR("init() expects at least %d args but got %d", min_args - fn->default_count, nargs);
+                            ARGS_ERROR(fn, nargs);
                     }
                     else if (fn->default_count > 0)
                     {
                         int required = fn->arity - fn->default_count;
                         if (nargs < required)
-                            RT_ERROR("init() expects at least %d args but got %d", required, nargs);
+                            ARGS_ERROR(fn, nargs);
                         if (nargs > fn->arity)
-                            RT_ERROR("init() expects at most %d args but got %d", fn->arity, nargs);
+                            ARGS_ERROR(fn, nargs);
                     }
                     else if (nargs != fn->arity)
                     {
-                        RT_ERROR("init() expects %d args but got %d", fn->arity, nargs);
+                        ARGS_ERROR(fn, nargs);
                     }
                     /* Set up frame: R[a] = instance (self), args at R[a+1..] */
                     if (fiber->frame_count >= kMaxFrames)
@@ -2568,7 +2587,7 @@
             {
                 int min_args = (-fn->arity) - 1;
                 if (nvalue < min_args - fn->default_count)
-                    ARG_COUNT_ERROR("TypeError: expected at least %d args but got %d", min_args - fn->default_count, nvalue);
+                    ARG_COUNT_ERROR(fn, nvalue);
                 FILL_VARARG_DEFAULTS(fn, new_frame->base + ngeneric, nvalue, min_args);
                 int extra = nvalue - min_args;
                 gc_pause(&gc_);
@@ -2582,9 +2601,9 @@
             {
                 int required = fn->arity - fn->default_count;
                 if (nvalue < required)
-                    ARG_COUNT_ERROR("TypeError: expected at least %d args but got %d", required, nvalue);
+                    ARG_COUNT_ERROR(fn, nvalue);
                 if (nvalue > fn->arity)
-                    ARG_COUNT_ERROR("TypeError: expected at most %d args but got %d", fn->arity, nvalue);
+                    ARG_COUNT_ERROR(fn, nvalue);
                 fiber->stack_top = new_frame->base + fn->num_regs;
                 for (int di = nvalue; di < fn->arity; di++)
                     new_frame->base[ngeneric + di] = fn->defaults[di - required];
@@ -3718,7 +3737,7 @@
                         goto getfield_done;
                     }
                 }
-                if (class_shared_get(klass, name, &R[ZEN_A(i)]))
+                if (class_shared_get(klass, name, &R[ZEN_A(i)]) || instance_own_attr(receiver, name, &R[ZEN_A(i)]))
                     goto getfield_done;
                 RT_ERROR("AttributeError: '%s' object has no attribute '%s'", klass->name->chars, name->chars);
             }
@@ -3771,7 +3790,7 @@
             {
                 /* type(x).__name__ (a string), f.__name__, Cls.__name__ */
                 if (is_string(receiver)) { R[ZEN_A(i)] = receiver; goto getfield_done; }
-                ObjString *nm = is_closure(receiver) ? as_closure(receiver)->func->name
+                ObjString *nm = is_closure(receiver) && !(receiver.as.obj->flags & OBJ_FLAG_ATTRS) ? as_closure(receiver)->func->name
                               : is_native(receiver) ? as_native(receiver)->name
                               : is_class(receiver) ? as_class(receiver)->name : nullptr;
                 if (nm) { R[ZEN_A(i)] = val_obj((Obj *)nm); goto getfield_done; }
@@ -3843,6 +3862,11 @@
                 /* Setting a method on a class object */
                 if (klass->sealed)
                     RT_ERROR("class '%s' is closed; methods and class attributes cannot be added or changed at runtime", klass->name->chars);
+                if (is_property_value(val))
+                {
+                    set_script_property(&gc_, klass, name, as_bound_method(val)->method, false);
+                    goto setfield_done;
+                }
                 map_set(&gc_, klass->methods, val_obj((Obj *)name), val);
                 /* Fill operator_slots for dunder methods (__add__, __eq__, etc.) */
                 {
@@ -3976,6 +4000,8 @@
                 map_set(&gc_, mod, val_obj((Obj *)name), val);
                 goto setfield_done;
             }
+            if (function_set_attr(receiver, name, val))
+                goto setfield_done;
             RT_ERROR("AttributeError: '%s' object has no attribute '%s'", zen_type_name_of(receiver), name->chars);
         setfield_done:
             NEXT();
@@ -4470,6 +4496,7 @@
             SAVE_IP();
             if (!delete_field(R[ZEN_A(i)], as_string(K[ZEN_BX(i)])))
                 ERROR_EXIT();
+            LOAD_STATE(); /* a property's deleter ran script code */
             NEXT();
         }
 
@@ -4765,19 +4792,19 @@
                         /* Vararg method */
                         int min_args = (-fn->arity) - 1;
                         if (arg_count < min_args - fn->default_count)
-                            RT_ERROR("%s.%s() expects at least %d args but got %d", klass->name->chars, mname, min_args - fn->default_count, arg_count);
+                            ARGS_ERROR(fn, arg_count);
                     }
                     else if (fn->default_count > 0)
                     {
                         int required = fn->arity - fn->default_count;
                         if (arg_count < required)
-                            RT_ERROR("%s.%s() expects at least %d args but got %d", klass->name->chars, mname, required, arg_count);
+                            ARGS_ERROR(fn, arg_count);
                         if (arg_count > fn->arity)
-                            RT_ERROR("%s.%s() expects at most %d args but got %d", klass->name->chars, mname, fn->arity, arg_count);
+                            ARGS_ERROR(fn, arg_count);
                     }
                     else if (arg_count != fn->arity)
                     {
-                        RT_ERROR("%s.%s() expects %d args but got %d", klass->name->chars, mname, fn->arity, arg_count);
+                        ARGS_ERROR(fn, arg_count);
                     }
                     if (fiber->frame_count >= kMaxFrames)
                     {
@@ -5034,19 +5061,19 @@
                 {
                     min_args = (-fn->arity) - 1;
                     if (nvalue < min_args - fn->default_count)
-                        RT_ERROR("%s.%s() expects at least %d args but got %d", klass->name->chars, mname, min_args - fn->default_count, nvalue);
+                        ARGS_ERROR(fn, nvalue);
                 }
                 else if (fn->default_count > 0)
                 {
                     int required = fn->arity - fn->default_count;
                     if (nvalue < required)
-                        RT_ERROR("%s.%s() expects at least %d args but got %d", klass->name->chars, mname, required, nvalue);
+                        ARGS_ERROR(fn, nvalue);
                     if (nvalue > fn->arity)
-                        RT_ERROR("%s.%s() expects at most %d args but got %d", klass->name->chars, mname, fn->arity, nvalue);
+                        ARGS_ERROR(fn, nvalue);
                 }
                 else if (nvalue != fn->arity)
                 {
-                    RT_ERROR("%s.%s() expects %d args but got %d", klass->name->chars, mname, fn->arity, nvalue);
+                    ARGS_ERROR(fn, nvalue);
                 }
                 if (fiber->frame_count >= kMaxFrames)
                 {
@@ -5293,6 +5320,15 @@
             if (is_nil(mval))
             {
                 const char *mname = as_string(frame->func->constants[name_ki])->chars;
+                SAVE_IP();
+                const int done = object_method(mname, &R[base], arg_count);
+                if (done < 0)
+                    ERROR_EXIT();
+                if (done > 0)
+                {
+                    ip += 2; /* skip word2+word3 */
+                    NEXT();
+                }
                 RT_ERROR("parent class '%s' has no method '%s'", parent->name->chars, mname);
             }
 
@@ -5331,30 +5367,18 @@
                 {
                     int min_args = (-fn->arity) - 1;
                     if (arg_count < min_args - fn->default_count)
-                    {
-                        const char *mname = as_string(frame->func->constants[name_ki])->chars;
-                        RT_ERROR("super.%s() expects at least %d args but got %d", mname, min_args - fn->default_count, arg_count);
-                    }
+                        ARGS_ERROR(fn, arg_count);
                 }
                 else if (fn->default_count > 0)
                 {
                     int required = fn->arity - fn->default_count;
                     if (arg_count < required)
-                    {
-                        const char *mname = as_string(frame->func->constants[name_ki])->chars;
-                        RT_ERROR("super.%s() expects at least %d args but got %d", mname, required, arg_count);
-                    }
+                        ARGS_ERROR(fn, arg_count);
                     if (arg_count > fn->arity)
-                    {
-                        const char *mname = as_string(frame->func->constants[name_ki])->chars;
-                        RT_ERROR("super.%s() expects at most %d args but got %d", mname, fn->arity, arg_count);
-                    }
+                        ARGS_ERROR(fn, arg_count);
                 }
                 else if (arg_count != fn->arity)
-                {
-                    const char *mname = as_string(frame->func->constants[name_ki])->chars;
-                    RT_ERROR("super.%s() expects %d args but got %d", mname, fn->arity, arg_count);
-                }
+                    ARGS_ERROR(fn, arg_count);
                 if (fiber->frame_count >= kMaxFrames)
                 {
                     RT_ERROR("stack overflow");

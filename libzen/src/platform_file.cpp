@@ -151,7 +151,7 @@ namespace zen
         return MoveFileExW(WidePath(from).text, WidePath(to).text, MOVEFILE_REPLACE_EXISTING) != 0 || failed();
     }
 
-    bool platform_mkdir(const char *path) { return _wmkdir(WidePath(path).text) == 0; }
+    bool platform_mkdir(const char *path, int) { return _wmkdir(WidePath(path).text) == 0; }
     bool platform_chdir(const char *path) { return _wchdir(WidePath(path).text) == 0; }
 
     bool platform_getcwd(char *buf, size_t cap)
@@ -170,6 +170,27 @@ namespace zen
         if (attributes == INVALID_FILE_ATTRIBUTES)
             return PATH_NONE;
         return (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ? PATH_DIR : PATH_FILE;
+    }
+
+    static double unix_seconds(const FILETIME &t)
+    {
+        const uint64_t ticks = ((uint64_t)t.dwHighDateTime << 32) | t.dwLowDateTime; /* 100 ns since 1601 */
+        return (double)((int64_t)ticks - 116444736000000000LL) / 1e7;
+    }
+
+    bool platform_path_info(const char *path, bool, PathInfo *out)
+    {
+        WIN32_FILE_ATTRIBUTE_DATA found;
+        if (!GetFileAttributesExW(WidePath(path).text, GetFileExInfoStandard, &found))
+            return failed();
+        const bool folder = (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        out->size = folder ? 0 : (int64_t)(((uint64_t)found.nFileSizeHigh << 32) | found.nFileSizeLow);
+        out->modified = unix_seconds(found.ftLastWriteTime);
+        out->accessed = unix_seconds(found.ftLastAccessTime);
+        out->changed = unix_seconds(found.ftCreationTime);
+        out->mode = folder ? 0040777 : (found.dwFileAttributes & FILE_ATTRIBUTE_READONLY) != 0 ? 0100444 : 0100666;
+        out->is_link = false;
+        return true;
     }
 
     PlatformDir::PlatformDir(const char *path) : handle_(nullptr), found_(nullptr), first_(true)
@@ -232,7 +253,7 @@ namespace zen
     bool platform_remove(const char *path) { return remove(path) == 0; }
     bool platform_rename(const char *from, const char *to) { return rename(from, to) == 0; }
     bool platform_replace(const char *from, const char *to) { return rename(from, to) == 0; }
-    bool platform_mkdir(const char *path) { return mkdir(path, 0755) == 0; }
+    bool platform_mkdir(const char *path, int mode) { return mkdir(path, (mode_t)mode) == 0; }
     bool platform_chdir(const char *path) { return chdir(path) == 0; }
     bool platform_getcwd(char *buf, size_t cap) { return getcwd(buf, cap) != nullptr; }
 
@@ -242,6 +263,28 @@ namespace zen
         if (stat(path, &st) != 0)
             return PATH_NONE;
         return S_ISDIR(st.st_mode) ? PATH_DIR : S_ISREG(st.st_mode) ? PATH_FILE : PATH_OTHER;
+    }
+
+    static double unix_seconds(const struct timespec &t) { return (double)t.tv_sec + 1e-9 * (double)t.tv_nsec; }
+
+    bool platform_path_info(const char *path, bool follow_links, PathInfo *out)
+    {
+        struct stat st;
+        if ((follow_links ? stat(path, &st) : lstat(path, &st)) != 0)
+            return false;
+        out->size = (int64_t)st.st_size;
+#if defined(__APPLE__)
+        out->modified = unix_seconds(st.st_mtimespec);
+        out->accessed = unix_seconds(st.st_atimespec);
+        out->changed = unix_seconds(st.st_ctimespec);
+#else
+        out->modified = unix_seconds(st.st_mtim);
+        out->accessed = unix_seconds(st.st_atim);
+        out->changed = unix_seconds(st.st_ctim);
+#endif
+        out->mode = (int)st.st_mode;
+        out->is_link = S_ISLNK(st.st_mode);
+        return true;
     }
 
     PlatformDir::PlatformDir(const char *path) : handle_(opendir(path)) {}

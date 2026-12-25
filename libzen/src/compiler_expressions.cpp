@@ -2582,6 +2582,69 @@ namespace zen
         }
     }
 
+    /* obj.__dict__ is a copy. What a script writes through it goes to the object here: `obj.__dict__.update(d)` (one dict,
+    ** or `**d`) and `obj.__dict__[k] = v`. False: neither, nothing was read. */
+    bool Compiler::write_through_dict(int obj, int reg)
+    {
+        const LexerState ls = lexer_.save_state();
+        const Token cur = current_, prev = previous_;
+        const int line = previous_.line;
+        const int saved = state_->next_reg;
+        if (match(TOK_DOT))
+        {
+            if (match(TOK_IDENTIFIER) && previous_.length == 6 && !memcmp(previous_.start, "update", 6) && match(TOK_LPAREN) &&
+                !check(TOK_RPAREN) && peek_token().type != TOK_EQ)
+            {
+                match(TOK_DSTAR);
+                const int from = expression(-1);
+                consume(TOK_RPAREN, "obj.__dict__.update() takes one dict: update(d) or update(**d).");
+                state_->emitter.emit_abc(OP_COLD, obj, from, COLD_VARS_UPDATE, line);
+                state_->next_reg = saved;
+                state_->emitter.emit_abc(OP_LOADNIL, reg, 0, 0, line);
+                if (obj != reg)
+                    free_reg(obj);
+                return true;
+            }
+        }
+        else
+        {
+            int depth = 0;
+            Token t = current_;
+            do
+            {
+                if (t.type == TOK_LBRACKET || t.type == TOK_LPAREN || t.type == TOK_LBRACE)
+                    depth++;
+                else if (t.type == TOK_RBRACKET || t.type == TOK_RPAREN || t.type == TOK_RBRACE)
+                    depth--;
+                t = lexer_.next_token();
+            } while (depth > 0 && t.type != TOK_EOF && t.type != TOK_ERROR);
+            lexer_.restore_state(ls);
+            if (t.type == TOK_EQ)
+            {
+                advance(); /* [ */
+                const int pair = alloc_reg(), value = alloc_reg();
+                const int key = expression(pair);
+                if (key != pair)
+                    emit_move(pair, key);
+                consume(TOK_RBRACKET, "Expected ']' after index.");
+                consume(TOK_EQ, "Expected '='.");
+                const int got = expression(value);
+                if (got != value)
+                    emit_move(value, got);
+                state_->emitter.emit_abc(OP_COLD, obj, pair, COLD_VARS_SET, line);
+                state_->next_reg = saved;
+                state_->emitter.emit_abc(OP_LOADNIL, reg, 0, 0, line);
+                if (obj != reg)
+                    free_reg(obj);
+                return true;
+            }
+        }
+        lexer_.restore_state(ls);
+        current_ = cur;
+        previous_ = prev;
+        return false;
+    }
+
     int Compiler::dot_expr(int obj, int dest, AssignLevel can_assign)
     {
         /* Before anything is emitted: where was `obj` read from? */
@@ -2592,7 +2655,7 @@ namespace zen
         Token field = previous_;
 
         /* `self.x: int = 5`: the annotation of an attribute is read and dropped, then the `=` is taken as usual */
-        if (can_assign == kStatementAssign && check(TOK_COLON))
+        if (can_assign == kStatementAssign && check(TOK_COLON) && !inject_here())
         {
             advance();
             skip_type_atom();
@@ -2618,6 +2681,10 @@ namespace zen
                 free_reg(obj);
             return reg;
         }
+
+        if (field.length == 8 && memcmp(field.start, "__dict__", 8) == 0 && (check(TOK_DOT) || check(TOK_LBRACKET)) &&
+            write_through_dict(obj, reg))
+            return reg;
 
         /* Resolved once, reused by both generic_call_ahead() checks below —
         ** a null sig (method name not seen by the pre-scan, or `obj` isn't
@@ -2689,9 +2756,12 @@ namespace zen
         ** runtime looks fields up before properties, so that phantom slot
         ** would shadow the C++ member. Stay on the by-name GETFIELD /
         ** SETFIELD, whose slow path finds the property. */
+        const bool own_attribute = field.length > 6 && !memcmp(field.start, "__", 2) && /* answered by the VM, never a field */
+                                   (token_is(field, "__dict__") || token_is(field, "__doc__") || token_is(field, "__cause__") ||
+                                    token_is(field, "__context__"));
         const bool self_property_use =
             is_current_class_instance(obj) && in_class_ &&
-            native_property_of(current_class_.start, current_class_.length, token_string(field));
+            (own_attribute || native_property_of(current_class_.start, current_class_.length, token_string(field)));
 
         /* --- Fast path: self.field inside a method → OP_GETFIELD_IDX / OP_SETFIELD_IDX --- */
         if (is_current_class_instance(obj) && !self_method_use && !self_property_use && !class_layout_open_)
@@ -4155,6 +4225,36 @@ namespace zen
                 const int none = dest >= 0 ? dest : alloc_reg();
                 state_->emitter.emit_abc(OP_LOADNIL, none, 0, 0, previous_.line);
                 return none;
+            }
+            const bool makes = token_is(method_name, "__new__");
+            if (makes || token_is(method_name, "__init_subclass__"))
+            {
+                /* the ones object has: object.__new__(cls), and nothing to do */
+                const int base = alloc_reg();
+                Token object = method_name;
+                object.start = "object";
+                object.length = 6;
+                const int r = named_variable(object, base, kNoAssign);
+                if (r != base)
+                    emit_move(base, r);
+                consume(TOK_LPAREN, "Expected '(' after the method of super().");
+                const int nargs = argument_list(base);
+                consume(TOK_RPAREN, "Expected ')' after arguments.");
+                if (makes)
+                {
+                    const int name_ki = state_->emitter.add_string_constant(method_name.start, method_name.length);
+                    const int sel = vm_->intern_selector(method_name.start, method_name.length);
+                    state_->emitter.emit_abc(OP_INVOKE, base, nargs, 1, method_name.line);
+                    state_->emitter.emit((uint32_t)((sel << 16) | (name_ki & 0xFFFF)), method_name.line);
+                }
+                else
+                    state_->emitter.emit_abc(OP_LOADNIL, base, 0, 0, method_name.line);
+                state_->next_reg = base + 1;
+                if (dest < 0 || dest == base)
+                    return base;
+                emit_move(dest, base);
+                free_reg(base);
+                return dest;
             }
             error("Cannot use 'super' in a class with no parent.");
             return dest >= 0 ? dest : alloc_reg();

@@ -845,9 +845,8 @@ namespace zen
     }
 
     /* vars(obj): a new dict with what the instance (or the module) holds; writing to it changes nothing in obj. */
-    static int nat_vars(VM *vm, Value *args, int nargs)
+    bool zen_vars(VM *vm, Value subject, Value *result)
     {
-        const Value subject = nargs == 1 ? args[0] : val_nil();
         GC *gc = &vm->get_gc();
         ObjMap *out = new_map(gc);
         if (is_instance(subject))
@@ -859,7 +858,7 @@ namespace zen
                 const Value v = inst->fields[i];
                 if (!k->field_names[i] || is_missing_field(v))
                     continue;
-                if (i < k->num_field_defaults && !is_unset_default(k->field_defaults[i]) && v.type == k->field_defaults[i].type &&
+                if (i < k->num_field_defaults && !is_unset_default(k->field_defaults[i]) && !is_missing_field(k->field_defaults[i]) && v.type == k->field_defaults[i].type &&
                     values_equal(v, k->field_defaults[i]))
                     continue; /* still what the class body gave it: a class variable */
                 map_set(gc, out, val_obj((Obj *)k->field_names[i]), v);
@@ -868,16 +867,23 @@ namespace zen
         else if (is_map(subject) && as_map(subject)->is_module)
         {
             if (!zen_map_fill(vm, out, subject))
-                return -1;
+                return false;
         }
         else
         {
-            vm->runtime_error(nargs == 1 ? "TypeError: vars() argument must have __dict__ attribute"
-                                         : "TypeError: vars() without an object is not supported: a function's variables have no dict");
-            return -1;
+            vm->runtime_error("TypeError: vars() argument must have __dict__ attribute");
+            return false;
         }
-        args[0] = val_obj((Obj *)out);
-        return 1;
+        *result = val_obj((Obj *)out);
+        return true;
+    }
+
+    static int nat_vars(VM *vm, Value *args, int nargs)
+    {
+        if (nargs == 1)
+            return zen_vars(vm, args[0], &args[0]) ? 1 : -1;
+        vm->runtime_error("TypeError: vars() without an object is not supported: a function's variables have no dict");
+        return -1;
     }
 
     /* =========================================================
@@ -3081,7 +3087,7 @@ namespace zen
             count = 2;
             n = format_impl(vm, args, count, &consumed, is_string(fmt));
         }
-        if (n > 0 && consumed < count)
+        if (n > 0 && consumed < count && !is_map(rhs))
         {
             vm->runtime_error("TypeError: not all arguments converted during string formatting");
             return val_nil();

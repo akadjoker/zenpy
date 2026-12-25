@@ -34,8 +34,31 @@ namespace zen
         return true;
     }
 
-    static ZEN_NOINLINE bool math_numbers_error(VM *vm, const char *name, Value *args, int nargs, int n)
+    /* args[0] = args[0].name(), for an object that has it: 1 done, 0 it has not, -1 the error is set */
+    static ZEN_NOINLINE int math_own_method(VM *vm, const char *name, Value *arg)
     {
+        Value fn, none = val_nil();
+        if (!is_instance(*arg) || !vm->find_instance_method(*arg, name, &fn))
+            return 0;
+        const Value result = vm->call_method(*arg, fn, &none, 0);
+        if (vm->had_error())
+            return -1;
+        *arg = result;
+        return 1;
+    }
+
+    /* What is not a plain number: an object with __float__ becomes one (true, when all of them do); the rest is an error. */
+    static ZEN_NOINLINE bool math_numbers_slow(VM *vm, const char *name, Value *args, int nargs, int n, double *x)
+    {
+        bool ok = nargs == n;
+        for (int i = 0; i < n && ok; i++)
+        {
+            if (math_own_method(vm, "__float__", &args[i]) < 0)
+                return false;
+            ok = math_num(args[i], &x[i]);
+        }
+        if (ok)
+            return true;
         if (nargs != n)
             vm->runtime_error("TypeError: %s() takes %d argument%s (%d given)", name, n, n == 1 ? "" : "s", nargs);
         else
@@ -54,7 +77,7 @@ namespace zen
         bool ok = nargs == n;
         for (int i = 0; i < n && ok; i++)
             ok = math_num(args[i], &x[i]);
-        return __builtin_expect(ok, 1) || math_numbers_error(vm, name, args, nargs, n);
+        return __builtin_expect(ok, 1) || math_numbers_slow(vm, name, args, nargs, n, x);
     }
 
 #define MATH_1(name, fn)                                        \
@@ -122,8 +145,14 @@ namespace zen
         if (nargs == 1 && is_int(args[0]))                                    \
             return 1;                                                         \
         double x[1];                                                          \
-        if (!math_numbers(vm, #name, args, nargs, 1, x))                      \
-            return -1;                                                        \
+        if (nargs != 1 || !math_num(args[0], x))                              \
+        {                                                                     \
+            const int own = nargs == 1 ? math_own_method(vm, "__" #name "__", args) : 0; \
+            if (own != 0)                                                     \
+                return own;                                                   \
+            if (!math_numbers(vm, #name, args, nargs, 1, x))                  \
+                return -1;                                                    \
+        }                                                                     \
         const double r = fn(x[0]);                                            \
         if (r != r)                                                           \
         {                                                                     \

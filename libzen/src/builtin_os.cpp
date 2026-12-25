@@ -25,8 +25,10 @@
 #include <cstdlib>
 #include <cstring>
 
-#if !defined(_WIN32)
-#include <sys/stat.h>
+#if defined(_WIN32)
+#include <process.h>
+#else
+#include <unistd.h>
 #endif
 #if defined(__APPLE__)
 #include <crt_externs.h>
@@ -64,7 +66,7 @@ namespace zen
 
     static bool path_argument(VM *vm, const char *who, Value *args, int nargs)
     {
-        if (nargs >= 1 && is_string(args[0]))
+        if (nargs >= 1 && zen_path_arg(vm, &args[0]))
             return true;
         if (nargs < 1)
             vm->runtime_error("TypeError: %s() missing required argument 'path' (pos 1)", who);
@@ -110,7 +112,7 @@ namespace zen
         }
         if (nargs == 1 && !is_nil(args[0]) && !path_argument(vm, "listdir", args, nargs))
             return -1;
-        const char *path = nargs == 1 && is_string(args[0]) ? as_cstring(args[0]) : ".";
+        const char *path = nargs == 1 && !is_nil(args[0]) ? as_cstring(args[0]) : ".";
         errno = 0;
         PlatformDir dir(path);
         if (!dir.is_open())
@@ -132,13 +134,13 @@ namespace zen
         return 1;
     }
 
-    /* mkdir(path) → nil */
+    /* mkdir(path, mode=0o777) → nil */
     static int nat_mkdir(VM *vm, Value *args, int nargs)
     {
         if (!path_argument(vm, "mkdir", args, nargs))
             return -1;
         errno = 0;
-        return platform_mkdir(as_cstring(args[0])) ? 0 : os_error(vm, as_cstring(args[0]));
+        return platform_mkdir(as_cstring(args[0]), nargs >= 2 && is_int(args[1]) ? (int)args[1].as.integer : 0777) ? 0 : os_error(vm, as_cstring(args[0]));
     }
 
     /* makedirs(name, exist_ok=False): the missing folders above it too */
@@ -234,7 +236,7 @@ namespace zen
     /* isdir(path) → bool */
     static int nat_isdir(VM *vm, Value *args, int nargs)
     {
-        if (nargs != 1 || !is_string(args[0]))
+        if (nargs != 1 || !zen_path_arg(vm, &args[0]))
         {
             path_argument(vm, "isdir", args, nargs);
             return -1;
@@ -247,7 +249,7 @@ namespace zen
     /* isfile(path) → bool */
     static int nat_isfile(VM *vm, Value *args, int nargs)
     {
-        if (nargs != 1 || !is_string(args[0]))
+        if (nargs != 1 || !zen_path_arg(vm, &args[0]))
         {
             path_argument(vm, "isfile", args, nargs);
             return -1;
@@ -260,7 +262,7 @@ namespace zen
     /* os.path.exists(path) → bool: a file or a directory */
     static int nat_exists(VM *vm, Value *args, int nargs)
     {
-        if (nargs != 1 || !is_string(args[0]))
+        if (nargs != 1 || !zen_path_arg(vm, &args[0]))
         {
             path_argument(vm, "exists", args, nargs);
             return -1;
@@ -290,6 +292,83 @@ namespace zen
         return 1;
     }
 
+    /* os.path.islink(path), lexists(path): what is there, not what a link points to */
+    static int nat_islink(VM *vm, Value *args, int nargs)
+    {
+        if (!path_argument(vm, "islink", args, nargs))
+            return -1;
+        PathInfo info;
+        const bool result = platform_path_info(as_cstring(args[0]), false, &info) && info.is_link;
+        args[0] = val_bool(result);
+        return 1;
+    }
+
+    static int nat_lexists(VM *vm, Value *args, int nargs)
+    {
+        if (!path_argument(vm, "lexists", args, nargs))
+            return -1;
+        PathInfo info;
+        args[0] = val_bool(platform_path_info(as_cstring(args[0]), false, &info));
+        return 1;
+    }
+
+    /* os.path.getmtime(path) → seconds since 1970, a float */
+    static int nat_getmtime(VM *vm, Value *args, int nargs)
+    {
+        if (!path_argument(vm, "getmtime", args, nargs))
+            return -1;
+        PathInfo info;
+        errno = 0;
+        if (!platform_path_info(as_cstring(args[0]), true, &info))
+            return os_error(vm, as_cstring(args[0]));
+        args[0] = val_float(info.modified);
+        return 1;
+    }
+
+    static const char *const kStatClass = "os.stat_result"; /* a hidden global, as kWalkClass */
+
+    static int give_stat(VM *vm, const char *who, bool follow_links, Value *args, int nargs)
+    {
+        if (!path_argument(vm, who, args, nargs))
+            return -1;
+        PathInfo info;
+        errno = 0;
+        if (!platform_path_info(as_cstring(args[0]), follow_links, &info))
+            return os_error(vm, as_cstring(args[0]));
+        ObjInstance *result = new_instance(&vm->get_gc(), as_class(vm->get_global(vm->find_global(kStatClass))));
+        result->fields[0] = val_int(info.mode);
+        result->fields[1] = val_int(info.size);
+        result->fields[2] = val_float(info.accessed);
+        result->fields[3] = val_float(info.modified);
+        result->fields[4] = val_float(info.changed);
+        args[0] = val_obj((Obj *)result);
+        return 1;
+    }
+
+    /* stat(path), lstat(path): st_mode, st_size, st_atime, st_mtime, st_ctime */
+    static int nat_stat(VM *vm, Value *args, int nargs) { return give_stat(vm, "stat", true, args, nargs); }
+    static int nat_lstat(VM *vm, Value *args, int nargs) { return give_stat(vm, "lstat", false, args, nargs); }
+
+    static int nat_getpid(VM *, Value *args, int)
+    {
+#if defined(_WIN32)
+        args[0] = val_int(_getpid());
+#else
+        args[0] = val_int((int64_t)getpid());
+#endif
+        return 1;
+    }
+
+    /* fspath(path): the string of a str or of an object with __fspath__ */
+    static int nat_fspath(VM *vm, Value *args, int nargs)
+    {
+        if (nargs == 1 && zen_path_arg(vm, &args[0]))
+            return 1;
+        if (!vm->had_error())
+            vm->runtime_error("TypeError: expected str, bytes or os.PathLike object, not %s", nargs ? zen_type_name(args[0]) : "nothing");
+        return -1;
+    }
+
     /* ---- os.walk ---- */
 
     static const char *const kWalkClass = "os.walk"; /* a hidden global: one class per VM */
@@ -297,13 +376,8 @@ namespace zen
 
     static bool is_link(const char *path)
     {
-#if defined(_WIN32)
-        (void)path;
-        return false;
-#else
-        struct stat st;
-        return lstat(path, &st) == 0 && S_ISLNK(st.st_mode);
-#endif
+        PathInfo info;
+        return platform_path_info(path, false, &info) && info.is_link;
     }
 
     /* The folders named in the last item come next (the script may have changed that list to skip some), then the item of
@@ -430,6 +504,18 @@ namespace zen
                                   .end(false);
             vm->def_global(kWalkClass, val_obj((Obj *)klass));
         }
+        if (vm->find_global(kStatClass) < 0)
+        {
+            ObjClass *klass = vm->def_class("stat_result")
+                                  .field("st_mode")
+                                  .field("st_size")
+                                  .field("st_atime")
+                                  .field("st_mtime")
+                                  .field("st_ctime")
+                                  .constructable(false)
+                                  .end(false);
+            vm->def_global(kStatClass, val_obj((Obj *)klass));
+        }
         if (!vm->importing_module())
             return;
         GC *gc = &vm->get_gc();
@@ -451,6 +537,9 @@ namespace zen
         for (const NativeReg *f = zen_os_path_functions; f->name; f++)
             add(f->name, f->fn, f->arity);
         add("getsize", nat_getsize, 1);
+        add("getmtime", nat_getmtime, 1);
+        add("islink", nat_islink, 1);
+        add("lexists", nat_lexists, 1);
         vm->module_define("path", val_obj((Obj *)sub));
 
         /* environ: a dict with the variables of the process as they are now; writing to it does not change them */
@@ -491,6 +580,10 @@ namespace zen
         {"remove",  nat_remove,  1},
         {"rename",  nat_rename,  2},
         {"getenv",  nat_getenv, -1, ZEN_NATIVE_MAX(2)},
+        {"stat",    nat_stat,    1},
+        {"lstat",   nat_lstat,   1},
+        {"getpid",  nat_getpid,  0},
+        {"fspath",  nat_fspath,  1},
         {"exit",    nat_exit,   -1},
         {"isdir",   nat_isdir,   1},
         {"isfile",  nat_isfile,  1},

@@ -194,6 +194,9 @@ namespace zen
         const char *source() const { return source_; }
         const char *filename() const { return filename_; }
 
+        /* `self` is a plain name wherever no method has it as its receiver. The compiler sets it as it goes. */
+        bool self_is_name = false;
+
     private:
         /* Core scanning */
         char advance_char();

@@ -3286,6 +3286,52 @@
                 R[a] = arr->data[idx];
                 R[b + 1] = val_int(idx + 1);
             }
+            else if (is_map(iterable))
+            {
+                /* the size is what it was and the next node holds a key, one of the first `count`; else loop_table_step */
+                const ObjMap *const map = as_map(iterable);
+                const uint64_t pos = (uint64_t)R[b + 1].as.integer;
+                const MapNode *const node = &map->nodes[(uint32_t)pos];
+                if (__builtin_expect((uint32_t)(pos >> 32) == (uint32_t)map->count && (uint32_t)pos < (uint32_t)map->count &&
+                                         node->hash != 0xFFFFFFFFu, 1))
+                {
+                    R[a] = node->key;
+                    R[b + 1].as.integer = (int64_t)(pos + 1);
+                    ip += offset;
+                    DISPATCH();
+                }
+                goto loop_table;
+            }
+            else if (is_set(iterable))
+            {
+                {
+                    const ObjSet *const set = as_set(iterable);
+                    const uint64_t pos = (uint64_t)R[b + 1].as.integer;
+                    const SetNode *const node = &set->nodes[(uint32_t)pos];
+                    if (__builtin_expect((uint32_t)(pos >> 32) == (uint32_t)set->count && (uint32_t)pos < (uint32_t)set->capacity &&
+                                             node->hash != 0xFFFFFFFFu, 1))
+                    {
+                        R[a] = node->key;
+                        R[b + 1].as.integer = (int64_t)(pos + 1);
+                        ip += offset;
+                        DISPATCH();
+                    }
+                }
+            loop_table:
+                --ip;
+                SAVE_IP();
+                switch (loop_table_step(R[b], R[b + 1], R[a]))
+                {
+                case -1:
+                    ERROR_EXIT();
+                case 0:
+                    ++ip;
+                    break;
+                default:
+                    ip += 1 + offset;
+                }
+                DISPATCH();
+            }
             else if (is_range(iterable))
             {
                 int64_t pos = R[b + 1].as.integer;
@@ -3304,39 +3350,6 @@
                     DISPATCH(); /* done: fall through to the code after the loop */
                 }
                 R[b + 1] = val_int(pos);
-            }
-            else if (is_map(iterable))
-            {
-                /* for k in d: the keys, in table order */
-                int64_t pos = R[b + 1].as.integer;
-                const int step = iter_step_table(as_map(iterable), pos, R[a]);
-                if (__builtin_expect(step < 0, 0))
-                {
-                    --ip;
-                    RT_ERROR("RuntimeError: dictionary changed size during iteration");
-                }
-                if (step > 0)
-                {
-                    R[b + 1] = val_int(pos);
-                    ip += offset;
-                }
-                DISPATCH();
-            }
-            else if (is_set(iterable))
-            {
-                int64_t pos = R[b + 1].as.integer;
-                const int step = iter_step_table(as_set(iterable), pos, R[a]);
-                if (__builtin_expect(step < 0, 0))
-                {
-                    --ip;
-                    RT_ERROR("RuntimeError: set changed size during iteration");
-                }
-                if (step > 0)
-                {
-                    R[b + 1] = val_int(pos);
-                    ip += offset;
-                }
-                DISPATCH();
             }
             else
             {

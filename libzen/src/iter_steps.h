@@ -3,6 +3,7 @@
 
 #include "vm.h"
 #include <ct/vector.hpp>
+#include <cstring>
 
 namespace zen
 {
@@ -21,53 +22,82 @@ namespace zen
         return true;
     }
 
-    /* Where a walk of the table that starts now has to stop. A dict appends new
-    ** keys after free_head; a set fills any free node, so only its capacity bounds
-    ** it. */
-    static inline uint32_t iter_table_begin(const ObjMap *m) { return (uint32_t)m->free_head; }
-    static inline uint32_t iter_table_begin(ObjSet *s)
+    /* A dict appends new keys after free_head; a set fills any free node, so only its capacity bounds it. */
+    static inline uint32_t iter_table_end(const ObjMap *m) { return (uint32_t)m->free_head; }
+    static inline uint32_t iter_table_end(const ObjSet *s) { return (uint32_t)s->capacity; }
+
+    /* A dict gives no more keys than it had, for a loop that puts new ones in the place of the old would not end. */
+    static inline bool iter_table_gave_all(const ObjMap *m, uint32_t given) { return given >= (uint32_t)m->count; }
+    static inline bool iter_table_gave_all(const ObjSet *, uint32_t) { return false; }
+
+    static inline void iter_table_walked(ObjMap *m) { m->walked = true; }
+    static inline void iter_table_walked(ObjSet *) {}
+
+    /* The position of a walk that starts now: the size of the table above the next node to look at. */
+    template <class Table>
+    static inline int64_t iter_table_start(Table *t)
     {
-        s->walk_count = s->count;
-        return (uint32_t)s->capacity;
+        iter_table_walked(t);
+        return (int64_t)((uint64_t)(uint32_t)t->count << 32);
     }
 
-    /* At the end of a walk: has a dict grown, or a set changed its size? A walk of the same set started inside the
-    ** loop records the size again, so the outer one then misses a change made before it. */
-    static inline bool iter_table_unchanged(const ObjMap *m, uint32_t end) { return (uint32_t)m->free_head == end; }
-    static inline bool iter_table_unchanged(const ObjSet *s, uint32_t end)
+    /* the keys of a dict (ObjMap) or the items of a set (ObjSet), in table order. `pos` is 0 before the first step, or
+    ** iter_table_start() with `skipped` 0; skipped counts the deleted nodes passed over. Every step compares the size, as
+    ** in CPython. The nodes are never released while the table lives (map_clear and set_clear keep them). 1: `out` set;
+    ** 0: the end; -1: the table has changed since the walk began. */
+    template <class Table>
+    static ZEN_ALWAYS_INLINE int iter_step_table(Table *t, int64_t &pos, Value &out, uint32_t &skipped)
     {
-        return (((uint32_t)s->capacity ^ end) | (uint32_t)(s->count ^ s->walk_count)) == 0;
+        if (__builtin_expect((uint32_t)((uint64_t)pos >> 32) != (uint32_t)t->count, 0))
+        {
+            if (pos != 0)
+                return -1;
+            pos = iter_table_start(t); /* first step */
+            skipped = 0;
+        }
+        const uint32_t from = (uint32_t)pos, end = iter_table_end(t);
+        uint32_t i = from;
+        while (i < end && t->nodes[i].hash == 0xFFFFFFFFu)
+            i++;
+        if (i >= end)
+            return 0;
+        skipped += i - from;
+        if (iter_table_gave_all(t, i - skipped))
+            return -1;
+        out = t->nodes[i].key;
+        pos += (int64_t)(i + 1 - from);
+        return 1;
     }
 
-    /* the keys of a dict (ObjMap) or the items of a set (ObjSet), in table order.
-    ** A walk never goes past the end the table had when it began, so it finishes
-    ** even if the body adds an entry on every step; nodes below that end stay
-    ** allocated (map_clear and set_clear keep them). `pos` is 0 before the first
-    ** step, then holds that end above the next node to look at. 1: `out` set; 0:
-    ** the end; -1: the end, and the table has changed since the walk began. */
+    /* the same for a walk during which no script runs */
     template <class Table>
     static ZEN_ALWAYS_INLINE int iter_step_table(Table *t, int64_t &pos, Value &out)
     {
-        for (;;)
-        {
-            uint32_t i = (uint32_t)pos;
-            const uint32_t end = (uint32_t)((uint64_t)pos >> 32);
-            while (i < end && t->nodes[i].hash == 0xFFFFFFFFu)
-                i++;
-            if (__builtin_expect(i < end, 1))
-            {
-                out = t->nodes[i].key;
-                pos = (int64_t)(((uint64_t)end << 32) | (i + 1));
-                return 1;
-            }
-            if (pos != 0)
-                return iter_table_unchanged(t, end) ? 0 : -1;
-            const uint32_t now = iter_table_begin(t);
-            if (now == 0)
-                return 0;
-            pos = (int64_t)((uint64_t)now << 32); /* first step */
-        }
+        uint32_t skipped = (uint32_t)pos;
+        return iter_step_table(t, pos, out, skipped);
     }
+
+    /* A position in a Value, with the skipped nodes in its spare bytes (vx) */
+    static inline Value iter_table_position(int64_t pos, uint32_t skipped)
+    {
+        Value v = val_int(pos);
+        memcpy(&v.vx, &skipped, sizeof skipped);
+        return v;
+    }
+    static inline uint32_t iter_table_skipped(const Value &position)
+    {
+        uint32_t skipped;
+        memcpy(&skipped, &position.vx, sizeof skipped);
+        return skipped;
+    }
+
+    /* what CPython says for the -1 */
+    static inline const char *iter_table_error(const ObjMap *m, int64_t pos)
+    {
+        return (uint32_t)((uint64_t)pos >> 32) != (uint32_t)m->count ? "RuntimeError: dictionary changed size during iteration"
+                                                                     : "RuntimeError: dictionary keys changed during iteration";
+    }
+    static inline const char *iter_table_error(const ObjSet *, int64_t) { return "RuntimeError: Set changed size during iteration"; }
 
     static inline bool iter_step_range(const ObjRange *r, int64_t &pos, Value &out)
     {

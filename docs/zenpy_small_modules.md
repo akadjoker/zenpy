@@ -9,7 +9,7 @@ Written in zen (`libzen/stdlib/`), with the names of Python's modules.
 | `gc` | `collect`, `enable`, `disable`, `isenabled` | `collect()` answers 0 |
 | `types` | `SimpleNamespace`, `FunctionType`, `LambdaType`, `MethodType`, `GeneratorType`, `NoneType` | the types are only for `isinstance` |
 | `platform` | `system`, `python_version`, `python_version_tuple`, `python_implementation`, `platform` | `platform()` is `system()` |
-| `timeit` | `timeit`, `repeat`, `default_timer` | takes functions, not text |
+| `timeit` | `timeit`, `repeat`, `Timer`, `default_timer` | text sees the names of the program, with or without `globals=`; an error in it is a `RuntimeError` |
 | `pprint` | `pprint`, `pformat`, `pp` | long strings are not cut; no `depth`, no `compact` |
 | `html` | `escape`, `unescape` | `unescape` knows the numbers and the most used names |
 | `shlex` | `split`, `join`, `quote` | |

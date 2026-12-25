@@ -115,8 +115,13 @@ depois, o que não deu, decisões dele (juntar em `main`, miniz, tuplos).
   -0,04 % em média de 39 programas; `lib_compile` +1,53 % de instruções, tempo -0,2 %: aceite, é só ao importar sete módulos.
 - [x] **T4 (J61), todas as plataformas**, 23:34: corrida 51685565070 verde em MSVC (382), web (381), Linux e ASAN; macOS, Android e mingw
   verdes em 51672613282. Falta uma corrida final do `ci.yml` completo no fim da noite
-- [ ] **T6 e scripts dos projetos** desde as 23:45, agente a5f215159fc985a5f: compilar os scripts existentes com o binário novo
-  (`J62_scripts_dos_projetos.md`), 10 programas naturais novos (`tests/manual/natural3`, `J64_caca_2.md`)
+- [x] **Scripts dos projetos**, 00:32: 3247 compilados com o antigo e o novo; nenhum deixou de compilar, 240 passaram a compilar
+  (`J62_scripts_dos_projetos.md`). Correr os jogos fica por fazer (precisa dos hosts compilados)
+- [x] **T6**, 1.ª volta: 10 programas naturais novos, 2 de 10 à primeira, 7 de 10 com a VM em curso (`J64_caca_2.md` tem o que falta, por
+  frequência: `b"..."`, `threading.Thread`, `globals()`, duas classes de base, `traceback`)
+- [ ] **Tamanho, 2.ª volta** desde as 00:40: o normal está a +24,8 % (alvo +15 %). Agente a5f215159fc985a5f no `re` e na biblioteca;
+  VM, compilador e `dataclass_source.cpp` depois do fecho do agente a3551ec699ae74c8d, pedido para cerca da 01:25
+- Decidido: `"a" + 1` passa a `TypeError`, como no CPython (só três usos à vista em 3247 scripts, todos testes do zenpy)
 - Decisões do utilizador: ligar `ZEN_NO_LIBSTDCXX` nos releases (arranque com -73 % de instruções; falta experimentar com o plugin `zwv`);
   o `re` custa 103 KB no perfil normal (sem ele seria +2,6 %), fica dentro enquanto não disser o contrário.
 - Mudanças que se notam em scripts existentes, para dizer ao utilizador: `json.dumps` escapa os acentos como o CPython (`ensure_ascii=False`

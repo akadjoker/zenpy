@@ -249,7 +249,7 @@ class Path:
         return os.lstat(self)
 
     def samefile(self, other):
-        return self.resolve() == Path(other).resolve()
+        return os.path.samefile(self, other)
 
     def open(self, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
         return _open(self._path or ".", mode, encoding=encoding, errors=errors, newline=newline)

@@ -195,6 +195,7 @@ namespace zen
         ** directories given to add_search_path() (not the working directory, not next to the importing
         ** script), by a name without `..`, an absolute path or a drive. Off by default. */
         void set_import_sandbox(bool on) { import_sandbox_ = on; }
+        bool import_sandbox() const { return import_sandbox_; }
         /* Loading native libraries (dlopen of <name>.so for an unknown module name) is on by default;
         ** a host that runs scripts it did not write turns it off. */
         void set_plugins_enabled(bool on) { plugins_enabled_ = on; }

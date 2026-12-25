@@ -33,6 +33,12 @@ namespace zen
         bool is_link;                       /* only when links are not followed */
     };
     bool platform_path_info(const char *path, bool follow_links, PathInfo *out); /* false: errno says why */
+    int platform_same_file(const char *a, const char *b); /* one file under two names? -1: errno says why */
+#if defined(_WIN32)
+    bool platform_final_path(const char *path, char *buf, size_t cap); /* the links followed; false: it is not there */
+#else
+    bool platform_read_link(const char *path, char *buf, size_t cap); /* where a link goes; false: it is not one */
+#endif
 
     /* The names in a folder, without "." and "..". */
     class PlatformDir

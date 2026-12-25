@@ -209,6 +209,52 @@ namespace zen
         return true;
     }
 
+    /* A handle to ask about a file or a folder, never to read it. */
+    static HANDLE open_to_ask(const char *path)
+    {
+        return CreateFileW(WidePath(path).text, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    }
+
+    int platform_same_file(const char *a, const char *b)
+    {
+        /* Both open at once: the index of a closed file may be given to another. */
+        const HANDLE files[2] = {open_to_ask(a), open_to_ask(b)};
+        BY_HANDLE_FILE_INFORMATION info[2];
+        int result = -1;
+        if (files[0] != INVALID_HANDLE_VALUE && files[1] != INVALID_HANDLE_VALUE &&
+            GetFileInformationByHandle(files[0], &info[0]) && GetFileInformationByHandle(files[1], &info[1]))
+            result = info[0].dwVolumeSerialNumber == info[1].dwVolumeSerialNumber &&
+                     info[0].nFileIndexHigh == info[1].nFileIndexHigh && info[0].nFileIndexLow == info[1].nFileIndexLow;
+        else
+            failed();
+        for (HANDLE file : files)
+            if (file != INVALID_HANDLE_VALUE)
+                CloseHandle(file);
+        return result;
+    }
+
+    bool platform_final_path(const char *path, char *buf, size_t cap)
+    {
+        const HANDLE file = open_to_ask(path);
+        if (file == INVALID_HANDLE_VALUE)
+            return false;
+        wchar_t wide[4096];
+        const DWORD n = GetFinalPathNameByHandleW(file, wide, 4096, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+        CloseHandle(file);
+        if (n == 0 || n >= 4096)
+            return false;
+        wchar_t *text = wide; /* \\?\C:\x is C:\x and \\?\UNC\host\x is \\host\x */
+        if (wcsncmp(text, L"\\\\?\\UNC\\", 8) == 0)
+        {
+            text += 6;
+            text[0] = L'\\';
+        }
+        else if (wcsncmp(text, L"\\\\?\\", 4) == 0)
+            text += 4;
+        return WideCharToMultiByte(CP_UTF8, 0, text, -1, buf, (int)cap, nullptr, nullptr) > 0;
+    }
+
     PlatformDir::PlatformDir(const char *path) : handle_(nullptr), found_(nullptr), first_(true)
     {
         const size_t n = strlen(path);
@@ -332,6 +378,23 @@ namespace zen
 #endif
         out->mode = (int)st.st_mode;
         out->is_link = S_ISLNK(st.st_mode);
+        return true;
+    }
+
+    int platform_same_file(const char *a, const char *b)
+    {
+        struct stat x, y;
+        if (stat(a, &x) != 0 || stat(b, &y) != 0)
+            return -1;
+        return x.st_dev == y.st_dev && x.st_ino == y.st_ino;
+    }
+
+    bool platform_read_link(const char *path, char *buf, size_t cap)
+    {
+        const ssize_t n = readlink(path, buf, cap - 1);
+        if (n <= 0)
+            return false;
+        buf[n] = '\0';
         return true;
     }
 

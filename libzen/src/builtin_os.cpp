@@ -500,9 +500,12 @@ namespace zen
     static bool walk_step(VM *vm, ObjInstance *self, bool backwards)
     {
         GC *gc = &vm->get_gc();
+        if (!is_array(self->fields[kWalkTodo])) /* a script can write to it, and to what is in it */
+            return false;
         ObjArray *todo = as_array(self->fields[kWalkTodo]);
         const Value last = self->fields[kWalkLast];
-        if (is_array(last) && arr_count(as_array(last)) == 3 && is_array(as_array(last)->data[1]))
+        if (is_array(last) && arr_count(as_array(last)) == 3 && is_string(as_array(last)->data[0]) &&
+            is_array(as_array(last)->data[1]))
         {
             const char *root = as_cstring(as_array(last)->data[0]);
             const ObjArray *names = as_array(as_array(last)->data[1]);
@@ -525,6 +528,8 @@ namespace zen
         while (arr_count(todo) > 0)
         {
             const Value at = array_pop(todo);
+            if (!is_string(at))
+                continue;
             PlatformDir dir(as_cstring(at));
             if (!dir.is_open())
                 continue; /* as CPython without onerror: a folder that cannot be read is left out */

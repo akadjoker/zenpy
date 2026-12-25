@@ -69,6 +69,7 @@ case MAP_KEYS:
     ObjArray *result = new_array(&gc_);
     R[base] = val_obj((Obj *)result);
     map_keys(&gc_, map, as_array(R[base]));
+    result->obj.flags |= OBJ_FLAG_VIEW;
     break;
 }
 case MAP_VALUES:
@@ -96,6 +97,7 @@ case MAP_ITEMS:
             array_push(&gc_, result, val_obj((Obj *)pair));
         }
     }
+    result->obj.flags |= OBJ_FLAG_VIEW;
     R[base] = val_obj((Obj *)result);
     gc_resume(&gc_);
     break;

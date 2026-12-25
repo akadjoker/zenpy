@@ -118,8 +118,8 @@ assert f == f2
 assert f == f
 h1 = c.get
 h2 = c.get
-# Each read of `obj.method` builds a fresh bound method; == is identity.
-assert h1 != h2
+# Each read of `obj.method` builds a fresh bound method, equal to the others of the same object.
+assert h1 == h2 and h1 != c.add
 assert h1 == h1
 assert str(f) == "<bound method Counter.add>"
 assert str(w) == "<bound method Base.who>"   # defining class, as in Python

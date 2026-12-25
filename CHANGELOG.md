@@ -13,6 +13,11 @@ All notable changes to Zen are documented in this file.
 - **Breaking:** `with` gives `__exit__` the exception that is leaving, and a true answer stops it.
 - A class variable written through its class (`Account.count += 1`, `cls.count = 0`, `type(self).n += 1`) is one variable
   for the class and its instances; it was a compile error. `tests/265_class_variables.py`.
+- New modules `argparse`, `pathlib`, `shutil`, `tempfile`, `fractions` and `threading` (locks only: there is one thread).
+- `os.stat`, `os.lstat`, `os.getpid`, `os.fspath`, `os.path.getmtime`, `islink`, `lexists` and `relpath`; `open`, `os` and `os.path` take an
+  object with `__fspath__`. `math.floor`, `ceil` and `trunc` call the method of an object, the others its `__float__`.
+- `"text" % {...}` without a placeholder is the text, as in Python; `vars(obj)` has an attribute set to `None` by `setattr`;
+  `datetime.strptime` works inside a generator.
 - `StopIteration.value`: what the generator returned. `tests/266_stop_iteration_value.py`.
 - `match` takes sequences with a star, dicts, classes and `as`. `tests/262_match_patterns.py`.
 - `@property`, `yield from`, `f(*a, *b)`, `[*a, 3]`, `{**d}`, `xs[a:b] = ys`, `for ... else`, keyword-only parameters,

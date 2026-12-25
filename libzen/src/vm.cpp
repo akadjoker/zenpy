@@ -3692,6 +3692,18 @@ namespace zen
 
                 if (!is_new && !was_modified)
                     continue;
+                /* A name some code only mentions has a slot and no value; and one the module has of its own is that one,
+                ** whatever another module made of the shared one meanwhile. */
+                if (is_undefined_global(globals_[gi]))
+                    continue;
+                /* `from math import floor` keeps the module math in a shared slot: the name math was not bound here */
+                if (is_map(globals_[gi]) && as_map(globals_[gi])->is_module)
+                    continue;
+                char own[512];
+                snprintf(own, sizeof(own), "%.240s:%.255s", file, gname);
+                const int at = find_global(own);
+                if (at >= 0 && !is_undefined_global(globals_[at]))
+                    continue;
             }
 
             int glen = (int)strlen(gname);

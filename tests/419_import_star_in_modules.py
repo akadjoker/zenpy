@@ -29,6 +29,12 @@ show(through.again(), through.OUT, through.answer())
 show(both.both(), both.OUT)
 show(pow(2, 5, 7), uses_math.power(), uses_math.pow(2, 2))
 
+# a name another module only mentions, in a function nobody calls, does not hide the one star_folk has
+from folder419.star_folk import ORANGE
+from folder419 import star_held, star_folk, star_kit
+show(ORANGE, star_held.SEEN, star_folk.WOOD_, hasattr(star_kit, "WOOD_"))
+show([n for n in dir(uses_math) if n in ("math", "floor", "power")], hasattr(star_folk, "folder419.star_fleet"))
+
 # in the program: its own globals
 from folder419.second import *
 show(OUT, answer(), uses_first.early()[0])
@@ -47,6 +53,8 @@ expected = [
     "(('from outside', 7), 'from outside', 'child of first', 'firstfirst') from outside 7",
     "('second', 8, 'first max', 'second base') second",
     '4 (8.0, 2) 4.0',
+    '1 1 1 False',
+    "['floor', 'power'] False",
     'second 8 from outside',
 ]
 assert len(lines) == len(expected)

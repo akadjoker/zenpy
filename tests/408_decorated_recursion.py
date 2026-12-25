@@ -78,3 +78,57 @@ def maker():
 
 
 print(maker())
+
+
+# A default that is not a constant has a register of its own, which the def shares while it runs
+def plus(k):
+    def wrap(f):
+        def inner(*a):
+            return f(*a) + k
+        return inner
+    return wrap
+
+
+def defaults(a, b):
+    @plus(100)
+    @plus(1000)
+    def go(n, m=a, *, z=b * 2):
+        if n <= 0:
+            return b + z
+        return go(n - 1) + m % 5
+    return go(2), go(1, 9)
+
+
+print(defaults(1, 2))
+
+
+def tagged(k):
+    def wrap(c):
+        c.tag = k
+        return c
+    return wrap
+
+
+def classes(a, b):
+    @tagged(a)
+    @tagged(b)
+    class Box:
+        @plus(b)
+        def get(self, n, m=a, seen=[a, b]):
+            return n + m + len(seen) if n <= 0 else self.get(n - 1) + a
+
+        @staticmethod
+        @plus(a)
+        def free(n=b):
+            return n * 2
+
+        @tagged(a + b)
+        class In:
+            def f(self, x=a):
+                return x
+
+    box = Box()
+    return box.get(3), box.get(0, 7), Box.free(), Box.tag, Box.In.tag, Box.In().f()
+
+
+print(classes(3, 4))

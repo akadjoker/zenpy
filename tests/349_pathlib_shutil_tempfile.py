@@ -19,7 +19,7 @@ def t(f):
     except OSError as e:
         out(type(e).__name__)
     except Exception as e:
-        out(type(e).__name__, e)
+        out(type(e).__name__, str(e).replace("WindowsPath(", "PosixPath("))
 
 
 for text in ("a/b.tar.gz", "/a/./b//c/", "", ".", "/", "..", "a/..", ".bashrc", "x.", "/a/b/../c.txt", "a b/ç.txt"):
@@ -179,7 +179,7 @@ b
 False
 """
 expected = EXPECTED[1:-1].split("\n")
-for i in range(min(len(LINES), len(expected))):
-    assert LINES[i] == expected[i], f"line {i}: {LINES[i]!r}, not {expected[i]!r}"
+wrong = [f"line {i}: {LINES[i]!r}, not {expected[i]!r}" for i in range(min(len(LINES), len(expected))) if LINES[i] != expected[i]]
+assert not wrong, "; ".join(wrong)
 assert len(LINES) == len(expected), f"{len(LINES)} lines, not {len(expected)}"
 print("OK")

@@ -6,7 +6,7 @@ import tempfile
 
 with tempfile.TemporaryDirectory() as folder:
     os.mkdir(os.path.join(folder, "sub"))
-    with open(os.path.join(folder, "helper_353.py"), "w") as f:
+    with open(os.path.join(folder, "helper_353.py"), "w", newline="\n") as f:
         f.write("def twice(x):\n    return x * 2\n")
     with os.scandir(folder) as entries:
         found = sorted([(e.name, e.is_dir(), e.is_file(), e.is_symlink(), e.path == os.path.join(folder, e.name)) for e in entries])

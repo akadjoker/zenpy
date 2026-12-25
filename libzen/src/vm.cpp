@@ -2170,8 +2170,6 @@ namespace zen
         fiber->caller = caller;
         fiber->transfer_value = val;
         fiber->state = FIBER_RUNNING;
-        if (caller)
-            caller->state = FIBER_SUSPENDED;
         current_fiber_ = fiber;
 
         const int saved_stop_depth = external_call_stop_depth_; /* the caller's stop depth is for its own fiber */
@@ -2416,7 +2414,7 @@ namespace zen
             return false;
         if (gen->state == FIBER_RUNNING)
         {
-            runtime_error("a generator cannot consume itself");
+            runtime_error("ValueError: generator already executing");
             return false;
         }
         if (fiber_depth_ >= kMaxFiberDepth && c_stack_low())
@@ -2429,8 +2427,6 @@ namespace zen
         gen->transfer_value = val_nil();
         gen->caller = caller;
         gen->state = FIBER_RUNNING;
-        if (caller)
-            caller->state = FIBER_SUSPENDED;
         current_fiber_ = gen;
         if (gen->yield_dest >= 0)
         {

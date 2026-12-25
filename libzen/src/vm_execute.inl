@@ -2574,7 +2574,7 @@
             }
             if (target->state == FIBER_RUNNING)
             {
-                RT_ERROR("next() on a running generator");
+                RT_ERROR("ValueError: generator already executing");
             }
             if (fiber_depth_ >= kMaxFiberDepth && c_stack_low())
             {
@@ -2583,7 +2583,6 @@
             target->transfer_value = val_nil_bare();
             target->caller = fiber;
             target->state = FIBER_RUNNING;
-            fiber->state = FIBER_SUSPENDED;
             current_fiber_ = target;
 
             if (target->yield_dest >= 0)
@@ -2930,7 +2929,6 @@
             target->transfer_value = send_val;
             target->caller = fiber;
             target->state = FIBER_RUNNING;
-            fiber->state = FIBER_SUSPENDED;
             current_fiber_ = target;
 
             /* If resuming a suspended fiber (not first time), write
@@ -3027,7 +3025,6 @@
                 target->transfer_value = val_nil_bare();
                 target->caller = fiber;
                 target->state = FIBER_RUNNING;
-                fiber->state = FIBER_SUSPENDED;
                 current_fiber_ = target;
 
                 if (target->yield_dest >= 0)
@@ -3089,7 +3086,7 @@
                 if (target->state == FIBER_RUNNING)
                 {
                     --ip;
-                    RT_ERROR("cannot iterate running fiber");
+                    RT_ERROR("ValueError: generator already executing");
                 }
                 if (fiber_depth_ >= kMaxFiberDepth && c_stack_low())
                 {
@@ -3101,7 +3098,6 @@
                 target->transfer_value = val_nil_bare();
                 target->caller = fiber;
                 target->state = FIBER_RUNNING;
-                fiber->state = FIBER_SUSPENDED;
                 current_fiber_ = target;
 
                 if (target->yield_dest >= 0)
@@ -3231,7 +3227,7 @@
                 if (target->state == FIBER_RUNNING)
                 {
                     --ip;
-                    RT_ERROR("cannot iterate running fiber");
+                    RT_ERROR("ValueError: generator already executing");
                 }
                 if (fiber_depth_ >= kMaxFiberDepth && c_stack_low())
                 {
@@ -3243,7 +3239,6 @@
                 target->transfer_value = val_nil_bare();
                 target->caller = fiber;
                 target->state = FIBER_RUNNING;
-                fiber->state = FIBER_SUSPENDED;
                 current_fiber_ = target;
 
                 if (target->yield_dest >= 0)

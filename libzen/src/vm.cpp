@@ -2348,8 +2348,11 @@ namespace zen
             &vm_->gc_, klass_->field_names,
             sizeof(ObjString *) * idx,
             sizeof(ObjString *) * (idx + 1));
-        klass_->field_names[idx] = intern_string(&vm_->gc_, name, (int)strlen(name),
-                                                 hash_string(name, (int)strlen(name)));
+        /* "__position" is for the C++ code alone. A field is found by the address of its name, and a script only has
+        ** interned names: with a string of its own no script reaches it, and no store has anything to test. */
+        const int len = (int)strlen(name);
+        const bool hidden = len > 4 && !memcmp(name, "__", 2) && memcmp(name + len - 2, "__", 2) != 0;
+        klass_->field_names[idx] = hidden ? create_string(&vm_->gc_, name, len) : intern_string(&vm_->gc_, name, len);
         return *this;
     }
 

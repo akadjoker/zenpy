@@ -955,21 +955,6 @@ namespace zen
         return true;
     }
 
-    /* "<bound method Class.name>" -- what print()/str() show for obj.method. */
-    static int bound_method_label(Value v, char *buf, size_t cap)
-    {
-        ObjBoundMethod *bm = as_bound_method(v);
-        ObjString *mn = is_closure(bm->method) ? as_closure(bm->method)->func->name
-                      : is_native(bm->method) ? as_native(bm->method)->name : nullptr;
-        const char *cn = is_instance(bm->receiver) ? as_instance(bm->receiver)->klass->name->chars : nullptr;
-        /* Script methods are already named "Class.name" (the defining
-        ** class, as in Python); natives carry the bare name. */
-        if (mn && strchr(mn->chars, '.'))
-            cn = nullptr;
-        return snprintf(buf, cap, "<bound method %s%s%s>", cn ? cn : "", cn ? "." : "",
-                        mn ? mn->chars : "?");
-    }
-
     static ZEN_NOINLINE void print_object(VM *vm, Value v)
     {
         ct::String text;
@@ -2143,6 +2128,12 @@ namespace zen
                               klass->name->chars, name->chars);
                 return -1;
             }
+            for (int32_t fi = 0; fi < klass->num_fields; fi++) /* a hidden field of a native class (ClassBuilder::field) */
+                if (const ObjString *own = klass->field_names[fi]; own && !own->obj.interned && !strcmp(own->chars, name->chars))
+                {
+                    runtime_error("AttributeError: '%s' object has no attribute '%s'", klass->name->chars, name->chars);
+                    return -1;
+                }
             class_idx = klass->num_fields;
             klass->num_fields = class_idx + 1;
             gc_pause(&gc_);

@@ -67,8 +67,8 @@ function(deflate folder file out_hex out_size)
     set(${out_size} ${size} PARENT_SCOPE)
 endfunction()
 
-# One space for each four in front of a line, and no comment at the end of one that has no quotes: 4 KB less in the packed
-# modules. Through tabs, or 32 spaces turned into 8 would be taken for a margin of 8.
+# One space for each four in front of a line, and no comment at the end of one that has no quotes, no spaces around
+# operators: 5 KB less in the packed modules. Through tabs, or 32 spaces turned into 8 would be taken for a margin of 8.
 function(shorter file code out)
     if(code MATCHES "\t")
         message(FATAL_ERROR "${file}: write \\t and not the character, embed_modules.cmake uses it")
@@ -81,6 +81,11 @@ function(shorter file code out)
     endforeach()
     string(REPLACE "\t" " " code "${code}")
     string(REGEX REPLACE "(\n[^\n#\"']*[^\n#\"' ]) *#[^\n]*" "\\1" code "${code}")
+    set(before "")
+    while(NOT before STREQUAL code) # each turn takes the last ones of the lines: no quote before them, so not in a string
+        set(before "${code}")
+        string(REGEX REPLACE "(\n[^\n#\"']*[^\n#\"' ]) ([-+*<>=]|[-+*<>=!]=) " "\\1\\2" code "${code}")
+    endwhile()
     set(${out} "${code}" PARENT_SCOPE)
 endfunction()
 

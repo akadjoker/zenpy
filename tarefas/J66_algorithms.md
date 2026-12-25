@@ -5,12 +5,12 @@ Partida: corrida `algos` 51698998322 (25 diferem, 74 falham, 1 passa do tempo: 1
 
 | Estado agora | Ficheiros |
 |---|---|
-| Iguais (corrigidos nesta tarefa ou pela VM) | 16 |
-| Diferem só por números aleatórios, horas ou tempo gasto | 15 |
+| Iguais (corrigidos nesta tarefa ou pela VM) | 18 |
+| Diferem só por números aleatórios, horas ou tempo gasto | 22 |
 | Diferem só na ordem em que um `set` se escreve (decisão) | 5 |
 | **Dão outro número sem erro** | **4** |
-| Param com um erro: fora por decisão | 29 |
-| Param com um erro: lacuna | 31 |
+| Param com um erro: fora por decisão | 30 |
+| Param com um erro: lacuna | 21 |
 
 ## 1. Valores errados, sem erro
 
@@ -46,15 +46,12 @@ Partida: corrida `algos` 51698998322 (25 diferem, 74 falham, 1 passa do tempo: 1
 
 | N.º | Causa | Caso mínimo | Nota |
 |---|---|---|---|
-| 8 | `timeit` com texto | `timeit("f()", globals=globals())` | Precisa de `eval`/`exec`, que não há. `all_combinations` e `bubble_sort` paravam antes em `globals()`, já feito |
 | 7 | `__import__` | `__import__("doctest").testmod()` | Com um literal, o compilador pode emitir o `OP_IMPORT` que já existe. Sem isto os 7 são iguais |
 | 5 | `__file__` relativo | `os.path.dirname(__file__) + "/x.txt"` dá `/x.txt` | O CPython dá o caminho absoluto no ficheiro principal. Com ele os 5 (`problem_011` x2, `022` x2, `089`) são iguais. `compiler.cpp`, no ramo de `__file__` |
 | 2 | `cmath` e `complex` | `import cmath` | `apparent_power`, `quadratic_equations_complex_numbers` |
 | 2 | `decimal` | `from decimal import Decimal` | `chudnovsky_algorithm`, `problem_080`; precisa de aritmética longa |
 | 1 | `from pacote import submodulo` | `pk/__init__.py` vazio, `pk/sub.py`; `from pk import sub` | `AttributeError: module 'pk' has no attribute 'sub'`; `import pk.sub` está certo. **Só um ficheiro aqui, mas é comum em projetos com pastas** |
-| 1 | Módulo importado com fins de linha CR LF | `printf '"""a\r\nb\r\n"""\r\n\r\nfrom __future__ import annotations\r\n' > m.py`; `import m` | `Unexpected character`; como programa principal está certo. O `import` não passa por `normalize_line_ends`. **Afeta qualquer projeto tirado do git no Windows** |
 | 1 | `locals()` | `def f(x): return locals()` | `vector3_for_2d_rendering`, igual sem isso |
-| 1 | Lento: `problem_072/sol2` | `a.difference_update(b)` com `a` grande | Corrigido (`builtin_methods.cpp`); a confirmar na corrida seguinte |
 | 1 | Memória: `problem_024/sol1` | ver 1.2 | |
 | 1 | `multiprocessing` | | `odd_even_transposition_parallel` |
 | 1 | `unittest.mock` | | `test_send_file` |
@@ -63,7 +60,7 @@ Partida: corrida `algos` 51698998322 (25 diferem, 74 falham, 1 passa do tempo: 1
 
 | N.º | Causa | Ficheiros |
 |---|---|---|
-| 20 | Inteiros acima de 64 bits | `deterministic_miller_rabin` `diffie_hellman` `rabin_miller` `endianness` `smallest_range` `fermat_little_theorem` `maclaurin_series` `number_of_digits` `pi_generator` `sylvester_sequence` `nth_fibonacci_using_matrix_exponentiation` `problem_013` `015` `048` `053` `055` `057` `065` `104` `119` |
+| 21 | Inteiros acima de 64 bits | `deterministic_miller_rabin` `diffie_hellman` `rabin_miller` `endianness` `smallest_range` `fermat_little_theorem` `maclaurin_series` `number_of_digits` `pi_generator` `sylvester_sequence` `nth_fibonacci_using_matrix_exponentiation` `matrix_exponentiation` `problem_013` `015` `048` `053` `055` `057` `065` `104` `119` |
 | 9 | `b"..."` e `bytearray` (proposta em `J65_bytes.md`) | `base58` `base64_cipher` `crc32` `md5` `sha1` `sha256` `odd_sieve` `bpe_tokenizer` `problem_092` |
 | 5 | Ordem de um `set` ao escrever | `knapsack` `depth_first_search` `greedy_min_vertex_cover` `karger` `davis_putnam_logemann_loveland` |
 
@@ -94,10 +91,13 @@ Com a mesma semente o `random` da zen dá os números do CPython; os ficheiros f
 
 - Iguais com semente (11): `onepad_cipher` `avl_tree` `skip_list` `optimal_binary_search_tree` `streaming_moving_average` `q_learning`
   `max_sum_sliding_window` `fischer_yates_shuffle` `word_search` `kirkpatrick_reisch_sort` `matrix_chain_multiplication` (também escreve tempos).
-- Só o tempo gasto (3): `bidirectional_a_star` `bidirectional_breadth_first_search` `word_patterns`. A hora do bloco (1): `proof_of_work`.
+- Só o tempo gasto (10): `bidirectional_a_star` `bidirectional_breadth_first_search` `word_patterns`, e os que medem com `timeit`:
+  `all_combinations` `product_sum` `next_greater_element` `breadth_first_search_2` `triplet_sum` `bubble_sort` `is_pangram`. A hora do bloco (1): `proof_of_work`.
 
 ## 6. O que ficou feito
 
 - `unittest` (três ficheiros iguais), `optparse` e `urllib.parse`, `os.urandom`.
+- `timeit` aceita texto, com `setup` e `globals` (8 ficheiros), por cima do `eval` da VM; tem `Timer`.
 - `run.py` passa a pasta do repositório ao zen (`-I`), como já passava ao CPython em `PYTHONPATH`: 13 falhas eram da ferramenta.
-- `difference_update`, `isdisjoint` e `intersection` percorrem o `set` menor.
+- `difference_update`, `isdisjoint` e `intersection` percorrem o `set` menor: o `problem_072` passava de 10 segundos.
+- Pela VM: `globals()`, `sys.modules`, e os módulos importados com fins de linha CR LF (`mobius_function`).

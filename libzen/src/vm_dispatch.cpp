@@ -2270,6 +2270,7 @@ namespace zen
 #define ZEN_METERED 1
 #define ZEN_EXECUTE_NAME execute_metered
 #include "vm_execute.inl"
+#include <utility> /* std::swap; MSVC does not get it from the others */
 #undef ZEN_METERED
 #undef ZEN_EXECUTE_NAME
 #endif

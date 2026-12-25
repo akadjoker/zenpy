@@ -403,6 +403,7 @@ namespace zen
         void end_statement();
         /* `(n := expr)` inside a function makes n a local of that function: found by reading ahead over the body, before it compiles. */
         bool has_walrus_ = false;
+        bool has_nonlocal_ = false; /* the word is in the source */
         bool has_nested_ = false; /* a def, class or lambda somewhere below the top level */
         void declare_late_locals();
         struct FlowScan;
@@ -826,6 +827,7 @@ namespace zen
         void start_local(int local);
         /* The function's named locals, from the records, into fn. */
         void store_locvars(ObjFunc *fn);
+        bool local_changes_ahead(int reg, const Token &name);
         int named_variable(const Token &name, int dest, AssignLevel can_assign);
         bool sandbox_refuses(const Token &name) const;
         bool augmented_ahead() const { return current_.type >= TOK_PLUS_EQ && current_.type <= TOK_RSHIFT_EQ; }

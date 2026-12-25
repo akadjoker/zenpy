@@ -120,7 +120,6 @@ namespace zen
             **   def name(...): ...
             */
             pending_decorator_count_ = 0;
-            declare_decorated_local();
             const int top = state_->next_reg;
             while (match(TOK_AT))
             {
@@ -139,9 +138,6 @@ namespace zen
                 pending_decorator_regs_[pending_decorator_count_++] = reg;
                 consume(TOK_NEWLINE, "Expected newline after decorator.");
             }
-            /* The argument of the innermost: the register after its function, taken before the def can use it for a
-            ** local. The results of the others land there by themselves, the registers are in a row. */
-            alloc_reg();
             /* Now expect def or class */
             if (match(TOK_DEF))
                 fun_declaration();
@@ -1618,28 +1614,28 @@ namespace zen
             }
             return;
         }
-        state_->emitter.emit_abx(OP_GETGLOBAL, regs[count - 1] + 1, gidx, name.line);
-        for (int i = count - 1; i >= 0; i--)
-            state_->emitter.emit_abc(OP_CALL, regs[i], 1, 1, name.line);
-        state_->emitter.emit_abx(OP_SETGLOBAL, regs[0], gidx, name.line);
-        store_nonlocal(name, regs[0]);
+        const int made = alloc_reg();
+        state_->emitter.emit_abx(OP_GETGLOBAL, made, gidx, name.line);
+        call_decorators(regs, count, made, name.line);
+        state_->emitter.emit_abx(OP_SETGLOBAL, made, gidx, name.line);
+        store_nonlocal(name, made);
+        free_reg(made);
     }
 
-    /* A decorated def inside a function: its name is made a local before the decorators take registers. Above them, it
-    ** would be in the window of the calls, and a def that calls itself found there what the decorator left behind. */
-    void Compiler::declare_decorated_local()
+    /* R[value] = d1(d2(R[value])), the decorators being in regs. The calls are made above every register in use: what a
+    ** call has in its window is lost when it returns, and there a def has its name, when it calls itself, and its defaults. */
+    void Compiler::call_decorators(const int *regs, int count, int value, int line)
     {
-        if (state_->parent == nullptr)
-            return;
-        const LexerState at = lexer_.save_state();
-        Token t = current_;
-        while (t.type != TOK_DEF && t.type != TOK_CLASS && t.type != TOK_EOF && t.type != TOK_ERROR)
-            t = lexer_.next_token();
-        const bool function = t.type == TOK_DEF;
-        const Token name = lexer_.next_token();
-        lexer_.restore_state(at);
-        if (function && name.type == TOK_IDENTIFIER && !is_declared_global(name) && resolve_local(state_, name) < 0)
-            add_function_local(name);
+        for (int i = count - 1; i >= 0; i--)
+        {
+            const int call = alloc_reg(), arg = alloc_reg();
+            emit_move(call, regs[i]);
+            emit_move(arg, value);
+            state_->emitter.emit_abc(OP_CALL, call, 1, 1, line);
+            emit_move(value, call);
+            free_reg(arg);
+            free_reg(call);
+        }
     }
 
     void Compiler::fun_declaration(bool force_async)
@@ -1794,14 +1790,7 @@ namespace zen
             state_->emitter.emit_abx(OP_CLOSURE, reg, ki, name.line);
             store_annotations(reg, signature, signature_open);
 
-            /* Decorators, the innermost first: see declaration() for the registers */
-            if (decorator_count > 0)
-            {
-                emit_move(decorator_regs[decorator_count - 1] + 1, reg);
-                for (int di = decorator_count - 1; di >= 0; di--)
-                    state_->emitter.emit_abc(OP_CALL, decorator_regs[di], 1, 1, name.line);
-                emit_move(reg, decorator_regs[0]);
-            }
+            call_decorators(decorator_regs, decorator_count, reg, name.line);
         }
         else
         {
@@ -1811,13 +1800,7 @@ namespace zen
             state_->emitter.emit_abx(OP_CLOSURE, reg, ki, name.line);
             store_annotations(reg, signature, signature_open);
 
-            if (decorator_count > 0)
-            {
-                emit_move(decorator_regs[decorator_count - 1] + 1, reg);
-                for (int di = decorator_count - 1; di >= 0; di--)
-                    state_->emitter.emit_abc(OP_CALL, decorator_regs[di], 1, 1, name.line);
-                emit_move(reg, decorator_regs[0]);
-            }
+            call_decorators(decorator_regs, decorator_count, reg, name.line);
 
             if (gidx < 0)
                 store_nonlocal(name, reg);
@@ -2187,8 +2170,6 @@ namespace zen
             if (had_error_)
                 return false;
         }
-        if (d.count > 0)
-            d.arg = alloc_reg(); /* right after the last one, before the def can put a local there */
         if (!check(TOK_DEF) && !check(TOK_ASYNC) && !check(TOK_CLASS))
         {
             error_at_current("Expected 'def' after the decorator.");
@@ -2397,16 +2378,17 @@ namespace zen
         advance();
         const Token name = current_;
         const Token whole = nested_class_name(current_class_.start, current_class_.length, name);
-        const int value = deco.count > 0 ? deco.arg : alloc_reg();
+        const int value = alloc_reg();
         class_declaration(&whole);
         if (had_error_)
             return;
         const int gidx = find_or_add_global(whole.start, whole.length);
         state_->emitter.emit_abx(OP_GETGLOBAL, value, gidx, name.line);
-        for (int i = deco.count - 1; i >= 0; i--)
-            state_->emitter.emit_abc(OP_CALL, deco.regs[i], 1, 1, name.line);
         if (deco.count > 0)
-            state_->emitter.emit_abx(OP_SETGLOBAL, deco.regs[0], gidx, name.line);
+        {
+            call_decorators(deco.regs, deco.count, value, name.line);
+            state_->emitter.emit_abx(OP_SETGLOBAL, value, gidx, name.line);
+        }
         if (class_has_method(name))
             error_field_hides_method(name);
         const int field = add_class_field(token_string(name));
@@ -2418,7 +2400,7 @@ namespace zen
         ClassFieldDefault &def = class_field_defaults_[class_field_default_count_++];
         def.field_index = field;
         def.const_index = -1;
-        def.reg = deco.count > 0 ? deco.regs[0] : value;
+        def.reg = value;
         state_->next_reg = def.reg + 1;
     }
 
@@ -2770,15 +2752,12 @@ namespace zen
 
                 /* Store method on class: emit closure, then set on class */
                 int ki = state_->emitter.add_constant(val_obj((Obj *)fn));
-                int method_reg = wrapped ? deco.arg : alloc_reg();
+                const int method_reg = alloc_reg();
                 state_->emitter.emit_abx(OP_CLOSURE, method_reg, ki, method_name.line);
                 store_annotations(method_reg, signature, signature_open);
                 if (wrapped)
                 {
-                    /* the decorators and the function are in a row: each result is where the next call has its argument */
-                    for (int di = deco.count - 1; di >= 0; di--)
-                        state_->emitter.emit_abc(OP_CALL, deco.regs[di], 1, 1, method_name.line);
-                    method_reg = deco.regs[0];
+                    call_decorators(deco.regs, deco.count, method_reg, method_name.line);
                     state_->emitter.emit_abc(OP_COLD, 0, method_reg,
                                              method_kind == 1   ? COLD_FREE_STATIC
                                              : method_kind == 2 ? COLD_FREE_CLASSMETHOD

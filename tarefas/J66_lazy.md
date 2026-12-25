@@ -289,7 +289,9 @@ com o texto ainda no buffer do C. Pior: com `open(p, "w")` duas vezes, o texto d
 - `io.write`, `io.append` e `io.writebytes` (da zen, não do Python) continuam a não dizer que o disco encheu.
 - Diferença que fica: um ficheiro **ainda aberto** também é entregue, onde o CPython guarda o texto até ao `flush()`.
 - Não cobre um nativo do hospedeiro que abra o caminho por si, nem `http.download`.
-- Teste: `tests/412_dropped_files.py`. `lib_file`: +0,08 % de instruções.
+- Teste: `tests/412_dropped_files.py`. `lib_file` contra `dcb4866`: +0,49 % de instruções (+0,08 % antes do disco cheio).
+- Prova: corrida `51733170226` sobre `05dc6b3`; só falha `15-gc-skip-main` (`test_embedding`), que já falhava. O `zen` sem símbolos passou de
+  1 191 664 para 1 195 760 bytes: a secção de código passou para a página seguinte (4 096).
 
 ## 9. Os programas que embebem a zenpy (só leitura)
 
